@@ -28,7 +28,6 @@ internal fun AutoDockScreen(
         packages = state.settings.autoDockPackages,
         onChange = onAutoDockPackagesChange,
         title = stringResource(R.string.auto_dock_screen_title),
-        subtitle = stringResource(R.string.auto_dock_subtitle),
         addAction = stringResource(R.string.auto_dock_add_action),
         addSummary = stringResource(R.string.auto_dock_add_summary),
         emptyTitle = stringResource(R.string.auto_dock_empty_title),

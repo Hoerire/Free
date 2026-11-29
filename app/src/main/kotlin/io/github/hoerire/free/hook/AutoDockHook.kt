@@ -26,7 +26,10 @@ internal class AutoDockHook(private val configuration: ProcessConfiguration) {
     /** 控制器在 `systemReady` 之后才有实例，由 SystemServerHookInstaller 回填。 */
     fun attach(controller: Any) {
         if (executor != null) return
-        executor = ColorOsAutoDock(controller) { code, error -> logDeferred(code, error) }
+        val ready = ColorOsAutoDock(controller) { code, error -> logDeferred(code, error) }
+        executor = ready
+        runCatching { ready.logApiState() }
+            .onFailure { ModuleLog.warn("AUTO_DOCK_API_CHECK_THROWN", it as? RuntimeException) }
     }
 
     /** 前台切换：新前台是桌面、上一个前台在名单里时才收（主线程下一轮动手）。 */

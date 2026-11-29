@@ -37,6 +37,36 @@ internal class ColorOsAutoDock(
     private var pendingTaskId = -1
     private var pendingAt = 0L
 
+    /**
+     * 安装后自检（system_server 一起来就打一次）：直建浮标要用到的四个反射目标齐不齐。
+     * 不用等真触发，重启后看这一行就知道是不是少类/少方法。
+     */
+    fun logApiState() {
+        val loader = controller.javaClass.classLoader
+        val handle = runCatching {
+            Class.forName(OemClasses.FLOAT_HANDLE_CONTROLLER, false, loader)
+                .getDeclaredMethod("getInstance")
+                .apply { isAccessible = true }
+                .invoke(null)
+        }.getOrNull()
+        val addReady = handle?.javaClass?.declaredMethods
+            ?.any { it.name == "addFloatHandle" && it.parameterCount >= 2 } == true
+        val exitReady =
+            OemReflection.findMethodByArity(controller.javaClass, "exitFlexibleTask", 4) != null
+        val builderReady =
+            runCatching { Class.forName(FLEXIBLE_TASK_INFO_BUILDER, false, loader) }.isSuccess
+        val infoReady =
+            runCatching { Class.forName(FLOAT_HANDLE_INFO_CLASS, false, loader) }.isSuccess
+        logger(
+            "AUTO_DOCK_API_READY_h" + (if (handle != null) 1 else 0) +
+                "_add" + (if (addReady) 1 else 0) +
+                "_exit" + (if (exitReady) 1 else 0) +
+                "_builder" + (if (builderReady) 1 else 0) +
+                "_info" + (if (infoReady) 1 else 0),
+            null,
+        )
+    }
+
     /** 回到桌面后调用（主线程）：按包名找到那个应用的全屏任务并收成浮标。 */
     fun dockOnReturnHome(packageName: String) {
         val tasks = tasksOfFocusedDisplay()
@@ -81,6 +111,13 @@ internal class ColorOsAutoDock(
             return
         }
         logger("AUTO_DOCK_DOCKING_" + packageName, null)
+        // 主路径：跳过小窗，直接建浮标（见 directToFloat 的注释）。
+        if (directToFloat(task, packageName, startBounds)) {
+            logger("AUTO_DOCKED_" + packageName, null)
+            return
+        }
+        // 兜底：直建失败时退回「全屏 → 小窗 → 浮标」两步转换。
+        logger("AUTO_DOCK_DIRECT_FAILED_" + packageName, null)
         convert(task, packageName, startBounds, waited = 0L, invoked = 0)
     }
 
@@ -229,6 +266,204 @@ internal class ColorOsAutoDock(
         return true
     }
 
+    /**
+     * 直建浮标：跳过小窗形态，把全屏任务直接收成贴边浮标。
+     *
+     * 原厂收浮标的链路（ExitFlexibleTaskToFloatStrategy）在收窗动画结束时还会调用
+     * exitFlexibleTask(task, …, 16, sourceFrom)，把任务迁进浮标态、隐藏窗口并移回后台。
+     * 只调 FloatHandleController#addFloatHandle 的话只是多了一个图标，任务本身仍是全屏态，
+     * 点开就是「极小且关不掉」的畸形窗口。所以这里按原厂顺序补上状态迁移：
+     *
+     * 1. 先 addFloatHandle：exitFlexibleTask 里有一句「不在浮标列表就
+     *    resetFlexibleTaskToFullScreen(task)」，先入列才能跳过它；
+     * 2. 再 exitFlexibleTask(task, true, 16, 1)：迁移到浮标态、隐藏窗口。
+     *
+     * FlexibleTaskInfo 的 launchBounds 故意留空：点浮标时 startActivityByFloatInfo 会走
+     * 「按屏幕比例重算默认 bounds」的分支，得到一个普通小窗；如果填 calcFlexibleInfo 的结果，
+     * 拿到的是迷你窗尺寸——那正是「点开极小窗」的根因。
+     */
+    private fun directToFloat(task: Any, packageName: String, startBounds: Rect?): Boolean {
+        val loader = controller.javaClass.classLoader
+        val handle = runCatching {
+            Class.forName(OemClasses.FLOAT_HANDLE_CONTROLLER, false, loader)
+                .getDeclaredMethod("getInstance")
+                .apply { isAccessible = true }
+                .invoke(null)
+        }.getOrNull() ?: run {
+            logOnce("AUTO_DOCK_DIRECT_NO_HANDLE")
+            return false
+        }
+        val taskId = taskIdOf(task)
+        if (taskId < 0) {
+            logOnce("AUTO_DOCK_DIRECT_NO_TASK_ID")
+            return false
+        }
+        if (runCatching { OemReflection.call(handle, "isInFloatingList", taskId) as? Boolean }
+                .getOrNull() == true
+        ) {
+            logOnce("AUTO_DOCK_DIRECT_ALREADY_FLOATING")
+            return true
+        }
+        val bounds = startBounds ?: runCatching {
+            OemReflection.requireMethod(task.javaClass, "getBounds", 0).invoke(task) as? Rect
+        }.getOrNull()
+        // 竖向下锚点：全屏 bounds 的 top 是 0，直接传会让浮标落在屏幕最上角；
+        // 取 60% 高度，落在右侧中部，和「上滑收窗」的观感也接近。
+        val centerX = bounds?.centerX() ?: 0
+        val anchorY =
+            bounds?.let { (it.top + it.height() * BALL_ANCHOR_FRACTION).toInt() } ?: 0
+        val info = buildFloatHandleInfo(handle, task, packageName, centerX, anchorY) ?: return false
+        val added = runCatching {
+            val add = handle.javaClass.declaredMethods
+                .filter { method ->
+                    method.name == "addFloatHandle" &&
+                        (method.parameterCount == 2 || method.parameterCount == 3) &&
+                        method.parameterTypes[0].isAssignableFrom(info.javaClass)
+                }
+                .maxByOrNull { it.parameterCount }
+                ?: return@runCatching false
+            add.isAccessible = true
+            // flag 1 = FLAG_ADD_FLOAT；第三参 needGrowthAnim 必须传 true：
+            // 传 false 时窗口建出来但停在不可见状态（mViewVisibility=0x4），用户看不到浮标。
+            if (add.parameterCount == 3) {
+                add.invoke(handle, info, FLOAT_FLAG_ADD, true)
+            } else {
+                add.invoke(handle, info, FLOAT_FLAG_ADD)
+            }
+            true
+        }.getOrDefault(false)
+        if (!added) {
+            logOnce("AUTO_DOCK_DIRECT_ADD_FAILED")
+            return false
+        }
+        logger(
+            "AUTO_DOCK_DIRECT_ADDED_task" + taskId + "_" + packageName +
+                "_side" + OemReflection.readField(info, "side") +
+                "_state" + OemReflection.call(info, "getFlexibleTaskState") +
+                "_orient" + OemReflection.readField(info, "appOrientation") +
+                "_scaleY" + OemReflection.readField(info, "scaleY"),
+            null,
+        )
+        // 状态迁移：与 ExitFlexibleTaskToFloatStrategy#onMinimizeAnimationEndInner 同一次调用。
+        val moved = runCatching {
+            val taskClass = Class.forName(OemClasses.TASK, false, loader)
+            val exit = OemReflection.findMethod(
+                controller.javaClass,
+                "exitFlexibleTask",
+                taskClass,
+                Boolean::class.javaPrimitiveType!!,
+                Int::class.javaPrimitiveType!!,
+                Int::class.javaPrimitiveType!!,
+            ) ?: OemReflection.findMethodByArity(controller.javaClass, "exitFlexibleTask", 4)
+                ?: return@runCatching false
+            exit.isAccessible = true
+            exit.invoke(controller, task, true, FLOAT_EXIT_TO, FLOAT_SOURCE_FROM)
+            true
+        }.onFailure { logger("AUTO_DOCK_DIRECT_EXIT_ERROR", it as? RuntimeException) }
+            .getOrDefault(false)
+        if (!moved) {
+            // 迁移失败分两种：
+            // - 任务还可见：撤掉浮标，回退旧的两步链路，别留下「窗也在、浮标也在」；
+            // - 任务已经不可见：说明迁移只做了一半（surface 已隐藏），这时浮标是用户回到
+            //   这个应用的唯一入口，撤掉就等于把应用弄丢。保留浮标并返回成功。
+            if (isTaskVisible(task)) {
+                runCatching {
+                    OemReflection.findMethodByArity(handle.javaClass, "removeFloatHandle", 4)
+                        ?.apply { isAccessible = true }
+                        ?.invoke(handle, taskId, task, false, 0)
+                }
+                logOnce("AUTO_DOCK_DIRECT_EXIT_FAILED_VISIBLE")
+                return false
+            }
+            logger("AUTO_DOCK_DIRECT_EXIT_FAILED_HIDDEN_task" + taskId, null)
+            return true
+        }
+        logger("AUTO_DOCK_DIRECT_EXIT_OK_task" + taskId, null)
+        return true
+    }
+
+    /** 造一个只带「普通小窗」语义的 [FloatHandleInfo]；拿不到返回 null。 */
+    private fun buildFloatHandleInfo(
+        handle: Any,
+        task: Any,
+        packageName: String,
+        centerX: Int,
+        top: Int,
+    ): Any? {
+        val loader = controller.javaClass.classLoader
+        val flexibleTaskInfo = buildBareFlexibleTaskInfo(loader) ?: return null
+        val create = handle.javaClass.declaredMethods
+            .filter { method ->
+                method.name == "createFloatHandleInfo" &&
+                    method.parameterCount == 4 &&
+                    method.parameterTypes.last().isAssignableFrom(task.javaClass)
+            }
+            .onEach { runCatching { it.isAccessible = true } }
+        if (create.isEmpty()) {
+            logOnce("AUTO_DOCK_DIRECT_NO_CREATE_INFO")
+            return null
+        }
+        for (method in create) {
+            var intSeen = 0
+            val filled = method.parameterTypes.map { type ->
+                when {
+                    type.isAssignableFrom(task.javaClass) -> task
+                    type == Int::class.javaPrimitiveType -> {
+                        val value = if (intSeen == 0) centerX else top
+                        intSeen++
+                        value
+                    }
+                    type.isAssignableFrom(flexibleTaskInfo.javaClass) -> flexibleTaskInfo
+                    else -> null
+                }
+            }
+            val info = runCatching { method.invoke(handle, *filled.toTypedArray()) }.getOrNull()
+                ?: continue
+            // createFloatHandleInfo 用 componentName 推包名，个别任务推不出来，补一次。
+            runCatching {
+                if (OemReflection.readField(info, "packageName") == null) {
+                    val field = OemReflection.findField(info.javaClass, "packageName")
+                    if (field != null) {
+                        field.isAccessible = true
+                        field.set(info, packageName)
+                    }
+                }
+            }
+            runCatching {
+                OemReflection.requireMethod(info.javaClass, "setFlexibleTaskState", 1)
+                    .invoke(info, ColorOsFlexibleWindowState.ORDINARY)
+            }
+            return info
+        }
+        return null
+    }
+
+    /**
+     * 空的 FlexibleTaskInfo：launchBounds 留空（点浮标时系统自己算普通小窗的 bounds），
+     * flexibleState 标成普通小窗，resizeMode 1 = 可缩放。
+     */
+    private fun buildBareFlexibleTaskInfo(loader: ClassLoader?): Any? {
+        val classLoader = loader ?: return null
+        val builderClass =
+            runCatching { Class.forName(FLEXIBLE_TASK_INFO_BUILDER, false, classLoader) }
+                .getOrNull() ?: return null
+        val builder = runCatching {
+            builderClass.declaredConstructors.firstOrNull { it.parameterCount == 1 }
+                ?.apply { isAccessible = true }
+                ?.newInstance(null)
+        }.getOrNull() ?: return null
+        runCatching {
+            builderClass.getMethod("setLaunchBounds", Rect::class.java).invoke(builder, Rect())
+            builderClass.getMethod("setScale", Float::class.javaPrimitiveType)
+                .invoke(builder, 1.0f)
+            builderClass.getMethod("setResizeMode", Int::class.javaPrimitiveType).invoke(builder, 1)
+            builderClass.getMethod("setFlexibleState", Int::class.javaPrimitiveType)
+                .invoke(builder, ColorOsFlexibleWindowState.ORDINARY)
+            builderClass.getMethod("setCornerRadius", Int::class.javaPrimitiveType).invoke(builder, -1)
+        }.onFailure { logger("AUTO_DOCK_DIRECT_INFO_BUILD_ERROR", it as? RuntimeException) }
+        return runCatching { builderClass.getMethod("build").invoke(builder) }.getOrNull()
+    }
+
     private fun isPending(taskId: Int): Boolean {
         if (taskId < 0) return false
         return taskId == pendingTaskId &&
@@ -338,6 +573,24 @@ internal class ColorOsAutoDock(
     }
 
     private companion object {
+        /** FloatHandleController.FLAG_ADD_FLOAT：新加一个浮标。 */
+        const val FLOAT_FLAG_ADD = 1
+
+        /** exitFlexibleTask 的 flexibleCustomTransition：16 = 收到浮标（原厂 ToFloat 用的值）。 */
+        const val FLOAT_EXIT_TO = 16
+
+        /** 收窗来源：1 = 手势上滑回桌面（与旧实现 setSourceFrom(1) 一致）。 */
+        const val FLOAT_SOURCE_FROM = 1
+
+        /** 浮标竖向锚点占窗口高度的比例。 */
+        const val BALL_ANCHOR_FRACTION = 0.6f
+
+        const val FLOAT_HANDLE_INFO_CLASS =
+            "com.android.server.wm.floathandle.FloatHandleInfo"
+
+        const val FLEXIBLE_TASK_INFO_BUILDER =
+            "com.android.server.wm.FlexibleTaskInfo\$Builder"
+
         const val STEP_MS = 40L
         const val MAX_WAIT_MS = 1800L
         const val MAX_INVOKES = 4
