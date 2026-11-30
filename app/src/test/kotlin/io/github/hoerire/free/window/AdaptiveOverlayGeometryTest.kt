@@ -132,32 +132,6 @@ class AdaptiveOverlayGeometryTest {
         assertTrue(wide.panel.bounds.right <= 2200f - 120f)
     }
 
-    @Test
-    fun panelViewportReturnsOnlyVisibleRows() {
-        val panel = phoneMetrics(fontScale = 1f, panelItemCount = 100).panel
-
-        val visible = panel.visibleItemRange(itemCount = 100, scroll = 0f)
-
-        assertEquals(0, visible.first)
-        assertTrue(visible.count() < 100)
-    }
-
-    @Test
-    fun panelViewportIncludesFinalItemAtMaximumScroll() {
-        val panel = phoneMetrics(fontScale = 1f, panelItemCount = 100).panel
-
-        val visible = panel.visibleItemRange(itemCount = 100, scroll = panel.maxScroll)
-
-        assertTrue(99 in visible)
-    }
-
-    @Test
-    fun panelViewportIsEmptyWithoutApps() {
-        val panel = phoneMetrics(fontScale = 1f, panelItemCount = 0).panel
-
-        assertTrue(panel.visibleItemRange(itemCount = 0, scroll = 0f).isEmpty())
-    }
-
     private fun phoneMetrics(fontScale: Float, panelItemCount: Int): AdaptiveOverlayMetrics =
         AdaptiveOverlayGeometry.calculate(
             density = 3f,

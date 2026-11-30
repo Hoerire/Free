@@ -47,7 +47,7 @@ class MainActivity : ComponentActivity() {
             val apps = appRepository.apps.collectAsState().value
             val appsLoading = appRepository.loading.collectAsState().value
             val update = updateChecker.state.collectAsState().value
-            // 应用列表固定包含全部已安装应用（含没有桌面图标的组件），不再按开关筛选。
+            // 应用列表包含全部已安装应用，使没有桌面图标的组件也能加入排除名单。
             androidx.compose.runtime.LaunchedEffect(Unit) {
                 appRepository.refresh()
                 cloneCatalogRepository.refresh()
@@ -90,6 +90,7 @@ class MainActivity : ComponentActivity() {
                     onZoomLaunchControlCenterChange = repository::setZoomLaunchControlCenter,
                     onZoomLaunchInterAppChange = repository::setZoomLaunchInterApp,
                     onZoomLaunchClipboardChange = repository::setZoomLaunchClipboard,
+                    onZoomSceneExcludedChange = repository::setZoomSceneExcluded,
                     onAutoCloseWindowChange = repository::setAutoCloseWindow,
                     onFloatKeepAliveChange = repository::setFloatKeepAlive,
                     onFloatHandleMaxCountChange = repository::setFloatHandleMaxCount,

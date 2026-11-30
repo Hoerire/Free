@@ -15,16 +15,15 @@ import io.github.hoerire.free.hook.OemReflection
  *
  * 入口只有「桌面成为前台」这一次前台切换（由 AutoDockHook 判定），切到别的应用、锁屏、
  * 应用互跳（登录/授权/分享）一律不接管。这一刻应用任务还在任务树里、bounds 仍是全屏，
- * 正好可以拿它当收窗动画的起点。
+ * 可据此计算浮标锚点，并为失败兜底保留动画起点。
  *
- * 转换分两段：先把任务改成小窗形态，形态一落地立刻收成贴边浮标。转换有两个系统入口，
- * 按轮次交替尝试：
- * - switchFocusedTaskToZoom(Task)：把**仍聚焦**的全屏任务原地变小窗（模块的侧滑切窗一直用它）；
- * - fullscreenToZoom(Task)：按任务号转，不要求焦点，用于回桌面那一刻任务已经失去焦点的情况。
- * **不要**给转换加「系统正在播动画就放弃」的硬闸门：回桌面转场本身就会让某些动画标志为真，
- * 那会把整条链路直接掐死（2026112813 就是这么失效的）。
+ * 主路径先 addFloatHandle(info, 1, true) 入列，再 exitFlexibleTask(task, true, 16, 1) 迁移任务。
+ * FlexibleTaskInfo.launchBounds 留空，使系统在点开浮标时重算普通小窗的尺寸。
  *
- * 每一步的早退都留诊断码，排查「设了没反应」只看日志即可。
+ * 只有直建失败才回退为「全屏 → 小窗 → 浮标」：转换入口在 switchFocusedTaskToZoom 与
+ * fullscreenToZoom 之间重试，前者要求任务仍聚焦，后者按任务处理。
+ * 回桌面期间的动画标志不能作为放弃转换的条件，否则正常的 Home 转场也会阻断兜底。
+ * 早退和失败分支均保留诊断码。
  */
 internal class ColorOsAutoDock(
     private val controller: Any,
@@ -38,8 +37,8 @@ internal class ColorOsAutoDock(
     private var pendingAt = 0L
 
     /**
-     * 安装后自检（system_server 一起来就打一次）：直建浮标要用到的四个反射目标齐不齐。
-     * 不用等真触发，重启后看这一行就知道是不是少类/少方法。
+     * 安装时记录直建浮标所需的控制器、方法和信息类是否可用。
+     * system_server 启动后即可从诊断码定位缺失项，无需等待手势触发。
      */
     fun logApiState() {
         val loader = controller.javaClass.classLoader
@@ -258,7 +257,7 @@ internal class ColorOsAutoDock(
         // **不要** setNoAnimation(true)：无动画分支在任务还没进浮动列表时走的是
         // resetFlexibleTaskToFullScreen（FlexibleTaskController#exitFlexibleTask 的
         // flexibleCustomTransition == 16 分支），根本不会生成浮标；真正建浮标的是
-        // 动画分支里的 FloatHandleController.addFloatHandle。2026112813 失效的第二个原因。
+        // 动画分支里的 FloatHandleController.addFloatHandle。
         val baseClass = Class.forName(OemClasses.ABS_FLEXIBLE_TASK_EXIT_STRATEGY, false, loader)
         val inner = controller.javaClass.getMethod("exitFlexibleTaskWindowInnerLocked", baseClass)
         inner.isAccessible = true
@@ -272,7 +271,7 @@ internal class ColorOsAutoDock(
      * 原厂收浮标的链路（ExitFlexibleTaskToFloatStrategy）在收窗动画结束时还会调用
      * exitFlexibleTask(task, …, 16, sourceFrom)，把任务迁进浮标态、隐藏窗口并移回后台。
      * 只调 FloatHandleController#addFloatHandle 的话只是多了一个图标，任务本身仍是全屏态，
-     * 点开就是「极小且关不掉」的畸形窗口。所以这里按原厂顺序补上状态迁移：
+     * 缺少任务状态迁移会使恢复后的窗口尺寸和关闭行为异常，因此必须保持以下顺序：
      *
      * 1. 先 addFloatHandle：exitFlexibleTask 里有一句「不在浮标列表就
      *    resetFlexibleTaskToFullScreen(task)」，先入列才能跳过它；

@@ -1,7 +1,6 @@
 package io.github.hoerire.free.gesture
 
 import kotlin.math.PI
-import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
@@ -88,7 +87,7 @@ internal object RadialGeometry {
                     )
                 }
             }
-        // 不再做弧线收边：只按「离哪个图标最近」判定，手指偏离弧线也能接着选。
+        // 通过径向范围判定后选择最近图标，不额外施加角度裁剪。
         // keep <= 0 表示没有保持圈：换格只看谁更近（两格中线处切换），不做迟滞。
         if (previous != null && keep > 0f && previous in centers.indices) {
             val center = centers[previous]
@@ -107,7 +106,4 @@ internal object RadialGeometry {
                 hypot(x - center.x, y - center.y)
             }
     }
-
-    fun polarAngle(layout: RadialLayout, point: GesturePoint): Float =
-        atan2(point.y - layout.origin.y, point.x - layout.origin.x)
 }

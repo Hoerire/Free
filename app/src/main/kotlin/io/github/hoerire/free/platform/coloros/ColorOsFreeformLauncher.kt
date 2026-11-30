@@ -53,7 +53,6 @@ internal class ColorOsFreeformLauncher(
     fun launch(
         requested: ComponentName,
         atLeft: Boolean = true,
-        forceNewTask: Boolean = false,
         /** 协调器已经算过的窗口状态：传入就不再自己扫一遍窗口树。 */
         knownForm: WindowForm? = null,
     ): FreeformLaunchResult {
@@ -97,13 +96,6 @@ internal class ColorOsFreeformLauncher(
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
                 .apply {
-                    // 目标已有迷你/贴边任务时必须新建任务：否则系统会复用那个任务，
-                    // 并沿用该任务原有的迷你比例（用户可见极小窗口）。
-                    // 系统自己走这条路径时也是加 MULTIPLE_TASK（OplusZoomNewTaskHelper）。
-                    if (forceNewTask) {
-                        addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
-                        debug("SYSTEM_LAUNCH_NEW_TASK_FORCED_" + requested.packageName)
-                    }
                     if (byPackage) {
                         setPackage(requested.packageName)
                     } else {
@@ -268,7 +260,7 @@ internal class ColorOsFreeformLauncher(
             0
         }
 
-    /** 平台侧 options：不再设置 windowingMode，原生只靠 `extra_window_mode` 表达小窗。 */
+    /** 仅构造基础 options；小窗模式由厂商入口的 `extra_window_mode` 指定。 */
     @SuppressLint("BlockedPrivateApi")
     private fun createPlatformOptions(): Bundle? =
         try {
@@ -294,11 +286,6 @@ internal sealed interface FreeformLaunchResult {
 
     /** 目标已经有一个窗口（全屏任务或小窗），不再重新启动。 */
     data object AlreadyOpen : FreeformLaunchResult
-
-    data class TargetUnavailable(
-        val component: ComponentName,
-        val reason: String,
-    ) : FreeformLaunchResult
 
     data class Failed(
         val diagnosticCode: String,

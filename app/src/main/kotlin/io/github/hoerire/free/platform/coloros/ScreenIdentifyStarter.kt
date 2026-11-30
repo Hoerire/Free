@@ -39,8 +39,6 @@ internal object ScreenIdentifyStarter {
     /** 由侧边栏进程发来的代发请求。 */
     const val REQUEST_ACTION = "io.github.hoerire.free.action.START_SCREEN_IDENTIFY"
 
-    const val SIDEBAR_PACKAGE = "com.coloros.smartsidebar"
-
     fun intent(x: Float, y: Float): Intent =
         Intent(ACTION).setPackage(HOST_PACKAGE).apply {
             putExtra(EXTRA_ENTRANCE, ENTRANCE_FULL_SCREEN_OCR)

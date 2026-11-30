@@ -6,6 +6,13 @@ import io.github.hoerire.free.config.ModuleSettingsSnapshot
 @Immutable
 internal data class FrameworkConnectionState(
     val status: FrameworkConnectionStatus = FrameworkConnectionStatus.Waiting,
+    /**
+     * 框架服务已绑定且能力检查通过。
+     *
+     * 它只表示能读写远程偏好、申请作用域，不表示任何进程已加载模块；
+     * 「已连接」还要看 [status]（由正在运行的已注入进程决定）。
+     */
+    val serviceAvailable: Boolean = false,
     val frameworkName: String? = null,
     val frameworkVersion: String? = null,
     val apiVersion: Int? = null,
@@ -38,9 +45,10 @@ internal data class FrameworkConnectionState(
                 !isRequestingScope &&
                 missingScopes.isEmpty()
 
+    /** 申请作用域只需要框架服务，不要求模块已经在某个进程里跑起来。 */
     val canRequestScope: Boolean
         get() =
-            status == FrameworkConnectionStatus.Connected &&
+            serviceAvailable &&
                 !isUpdating &&
                 !isRequestingScope &&
                 missingScopes.isNotEmpty()

@@ -122,7 +122,6 @@ internal class HandleSwipeUpHookInstaller(
     }
 
     private companion object {
-        const val TAG = "Free"
         const val SCALE_MANAGER_CLASS = OemClasses.FLEXIBLE_TASK_SCALE_MANAGER
         const val FLEXIBLE_TASK_CONTROLLER_CLASS = OemClasses.FLEXIBLE_TASK_CONTROLLER
         const val TASK_CLASS = OemClasses.TASK

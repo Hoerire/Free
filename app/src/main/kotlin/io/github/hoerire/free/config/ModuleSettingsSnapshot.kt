@@ -73,6 +73,13 @@ internal data class ModuleSettingsSnapshot(
      * 与 [blacklistPackages] 分开存：那份是「暂停模块增强」，这份只关启动改写。
      */
     val zoomExcludedPackages: List<String> = emptyList(),
+    /**
+     * 按场景排除：这些应用在该场景下保持系统原有启动方式（默认空，即不排除）。
+     *
+     * 与 [zoomExcludedPackages] 不同：那份是「任何场景都不许浮窗」，这份只关指定场景，
+     * 其它场景仍按各自的开关处理。
+     */
+    val zoomSceneExcluded: Map<ZoomScenario, List<String>> = emptyMap(),
     /** 背景滑条：负值为黑色遮罩浓度，正值为系统模糊，0 为不处理背景。 */
     val backdropLevel: Int = ModulePreferences.DEFAULT_BACKDROP_LEVEL,
     val autoCloseWindow: Boolean = ModulePreferences.DEFAULT_AUTO_CLOSE_WINDOW,
@@ -317,6 +324,10 @@ internal data class ModuleSettingsSnapshot(
     fun isZoomLaunchExcluded(packageName: String?): Boolean =
         packageName != null && zoomExcludedPackages.any { it == packageName }
 
+    /** 该应用在该场景下是否保持系统原有启动方式。 */
+    fun isZoomSceneExcluded(scenario: ZoomScenario, packageName: String?): Boolean =
+        packageName != null && zoomSceneExcluded[scenario]?.any { it == packageName } == true
+
     fun isPausedByEnvironment(landscape: Boolean, gameMode: Boolean): Boolean =
         (pauseInLandscape && landscape) || (pauseInGameMode && gameMode)
 
@@ -469,6 +480,10 @@ internal data class ModuleSettingsSnapshot(
             .putString(
                 ModulePreferences.KEY_ZOOM_EXCLUDED_PACKAGES,
                 zoomExcludedPackages.joinToString("\n"),
+            )
+            .putString(
+                ModulePreferences.KEY_ZOOM_SCENE_EXCLUDED,
+                ModulePreferences.encodeZoomSceneExcluded(zoomSceneExcluded),
             )
             .putBoolean(ModulePreferences.KEY_ZOOM_EXCLUDED_LINKER_MIGRATED, true)
             .putInt(
@@ -696,6 +711,10 @@ internal data class ModuleSettingsSnapshot(
                 blacklistPackages = ModulePreferences.decodePackages(
                     preferences.getString(ModulePreferences.KEY_BLACKLIST_PACKAGES, null),
                 ),
+                zoomSceneExcluded =
+                    ModulePreferences.decodeZoomSceneExcluded(
+                        preferences.getString(ModulePreferences.KEY_ZOOM_SCENE_EXCLUDED, null),
+                    ),
                 zoomExcludedPackages =
                     ModulePreferences.decodePackages(
                         preferences.getString(ModulePreferences.KEY_ZOOM_EXCLUDED_PACKAGES, null),

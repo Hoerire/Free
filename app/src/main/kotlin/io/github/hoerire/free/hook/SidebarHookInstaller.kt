@@ -115,18 +115,21 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
             handles += module.hook(bind).setId("free.allapps.bind")
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
                     val original = chain.proceed()
-                    // 「启用交互」关闭：侧边栏按原厂逻辑走，完全不接管面板与目录。
-                    if (!configuration.snapshot.cornerInteractionActive) return@intercept original
                     val service = chain.thisObject as? Service
                     val intent = chain.getArg(0) as? Intent
                     // 第一次被本模块的 action 绑定时补齐设置通道：install() 时
                     // ActivityThread.currentApplication() 常为 null，拿不到 Context。
+                    // 必须放在「启用交互」判断之前：侧边栏可能在模块关闭时启动，之后用户
+                    // 再打开模块时只能靠这条广播把快照更新过来；否则进程会一直停在关闭
+                    // 状态，原生面板通道不会接上，只能退回内建面板。
                     if (service != null &&
                         intent?.action == ColorOsSidebarTarget.BIND_ACTION &&
                         settingsSyncInstalled.compareAndSet(false, true)
                     ) {
                         installSettingsSync(service)
                     }
+                    // 「启用交互」关闭：侧边栏按原厂逻辑走，完全不接管面板与目录。
+                    if (!configuration.snapshot.cornerInteractionActive) return@intercept original
                     // 只保留「更多」面板的原生桥。目录读取已经改成各进程自己直读侧边栏 APK，
                     // 不再需要向侧边栏进程要数据，也没有任何跨进程通道。
                     if (service != null && intent?.action == ColorOsSidebarTarget.BIND_ACTION) {

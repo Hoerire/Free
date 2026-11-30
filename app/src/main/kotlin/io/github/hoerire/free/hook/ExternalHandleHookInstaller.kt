@@ -193,7 +193,7 @@ internal class ExternalHandleHookInstaller(
             runCatching { caption.invalidate() }
             ModuleLog.debug("EXTERNAL_HANDLE_REVEALED") { "shown" }
         }
-        // 兜底：真丢了抬手事件时 3 秒后自己收，不让横条挂在那儿。
+        // 丢失抬手事件时在超时后收回，避免横条持续显示。
         handler.removeCallbacks(safetyHide)
         handler.postDelayed(safetyHide, SAFETY_HIDE_MS)
     }

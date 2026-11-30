@@ -17,7 +17,7 @@ import android.util.Base64
  * 「短命缓存」：条目 10 分钟过期、写入侧顺手清理、最多 6 条，且只收录白名单内的分身通知。
  *
  * 序列化用 `Parcel.marshall`：Intent 里的 extras 在 SystemUI 侧保持惰性（不被反序列化成对象），
- * 因此应用自定义的 Parcelable 也不会在我们进程里炸掉。
+ * 因此模块进程无需加载应用自定义的 Parcelable 类，避免反序列化失败。
  */
 internal object CloneDeepLinkStore {
     /** 条目存活时间；过期条目不再被采用，写入侧顺手清掉。 */

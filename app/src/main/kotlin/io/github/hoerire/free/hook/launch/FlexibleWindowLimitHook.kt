@@ -29,8 +29,8 @@ import io.github.hoerire.free.platform.coloros.BubbleDemotionGuard
  * 它把全屏任务、迷你窗、分屏选择都算进「可见数」。设置 ≤ 4 时两路恰好不冲突，
  * 一旦拉到 5 以上，前一路就会替用户踢窗口——这就是「拉到 10 不生效」的真因。
  *
- * 另有一段历史路径 installCachedLimitSync（按名字改控制器里的 maxFlexibleTaskNum 字段）：
- * 本机反编译确认该值已是局部变量，没有可改的字段，因此这段在 17 上是空转，保留仅为兼容旧固件。
+ * installCachedLimitSync 兼容仍持有 maxFlexibleTaskNum 缓存字段的固件。
+ * 本机 ColorOS 17 将该值保存在局部变量中，字段同步不适用，数量改写由上述方法钩子处理。
  */
 internal class FlexibleWindowLimitHook(
     private val module: XposedModule,
@@ -50,16 +50,12 @@ internal class FlexibleWindowLimitHook(
         // 开机那行常常随缓冲区轮转丢掉，第一次开小窗时再补一份完整小结。
         pendingReport =
             "ZOOM_LIMIT_SUMMARY_sdk" + android.os.Build.VERSION.SDK_INT +
-                "_hooks" + total + "_cache" + cached + "_ceiling" + ceiling +
-                "_" + installedSummary
+                "_hooks" + total + "_cache" + cached + "_ceiling" + ceiling
     }
 
     /** 待补打的小结；首次命中任意小窗钩子时输出一次。 */
     private var pendingReport: String? = null
     private val graceReported = java.util.concurrent.atomic.AtomicBoolean(false)
-
-    /** 各类的挂载情况，拼进小结。 */
-    private var installedSummary: String = ""
 
     private fun flushPendingReport() {
         val report = pendingReport ?: return
@@ -291,8 +287,7 @@ internal class FlexibleWindowLimitHook(
         if (method.returnType != Int::class.javaPrimitiveType) return false
         // 0 参是 Utils 上的静态入口，1 参是服务上按场景取值的实例入口
         // （ColorOS 16 的 FlexibleWindowManagerService#getMaxWinNum(int scenario)）。
-        // 16 的调用点用的是静态入口，但那个方法很小、很可能被 ART 内联，钩子拦不到；
-        // 它内部必然要调实例这个，两个都挂上才稳。2.2 版就是按名字挂、不看参数个数。
+        // ColorOS 16 的静态入口可能被 ART 内联，因此同时覆盖其转发的服务实例入口。
         if (method.parameterCount > 1) return false
         val name = method.name.lowercase()
         if (!name.startsWith("get")) return false
@@ -301,7 +296,7 @@ internal class FlexibleWindowLimitHook(
         // 把它改成设置值会让「一个全屏应用 + 一个合规小窗」立刻判定超限，
         // 于是扇形菜单一出现就收掉小窗；「无条件加一」只是抵消该偏差的补丁。
         // 这里只改浮动上限，总可见上限保持系统默认。
-        // 16 的数量判据就是 getMaxWinNum（2.2 版正是接管它才生效）；
+        // ColorOS 16 使用 getMaxWinNum 作为数量判据；
         // 17 改成「总可见窗口上限」，把全屏任务也算进去，改它会让
         // 「一个全屏应用 + 一个合规小窗」立刻判超限，所以 17 上不改它的返回值，
         // 由 installEvictionCeilingRelief 只在超出裁决那一次抬参。

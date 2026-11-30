@@ -13,7 +13,6 @@ internal enum class GesturePhase {
     Revealing,
     Selecting,
     Committing,
-    MorePanel,
     Cancelling,
 }
 

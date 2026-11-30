@@ -534,9 +534,8 @@ internal class ColorOsFreeformCoordinator(
             // 菜单已经挂出来时，主窗口不可触摸，事件会穿透到下层应用：
             // 这里只是"看一眼"有没有点在菜单外面，用来关闭菜单。
             if (overlay != null) {
-                val x = event.x
                 val y = event.y
-                handler.post { handleOutsideTouch(x, y) }
+                handler.post { handleOutsideTouch(y) }
                 cornerStream = false
             } else {
                 // 区域归属只在 DOWN 判定一次，避免手指滑出角区后 MOVE 被放给应用。
@@ -1232,12 +1231,12 @@ internal class ColorOsFreeformCoordinator(
         val requiresHiddenOverlay =
             (entry.target as? PinnedTarget.Sidebar)?.kind == PinnedTarget.Kind.Tool
         if (requiresHiddenOverlay) {
-            removeOverlay(immediate = true)
+            removeOverlay()
         } else {
             // 选中应用/快捷方式：模糊在 200ms 内淡出，不跟满缩回动画。
             // 启动是并行发起的，小窗一出现就该是清晰的；但也不要"啪"一下跳过去。
             rampOverlayBlur(0, overlayCommitBlurFadeMillis())
-            overlay?.retractAnimated() ?: removeOverlay(immediate = true)
+            overlay?.retractAnimated() ?: removeOverlay()
         }
         handler.post {
             if (generation == pointerGeneration) launchCommittedEntry(entry)
@@ -1325,8 +1324,7 @@ internal class ColorOsFreeformCoordinator(
             return
         }
         target as PinnedTarget.App
-        // 一次窗口树快照：就地切换、还原迷你/浮标、最终启动判定都复用这份，
-        // 不再每点一次连做 4 遍 WindowContainer 全树遍历。
+        // 就地切换、迷你窗/浮标恢复和启动判定共用一次窗口树快照，避免重复遍历。
         val startedAt = SystemClock.uptimeMillis()
         val tasks = taskSnapshot()
         // 「前台全屏 → 小窗」就地切换：走系统的 switchFocusedTaskToZoom，不启动 Activity、
@@ -1347,8 +1345,7 @@ internal class ColorOsFreeformCoordinator(
             }
         }
         debug("SYSTEM_LAUNCH_APP_" + target.packageName + "_LEFT_" + overlayAtLeft)
-        // 迷你/贴边的任务是"缩小的"浮动窗口，直接重启会被系统复用、把原比例带回来。
-        // 那种情况强制新建任务（MULTIPLE_TASK），得到标准尺寸；旧的那个交由系统按上限收掉。
+        // 迷你窗和贴边任务优先通过下方的系统恢复入口展开，避免新建任务或沿用错误比例。
         // 诊断（详细日志）：把这次决策看到的真实状态打出来——每个该包的任务
         // 编号、是否可见、是否浮动场景、系统 zoomState，以及最终判定。
         runCatching {
@@ -1402,14 +1399,6 @@ internal class ColorOsFreeformCoordinator(
             FreeformLaunchResult.Started -> debug("SYSTEM_LAUNCH_APP_OK_" + target.packageName)
             FreeformLaunchResult.AlreadyOpen ->
                 debug("SYSTEM_LAUNCH_APP_ALREADY_OPEN_" + target.packageName)
-            is FreeformLaunchResult.TargetUnavailable -> {
-                // WARN 常开：目标不可用时必须能定位到具体组件与原因。
-                val code = "FREEFORM_LAUNCH_TARGET_UNAVAILABLE_" +
-                    result.component.packageName + "/" + result.component.className +
-                    "_" + result.reason
-                debug(code)
-                logger(Log.WARN, code, null)
-            }
             is FreeformLaunchResult.Failed -> {
                 debug("SYSTEM_LAUNCH_APP_FAILED_" + result.diagnosticCode)
                 logger(Log.WARN, result.diagnosticCode, result.cause)
@@ -1617,8 +1606,8 @@ internal class ColorOsFreeformCoordinator(
         pilferSessionActive = false
         pilferActivateSide = null
         lastPointerEventAt = 0
-        // 退场动画已播完，直接移除；不再经过最小可见时长的延迟。
-        removeOverlay(immediate = true)
+        // 退场动画结束后立即移除窗口。
+        removeOverlay()
     }
 
     override fun onCleanupFailed(throwable: Throwable) {
@@ -1656,7 +1645,7 @@ internal class ColorOsFreeformCoordinator(
      * 从底部上滑是"离开当前界面"，挂起的扇形必须一起收起，否则它会留在窗口栈里、
      * 回到桌面后重新显示出来。
      */
-    private fun handleOutsideTouch(x: Float, y: Float) {
+    private fun handleOutsideTouch(y: Float) {
         if (overlay == null) return
         val metrics = context.resources.displayMetrics
         val height = metrics.heightPixels.toFloat()
@@ -1909,7 +1898,7 @@ internal class ColorOsFreeformCoordinator(
         overlay?.cancelGesture()
     }
 
-    private fun removeOverlay(immediate: Boolean = false) {
+    private fun removeOverlay() {
         val view = overlay ?: return
         // 不引入"最短可见时长"：把移除推迟到临界点可以规避闪烁，
         // 但会用延迟换取视觉稳定，代价是每次收起都要等待。
@@ -2097,12 +2086,12 @@ internal class ColorOsFreeformCoordinator(
     }
 
     /**
-     * 这个窗口是不是"已经不是标准小窗、需要按标准尺寸重建"的形态。
+     * 识别需要走系统恢复入口的迷你窗、贴边任务或不可见浮动任务。
      *
      * 系统的 zoom 状态（FlexibleCaptionView.isMiniZoomState / isMiniOrReadyState 用的同一个字段）：
      *   2 = 迷你窗（可见的迷你态）
      *   8 = ready 态（贴边悬挂那个位置）
-     * 这两个都算"缩着的"，直接复用会被系统按原比例还原，所以先退场再重建。
+     * 这两种状态不能只按普通可见任务前置，否则不会恢复为普通小窗。
      * 另外不可见的浮动任务（退出中、挂起）也一并在内。
      */
     private fun needsRebuild(task: Any): Boolean {
@@ -2137,7 +2126,6 @@ internal class ColorOsFreeformCoordinator(
             val service = OemReflection.readField(controller, "mFlexibleWindowManagerService")
                 ?: return false
             val method = OemReflection.requireMethod(service.javaClass, "toggleFlexibleWindow", 1)
-                ?: return false
             method.isAccessible = true
             val result = method.invoke(service, packageName)
             debug("SYSTEM_LAUNCH_TOGGLE_FLEXIBLE_OK_" + packageName)
@@ -2683,10 +2671,6 @@ internal class ColorOsFreeformCoordinator(
 
         /** 扇形点已开的小窗 → 切成迷你窗时用的原因串。 */
         const val MINI_REASON = "freeFanMini"
-
-        /** 系统"关掉浮动窗口、任务退回后台"的退场策略类。 */
-        const val EXIT_TO_BACK_STRATEGY_CLASS =
-            OemClasses.EXIT_FLEXIBLE_TASK_TO_BACK_STRATEGY
 
         const val FLOAT_HANDLE_CONTROLLER_CLASS =
             OemClasses.FLOAT_HANDLE_CONTROLLER

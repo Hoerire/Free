@@ -18,14 +18,14 @@ import io.github.hoerire.free.config.PredictiveBackMode
 import io.github.hoerire.free.config.RadialGroup
 import io.github.hoerire.free.config.RadialGroupSide
 import io.github.hoerire.free.config.RadialShimmer
+import io.github.hoerire.free.config.ZoomScenario
 import io.github.hoerire.free.framework.FrameworkConnectionState
 import io.github.hoerire.free.update.UpdateState
 
 /**
  * 应用内的页面路由标识。
  *
- * 只用于本文件的返回栈与保存恢复，不再实现 navigation3 的 `NavKey`：
- * 栈内容由下面那份 `listSaver` 按类名存取，不经过 Bundle 序列化。
+ * 路由由本文件的返回栈管理，listSaver 按类名保存和恢复，无需序列化路由对象。
  */
 internal sealed interface AppRoute {
     object Settings : AppRoute
@@ -39,6 +39,9 @@ internal sealed interface AppRoute {
     object ZoomOptions : AppRoute
 
     object ZoomLaunchScenes : AppRoute
+
+    /** 轻量打开的场景排除列表：指定场景下不改写这些应用。 */
+    object ZoomSceneExcluded : AppRoute
 
     object PanelHidden : AppRoute
     object PanelHiddenPicker : AppRoute
@@ -91,7 +94,7 @@ internal sealed interface AppRoute {
  * 而 settled 由内部 `SeekableTransitionState` 的 animateTo 协程推动。从二级页返回时
  * 该协程没走到位，退出的那一页就永远留在组合树里，视觉上它已经透明（看起来停在设置页），
  * 但它的阻断层把后续所有点击都吞掉 —— 表现为「返回后界面卡住、只有输入事件、路由不变」。
- * 因此按路由直接切页，转场交给 [RouteTransition] 用 graphicsLayer 实现：
+ * 因此按路由直接切页，转场交给 [PageStackHost] 用 graphicsLayer 实现：
  * 没有可拖动的转场状态机、没有残留组合、没有输入阻断，也不逐帧重排页面。
  */
 @Composable
@@ -130,6 +133,7 @@ internal fun FreeNavHost(
     onZoomLaunchControlCenterChange: (Boolean) -> Unit,
     onZoomLaunchInterAppChange: (Boolean) -> Unit,
     onZoomLaunchClipboardChange: (Boolean) -> Unit,
+    onZoomSceneExcludedChange: (ZoomScenario, List<String>) -> Unit,
     onAutoCloseWindowChange: (Boolean) -> Unit,
     onFloatKeepAliveChange: (Boolean) -> Unit,
     onFloatHandleMaxCountChange: (Int) -> Unit,
@@ -209,6 +213,8 @@ internal fun FreeNavHost(
         remember(backStack) { { pushRoute(AppRoute.ZoomOptions) } }
     val navigateToZoomLaunchScenes: () -> Unit =
         remember(backStack) { { pushRoute(AppRoute.ZoomLaunchScenes) } }
+    val navigateToZoomSceneExcluded: () -> Unit =
+        remember(backStack) { { pushRoute(AppRoute.ZoomSceneExcluded) } }
     val navigateToZoomExcluded: () -> Unit =
         remember(backStack) { { pushRoute(AppRoute.ZoomExcluded) } }
     val navigateToPanelHidden: () -> Unit =
@@ -246,7 +252,7 @@ internal fun FreeNavHost(
     }
 
     // 转场只用 graphicsLayer 平移：不走布局、不做测量，也不会产生输入阻断层。
-    // 系统返回键/返回手势由本实现接管，切页动画统一走 RouteTransition。
+    // 系统返回键/返回手势由本实现接管，切页动画统一走 PageStackHost。
     BackHandler(enabled = backStack.size > 1, onBack = popBackStack)
 
     PageStackHost(
@@ -388,6 +394,15 @@ internal fun FreeNavHost(
                     onZoomLaunchControlCenterChange = onZoomLaunchControlCenterChange,
                     onZoomLaunchInterAppChange = onZoomLaunchInterAppChange,
                     onZoomLaunchClipboardChange = onZoomLaunchClipboardChange,
+                    onNavigateToZoomSceneExcluded = navigateToZoomSceneExcluded,
+                )
+            AppRoute.ZoomSceneExcluded ->
+                ZoomSceneExcludedScreen(
+                    state = state,
+                    apps = apps,
+                    appsLoading = appsLoading,
+                    onBack = popBackStack,
+                    onZoomSceneExcludedChange = onZoomSceneExcludedChange,
                 )
             AppRoute.PanelHidden ->
                 PanelHiddenScreen(
@@ -524,6 +539,7 @@ private fun routeOfName(name: String): AppRoute? =
         AppRoute.BlacklistPicker.javaClass.name -> AppRoute.BlacklistPicker
         AppRoute.ZoomOptions.javaClass.name -> AppRoute.ZoomOptions
         AppRoute.ZoomLaunchScenes.javaClass.name -> AppRoute.ZoomLaunchScenes
+        AppRoute.ZoomSceneExcluded.javaClass.name -> AppRoute.ZoomSceneExcluded
             AppRoute.PanelHidden.javaClass.name -> AppRoute.PanelHidden
         AppRoute.PanelHiddenPicker.javaClass.name -> AppRoute.PanelHiddenPicker
         AppRoute.StatusScrollFilter.javaClass.name -> AppRoute.StatusScrollFilter

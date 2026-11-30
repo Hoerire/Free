@@ -13,6 +13,7 @@ import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.log.VerboseLog
 import io.github.hoerire.free.config.CallNotificationGuard
 import io.github.hoerire.free.config.ModulePreferences
+import io.github.hoerire.free.config.ZoomScenario
 import io.github.hoerire.free.platform.coloros.ColorOsFreeformRuntime
 import io.github.hoerire.free.hook.OemReflection
 
@@ -260,27 +261,37 @@ internal class ActivityStarterZoomInjector(
                 // （adjustOptionsForFlexibleTask reason:9），窗口创建不出来，表现为点击无反应。
                 // 只能改走系统 zoom 入口重发；重发失败会返回 false，原启动照常进行，退化为全屏。
                 pendingDispatchOwner(callingPackage, realCallingUid, requestRealUid) != null &&
-                    settings.zoomLaunchClipboardEffective && target !in SKIP_TARGETS -> true
+                    settings.zoomLaunchClipboardEffective &&
+                    !settings.isZoomSceneExcluded(ZoomScenario.Clipboard, target) &&
+                    target !in SKIP_TARGETS -> true
                 // 目标应用自己用中转页（Via 的 .Trampoline 就属这类）二次发起同一目标的 VIEW：
                 // 第一次注入的 options 会在第二次启动时被 adjustOptionsForFlexibleTask 以 reason:9 拒绝，
                 // 结果退化成全屏。判据是「目标自己发起 + 目标与前一次注入相同 + 3 秒内」。
-                settings.zoomLaunchInterAppEffective && target !in SKIP_TARGETS && trampolineRelay -> true
+                settings.zoomLaunchInterAppEffective &&
+                    !settings.isZoomSceneExcluded(ZoomScenario.InterApp, target) &&
+                    target !in SKIP_TARGETS && trampolineRelay -> true
                 // 控制中心必须先于「通知」判定：磁贴长按等入口同样携带 PendingIntent，
                 // 若先按 pi 判，这次启动就会落到「通知中心」开关下，两个开关互相串。
                 isControlCenterLaunch(intent) ->
-                    settings.zoomLaunchControlCenterEffective && target !in SKIP_TARGETS_FOR_TILES
+                    settings.zoomLaunchControlCenterEffective &&
+                        !settings.isZoomSceneExcluded(ZoomScenario.ControlCenter, target) &&
+                        target !in SKIP_TARGETS_FOR_TILES
                 // 通知与横幅：SystemUI 正常注入时，通知入队那一刻就把小窗参数写进
                 // PendingIntent。但 execute 阶段还读不到那份 options（az 恒为假），
                 // 这里先按系统 zoom 入口代发；代发失败再走 inject 的补参数兜底。
                 pendingIntent != null ->
                     fromSystemUi &&
                         settings.zoomLaunchNoticeEffective &&
+                        !settings.isZoomSceneExcluded(ZoomScenario.Notice, target) &&
+                        !settings.isZoomSceneExcluded(ZoomScenario.HeadsUp, target) &&
                         target !in SKIP_TARGETS &&
                         !ZoomLaunchSpec.alreadyZoom(optionsBundle(starter, request))
                 // 控制中心磁贴的长按入口与通知点击一样，需要系统 zoom 启动才带过渡动画；
                 // 该路径允许打开系统设置页，仅排除系统界面自身。
                 fromSystemUi ->
-                    settings.zoomLaunchControlCenterEffective && target !in SKIP_TARGETS_FOR_TILES
+                    settings.zoomLaunchControlCenterEffective &&
+                        !settings.isZoomSceneExcluded(ZoomScenario.ControlCenter, target) &&
+                        target !in SKIP_TARGETS_FOR_TILES
                 else -> false
             }
         ModuleLog.debug(TAG) { "ZOOM_DECISION_" + stage +
@@ -652,6 +663,17 @@ internal class ActivityStarterZoomInjector(
                 ModuleLog.debug(TAG) { "ZOOM_SKIP_CC_OFF" }
                 return null
             }
+            // 这条入口在解析 target 之前返回，单独取一次目标包做场景排除。
+            val controlCenterTarget =
+                intent.component?.packageName ?: intent.getPackage() ?: resolveImplicitTarget(intent)
+            if (configuration.snapshot.isZoomSceneExcluded(
+                    ZoomScenario.ControlCenter,
+                    controlCenterTarget,
+                )
+            ) {
+                ModuleLog.debug(TAG) { "ZOOM_SKIP_CC_SCENE_tg" + controlCenterTarget }
+                return null
+            }
             return "control_center"
         }
         // 通知点击经 PendingIntent 下发，发起方为 SystemUI。
@@ -715,6 +737,12 @@ internal class ActivityStarterZoomInjector(
             if (target !in SKIP_TARGETS) {
                 if (!configuration.snapshot.zoomLaunchNoticeEffective) {
                     ModuleLog.debug(TAG) { "ZOOM_SKIP_NOTICE_OFF_tg" + target }
+                    return null
+                }
+                if (configuration.snapshot.isZoomSceneExcluded(ZoomScenario.Notice, target) ||
+                    configuration.snapshot.isZoomSceneExcluded(ZoomScenario.HeadsUp, target)
+                ) {
+                    ModuleLog.debug(TAG) { "ZOOM_SKIP_NOTICE_SCENE_tg" + target }
                     return null
                 }
                 return "notification"
@@ -789,6 +817,10 @@ internal class ActivityStarterZoomInjector(
                 ModuleLog.debug(TAG) { "ZOOM_SKIP_INTER_APP_OFF_tg" + target }
                 return null
             }
+            if (configuration.snapshot.isZoomSceneExcluded(ZoomScenario.InterApp, target)) {
+                ModuleLog.debug(TAG) { "ZOOM_SKIP_INTER_APP_SCENE_tg" + target }
+                return null
+            }
             return "inter_app"
         }
         if (target in SKIP_TARGETS) {
@@ -805,6 +837,8 @@ internal class ActivityStarterZoomInjector(
             // 已带小窗参数的那次会在下面的 alreadyZoom 处原样放行，不会重复写。
             if (pendingIntent != null &&
                 configuration.snapshot.zoomLaunchNoticeEffective &&
+                !configuration.snapshot.isZoomSceneExcluded(ZoomScenario.Notice, target) &&
+                !configuration.snapshot.isZoomSceneExcluded(ZoomScenario.HeadsUp, target) &&
                 target !in SKIP_TARGETS
             ) {
                 return "notification"
@@ -821,6 +855,10 @@ internal class ActivityStarterZoomInjector(
             // 与控制中心磁贴同一个开关：用户视角它们都是「控制中心里打开应用」。
             if (!configuration.snapshot.zoomLaunchControlCenterEffective) {
                 ModuleLog.debug(TAG) { "ZOOM_SKIP_CC_APP_OFF_tg" + target }
+                return null
+            }
+            if (configuration.snapshot.isZoomSceneExcluded(ZoomScenario.ControlCenter, target)) {
+                ModuleLog.debug(TAG) { "ZOOM_SKIP_CC_SCENE_tg" + target }
                 return null
             }
             return "control_center_launcher"
@@ -1034,9 +1072,6 @@ internal class ActivityStarterZoomInjector(
         const val OPLUS_LIST_MANAGER = "com.android.server.OplusListManagerImpl"
         const val ZOOM_MANAGER_CLASS = "com.oplus.zoomwindow.OplusZoomWindowManager"
         const val LAUNCH_AT_RIGHT = 14
-
-        /** 每个 Android 用户占用的 uid 区间，用来把 uid 还原成 userId。 */
-        const val PER_USER_RANGE = 100000
 
         /** 中转页二次启动的时间窗：超过这个时间就不再视为同一次点击的后续启动。 */
         const val TRAMPOLINE_WINDOW_MS = 3000L

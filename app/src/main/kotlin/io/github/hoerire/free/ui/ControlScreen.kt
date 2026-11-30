@@ -167,14 +167,16 @@ private fun RuntimeCard(
     // 换个更短的文案会让该行行数变化，整页高度随之跳动。
     val moduleSummary =
         when {
+            state.status == FrameworkConnectionStatus.Waiting && state.serviceAvailable ->
+                stringResource(R.string.module_enabled_summary_process_waiting)
             !state.canChangeSettings && state.status != FrameworkConnectionStatus.Connected ->
                 stringResource(R.string.module_enabled_summary_waiting)
             state.missingScopes.isNotEmpty() -> stringResource(R.string.module_enabled_summary_scope)
             state.settings.enabled -> stringResource(R.string.module_enabled_summary_on)
             else -> stringResource(R.string.module_enabled_summary_off)
         }
-    val showScopeAction =
-        state.status == FrameworkConnectionStatus.Connected && state.missingScopes.isNotEmpty()
+    // 作用域申请只依赖框架服务，等待注入进程时也必须可操作。
+    val showScopeAction = state.serviceAvailable && state.missingScopes.isNotEmpty()
     SettingsGroup(modifier = Modifier.fillMaxWidth()) {
         SwitchPreference(
             checked = state.settings.enabled,

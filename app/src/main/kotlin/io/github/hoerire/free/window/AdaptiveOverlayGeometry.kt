@@ -47,21 +47,7 @@ internal data class PanelVisualMetrics(
     val topPadding: Float,
     val cornerRadius: Float,
     val maxScroll: Float,
-) {
-    /** 只返回当前视口及相邻缓冲行，避免滚动时遍历完整应用目录。 */
-    fun visibleItemRange(itemCount: Int, scroll: Float): IntRange {
-        if (itemCount <= 0) return 1..0
-        val firstRow =
-            floor(((scroll - topPadding) / cellHeight).coerceAtLeast(0f))
-                .toInt()
-        val lastRow =
-            floor(((scroll + bounds.height - topPadding) / cellHeight).coerceAtLeast(0f))
-                .toInt() + 1
-        val firstIndex = (firstRow * columns).coerceAtMost(itemCount)
-        val endExclusive = min(itemCount, (lastRow + 1) * columns)
-        return if (firstIndex < endExclusive) firstIndex until endExclusive else 1..0
-    }
-}
+)
 
 internal data class AdaptiveOverlayMetrics(
     val radial: RadialVisualMetrics,

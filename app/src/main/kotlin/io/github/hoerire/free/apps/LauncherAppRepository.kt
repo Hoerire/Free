@@ -35,7 +35,7 @@ internal class LauncherAppRepository(private val context: Context) {
     private val mutableApps = MutableStateFlow<List<SelectableEntry>>(emptyList())
     private val mutableLoading = MutableStateFlow(false)
 
-    /** 上一次扫描的结果：重新打开开关时先按缓存立即生效，再在后台补齐。 */
+    /** 后台刷新期间沿用上次扫描结果，避免应用列表短暂清空。 */
     private var cachedNonLauncherEntries: List<SelectableEntry>? = null
     private var cachedLauncherEntries: List<SelectableEntry> = emptyList()
     val apps: StateFlow<List<SelectableEntry>> = mutableApps.asStateFlow()

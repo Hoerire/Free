@@ -6,6 +6,7 @@ import android.os.Bundle
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.hoerire.free.config.CallNotificationGuard
+import io.github.hoerire.free.config.ZoomScenario
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.hook.OemReflection
 
@@ -95,6 +96,12 @@ internal class NotifBundleHook(
             if (headsUp) settings.zoomLaunchHeadsUpEffective else settings.zoomLaunchNoticeEffective
         if (!allowed) {
             ModuleLog.info(if (headsUp) "ZOOM_SCENE_HEADS_UP_OFF" else "ZOOM_SCENE_NOTICE_OFF")
+            return
+        }
+        // 按场景排除：该应用在这个通知场景下保持系统原有启动方式。
+        val scenario = if (headsUp) ZoomScenario.HeadsUp else ZoomScenario.Notice
+        if (pkg != null && settings.isZoomSceneExcluded(scenario, pkg)) {
+            ModuleLog.debug(TAG) { "NOTIF_BUNDLE_SKIPPED_SCENE_" + scenario.storedValue + " " + pkg }
             return
         }
 

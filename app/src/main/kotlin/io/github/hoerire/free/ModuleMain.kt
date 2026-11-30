@@ -72,7 +72,7 @@ class ModuleMain : XposedModule() {
             disableForConfigurationFailure("MODULE_CONFIG_FAILURE", exception)
         }
         configuration?.snapshot?.let { settings ->
-            // 配置摘要改为详细日志：关闭详细日志时这一行不再刷屏，
+            // 配置摘要仅在详细日志开启时输出，
             // 每个进程只留一条安装汇总（见 InstallReport）。
             io.github.hoerire.free.log.ModuleLog.debug("Free") {
                 "MODULE_CONFIG_READY_" + LogTag.of(processName) +
@@ -106,6 +106,8 @@ class ModuleMain : XposedModule() {
                     "_bl" + settings.blacklistPackages.size +
                     // 「禁用浮窗」的条目数。
                     "_zx" + settings.zoomExcludedPackages.size +
+                    // 按场景排除的条目总数（各场景相加）；为 0 即默认不排除。
+                    "_sx" + settings.zoomSceneExcluded.values.sumOf { it.size } +
                     // 侧滑扩展：方向触发的开关与滑动距离（dp）。
                     "_pb" + settings.predictiveBackEffective +
                     "_pbDp" + settings.predictiveBackSwipeDistanceDpEffective +

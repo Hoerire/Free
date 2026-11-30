@@ -14,14 +14,13 @@ import java.io.File
  * 这里按系统侧边栏的用户设置（coloros_ep_entry_user.xml）的顺序重排成收藏段；
  * 面板里没有的快捷入口用 ToolProxy 现造。
  *
- * 收藏之后接一段「最近打开的应用」，数据直接取系统 UserPanelView.getRecentData()，
- * 不再自己统计点击记录。
+ * 「最近」优先使用 system_server 推送的任务顺序，并结合 UsageStats 前台事件；
+ * 合并结果不足三项时，再使用聚合统计补充。
  *
  * 工作方式：
  * 1. [prepareAsync] 在后台线程构造行数据（读侧边栏顺序 XML + UsageStats 最近记录），结果缓存在 [prepared]；
  * 2. [apply] 在主线程把结果**原地**写进 adapter 的 mData（不换对象、默认不 notify），避免重建与掉帧；
  * 3. adapter 的数据观察者会在系统重灌原厂数据时再次调用 [apply] 覆盖回来；
- * 4. 优先走 [transform]（hook getMData，数据首次读取即为最终顺序，面板不会闪），[apply] 只作为兜底。
  *
  * 数据契约：行元素是从侧边栏 dex 反射构造的原生 bean，顺序即最终展示顺序；
  * mData 必须是可变 List，否则退化为 field 赋值 + notifyDataSetChanged。
@@ -44,8 +43,6 @@ internal object FavoriteGroupInjector {
     private const val RECENT_WINDOW_MS = 7L * 24 * 60 * 60 * 1000
     private const val PREPARE_TTL_MS = 15_000L
     private val XML = File("/data/user/0/com.coloros.smartsidebar/files/edge_panel/coloros_ep_entry_user.xml")
-
-    private val cache = java.util.WeakHashMap<List<*>, List<*>>()
 
     /** 每个 adapter 第一次注入前的原始列表；后续注入都以它为基准。 */
     private val originals = java.util.WeakHashMap<Any, List<*>>()
@@ -112,24 +109,6 @@ internal object FavoriteGroupInjector {
                 preparing = false
             }
         }
-    }
-
-    fun transform(data: List<*>?): List<Any?>? {
-        if (data == null || data.size < 2) return lastGood
-        val titles = data.count { it?.javaClass?.simpleName == "TitleLabelData" }
-        d { "transform size=" + data.size + " titles=" + titles }
-        // 搜索结果没有标题，原样放行。
-        if (titles == 0) return null
-        cache[data]?.let { return it }
-        val result = reorder(data, data, appContext())
-        if (result == null) {
-            d { "transform: reorder 失败，沿用上次结果 " + (lastGood?.size ?: -1) }
-            return lastGood
-        }
-        cache[data] = result
-        lastGood = result
-        d { "transform -> " + result.size + " 条" }
-        return result
     }
 
     /** 侧边栏进程自己的 Application，用作 UsageStatsManager 的 context。 */
@@ -480,7 +459,7 @@ internal object FavoriteGroupInjector {
             d(t) { "recent: queryEvents fail" }
         }
         if (ordered.size < 3) {
-            // 事件流拿不到时退回使用统计（顺序可能不够准，但不会空）。
+            // 合并结果不足三项时补充聚合统计；按最近使用时间排序，保留已有优先级。
             val stats = try {
                 manager.queryUsageStats(
                     android.app.usage.UsageStatsManager.INTERVAL_DAILY,

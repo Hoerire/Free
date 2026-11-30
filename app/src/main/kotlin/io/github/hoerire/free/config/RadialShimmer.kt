@@ -56,7 +56,7 @@ internal data class RadialShimmer(
         const val DEFAULT_GLOW_ALPHA = 18
         const val DEFAULT_GLOW_RADIUS = 85
         const val DEFAULT_SELECTION_SCALE = 0
-        const val DEFAULT_SELECTED_PUSH_PERCENT = 10
+        const val DEFAULT_SELECTED_PUSH_PERCENT = 5
 
         private const val SEPARATOR = ","
 

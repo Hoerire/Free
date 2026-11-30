@@ -19,7 +19,7 @@ internal object InstallReport {
     /** 失败行上限：异常信息可能很长，日志里只留能看清的那一段。 */
     private const val MAX_FAILURE_CHARS = 240
 
-    private class Failure(val name: String, val error: Throwable?)
+    private class Failure(val name: String)
 
     private val installed = AtomicInteger()
     private val failures = CopyOnWriteArrayList<Failure>()
@@ -63,7 +63,7 @@ internal object InstallReport {
      * 直接拼进这一行，看到就能知道是哪一项、为什么失败。
      */
     fun fail(name: String, error: Throwable?) {
-        if (recording) failures += Failure(name, error)
+        if (recording) failures += Failure(name)
         val line =
             if (error == null) {
                 name

@@ -319,7 +319,7 @@ internal class OutsideTapCloseHookInstaller(
                         ModuleLog.debug { "ZOOM_CLOSE_POLICY_" + decision.name + "_limit" + (if (fromLimit) 1 else 0) }
                     }
                     if (decision == CloseDecision.ReplaceWithToBack) {
-                        val current = strategy ?: return@intercept chain.proceed()
+                        val current = strategy
                         val task = runCatching {
                             fieldInHierarchy(current.javaClass, "mTask")?.get(current)
                         }.getOrNull()

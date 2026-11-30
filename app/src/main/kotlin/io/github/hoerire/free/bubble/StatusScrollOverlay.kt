@@ -35,7 +35,6 @@ private const val STATUS_TICKER_EDGE_FADE_DP = 10f
 internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
     private val handler = Handler(Looper.getMainLooper())
     private val ticker: TickerView = TickerView(context)
-    private var attached = false
     private var hasText = false
     private var host: ViewGroup? = null
     private var overlayAttached = false
@@ -48,9 +47,6 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
     private val scrollFrame = Choreographer.FrameCallback { stepScroll() }
     private val overlayKeepAliveAction = Runnable { keepOverlayAlive() }
     private var contentWidth = 0
-    /** 期望的摆放位置（相对状态栏宿主），宿主如果把子视图摆到别处要按这个纠正。 */
-    private var viewportLeft = 0
-    private var viewportTop = 0
     private var viewportWidth = 1
     private var viewportHeight = 1
     private var measuredTextWidth = 0f
@@ -321,10 +317,9 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
      */
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         super.onLayout(changed, l, t, r, b)
-        // 宿主（状态栏的 ViewGroupOverlay）也会排我们，它的坐标不保证等于
-        // 我们自己算的时钟位。这里只把可视宽度同步过来，位置由 applyLayout 负责，
-        // **不要**在 onLayout 里再调 layout() 或改 LayoutParams——那会请求宿主重排，
-        // 反过来把我们摆到 (0,0)，表现就是整条文字被顶到状态栏顶部。
+        // 宿主 ViewGroupOverlay 的布局坐标可能不同于按时钟计算的位置。
+        // 此处只同步可视宽度，位置由 applyLayout 负责。
+        // 不在 onLayout 中调用 layout() 或修改 LayoutParams，以免触发宿主重排到 (0,0)。
         val newContentWidth = Math.max(
             1,
             (r - l) - paddingLeft - paddingRight - ticker.paddingLeft - ticker.paddingRight,
@@ -340,8 +335,6 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
 
     /** 统一测量与布局：记录可视区几何，再按精确宽度摆放。 */
     private fun applyLayout(left: Int, top: Int, width: Int, height: Int) {
-        viewportLeft = left
-        viewportTop = top
         viewportWidth = Math.max(1, width)
         viewportHeight = Math.max(1, height)
         measure(
@@ -520,7 +513,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
      * 挖孔在宿主坐标里的横向范围 [左沿, 右沿]；没有挖孔或取不到返回 null。
      *
      * 两个沿一起返回：右沿用来判断「挖孔是否真的挡在滚动条能到的范围里」。
-     * 只看左沿会误判——居中挖孔的左沿把可视区间砍掉一半，而它右侧其实还有大量空白。
+     * 居中挖孔右侧仍可能有可用空间，仅按挖孔左沿截断会错误缩短可视区间。
      */
     private fun cameraBoundsInHost(parent: ViewGroup): IntArray? {
         val cutout =
@@ -731,7 +724,6 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         animate().cancel()
         alpha = 1f
         shownAt = SystemClock.uptimeMillis()
-        attached = true
         displayRounds = ModulePreferences.coerceStatusScrollRounds(rounds)
         scrollPxPerSecond =
             ModulePreferences.coerceStatusScrollSpeed(speedPxPerSecond).toFloat()
@@ -752,8 +744,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         startOrContinueScroll()
         handler.removeCallbacks(removeAction)
         if (!scrollActive) {
-            // 不滚的短通知也要给出完整可见时间：原来按"页数 ≤ 1"落到这条，
-            // 现在按"没有滚动"判断，语义不变。
+            // 短通知没有滚动结束回调，需要单独安排可见时长和移除。
             handler.postDelayed(removeAction, 2_400L)
         }
         scheduleOverlayKeepAlive()
@@ -785,7 +776,6 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         }
         handler.removeCallbacks(removeAction)
         handler.removeCallbacks(overlayKeepAliveAction)
-        attached = false
         hasText = false
         completedRounds = 0
         restorePeers()

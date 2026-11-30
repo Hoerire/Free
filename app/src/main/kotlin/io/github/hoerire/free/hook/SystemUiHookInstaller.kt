@@ -68,7 +68,7 @@ internal class SystemUiHookInstaller(
                                 ModuleLog.warn("SYSTEMUI_PREDICTIVE_BACK_INSTALL_FAILED", it)
                             }
                             // 不要在这里 hook SideGestureDetector 的竖向取消分支。
-                            // 实测该分支在我们的用法下根本不会命中（诊断码一次未触发），
+                            // 当前手势路径的诊断未命中该分支，
                             // 而跳过它的 cancelGesture 会连带跳过 injectAllEvent()，
                             // 那正是应用侧接收被扣事件的放行点——会让小窗内无法滚动。
                         }
@@ -78,7 +78,7 @@ internal class SystemUiHookInstaller(
                         // system_server 内建 monitor 承担，本通道在 17 上整场收不到事件
                         //（日志可见 CORNER_TRACK 一直为 0）。所以低版直接不启动它：
                         // 角区手势退回 WMS 旁观者（扇形可用、左滑穿透存在）——
-                        // 宁可保留这个缺陷，也不能让低版用户的系统界面崩。
+                        // 低版本以系统界面稳定性优先，不启动此抢流通道。
                         if (RomFlavor.isColorOs17OrNewer) {
                             runCatching {
                                 CornerInputPilferMonitor(configuration).start(context)
@@ -155,9 +155,5 @@ internal class SystemUiHookInstaller(
         }.onFailure {
             ModuleLog.warn("SYSTEMUI_SETTINGS_OBSERVER_FAILED", it as? RuntimeException)
         }
-    }
-
-    private companion object {
-        const val TAG = "Free"
     }
 }

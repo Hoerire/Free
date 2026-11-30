@@ -12,7 +12,7 @@ import java.io.File
  * 每次读不到就把界面清空，用户会以为功能坏了。这里把上一次成功读到的条目连同图标
  * 落到缓存目录，下次取不到时先用它显示，刷新成功后覆盖。
  *
- * 条目里带 Bitmap，直接用系统 Parcel 序列化，不再另造一套图标文件格式。
+ * 条目包含 Bitmap，使用系统 Parcel 统一序列化条目和图标。
  */
 internal class SidebarCatalogCache(context: android.content.Context) {
     private val file = File(context.filesDir, FILE_NAME)

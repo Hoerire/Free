@@ -231,14 +231,12 @@ internal class CornerRadialOverlayView(
     private var inwardSince = 0L
     private var dismissing = false
     private var dismissNotified = false
-    /** 松手当帧已把目标交给宿主（应用/快捷方式），退场动画结束后只做收尾。 */
-    private var commitNotified = false
 
     /**
      * 收起动画进行中。
      *
-     * 取消手势时不再"啪"地消失：反向播放一遍入场曲线，图标沿原轨迹缩回底角，
-     * 播完才通知宿主移除窗口。选中目标那条路径不等动画（启动速度 + 取屏工具要求屏幕立刻干净）。
+     * 取消手势时沿入场轨迹缩回底角，动画结束后通知宿主移除窗口。
+     * 选中目标时先交付启动请求；普通应用可并行动画，取屏工具需先移除浮层。
      */
     private val retracting = mutableStateOf(false)
 
@@ -324,7 +322,6 @@ internal class CornerRadialOverlayView(
         panelModeState.value = false
         dismissing = false
         dismissNotified = false
-        commitNotified = false
         retracting.value = false
         val displayMetrics = resources.displayMetrics
         updateLayout(
@@ -1602,7 +1599,6 @@ internal class CornerRadialOverlayView(
         // 应用/快捷方式让浮层自己淡出；取屏类工具由宿主立刻 removeViewImmediate，
         // 再等两帧 → 屏幕已经是干净的，不必再为动画白等 200ms。
         if (pendingCommit != null) {
-            commitNotified = true
             // 协调器在这里决定：取屏工具/动画关闭 -> 立即移除；应用/快捷方式 ->
             // 调 retractAnimated() 播完缩回再移除（启动本身已经并行开始）。
             listener.onEntryCommitted(pendingCommit)
@@ -1624,8 +1620,7 @@ internal class CornerRadialOverlayView(
     private fun completeRadialExit() {
         if (dismissNotified || disposed) return
         // 收起只有一个出口：通知宿主移除窗口。
-        // 选中目标的启动在 dismissAnimated 里已经交出去了（commitNotified），
-        commitNotified = false
+        // 选中目标的启动已在 dismissAnimated 里交给宿主。
         requestDismiss()
     }
 

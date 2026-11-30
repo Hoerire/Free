@@ -325,7 +325,6 @@ internal class SettingsHookInstaller(
         const val ZOOM_SETTING_FRAGMENT = "com.oplus.flexibletask.setting.fragment.SettingFragment"
         /** pscanvas 侧的老版偏好 Fragment 基类（android.app.Fragment 系）。 */
         const val PREFERENCE_FRAGMENT_LEGACY = "androidx.preference.PreferenceFragment"
-        const val TAG = "Free"
         const val MAX_DEPTH = 3
         const val MAX_ENTRIES = 400
         const val MAX_TITLE_LENGTH = 60

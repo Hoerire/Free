@@ -200,18 +200,17 @@ internal class ColorOsAllAppsContent(loader: ClassLoader, target: ColorOsSidebar
                         // 系统的应用表里，按位置分发会找不到；工具走它自己的 handle()，
                         // 快捷方式按 pkg/activity 拉起。
                         if (data == null || itemType(item) == 0) {
-                            // 「最近文件」只认侧边栏自己的入口：模块进程里调它的 handle() 没反应，
-                            // 交回系统自己的点击分发，由侧边栏进程打开。
+                            // 「最近文件」是主面板内嵌视图，工具 handle() 不负责切换页面；
+                            // 先显示侧边栏主面板，再调用原生文件袋切换方法。
                             if (alias?.toString() == "recent_files") {
                                 // 「最近文件」是原生主面板里的「文件袋」内嵌视图，在「更多」面板里
                                 // 没有可打开的落点（连原生点击都没反应）。收起面板，唤出原生侧边栏，
                                 // 文件袋就在那里。
                                 panelLog("PANEL_RECENT_FILES_VIA_SIDEBAR")
                                 onClick(false) {
-                                    // 原生链路（logcat 实测）：系统调 IUiProcessHandler.showScalePanelFromRect，
-                                    // 真正干活的是同进程的 ViewDataHandlerImpl.INSTANCE.showScalePanelFromRect(
-                                    //   float, SingleStateType, boolean showing, Rect barRect, int maskColor)。
-                                    // 我们就在这个进程里，直接 reflective 调它，等于把主面板拉起来。
+                                    // 原生 AIDL 的 showScalePanelFromRect 最终转发到
+                                    // ViewDataHandlerImpl.showOrCloseUserPanel$default；
+                                    // 当前代码运行于侧边栏进程，直接调用该实现以显示主面板。
                                     runCatching {
                                         val loader = context.classLoader
                                         val handlerClass = loader.loadClass(
@@ -310,7 +309,7 @@ internal class ColorOsAllAppsContent(loader: ClassLoader, target: ColorOsSidebar
                                     closeAction?.invoke()
                                 }
                             }
-                            aligned && item != null && clickType != null -> {
+                            aligned && clickType != null -> {
                                 val key = getKey.call(item)
                                 val entry = getEntry.call(item)
                                 val tool = entry != null && getType.call(entry) == 0
@@ -567,9 +566,8 @@ internal class ColorOsAllAppsContent(loader: ClassLoader, target: ColorOsSidebar
      * 原生两段标题文本都是「工具」，所以按**屏幕纵坐标**取前两个标题 View 改写：
      * 第一个「收藏」、第二个「最近」，第三个（原生工具组）保持「工具」。
      *
-     * - 只在面板打开后的头几秒重试，改成一次就置位，之后不再改名：
-     *   滚动会回收标题行，再改名就会把「最近」误改成「收藏」（曾出现 收藏/收藏）。
-     * - 至少找到两个标题才动手：只看到一个时不猜，避免把唯一一个改成「收藏」。
+     * - 面板打开后短时重试；只找到一段时先改为「收藏」，第二段出现后再改为「最近」。
+     * - 第二段完成改名后置位停止重试，避免滚动回收标题行后按新坐标重复改名。
      */
     private var titlesRenamed = false
 
@@ -581,7 +579,7 @@ internal class ColorOsAllAppsContent(loader: ClassLoader, target: ColorOsSidebar
         }
     }
 
-    private fun renameGroupTitles(requirePair: Boolean = false) {
+    private fun renameGroupTitles() {
         if (closed || titlesRenamed) return
         runCatching {
             val found = ArrayList<android.widget.TextView>()
@@ -597,7 +595,6 @@ internal class ColorOsAllAppsContent(loader: ClassLoader, target: ColorOsSidebar
             }
             // 竖屏时第二段标题常常还没布局出来：先改第一段为「收藏」，
             // 等两段都就位再把第二段改成「最近」，全部完成才置位停止重试。
-            if (requirePair && found.size < 2) return
             var renamed = 0
             if (found[0].text?.toString() != GROUP_TITLE_PINNED) {
                 found[0].text = GROUP_TITLE_PINNED

@@ -118,6 +118,13 @@ internal object ModulePreferences {
     /** 复制链接：复制链接弹窗与系统分发服务代发的 VIEW 启动。 */
     const val KEY_ZOOM_LAUNCH_CLIPBOARD = "zoom_launch_clipboard_v1"
 
+    /**
+     * 按场景排除：这些应用在该场景下保持系统原有启动方式，不改写为轻量小窗。
+     *
+     * 存成 `场景:包名` 每行一条；没有条目即该场景不排除任何应用（默认）。
+     */
+    const val KEY_ZOOM_SCENE_EXCLUDED = "zoom_scene_excluded_v1"
+
     /** 侧边栏进程就绪：由模块在侧边栏进程内发出，system_server 收到后才去读目录。 */
     const val ACTION_SIDEBAR_READY = "io.github.hoerire.free.action.SIDEBAR_READY"
 
@@ -543,7 +550,7 @@ internal object ModulePreferences {
     const val DEFAULT_ZOOM_INTERACTION_ENABLED = true
     const val DEFAULT_RADIAL_SHIMMER_ENABLED = false
     /** 呼吸特效默认开启：幅度只有 ±2%，不喜欢可以在外观细节里关掉。 */
-    const val DEFAULT_RADIAL_BREATHING_ENABLED = true
+    const val DEFAULT_RADIAL_BREATHING_ENABLED = false
     /**
      * 扇形最多能放几个应用（收藏上限同值）。须定义在引用它的常量之前。
      *
@@ -600,6 +607,39 @@ internal object ModulePreferences {
     fun backdropBlurDp(level: Int): Int =
         coerceBackdropLevel(level).coerceAtLeast(0) * MAX_RADIAL_BLUR_DP / MAX_BACKDROP_LEVEL
 
+
+    /**
+     * 按场景排除名单：`场景:包名` 每行一条。
+     *
+     * 未知场景、非法包名与重复项直接忽略；每个场景最多保留 200 条，与其它名单一致。
+     */
+    fun decodeZoomSceneExcluded(raw: String?): Map<ZoomScenario, List<String>> =
+        raw.orEmpty()
+            .lineSequence()
+            .map { it.trim() }
+            .mapNotNull { line ->
+                val separator = line.indexOf(':')
+                if (separator <= 0) return@mapNotNull null
+                val scenario = ZoomScenario.entries.firstOrNull { it.storedValue == line.substring(0, separator) }
+                    ?: return@mapNotNull null
+                val packageName = line.substring(separator + 1)
+                if (!PACKAGE_PATTERN.matches(packageName)) return@mapNotNull null
+                scenario to packageName
+            }
+            .groupBy({ it.first }, { it.second })
+            .mapValues { (_, packages) -> packages.distinct().take(MAX_BLACKLIST_PACKAGES) }
+
+    /** 编码按场景固定顺序输出，同样的配置写出同样的字符串，便于比较与排查。 */
+    fun encodeZoomSceneExcluded(excluded: Map<ZoomScenario, List<String>>): String =
+        ZoomScenario.entries
+            .flatMap { scenario ->
+                excluded[scenario].orEmpty()
+                    .filter { PACKAGE_PATTERN.matches(it) }
+                    .distinct()
+                    .take(MAX_BLACKLIST_PACKAGES)
+                    .map { scenario.storedValue + ":" + it }
+            }
+            .joinToString("\n")
 
     /** 黑名单包名：换行分隔，逐条校验，最多 200 条。 */
     fun decodePackages(raw: String?): List<String> =

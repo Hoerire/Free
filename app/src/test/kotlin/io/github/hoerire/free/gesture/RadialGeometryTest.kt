@@ -15,12 +15,12 @@ class RadialGeometryTest {
     @Test
     fun listOrderRunsFromOuterSlotTowardMore() {
         val layout = RadialGeometry.layout(CornerSide.Left, 400f, 890f, 242f, 7)
-        val degrees = layout.itemCenters.map { RadialGeometry.polarAngle(layout, it) * 180f / kotlin.math.PI.toFloat() }
+        val degrees = layout.itemCenters.map { polarAngle(layout, it) * 180f / kotlin.math.PI.toFloat() }
         degrees.zip(listOf(-81f, -69f, -57f, -45f, -33f, -21f, -9f)).forEach { (actual, expected) ->
             assertEquals(expected, actual, 0.001f)
         }
         val onlyMore = RadialGeometry.layout(CornerSide.Left, 400f, 890f, 242f, 1)
-        assertEquals(-45f, RadialGeometry.polarAngle(onlyMore, onlyMore.itemCenters.single()) * 180f / kotlin.math.PI.toFloat(), 0.001f)
+        assertEquals(-45f, polarAngle(onlyMore, onlyMore.itemCenters.single()) * 180f / kotlin.math.PI.toFloat(), 0.001f)
     }
 
     @Test
@@ -90,4 +90,6 @@ class RadialGeometryTest {
         assertTrue(right.itemCenters.last().y > right.itemCenters.dropLast(1).maxOf { it.y })
     }
 
+    private fun polarAngle(layout: RadialLayout, point: GesturePoint): Float =
+        kotlin.math.atan2(point.y - layout.origin.y, point.x - layout.origin.x)
 }

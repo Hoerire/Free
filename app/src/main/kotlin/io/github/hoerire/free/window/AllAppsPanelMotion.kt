@@ -10,8 +10,7 @@ import kotlin.math.exp
  * elapsed/durationScale 体现），曲线用系统的 fast_out_slow_in（cubic-bezier(0.4, 0, 0.2, 1)）。
  *
  * 入场只有一组数值 a：底板与内容一起淡入（alpha 从 0 跟随 a），同时从 90% 轻微撑开到 100%。
- * 早期版本底板恒为不透明、只缩放，宽度 30% 时看着像一条"白色长条"；去掉缩放后又整块白闪一下。
- * 现在底板透明度也走 a，不再有"先白后内容"的两段感。
+ * 底板和内容共用透明度进度，避免背景先于内容出现；缩放范围限制为 90%–100%，避免窄条形入场。
  * 退场仍保留临界阻尼弹簧（与 ColorOS 原生面板退场一致）。
  */
 internal object AllAppsPanelMotion {
@@ -51,7 +50,7 @@ internal object AllAppsPanelMotion {
     fun enter(seconds: Float): Frame {
         val progress = (seconds / ENTER_DURATION_SECONDS).coerceIn(0f, 1f)
         val eased = enterEase(progress)
-        // 缩放只从 90% 撑到 100%：不再出现 30% 宽的白条。
+        // 小幅缩放与透明度同步，避免背景在内容出现前形成窄条。
         return Frame(alpha = eased, scale = 0.1f * eased + 0.9f)
     }
 

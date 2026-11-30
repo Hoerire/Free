@@ -444,7 +444,6 @@ internal class LauncherHookInstaller(
         const val FLEXIBLE_STATE_IDLE = 0
         const val FLEXIBLE_STATE_TILING = 9
 
-        const val TAG = "Free"
         const val RESOLUTION_TIMEOUT_MS = 10_000L
         /** 位移到这个距离就抢流，不等引擎的 touchSlop 判定。 */
         const val PILFER_SLOP_DP = 3f

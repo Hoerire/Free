@@ -156,7 +156,6 @@ internal class UahInputSuppressor(
     }
 
     private companion object {
-        const val TAG = "Free"
         const val RECEIVER_CLASS =
             "com.android.server.oplus.uah.util.OplusUAwareInputHelper\$UahExInputEventReceiver"
         val METHOD_NAMES = setOf("dealWithInputEvent", "onInputEvent")

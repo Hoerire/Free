@@ -48,8 +48,8 @@
         </activity>
 
         <!--
-            快捷设置磁贴：隐藏桌面图标后 LSPosed 的模块入口也会消失（管理器按桌面入口解析），
-            磁贴是此时唯一稳定的设置入口；需要用户自己在快捷设置里添加一次。
+            快捷设置磁贴提供独立的设置入口，需由用户在快捷设置中添加。
+            隐藏 LauncherAlias 不影响 MainActivity 的 MODULE_SETTINGS 入口。
         -->
         <service
             android:name=".ui.SettingsTileService"

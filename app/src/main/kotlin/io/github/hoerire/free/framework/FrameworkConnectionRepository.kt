@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.util.Log
+import io.github.libxposed.service.HookedTarget
 import io.github.libxposed.service.XposedService
 import io.github.libxposed.service.XposedServiceHelper
 import io.github.hoerire.free.config.ModulePreferences
@@ -16,6 +18,7 @@ import io.github.hoerire.free.config.PinnedTargetCodec
 import io.github.hoerire.free.config.RadialGroup
 import io.github.hoerire.free.config.RadialGroupSide
 import io.github.hoerire.free.config.SettingsBridge
+import io.github.hoerire.free.config.ZoomScenario
 import java.util.IdentityHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -292,6 +295,15 @@ internal class FrameworkConnectionRepository(private val context: Context) {
     fun setBlacklistPackages(packages: List<String>) =
         updateSettings { it.copy(blacklistPackages = ModulePreferences.decodePackages(ModulePreferences.encodePackages(packages))) }
 
+    /** 按场景排除：该场景下这些应用保持系统原有启动方式。 */
+    fun setZoomSceneExcluded(scenario: ZoomScenario, packages: List<String>) =
+        updateSettings { settings ->
+            val next = settings.zoomSceneExcluded.toMutableMap()
+            val cleaned = ModulePreferences.decodePackages(packages.joinToString("\n"))
+            if (cleaned.isEmpty()) next.remove(scenario) else next[scenario] = cleaned
+            settings.copy(zoomSceneExcluded = next)
+        }
+
     /** 「禁用浮窗」列表；与排除列表各存各的键，互不影响。 */
     fun setZoomExcludedPackages(packages: List<String>) =
         updateSettings {
@@ -377,14 +389,13 @@ internal class FrameworkConnectionRepository(private val context: Context) {
     /**
      * 把整份设置推给各作用域进程。
      *
-     * 框架配置存储在本进程不可写，设置只能由模块应用下发：system_server 落盘并生效，
-     * SystemUI 与侧边栏各自覆盖内存快照。载荷带发起者身份，接收方校验 UID。
+     * 模块应用写入框架远程偏好后广播完整快照，各作用域进程据此更新内存配置。
+     * 广播携带发起者身份，接收方校验 UID；缺少完整载荷时可重读远程偏好。
      */
     private fun notifySettingsChanged(settings: ModuleSettingsSnapshot) {
         val options =
             android.app.BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle()
-        // 2.2 的做法：每次设置变更都发 PINNED_TARGETS_CHANGED（带 enabled/pinsSaved），
-        // 接收方先 forceReload 远程偏好再叠加这次的固定项，改动实时生效、无需重启进程。
+        // 沿用统一配置广播动作；完整快照为主载荷，固定项与开关字段供旧格式接收路径使用。
         val extras = android.os.Bundle()
         SettingsBridge.putMap(extras, SettingsBridge.encode(settings))
         extras.putString(
@@ -497,7 +508,36 @@ internal class FrameworkConnectionRepository(private val context: Context) {
                         FrameworkConnectionIssue.WriteFailed,
                     )
                     val scopes = service.scope.filterTo(linkedSetOf()) { it in FrameworkConnectionState.REQUIRED_SCOPES }
-                    ProbeResult.connected(service, preferences, frameworkName, frameworkVersion, apiVersion, settings, scopes)
+                    // 以 system_server 为准：只有它加载了当前版本模块，核心功能才算生效。
+                    // 仅绑定 Service、或只更新了桌面/SystemUI 时都不算已连接。
+                    val runningTargets = service.runningTargets
+                    val snapshots =
+                        runningTargets.map { target ->
+                            RunningTarget(
+                                uid = target.uid,
+                                upToDate = target.state == HookedTarget.State.UP_TO_DATE,
+                            )
+                        }
+                    val upToDateCount = snapshots.count { it.upToDate }
+                    val systemServerActive = FrameworkConnectionPolicy.isModuleActive(snapshots)
+                    Log.i(
+                        TAG,
+                        "FRAMEWORK_TARGETS_n" + runningTargets.size +
+                            "_up" + upToDateCount +
+                            "_sys" + (if (systemServerActive) 1 else 0) +
+                            "_targets" +
+                            runningTargets.joinToString(",") { it.processName + "#" + it.uid + ":" + it.state.name },
+                    )
+                    ProbeResult.ready(
+                        service,
+                        preferences,
+                        frameworkName,
+                        frameworkVersion,
+                        apiVersion,
+                        settings,
+                        scopes,
+                        moduleRunning = systemServerActive,
+                    )
                 }
             }
         } catch (exception: XposedService.ServiceException) {
@@ -580,7 +620,7 @@ internal class FrameworkConnectionRepository(private val context: Context) {
 
     private data class ProbeResult(val connection: ActiveConnection?, val state: FrameworkConnectionState) {
         companion object {
-            fun connected(
+            fun ready(
                 service: XposedService,
                 preferences: SharedPreferences,
                 frameworkName: String?,
@@ -588,10 +628,17 @@ internal class FrameworkConnectionRepository(private val context: Context) {
                 apiVersion: Int,
                 settings: ModuleSettingsSnapshot,
                 scopes: Set<String>,
+                moduleRunning: Boolean,
             ): ProbeResult {
                 val state =
                     FrameworkConnectionState(
-                        status = FrameworkConnectionStatus.Connected,
+                        status =
+                            if (moduleRunning) {
+                                FrameworkConnectionStatus.Connected
+                            } else {
+                                FrameworkConnectionStatus.Waiting
+                            },
+                        serviceAvailable = true,
                         frameworkName = frameworkName,
                         frameworkVersion = frameworkVersion,
                         apiVersion = apiVersion,
@@ -633,6 +680,7 @@ internal class FrameworkConnectionRepository(private val context: Context) {
     }
 
     private companion object {
+        const val TAG = "Free"
         const val WORKER_THREAD_NAME = "Free-Service"
         const val MAX_METADATA_LENGTH = 80
     }

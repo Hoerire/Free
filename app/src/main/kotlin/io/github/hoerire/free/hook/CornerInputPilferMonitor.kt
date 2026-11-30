@@ -240,7 +240,6 @@ internal class CornerInputPilferMonitor(private val configuration: ProcessConfig
     }
 
     private companion object {
-        const val TAG = "Free"
         const val MONITOR_NAME = "Free-corner-pilfer"
 
         /**
