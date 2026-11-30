@@ -70,3 +70,13 @@ Thumbs.db
 
 # 内部代码约定文档：只留在私有快照
 /docs/code-style.md
+
+# 内部实现文档：只留在私有快照
+/docs/ARCHITECTURE.md
+/docs/all-apps-panel.md
+/docs/environment-pause.md
+/docs/launcher-dex-resolution.md
+/docs/outside-tap-input-region.md
+/docs/pinned-entries.md
+/docs/radial-icon-sizing.md
+/docs/sidebar-dex-resolution.md
