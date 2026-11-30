@@ -24,4 +24,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "Free"
 include(":app")
+include(":hidden-stubs")
  

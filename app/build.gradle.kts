@@ -83,9 +83,9 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.lifecycle.runtime.compose)
     compileOnly(libs.libxposed.api)
-    // framework @hide 类的编译期占位（android.view.InputChannel / InputEventReceiver）。
+    // framework @hide 类的编译期源码桩（android.view.InputChannel / InputEventReceiver）。
     // 只参与编译，绝不进 dex，否则运行时会和 bootclasspath 的真实类撞名。
-    compileOnly(files(rootProject.file("libs/hidden-stubs.jar")))
+    compileOnly(project(":hidden-stubs"))
     implementation(libs.dexkit)
     implementation(libs.libxposed.service)
     implementation(libs.coui.ui)
