@@ -67,3 +67,6 @@ Thumbs.db
 /tools/
 /archive/
 /reverse/
+
+# 内部代码约定文档：只留在私有快照
+/docs/code-style.md
