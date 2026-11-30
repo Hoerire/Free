@@ -83,5 +83,4 @@ Thumbs.db
 
 # 公开仓库只保留源码与标准仓库文件
 /docs/build-deps.md
-/docs/images/preview.gif
 /.github/workflows/selftest.yml
