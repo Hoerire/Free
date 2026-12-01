@@ -61,9 +61,9 @@ internal class BubbleWindowHost(private val logger: (code: String, throwable: Th
         runCatching { overlay.dismiss() }
     }
 
-    fun showPreview(overlay: NotificationPreviewView, anchor: Rect, position: Int, timeout: Int): Boolean {
+    fun showPreview(overlay: NotificationPreviewView, anchor: Rect, position: Int): Boolean {
         val shown =
-            runCatching { overlay.show(anchor, position, timeout) }.getOrElse {
+            runCatching { overlay.show(anchor, position) }.getOrElse {
                 logger("BUBBLE_PREVIEW_SHOW_FAILED", it)
                 false
             }

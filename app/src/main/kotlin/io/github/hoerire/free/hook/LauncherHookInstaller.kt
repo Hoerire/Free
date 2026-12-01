@@ -44,8 +44,6 @@ internal class LauncherHookInstaller(
     private var activePointerId = -1
     private var suppressUntilTerminal = false
     private var pilfered = false
-    private var downRawX = 0f
-    private var downRawY = 0f
     private var inputMonitorField: Field? = null
     private var pilferPointers: ((Any) -> Unit)? = null
     private var lastClaimLogAt = -CLAIM_LOG_INTERVAL_MS
@@ -238,8 +236,6 @@ internal class LauncherHookInstaller(
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             resetStream()
             val config = createEligibleConfig(owner, event) ?: return false
-            downRawX = event.rawX
-            downRawY = event.rawY
             activePointerId = event.getPointerId(0)
             gestureEngine.down(activePointerId, event.rawX, event.rawY, config)
             if (gestureEngine.phase == GesturePhase.Armed) {
@@ -267,30 +263,17 @@ internal class LauncherHookInstaller(
                             y = event.getRawY(pointerIndex),
                             config = config,
                         )
-                    // 尽早抢流：只在 Activate 时抢的话，从 DOWN 到越过 touchSlop
-                    // 之间的那几个事件仍归桌面，滑得快时会被桌面当成自己的手势。
-                    // 位移超过 3dp 就抢，普通点击（几乎不位移）仍旧留给桌面。
-                    if (!pilfered) {
-                        val slop = PILFER_SLOP_DP * owner.resources.displayMetrics.density
-                        val dx = event.getRawX(pointerIndex) - downRawX
-                        val dy = event.getRawY(pointerIndex) - downRawY
-                        if (dx * dx + dy * dy >= slop * slop) {
-                            forcePilferPointers(owner)
-                            pilfered = true
-                            logClaimed()
-                        }
-                    }
-                    if (!pilfered && action is GestureAction.Activate) {
-                        forcePilferPointers(owner)
-                        pilfered = true
-                        logClaimed()
+                    // 只接管已识别的斜向角区手势，普通点击、水平拖动和系统上滑不抢流。
+                    if (!pilfered && event.pointerCount == 1 && action is GestureAction.Activate) {
+                        pilfered = forcePilferPointers(owner)
+                        if (pilfered) logClaimed()
                     }
                 } else {
                     gestureEngine.cancel()
                 }
             }
 
-            MotionEvent.ACTION_POINTER_DOWN -> gestureEngine.cancel()
+            MotionEvent.ACTION_POINTER_DOWN -> cancelClaim()
 
             MotionEvent.ACTION_UP -> {
                 gestureEngine.up(event.getPointerId(event.actionIndex))
@@ -384,14 +367,18 @@ internal class LauncherHookInstaller(
         // 已拦下 DOWN 的旧流继续收尾，不能把缺少 DOWN 的 MOVE/UP 交回桌面。
     }
 
-    private fun forcePilferPointers(owner: Context) {
-        try {
-            val monitor = inputMonitorField?.get(owner) ?: return
-            pilferPointers?.invoke(monitor)
+    private fun forcePilferPointers(owner: Context): Boolean {
+        return try {
+            val monitor = inputMonitorField?.get(owner) ?: return false
+            val pilfer = pilferPointers ?: return false
+            pilfer(monitor)
+            true
         } catch (exception: ReflectiveOperationException) {
             logPilferFailure(exception)
+            false
         } catch (exception: RuntimeException) {
             logPilferFailure(exception)
+            false
         }
     }
 
@@ -445,8 +432,6 @@ internal class LauncherHookInstaller(
         const val FLEXIBLE_STATE_TILING = 9
 
         const val RESOLUTION_TIMEOUT_MS = 10_000L
-        /** 位移到这个距离就抢流，不等引擎的 touchSlop 判定。 */
-        const val PILFER_SLOP_DP = 3f
         const val CLAIM_LOG_INTERVAL_MS = 2_000L
         const val PILFER_FAILURE_LOG_INTERVAL_MS = 10_000L
     }

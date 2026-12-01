@@ -151,10 +151,6 @@ internal data class ModuleSettingsSnapshot(
     /** 浮层只在贴边时出现（不贴边时点气泡直接打开）。 */
     val bubblePreviewEdgeOnly: Boolean = ModulePreferences.DEFAULT_BUBBLE_PREVIEW_EDGE_ONLY,
     val bubblePreviewAlpha: Int = ModulePreferences.DEFAULT_BUBBLE_PREVIEW_ALPHA,
-    val bubblePreviewTimeoutSeconds: Int =
-        ModulePreferences.DEFAULT_BUBBLE_PREVIEW_TIMEOUT_SECONDS,
-    val bubblePreviewDynamicTimeout: Boolean =
-        ModulePreferences.DEFAULT_BUBBLE_PREVIEW_DYNAMIC_TIMEOUT,
     /** 到点后气泡自动消失；关闭则一直停留。 */
     val bubbleAutoDismiss: Boolean = ModulePreferences.DEFAULT_BUBBLE_AUTO_DISMISS,
     /** 到点直接消失（既不贴边收起也不原地变暗）。 */
@@ -458,14 +454,6 @@ internal data class ModuleSettingsSnapshot(
             .putString(
                 ModulePreferences.KEY_STATUS_SCROLL_EXCLUDED,
                 ModulePreferences.encodeBubbleKeys(statusScrollExcluded),
-            )
-            .putInt(
-                ModulePreferences.KEY_BUBBLE_PREVIEW_TIMEOUT_SECONDS,
-                ModulePreferences.coerceBubblePreviewTimeoutSeconds(bubblePreviewTimeoutSeconds),
-            )
-            .putBoolean(
-                ModulePreferences.KEY_BUBBLE_PREVIEW_DYNAMIC_TIMEOUT,
-                bubblePreviewDynamicTimeout,
             )
             .putBoolean(ModulePreferences.KEY_BUBBLE_AUTO_DISMISS, bubbleAutoDismiss)
             .putBoolean(
@@ -957,16 +945,6 @@ internal data class ModuleSettingsSnapshot(
                 bubbleSkipLocked = preferences.getBoolean(
                     ModulePreferences.KEY_BUBBLE_SKIP_LOCKED,
                     ModulePreferences.DEFAULT_BUBBLE_SKIP_LOCKED,
-                ),
-                bubblePreviewTimeoutSeconds = ModulePreferences.coerceBubblePreviewTimeoutSeconds(
-                    preferences.getInt(
-                        ModulePreferences.KEY_BUBBLE_PREVIEW_TIMEOUT_SECONDS,
-                        ModulePreferences.DEFAULT_BUBBLE_PREVIEW_TIMEOUT_SECONDS,
-                    ),
-                ),
-                bubblePreviewDynamicTimeout = preferences.getBoolean(
-                    ModulePreferences.KEY_BUBBLE_PREVIEW_DYNAMIC_TIMEOUT,
-                    ModulePreferences.DEFAULT_BUBBLE_PREVIEW_DYNAMIC_TIMEOUT,
                 ),
                 bubbleAutoDismiss = preferences.getBoolean(
                     ModulePreferences.KEY_BUBBLE_AUTO_DISMISS,

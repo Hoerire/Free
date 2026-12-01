@@ -13,7 +13,7 @@ import io.github.libxposed.api.XposedModule
  *
  * ColorOS 17.5.4 起，桌面侧的 OplusBaseTouchInteractionService 被移除，手势判定搬到：
  * 目标类：com.android.server.oplus.uah.util.OplusUAwareInputHelper$UahExInputEventReceiver
- * → dealWithInputEvent(InputEvent)。这个类在 16 上也存在，一套实现可覆盖两版。
+ * 此处仅拦截接收器的 onInputEvent(InputEvent)，不跳过内部业务方法。
  * 落点在触发区内时跳过原方法，UAH 收不到这次触摸，系统的上滑/返回就不会启动。
  */
 internal class UahInputSuppressor(
@@ -22,7 +22,9 @@ internal class UahInputSuppressor(
     private val environment: ModuleEnvironmentState,
 ) {
     @Volatile private var suppressing = false
-    @Volatile private var lastProbeAt = 0L
+    private val completion = InputEventCompletionGuard { error ->
+        ModuleLog.warn("UAH_INPUT_COMPLETION_FAILED_DISABLED", error)
+    }
 
     fun install(loader: ClassLoader) {
         val type = runCatching { loader.loadClass(RECEIVER_CLASS) }.getOrNull()
@@ -30,107 +32,54 @@ internal class UahInputSuppressor(
             ModuleLog.warn("UAH_RECEIVER_UNAVAILABLE")
             return
         }
-        // dealWithInputEvent 与 onInputEvent 都钩：前者可能是内部转发，后者才是接收器回调。
-        val targets = type.declaredMethods.filter { candidate ->
-            candidate.name in METHOD_NAMES &&
-                candidate.parameterTypes.size == 1 &&
-                candidate.parameterTypes[0].name == "android.view.InputEvent"
-        }
-        if (targets.isEmpty()) {
-            ModuleLog.warn("UAH_METHOD_UNAVAILABLE")
+        // 只接管 InputEventReceiver 的外层回调，避免跳过内部方法中的结算或异步转发。
+        if (!android.view.InputEventReceiver::class.java.isAssignableFrom(type)) {
+            ModuleLog.warn("UAH_RECEIVER_TYPE_UNSUPPORTED")
             return
         }
-        targets.forEach { target ->
-        val method = target
-        method.isAccessible = true
+        val method = runCatching {
+            type.getDeclaredMethod("onInputEvent", android.view.InputEvent::class.java)
+                .apply { isAccessible = true }
+        }.getOrNull()
+        if (method == null || method.returnType != Void.TYPE) {
+            ModuleLog.warn("UAH_CALLBACK_UNAVAILABLE")
+            return
+        }
         module
             .hook(method)
             .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
             .setId("free.system.uah_input")
             .intercept { chain ->
                 val event = chain.args.firstNotNullOfOrNull { it as? MotionEvent }
-                if (event != null) {
-                    // 探针：确认这个接收器在真机上到底有没有收到事件（限流，避免刷屏）。
-                    if (VerboseLog.enabled) {
-                        val now = android.os.SystemClock.uptimeMillis()
-                        if (now - lastProbeAt > PROBE_INTERVAL_MS) {
-                            lastProbeAt = now
-                            io.github.hoerire.free.log.ModuleLog.info("UAH_EVENT_" + event.actionMasked, null)
-                        }
-                    }
-                }
-                if (event == null) {
+                    ?: return@intercept chain.proceed()
+                val receiver = chain.thisObject as? android.view.InputEventReceiver
+                    ?: return@intercept chain.proceed()
+                if (completion.disabled || !configuration.snapshot.cornerInteractionActive ||
+                    !environment.isGestureAllowed()
+                ) {
                     suppressing = false
                     return@intercept chain.proceed()
                 }
-                if (!configuration.snapshot.enabled || !environment.isGestureAllowed()) {
-                    suppressing = false
-                    return@intercept chain.proceed()
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                    suppressing = insideTrigger(event)
+                    if (suppressing && VerboseLog.enabled) ModuleLog.info("UAH_SUPPRESS_DOWN")
                 }
-                // 吞掉事件时必须自己把事件结算掉：这个接收器是输入监控通道，
-                // 跳过 onInputEvent 就等于永不 finishInputEvent，系统等 5 秒后判
-                // 「OplusUAHInputChannel is not responding」，整条输入流水线随之卡死
-                // （触发条件：按下点落在底角触发区与 home 手势条的交叠处）。
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        if (!insideTrigger(event)) {
-                            suppressing = false
-                            return@intercept chain.proceed()
-                        }
-                        suppressing = true
-                        if (VerboseLog.enabled) {
-                            io.github.hoerire.free.log.ModuleLog.info("UAH_SUPPRESS_DOWN")
-                        }
-                        settle(method.name, chain.thisObject, event)
-                        null
-                    }
-                    MotionEvent.ACTION_UP,
-                    MotionEvent.ACTION_CANCEL -> {
-                        val holding = suppressing
-                        suppressing = false
-                        if (holding) {
-                            settle(method.name, chain.thisObject, event)
-                            null
-                        } else {
-                            chain.proceed()
-                        }
-                    }
-                    else -> {
-                        if (suppressing) {
-                            settle(method.name, chain.thisObject, event)
-                            null
-                        } else {
-                            chain.proceed()
-                        }
-                    }
+                val holding = suppressing
+                if (event.actionMasked == MotionEvent.ACTION_UP ||
+                    event.actionMasked == MotionEvent.ACTION_CANCEL
+                ) {
+                    suppressing = false
+                }
+                if (!holding) return@intercept chain.proceed()
+                // 只有成功结算才能跳过系统回调；失败时禁用本接管路径并交还原始事件。
+                if (completion.tryFinish { receiver.finishInputEvent(event, true) }) {
+                    null
+                } else {
+                    suppressing = false
+                    chain.proceed()
                 }
             }
-        io.github.hoerire.free.log.ModuleLog.info("UAH_INPUT_HOOK_INSTALLED_" + method.name, null)
-        }
-    }
-
-    /**
-     * 只在外层接收器回调里结算一次。
-     *
-     * 同一批事件会同时经过 dealWithInputEvent 与 onInputEvent，两层都结算会二次 finish
-     * 抛异常；这里按方法名过滤，只让接收器回调负责。
-     */
-    private fun settle(methodName: String, receiver: Any?, event: MotionEvent) {
-        if (methodName != "onInputEvent" || receiver == null) return
-        val method =
-            runCatching {
-                var type: Class<*>? = receiver.javaClass
-                while (type != null) {
-                    type.declaredMethods.firstOrNull {
-                        it.name == "finishInputEvent" &&
-                            it.parameterCount == 2 &&
-                            it.parameterTypes[0].name == "android.view.InputEvent"
-                    }?.let { return@runCatching it.apply { isAccessible = true } }
-                    type = type.superclass
-                }
-                null
-            }.getOrNull() ?: return
-        runCatching { method.invoke(receiver, event, true) }
+        ModuleLog.info("UAH_INPUT_HOOK_INSTALLED_onInputEvent")
     }
 
     private fun insideTrigger(event: MotionEvent): Boolean {
@@ -158,7 +107,5 @@ internal class UahInputSuppressor(
     private companion object {
         const val RECEIVER_CLASS =
             "com.android.server.oplus.uah.util.OplusUAwareInputHelper\$UahExInputEventReceiver"
-        val METHOD_NAMES = setOf("dealWithInputEvent", "onInputEvent")
-        const val PROBE_INTERVAL_MS = 3000L
     }
 }

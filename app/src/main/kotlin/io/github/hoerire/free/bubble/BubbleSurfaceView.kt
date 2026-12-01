@@ -121,6 +121,8 @@ internal class BubbleSurfaceView(
     /** 为 false 时气泡永不吸附屏幕边缘（即时建议的临时气泡）。 */
     private var dockingAllowed = true
     private var timeoutSeconds = 0
+    /** 内容卡展开/滚动期间挂起气泡自身的停留计时。 */
+    private var timeoutSuspended = false
     private var dimOnTimeout = false
     private var dismissOnTimeout = false
     /**
@@ -356,7 +358,7 @@ internal class BubbleSurfaceView(
         mainHandler.removeCallbacks(timeoutAction)
         if (attached && !dismissing && dockedEdge == 0) {
             if (!landingSuppressed) mainHandler.postDelayed(repeatLandingAction, 700L)
-            if (timeoutSeconds > 0) {
+            if (!timeoutSuspended && timeoutSeconds > 0) {
                 mainHandler.postDelayed(timeoutAction, timeoutSeconds * 1000L)
             }
         }
@@ -551,13 +553,29 @@ internal class BubbleSurfaceView(
         if (dockedEdge == 0 && !landingSuppressed) {
             startBreathingAnimation()
         }
-        if (dockedEdge == 0 && timeoutSeconds > 0) {
+        if (dockedEdge == 0 && !timeoutSuspended && timeoutSeconds > 0) {
             mainHandler.postDelayed(timeoutAction, timeoutSeconds * 1000L)
         }
         return true
     }
 
     fun getShowError(): Throwable? = shownError
+
+    /** 内容卡展示期间暂停气泡停留计时，避免滚动到一半被到点收起。 */
+    fun suspendTimeout() {
+        timeoutSuspended = true
+        mainHandler.removeCallbacks(timeoutAction)
+    }
+
+    /** 内容卡滚完或提前收回后恢复计时；只恢复一次，重复调用不会延长时长。 */
+    fun resumeTimeout() {
+        if (!timeoutSuspended) return
+        timeoutSuspended = false
+        mainHandler.removeCallbacks(timeoutAction)
+        if (attached && !dismissing && dockedEdge == 0 && timeoutSeconds > 0) {
+            mainHandler.postDelayed(timeoutAction, timeoutSeconds * 1000L)
+        }
+    }
 
     fun updateTimeout(
         seconds: Int,
@@ -584,7 +602,7 @@ internal class BubbleSurfaceView(
         if (attached && !dismissing && !bursting) {
             animate().alpha(if (dockedEdge == 0) 1f else 0.5f).setDuration(160L).start()
         }
-        if (attached && !dismissing && dockedEdge == 0 && timeoutSeconds > 0) {
+        if (attached && !dismissing && dockedEdge == 0 && !timeoutSuspended && timeoutSeconds > 0) {
             mainHandler.postDelayed(timeoutAction, timeoutSeconds * 1000L)
         }
         if (attached && !dismissing && dockedEdge == 0 && !timeoutDimmed) {
@@ -1209,7 +1227,7 @@ internal class BubbleSurfaceView(
     }
 
     private fun handleTimeout() {
-        if (!attached || dismissing) return
+        if (!attached || dismissing || timeoutSuspended) return
         val validator = dismissValidator
         if (validator != null) {
             try {
@@ -1251,7 +1269,7 @@ internal class BubbleSurfaceView(
         timeoutDimmed = false
         animate().cancel()
         animate().alpha(1f).setDuration(150L).start()
-        if (timeoutSeconds > 0) {
+        if (!timeoutSuspended && timeoutSeconds > 0) {
             mainHandler.removeCallbacks(timeoutAction)
             mainHandler.postDelayed(timeoutAction, timeoutSeconds * 1000L)
         }
@@ -1363,7 +1381,7 @@ internal class BubbleSurfaceView(
             if (!landingSuppressed) {
                 startBreathingAnimation()
             }
-            if (timeoutSeconds > 0) {
+            if (!timeoutSuspended && timeoutSeconds > 0) {
                 mainHandler.postDelayed(timeoutAction, timeoutSeconds * 1000L)
             }
         }

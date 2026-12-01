@@ -465,77 +465,24 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         return dp(4f)
     }
 
-    private fun findRightSystemBoundary(parent: ViewGroup): Int {
-        val fallback = parent.measuredWidth
-        val boundary = findRightSystemView(parent) ?: return fallback
-        try {
-            val child = IntArray(2)
-            val root = IntArray(2)
-            boundary.getLocationInWindow(child)
-            parent.getLocationInWindow(root)
-            return Math.max(0, child[0] - root[0])
-        } catch (ignored: Throwable) {
-            return boundary.left
-        }
-    }
-
-    /**
-     * 滚动条的右界：有摄像头挖孔时以挖孔左沿为准（不超过摄像头），没有挖孔才用系统图标区左沿。
-     *
-     * 只取系统图标区左沿时，ColorOS 17 上那个容器带了一大段左侧留白，
-     * 结果滚动条在中段就断掉、右边空着一大块。
-     */
+    /** 右界固定为屏幕顶部中点，再换算到完整状态栏宿主坐标。 */
     private fun tickerRightBoundary(parent: ViewGroup): Int {
-        val camera = cameraBoundsInHost(parent)
-        val system = findRightSystemBoundary(parent)
-        val left = clockOffsetInHost(false)
-        ModuleLog.debug("BubbleNotify") {
-            "STATUS_TICKER_BOUNDS_left" + left +
-                "_camera" + (camera?.get(0) ?: -1) +
-                "_cameraEnd" + (camera?.get(1) ?: -1) +
-                "_system" + system +
-                "_parent" + parent.measuredWidth
-        }
-        // 右界的裁决收在 StatusTickerBounds（纯数值 + 单测）：旧逻辑无条件停在挖孔左沿，
-        // 在居中/偏左挖孔的机型上把可视区砍掉一半；现在只在挖孔真的挡路、且停过去还剩得下
-        // 可用宽度时才让路，否则用图标区左沿。任何机型都不会比旧逻辑更窄。
-        return StatusTickerBounds.rightBoundary(
-            left = left,
-            cameraLeft = camera?.get(0),
-            cameraRight = camera?.get(1),
-            systemLeft = system,
-            edgeInset = dp(2f),
-            systemInset = dp(24f),
-        )
-    }
-
-    /**
-     * 挖孔在宿主坐标里的横向范围 [左沿, 右沿]；没有挖孔或取不到返回 null。
-     *
-     * 两个沿一起返回：右沿用来判断「挖孔是否真的挡在滚动条能到的范围里」。
-     * 居中挖孔右侧仍可能有可用空间，仅按挖孔左沿截断会错误缩短可视区间。
-     */
-    private fun cameraBoundsInHost(parent: ViewGroup): IntArray? {
-        val cutout =
-            runCatching { rootWindowInsets?.displayCutout }.getOrNull() ?: return null
-        val rects = cutout.boundingRects
-        if (rects.isEmpty()) return null
+        val root = parent.rootView
+        val rootLocation = IntArray(2)
         val hostLocation = IntArray(2)
-        runCatching { parent.getLocationOnScreen(hostLocation) }.getOrNull() ?: return null
-        var leftmost = Int.MAX_VALUE
-        var rightmost = Int.MIN_VALUE
-        for (rect in rects) {
-            if (rect == null || rect.isEmpty) continue
-            // boundingRects 用的是窗口坐标；状态栏窗口贴着屏幕左上角，换算到宿主本地坐标即可。
-            val inHostLeft = rect.left - hostLocation[0]
-            val inHostRight = rect.right - hostLocation[0]
-            if (inHostLeft in 1 until Math.max(1, parent.measuredWidth)) {
-                leftmost = Math.min(leftmost, inHostLeft)
-                rightmost = Math.max(rightmost, inHostRight)
-            }
+        root.getLocationOnScreen(rootLocation)
+        parent.getLocationOnScreen(hostLocation)
+        val screenWidth = root.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val right = StatusTickerBounds.rightBoundary(
+            screenLeft = rootLocation[0],
+            screenWidth = screenWidth,
+            hostLeft = hostLocation[0],
+        )
+        ModuleLog.debug("BubbleNotify") {
+            "STATUS_TICKER_CENTER_BOUND hostW=" + parent.width +
+                " left=" + clockOffsetInHost(false) + " right=" + right
         }
-        if (leftmost == Int.MAX_VALUE || rightmost == Int.MIN_VALUE) return null
-        return intArrayOf(leftmost, rightmost)
+        return right
     }
 
     /**
@@ -657,27 +604,6 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         return own
     }
 
-    private fun findRightSystemView(view: View): View? {
-        if (view === this) return null
-        var idName = ""
-        try {
-            if (view.id != View.NO_ID) idName = view.resources.getResourceEntryName(view.id)
-        } catch (ignored: Throwable) {
-        }
-        if (idName.contains("end_side") || idName.contains("system_icon_area") ||
-            idName.contains("status_bar_end")
-        ) {
-            return view
-        }
-        if (view is ViewGroup) {
-            for (i in 0 until view.childCount) {
-                val found = findRightSystemView(view.getChildAt(i))
-                if (found != null) return found
-            }
-        }
-        return null
-    }
-
     /** 从状态栏时钟复制字体与颜色；找不到时钟时退回到状态栏前景色。 */
     private fun copyClockStyle() {
         var color = statusForeground()
@@ -763,9 +689,9 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         displayRounds = Math.min(displayRounds, completedRounds + 1)
     }
 
-    fun removeImmediately() {
+    fun removeImmediately(force: Boolean = false) {
         val elapsed = SystemClock.uptimeMillis() - shownAt
-        if (hasText && elapsed >= 0L && elapsed < 1_500L && isScreenInteractive()) {
+        if (!force && hasText && elapsed >= 0L && elapsed < 1_500L && isScreenInteractive()) {
             // 防止滚动条首帧遇到 SystemUI/状态栏重建而误走公共清理路径；
             // 真正息屏时的清理仍会执行，因为那时显示已经不可交互。
             handler.removeCallbacks(removeAction)

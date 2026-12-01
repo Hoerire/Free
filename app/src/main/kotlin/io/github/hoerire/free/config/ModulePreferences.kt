@@ -330,8 +330,6 @@ internal object ModulePreferences {
     const val KEY_BUBBLE_PREVIEW_SUPPRESS_BANNER = "bubble_preview_suppress_banner_v1"
     const val KEY_BUBBLE_PREVIEW_EDGE_ONLY = "bubble_preview_edge_only_v1"
     const val KEY_BUBBLE_PREVIEW_ALPHA = "bubble_preview_alpha_v1"
-    const val KEY_BUBBLE_PREVIEW_TIMEOUT_SECONDS = "bubble_preview_timeout_seconds_v1"
-    const val KEY_BUBBLE_PREVIEW_DYNAMIC_TIMEOUT = "bubble_preview_dynamic_timeout_v1"
     const val KEY_BUBBLE_AUTO_DISMISS = "bubble_auto_dismiss_v1"
     /** 到点行为：true = 直接消失（不贴边、不变暗）。 */
     const val KEY_BUBBLE_DISMISS_ON_TIMEOUT = "bubble_dismiss_on_timeout_v1"
@@ -424,10 +422,6 @@ internal object ModulePreferences {
     const val DEFAULT_BUBBLE_PREVIEW_ALPHA = 88
     const val MIN_BUBBLE_PREVIEW_ALPHA = 35
     const val MAX_BUBBLE_PREVIEW_ALPHA = 100
-    const val DEFAULT_BUBBLE_PREVIEW_TIMEOUT_SECONDS = 5
-    const val MIN_BUBBLE_PREVIEW_TIMEOUT_SECONDS = 2
-    const val MAX_BUBBLE_PREVIEW_TIMEOUT_SECONDS = 15
-    const val DEFAULT_BUBBLE_PREVIEW_DYNAMIC_TIMEOUT = true
     const val DEFAULT_BUBBLE_AUTO_DISMISS = true
     const val DEFAULT_BUBBLE_DISMISS_ON_TIMEOUT = false
     const val DEFAULT_BUBBLE_NOTICE_ONLY = false
@@ -469,9 +463,6 @@ internal object ModulePreferences {
 
     fun coerceBubblePreviewAlpha(value: Int): Int =
         value.coerceIn(MIN_BUBBLE_PREVIEW_ALPHA, MAX_BUBBLE_PREVIEW_ALPHA)
-
-    fun coerceBubblePreviewTimeoutSeconds(value: Int): Int =
-        value.coerceIn(MIN_BUBBLE_PREVIEW_TIMEOUT_SECONDS, MAX_BUBBLE_PREVIEW_TIMEOUT_SECONDS)
 
     fun coerceStatusScrollRounds(value: Int): Int =
         value.coerceIn(MIN_STATUS_SCROLL_ROUNDS, MAX_STATUS_SCROLL_ROUNDS)

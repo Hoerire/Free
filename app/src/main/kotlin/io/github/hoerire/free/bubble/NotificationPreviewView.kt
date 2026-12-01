@@ -13,27 +13,27 @@ import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.Typeface
-import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.TextUtils
 import android.util.TypedValue
+import android.view.Choreographer
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowManager
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.util.Locale
+import io.github.hoerire.free.config.ModulePreferences
 
 /** 紧凑的 Material 通知面板：从气泡展开，也收回气泡里。 */
 @SuppressLint("ViewConstructor")
 internal class NotificationPreviewView(
     context: Context,
-    icon: Drawable?,
     appName: String?,
     title: String?,
     body: String?,
@@ -41,6 +41,7 @@ internal class NotificationPreviewView(
     autoWidth: Boolean,
     configuredWidthDp: Int,
     overlayAlphaPercent: Int,
+    scrollSpeedPxPerSecond: Int,
 ) : LinearLayout(context) {
     private val windowManager = context.getSystemService(WindowManager::class.java)
     private val params: WindowManager.LayoutParams
@@ -52,14 +53,15 @@ internal class NotificationPreviewView(
     private val shapeClip = Path()
     private val appView: TextView
     private val contentView: TextView
+    private var contentScrollSpeed = ModulePreferences.coerceStatusScrollSpeed(scrollSpeedPxPerSecond).toFloat()
+    private var contentScrolling = false
+    private var contentScrollOffset = 0f
+    private var contentScrollStepAt = 0L
+    private val contentScrollFrame = Choreographer.FrameCallback { stepContentScroll() }
     private val autoWidth: Boolean = autoWidth
     private val configuredWidthDp: Int = configuredWidthDp
     private var overlayAlphaPercent: Int = Math.max(0, Math.min(70, overlayAlphaPercent))
     private val horizontalPadding: Int
-    private var iconView: ImageView? = null
-
-    /** 图标列宽度；每次显示重算，跟随气泡尺寸的面板。 */
-    private var iconSlotWidth: Int = 0
 
     private val darkMode: Boolean =
         (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
@@ -87,12 +89,14 @@ internal class NotificationPreviewView(
      */
     private var lastShowError: Throwable? = null
 
-    private val timeoutAction = Runnable { dismiss() }
+    /** 展开完成后：短正文停 3 秒；超宽正文滚完一遍后再停 3 秒。 */
+    private val dwellAction = Runnable { dismiss() }
+    private var dwellScheduled = false
+    private var contentSettledAction: (() -> Unit)? = null
 
     init {
         overlayBaseColor = MaterialPalette.surfaceContainerHigh(context)
         horizontalPadding = dp(10f)
-        iconSlotWidth = if (icon == null) 0 else dp(44f)
 
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -114,26 +118,6 @@ internal class NotificationPreviewView(
             Color.argb(86, 205, 231, 242)
         } else {
             Color.argb(108, 255, 255, 255)
-        }
-
-        if (icon != null) {
-            val createdIconView = ImageView(context)
-            iconView = createdIconView
-            var previewDrawable: Drawable = icon
-            try {
-                val constantState = icon.constantState
-                if (constantState != null) {
-                    previewDrawable = constantState.newDrawable().mutate()
-                }
-            } catch (ignored: Throwable) {
-            }
-            previewDrawable.alpha = 255
-            createdIconView.setImageDrawable(previewDrawable)
-            createdIconView.alpha = 1f
-            createdIconView.scaleType = ImageView.ScaleType.CENTER_CROP
-            val iconParams = LinearLayout.LayoutParams(dp(34f), dp(34f))
-            iconParams.rightMargin = dp(10f)
-            addView(createdIconView, iconParams)
         }
 
         val textColumn = LinearLayout(context)
@@ -179,35 +163,21 @@ internal class NotificationPreviewView(
 
     /** 适配内容，但不改变落点求解器定下的高度。 */
     private fun applyPanelMetrics(finalWidth: Int, finalHeight: Int) {
-        val iconSize = if (iconView == null) {
-            0
-        } else {
-            Math.min(dp(34f), Math.max(dp(16f), finalHeight - dp(10f)))
-        }
-        val icon = iconView
-        if (icon != null) {
-            val lp = icon.layoutParams as LinearLayout.LayoutParams
-            if (lp.width != iconSize || lp.height != iconSize) {
-                lp.width = iconSize
-                lp.height = iconSize
-                icon.layoutParams = lp
-            }
-        }
-        iconSlotWidth = if (icon == null) 0 else iconSize + dp(10f)
         val available = Math.max(
             1,
-            finalWidth - horizontalPadding * 2 - iconSlotWidth - dp(2f),
+            finalWidth - horizontalPadding * 2 - dp(2f),
         )
-        var appHeight = configureText(appView, appView.text.toString(), 10f, 10f, available, false)
-        var contentHeight =
-            configureText(contentView, contentView.text.toString(), 13f, 12f, available, true)
-        // 让文本块留在气泡尺寸的面板内：先退成一行，
-        // 仍然超高就按比例缩小两行。
+        var appHeight = configureText(appView, appView.text.toString(), 10f, 10f, available)
+        // 正文保持完整单行，溢出位移复用状态栏的像素/秒算法与速度设置。
+        // 不按正文长度缩字号或加省略号，避免超长内容被截断。
+        contentView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        contentView.textScaleX = 1f
+        contentView.textDirection = View.TEXT_DIRECTION_LTR
+        contentView.setSingleLine(true)
+        contentView.ellipsize = null
+        var contentHeight = contentView.lineHeight
+        // 仅在面板高度不足时按比例缩小，保持原有气泡尺寸与落点。
         val innerHeight = Math.max(dp(18f), finalHeight - dp(4f))
-        if (appHeight + dp(2f) + contentHeight > innerHeight) {
-            contentHeight =
-                configureText(contentView, contentView.text.toString(), 13f, 11f, available, false)
-        }
         if (appHeight + dp(2f) + contentHeight > innerHeight) {
             val ratio = Math.max(
                 0.78f,
@@ -218,7 +188,7 @@ internal class NotificationPreviewView(
             appView.setSingleLine(true)
             contentView.setSingleLine(true)
             contentView.maxLines = 1
-            contentView.ellipsize = TextUtils.TruncateAt.END
+            contentView.ellipsize = null
             appHeight = appView.lineHeight
             contentHeight = contentView.lineHeight
         }
@@ -229,7 +199,7 @@ internal class NotificationPreviewView(
         setPadding(horizontalPadding, verticalPadding, horizontalPadding, verticalPadding)
     }
 
-    fun show(bubbleBounds: Rect, preferredPosition: Int, timeoutSeconds: Int): Boolean {
+    fun show(bubbleBounds: Rect, preferredPosition: Int): Boolean {
         if (attached || windowManager == null) return false
         this.preferredPosition = preferredPosition
         val placement = resolvePlacement(bubbleBounds) ?: return false
@@ -288,13 +258,12 @@ internal class NotificationPreviewView(
                     scaleX = 1f
                     scaleY = 1f
                     updateRestingPlacement()
+                    contentScrolling = true
+                    scheduleContentScroll()
                 }
             },
         )
         entrance.start()
-        if (timeoutSeconds > 0) {
-            handler.postDelayed(timeoutAction, timeoutSeconds * 1000L)
-        }
         handler.removeCallbacks(fluidCloudPollAction)
         handler.postDelayed(fluidCloudPollAction, 320L)
         return true
@@ -311,7 +280,11 @@ internal class NotificationPreviewView(
     private fun updateRestingPlacement() {
         val placement = resolvePlacement(lastBubbleBounds)
         visibility = if (placement == null) View.INVISIBLE else View.VISIBLE
-        if (placement == null) return
+        if (placement == null) {
+            // 暂时没有可用落点时不要留下永不收回的隐形卡片。
+            scheduleDwell()
+            return
+        }
         val bounds = placement.bounds
         anchorSide = placement.side
         anchorX = lastBubbleBounds.centerX()
@@ -334,6 +307,91 @@ internal class NotificationPreviewView(
         updateLayout()
     }
 
+    /** 跟随现有滚动通知速度，单位同样为 px/s，不另设配置。 */
+    fun setScrollSpeed(speedPxPerSecond: Int) {
+        contentScrollSpeed = ModulePreferences.coerceStatusScrollSpeed(speedPxPerSecond).toFloat()
+        contentScrollStepAt = SystemClock.uptimeMillis()
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        super.onLayout(changed, l, t, r, b)
+        if (contentScrolling) scheduleContentScroll()
+    }
+
+    private fun scheduleContentScroll() {
+        val choreographer = Choreographer.getInstance()
+        choreographer.removeFrameCallback(contentScrollFrame)
+        if (!contentScrolling || !attached || dismissing || dwellScheduled) return
+        val viewport = contentView.width - contentView.compoundPaddingLeft - contentView.compoundPaddingRight
+        // 首帧可能尚未完成布局；onLayout 会带着真实宽度再次进来。
+        if (contentView.layout == null || viewport <= 0) return
+        val textWidth = contentView.layout?.getLineWidth(0) ?: 0f
+        if (!HorizontalTickerMotion.shouldScroll(textWidth, viewport.toFloat())) {
+            contentScrollOffset = 0f
+            contentView.scrollTo(0, 0)
+            contentScrolling = false
+            scheduleDwell()
+            return
+        }
+        contentScrollStepAt = SystemClock.uptimeMillis()
+        choreographer.postFrameCallback(contentScrollFrame)
+    }
+
+    private fun stepContentScroll() {
+        if (!contentScrolling || !attached || dismissing || dwellScheduled) return
+        val viewport = contentView.width - contentView.compoundPaddingLeft - contentView.compoundPaddingRight
+        if (contentView.layout == null || viewport <= 0) return
+        val textWidth = contentView.layout?.getLineWidth(0) ?: 0f
+        if (!HorizontalTickerMotion.shouldScroll(textWidth, viewport.toFloat())) {
+            contentScrollOffset = 0f
+            contentView.scrollTo(0, 0)
+            stopContentScroll()
+            scheduleDwell()
+            return
+        }
+        val now = SystemClock.uptimeMillis()
+        val elapsed = Math.max(0L, now - contentScrollStepAt)
+        contentScrollStepAt = now
+        // TextView 的最大横向滚动量是「文本宽 - 视口宽」；滚到这里正文尾部
+        // 正好贴住右沿，也就是全部内容都看过一遍。
+        val scrollRange = textWidth - viewport
+        if (visibility == View.VISIBLE) {
+            contentScrollOffset = HorizontalTickerMotion.advanceOffset(
+                contentScrollOffset, elapsed, contentScrollSpeed, scrollRange,
+            )
+        }
+        if (contentScrollOffset <= -scrollRange) {
+            // 整条正文已经滚完一遍：留在末尾，停 3 秒再收回。
+            contentView.scrollTo(Math.round(scrollRange), 0)
+            stopContentScroll()
+            scheduleDwell()
+            return
+        }
+        contentView.scrollTo(Math.round(-contentScrollOffset), 0)
+        Choreographer.getInstance().postFrameCallback(contentScrollFrame)
+    }
+
+    private fun scheduleDwell() {
+        if (dwellScheduled || !attached || dismissing) return
+        dwellScheduled = true
+        val settled = contentSettledAction
+        contentSettledAction = null
+        settled?.invoke()
+        handler.removeCallbacks(dwellAction)
+        handler.postDelayed(dwellAction, PREVIEW_DWELL_MS)
+    }
+
+    private fun stopContentScroll() {
+        contentScrolling = false
+        Choreographer.getInstance().removeFrameCallback(contentScrollFrame)
+    }
+
+    override fun onDetachedFromWindow() {
+        stopContentScroll()
+        handler.removeCallbacks(dwellAction)
+        super.onDetachedFromWindow()
+    }
+
     fun getShowError(): Throwable? = lastShowError
 
     fun setOnPreviewClickListener(action: (() -> Unit)?) {
@@ -346,10 +404,17 @@ internal class NotificationPreviewView(
         dismissedAction = action
     }
 
+    /** 短正文确认无需滚动，或超宽正文已滚完时回调；用于恢复气泡停留计时。 */
+    fun setOnContentSettledListener(action: (() -> Unit)?) {
+        contentSettledAction = action
+    }
+
     fun dismiss() {
         if (!attached || dismissing) return
         dismissing = true
-        handler.removeCallbacks(timeoutAction)
+        contentSettledAction = null
+        stopContentScroll()
+        handler.removeCallbacks(dwellAction)
         entranceAnimator?.cancel()
         val startChildrenAlpha = if (childCount == 0) 1f else getChildAt(0).alpha
         val startAlpha = alpha
@@ -392,7 +457,9 @@ internal class NotificationPreviewView(
     }
 
     fun removeImmediately() {
-        handler.removeCallbacks(timeoutAction)
+        contentSettledAction = null
+        stopContentScroll()
+        handler.removeCallbacks(dwellAction)
         handler.removeCallbacks(fluidCloudPollAction)
         val entrance = entranceAnimator
         if (entrance != null) {
@@ -499,18 +566,14 @@ internal class NotificationPreviewView(
         )
         val bodyWidth = textPaint.measureText(contentView.text.toString())
         return clamp(
-            Math.round(Math.max(appWidth, bodyWidth)) + horizontalPadding * 2 +
-                (if (iconView == null) 0 else dp(44f)) + dp(8f),
+            Math.round(Math.max(appWidth, bodyWidth)) + horizontalPadding * 2 + dp(8f),
             dp(180f), dp(360f),
         )
     }
 
     /**
-     * 配置浮层文字：
-     * 1. 字号不会小于 minimumSp，避免过小；
-     * 2. 一行放不下且允许扩展时，自动增加至两行；
-     * 3. 仍放不下时使用省略号；
-     * 4. 返回实际需要的行高（dp）。
+     * 标题保持单行，超长时省略；返回实际需要的行高（px）。
+     * 正文的溢出滚动由 contentView 自己处理。
      */
     private fun configureText(
         view: TextView,
@@ -518,7 +581,6 @@ internal class NotificationPreviewView(
         preferredSp: Float,
         minimumSp: Float,
         availableWidth: Int,
-        canExpand: Boolean,
     ): Int {
         view.text = text
         view.textScaleX = 1f
@@ -534,19 +596,7 @@ internal class NotificationPreviewView(
             return oneLineHeight
         }
 
-        if (canExpand) {
-            // 尝试两行显示，字号不压缩
-            view.setSingleLine(false)
-            view.maxLines = 2
-            view.ellipsize = TextUtils.TruncateAt.END
-            view.measure(
-                View.MeasureSpec.makeMeasureSpec(availableWidth, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-            )
-            return view.measuredHeight
-        }
-
-        // 不允许扩展：仅按最小字号压缩，仍超长则省略
+        // 仅按最小字号压缩，仍超长则省略
         val scaledSp = Math.max(minimumSp, preferredSp * availableWidth / measured)
         view.setTextSize(TypedValue.COMPLEX_UNIT_SP, scaledSp)
         measured = view.paint.measureText(text)
@@ -815,10 +865,6 @@ internal class NotificationPreviewView(
         for (i in 0 until childCount) {
             val child = getChildAt(i)
             child.alpha = alpha
-            if (child is ImageView) {
-                val drawable = child.drawable
-                if (drawable != null) drawable.alpha = 255
-            }
         }
     }
 
@@ -902,6 +948,7 @@ internal class NotificationPreviewView(
         Math.round(value * resources.displayMetrics.density)
 
     private companion object {
+        const val PREVIEW_DWELL_MS = 3_000L
         const val SIDE_LEFT = 0
         const val SIDE_RIGHT = 1
         const val SIDE_ABOVE = 2

@@ -333,16 +333,11 @@ private fun previewSummary(settings: ModuleSettingsSnapshot): String {
                 R.string.bubble_preview_edge_off
             },
         )
-    val duration =
-        if (settings.bubblePreviewDynamicTimeout) {
-            stringResource(R.string.bubble_preview_dynamic_on)
-        } else {
-            stringResource(
-                R.string.bubble_preview_dynamic_off,
-                settings.bubblePreviewTimeoutSeconds,
-            )
-        }
-    return stringResource(R.string.bubble_preview_summary_on, edge, duration)
+    return stringResource(
+        R.string.bubble_preview_summary_on,
+        edge,
+        stringResource(R.string.bubble_preview_fixed_dwell),
+    )
 }
 
 @Composable
@@ -720,39 +715,6 @@ private fun BubblePreviewPage(
                     summary = stringResource(R.string.bubble_edge_only_summary),
                     enabled = bubbleEditable && settings.bubblePreviewEnabled,
                     startAction = { PreferenceIcon(Icons.Rounded.Notifications, bubbleEditable) },
-                )
-                SwitchPreference(
-                    checked = settings.bubblePreviewDynamicTimeout,
-                    onCheckedChange = { value ->
-                        onSettingsChange { it.copy(bubblePreviewDynamicTimeout = value) }
-                    },
-                    title = stringResource(R.string.bubble_preview_dynamic_title),
-                    summary = stringResource(R.string.bubble_preview_dynamic_summary),
-                    enabled = bubbleEditable && settings.bubblePreviewEnabled,
-                    startAction = { PreferenceIcon(Icons.Rounded.Tune, bubbleEditable) },
-                )
-                RemoteDpSliderPreference(
-                    icon = Icons.Rounded.Tune,
-                    confirmedValue = settings.bubblePreviewTimeoutSeconds,
-                    isUpdating = state.isUpdating,
-                    enabled =
-                        bubbleEditable && settings.bubblePreviewEnabled &&
-                            !settings.bubblePreviewDynamicTimeout,
-                    title = stringResource(R.string.bubble_preview_timeout_title),
-                    summary = stringResource(R.string.bubble_preview_timeout_summary),
-                    minDp = ModulePreferences.MIN_BUBBLE_PREVIEW_TIMEOUT_SECONDS,
-                    maxDp = ModulePreferences.MAX_BUBBLE_PREVIEW_TIMEOUT_SECONDS,
-                    coerceDp = ModulePreferences::coerceBubblePreviewTimeoutSeconds,
-                    onPreviewChange = {},
-                    onCommit = { value ->
-                        onSettingsChange {
-                            it.copy(
-                                bubblePreviewTimeoutSeconds =
-                                    ModulePreferences.coerceBubblePreviewTimeoutSeconds(value),
-                            )
-                        }
-                    },
-                    showDpUnit = false,
                 )
                 RemoteDpSliderPreference(
                     icon = Icons.Rounded.Layers,

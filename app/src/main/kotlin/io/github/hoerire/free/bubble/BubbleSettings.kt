@@ -23,8 +23,6 @@ internal data class BubbleSettings(
     val previewSuppressBanner: Boolean,
     val previewEdgeOnly: Boolean,
     val previewAlpha: Int,
-    val previewTimeoutSeconds: Int,
-    val previewDynamicTimeout: Boolean,
     val autoDismiss: Boolean,
     /** 到点直接消失（既不贴边收起也不原地变暗）。 */
     val dismissOnTimeout: Boolean = ModulePreferences.DEFAULT_BUBBLE_DISMISS_ON_TIMEOUT,
@@ -104,8 +102,6 @@ internal data class BubbleSettings(
                 previewSuppressBanner = ModulePreferences.DEFAULT_BUBBLE_PREVIEW_SUPPRESS_BANNER,
                 previewEdgeOnly = ModulePreferences.DEFAULT_BUBBLE_PREVIEW_EDGE_ONLY,
                 previewAlpha = ModulePreferences.DEFAULT_BUBBLE_PREVIEW_ALPHA,
-                previewTimeoutSeconds = ModulePreferences.DEFAULT_BUBBLE_PREVIEW_TIMEOUT_SECONDS,
-                previewDynamicTimeout = ModulePreferences.DEFAULT_BUBBLE_PREVIEW_DYNAMIC_TIMEOUT,
                 autoDismiss = ModulePreferences.DEFAULT_BUBBLE_AUTO_DISMISS,
                 dismissOnTimeout = ModulePreferences.DEFAULT_BUBBLE_DISMISS_ON_TIMEOUT,
                 noticeOnly = ModulePreferences.DEFAULT_BUBBLE_NOTICE_ONLY,
@@ -133,11 +129,6 @@ internal data class BubbleSettings(
                 previewSuppressBanner = snapshot.bubblePreviewSuppressBanner,
                 previewEdgeOnly = snapshot.bubblePreviewEdgeOnly,
                 previewAlpha = ModulePreferences.coerceBubblePreviewAlpha(snapshot.bubblePreviewAlpha),
-                previewTimeoutSeconds =
-                    ModulePreferences.coerceBubblePreviewTimeoutSeconds(
-                        snapshot.bubblePreviewTimeoutSeconds,
-                    ),
-                previewDynamicTimeout = snapshot.bubblePreviewDynamicTimeout,
                 autoDismiss = snapshot.bubbleAutoDismiss,
                 dismissOnTimeout = snapshot.bubbleDismissOnTimeout,
                 noticeOnly = snapshot.bubbleNoticeOnly,

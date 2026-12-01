@@ -28,7 +28,9 @@ internal class StatusTickerController(
     private val handler = Handler(Looper.getMainLooper())
     private var overlay: StatusScrollOverlay? = null
     private var root: ViewGroup? = null
-    private var tickingKey: String? = null
+    private var tickingIdentity: BubbleIdentity? = null
+    private val tickingKey: String? get() = tickingIdentity?.notificationKey
+    private val previewGate = PreviewTickerGate()
     private var pending: PendingTicker? = null
     private var scannerAttempts = 0
     private val scanAction = Runnable { scanRoots() }
@@ -60,22 +62,23 @@ internal class StatusTickerController(
             logger("STATUS_TICKER_SKIP_EXCLUDED_" + identity.whitelistKey, null)
             return
         }
+        if (previewGate.blocks(identity)) return
         val text = buildText(payload)
         if (text.isBlank()) return
         // 同一条通知的更新不打断；正在滚另一条时排队，让当前这一轮先走完。
         if (overlay?.isShowing() == true) {
             if (sbn.key != null && sbn.key == tickingKey) return
-            pending = PendingTicker(sbn.key, text, config.statusScrollRounds, config.statusScrollSpeed)
+            pending = PendingTicker(identity, text, config.statusScrollRounds, config.statusScrollSpeed)
             runCatching { overlay?.finishCurrentRoundSoon() }
             return
         }
         val target = root
         if (target == null) {
-            pending = PendingTicker(sbn.key, text, config.statusScrollRounds, config.statusScrollSpeed)
+            pending = PendingTicker(identity, text, config.statusScrollRounds, config.statusScrollSpeed)
             ensureScanner()
             return
         }
-        show(target, sbn.key, text, config.statusScrollRounds, config.statusScrollSpeed)
+        show(target, identity, text, config.statusScrollRounds, config.statusScrollSpeed)
     }
 
     /** 设置关闭/模块关闭时立刻收回，正显示的那条也一起停。 */
@@ -89,7 +92,7 @@ internal class StatusTickerController(
     }
 
     fun removeAll() {
-        tickingKey = null
+        tickingIdentity = null
         pending = null
         runCatching { overlay?.removeImmediately() }
     }
@@ -103,7 +106,7 @@ internal class StatusTickerController(
     fun stopFor(key: String?) {
         if (key == null) return
         if (key == tickingKey) {
-            tickingKey = null
+            tickingIdentity = null
             pending = null
             handler.removeCallbacks(scanAction)
             runCatching { overlay?.removeImmediately() }
@@ -112,13 +115,28 @@ internal class StatusTickerController(
         if (pending?.key == key) pending = null
     }
 
+    /** 内容卡展示期间，同应用/同用户的滚动与排队项都让位给内容卡。 */
+    fun beginPreview(owner: Any, identity: BubbleIdentity) {
+        previewGate.begin(owner, identity)
+        if (pending?.identity?.let(previewGate::blocks) == true) pending = null
+        if (tickingIdentity?.let(previewGate::blocks) == true) {
+            tickingIdentity = null
+            runCatching { overlay?.removeImmediately(force = true) }
+        }
+    }
+
+    fun endPreview(owner: Any) {
+        previewGate.end(owner)
+    }
+
     private fun show(
         host: ViewGroup,
-        key: String?,
+        identity: BubbleIdentity,
         text: String,
         rounds: Int,
         speed: Int,
     ) {
+        if (previewGate.blocks(identity)) return
         val view = overlay ?: StatusScrollOverlay(context).also { created ->
             created.setFinishedAction { onFinished() }
             overlay = created
@@ -129,15 +147,15 @@ internal class StatusTickerController(
         // 文字本身已经以应用名开头（见 buildText），图标去掉反而更稳定。
         runCatching { view.show(text, rounds, speed) }
             .onFailure { logger("STATUS_TICKER_SHOW_FAILED", it) }
-        tickingKey = key
+        tickingIdentity = identity
     }
 
     private fun onFinished() {
-        tickingKey = null
+        tickingIdentity = null
         val next = pending ?: return
         pending = null
         val host = root ?: return
-        show(host, next.key, next.text, next.rounds, next.speed)
+        show(host, next.identity, next.text, next.rounds, next.speed)
     }
 
     private fun buildText(payload: BubblePayload): String =
@@ -162,7 +180,7 @@ internal class StatusTickerController(
         val pendingNow = pending
         if (pendingNow != null) {
             pending = null
-            show(host, pendingNow.key, pendingNow.text, pendingNow.rounds, pendingNow.speed)
+            show(host, pendingNow.identity, pendingNow.text, pendingNow.rounds, pendingNow.speed)
         } else {
             runCatching { overlay?.attachTo(host) }
         }
@@ -174,16 +192,15 @@ internal class StatusTickerController(
         val contentId = systemUiResourceId("status_bar_contents", "id")
         val start = startId.takeIf { it != 0 }?.let { candidate.findViewById<View>(it) }
         val content = contentId.takeIf { it != 0 }?.let { candidate.findViewById<View>(it) }
-        var host = start as? ViewGroup
-        if (host == null || host.measuredWidth < dp(120f)) {
-            val contentGroup = content as? ViewGroup
-            if (contentGroup != null &&
-                contentGroup.measuredWidth > (host?.measuredWidth ?: 0)
-            ) {
-                host = contentGroup
-            }
-        }
-        if (host != null) return host
+        // 左侧 start-side 会随时钟/通知图标显隐改变宽度，不能因为某一帧
+        // 超过 120dp 就把滚动条长期挂在它上面。Overlay 同样受宿主边界裁剪。
+        // 优先用完整状态栏内容区，右界仍由挖孔/系统图标/流体云避让计算。
+        // 首次 inflate 尚未测量时也保留这一选择，后续布局会补齐尺寸。
+        val contentGroup = content as? ViewGroup
+            ?: contentId.takeIf { it != 0 }
+                ?.let { candidate.rootView.findViewById<View>(it) as? ViewGroup }
+        if (contentGroup != null) return contentGroup
+        if (start is ViewGroup) return start
         // ROM 改名时按时钟视图反查父容器，与参考实现一致。
         val clock = findClockView(candidate)
         return clock?.parent as? ViewGroup ?: candidate
@@ -245,9 +262,6 @@ internal class StatusTickerController(
         runCatching {
             context.resources.getIdentifier(name, type, "com.android.systemui")
         }.getOrDefault(0)
-
-    private fun dp(value: Float): Int =
-        Math.round(value * context.resources.displayMetrics.density)
 
     // ---- 钩子 -----------------------------------------------------------------
 
@@ -343,11 +357,13 @@ internal class StatusTickerController(
     }
 
     private data class PendingTicker(
-        val key: String?,
+        val identity: BubbleIdentity,
         val text: String,
         val rounds: Int,
         val speed: Int,
-    )
+    ) {
+        val key: String? get() = identity.notificationKey
+    }
 
     private companion object {
         const val SCAN_INTERVAL_MS = 500L

@@ -4,8 +4,39 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.config.ModulePreferences
 
 class HorizontalTickerMotionTest {
+    @Test
+    fun sharedSpeedSettingUsesPixelsPerSecondAcrossItsRange() {
+        for (speed in listOf(
+            ModulePreferences.MIN_STATUS_SCROLL_SPEED,
+            ModulePreferences.DEFAULT_STATUS_SCROLL_SPEED,
+            ModulePreferences.MAX_STATUS_SCROLL_SPEED,
+        )) {
+            val configured = ModulePreferences.coerceStatusScrollSpeed(speed).toFloat()
+            assertEquals(-configured, HorizontalTickerMotion.advanceOffset(0f, 1000L, configured, 2000f), 0.01f)
+        }
+    }
+
+    @Test
+    fun previewScrollEndsWhenTextTailReachesViewportEdge() {
+        // 内容卡是 TextView：最大滚动量是「文本宽 - 视口宽」，不是整条文本宽。
+        val textWidth = 1000f
+        val viewport = 400f
+        val scrollRange = textWidth - viewport
+        val result = HorizontalTickerMotion.advanceOffset(0f, 60_000L, 100f, scrollRange)
+        assertEquals(-scrollRange, result, 0.01f)
+    }
+
+    @Test
+    fun changingSpeedContinuesFromCurrentProgress() {
+        val first = HorizontalTickerMotion.advanceOffset(0f, 500L, 40f, 2000f)
+        val updated = HorizontalTickerMotion.advanceOffset(first, 500L, 300f, 2000f)
+        assertEquals(-20f, first, 0.01f)
+        assertEquals(-170f, updated, 0.01f)
+    }
+
     @Test
     fun `长文本比可视区宽时才滚`() {
         assertTrue(HorizontalTickerMotion.shouldScroll(900f, 523f))

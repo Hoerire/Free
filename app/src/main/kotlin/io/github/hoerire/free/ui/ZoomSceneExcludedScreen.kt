@@ -10,6 +10,7 @@ import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -45,22 +46,25 @@ internal fun ZoomSceneExcludedScreen(
     onZoomSceneExcludedChange: (ZoomScenario, List<String>) -> Unit,
 ) {
     var scenario by remember { mutableStateOf(ZoomScenario.Notice) }
-    var query by remember { mutableStateOf("") }
+    var query by remember(scenario) { mutableStateOf("") }
     val enabled = state.settingsEditable
     val excluded = state.settings.zoomSceneExcluded[scenario].orEmpty()
     val appEntries = remember(apps) { apps.filter { it.target is PinnedTarget.App } }
     val candidates =
-        remember(appEntries, query) {
-            if (query.isBlank()) {
-                appEntries
-            } else {
-                appEntries.filter {
-                    it.label.contains(query, ignoreCase = true) ||
-                        it.packageName.contains(query, ignoreCase = true)
+        remember(appEntries, query, excluded) {
+            val matchingEntries =
+                if (query.isBlank()) {
+                    appEntries
+                } else {
+                    appEntries.filter {
+                        it.label.contains(query, ignoreCase = true) ||
+                            it.packageName.contains(query, ignoreCase = true)
+                    }
                 }
-            }
+            matchingEntries.sortedByDescending { it.packageName in excluded }
         }
-    SettingsPage(title = stringResource(R.string.zoom_scene_excluded_screen_title), onBack = onBack) {
+    key(scenario) {
+        SettingsPage(title = stringResource(R.string.zoom_scene_excluded_screen_title), onBack = onBack) {
         item(key = "hint") {
             SectionTitle(text = stringResource(R.string.zoom_scene_excluded_hint))
         }
@@ -87,9 +91,9 @@ internal fun ZoomSceneExcludedScreen(
                 singleLine = true,
             )
         }
-        item(key = "list") {
-            SettingsGroup(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                when {
+            item(key = "list") {
+                SettingsGroup(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                    when {
                     appsLoading ->
                         BasicComponent(
                             title = stringResource(R.string.available_apps_loading),
@@ -133,6 +137,7 @@ internal fun ZoomSceneExcludedScreen(
                                 },
                             )
                         }
+                    }
                 }
             }
         }

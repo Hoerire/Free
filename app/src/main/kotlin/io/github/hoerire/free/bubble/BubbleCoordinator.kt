@@ -584,7 +584,6 @@ internal class BubbleCoordinator(
         val preview =
             NotificationPreviewView(
                 context,
-                payloads.clone(item.payload.icon ?: item.payload.appIcon),
                 item.payload.appName,
                 item.payload.title,
                 item.payload.body,
@@ -592,6 +591,7 @@ internal class BubbleCoordinator(
                 settings.previewAutoWidth,
                 settings.previewWidthDp,
                 settings.previewOverlayAlpha,
+                settings.statusScrollSpeed,
             )
         preview.setOnPreviewClickListener {
             preview.dismiss()
@@ -607,6 +607,9 @@ internal class BubbleCoordinator(
             }
         }
         preview.setOnDismissedListener {
+            // 提前收回（点按/换队首/气泡被收掉）也要恢复气泡计时；已恢复过则不会重排。
+            bubble.resumeTimeout()
+            statusTicker?.endPreview(preview)
             windows.forgetPreview(preview)
             val current = windows.bubble
             if (current === bubble) {
@@ -619,46 +622,27 @@ internal class BubbleCoordinator(
                 }
             }
         }
+        // 内容卡展开期间气泡不计时；短正文确认后或长正文滚完后由 settled 回调恢复。
+        bubble.suspendTimeout()
+        preview.setOnContentSettledListener { bubble.resumeTimeout() }
         bubble.setLandingAnimationSuppressed(true)
-        val timeout = previewTimeoutFor(item.payload)
-        if (!windows.showPreview(preview, bubble.previewAnchorBounds(), settings.previewPosition, timeout)) {
+        if (!windows.showPreview(preview, bubble.previewAnchorBounds(), settings.previewPosition)) {
             windows.forgetPreview(preview)
+            bubble.resumeTimeout()
             bubble.setLandingAnimationSuppressed(false)
             log("BUBBLE_PREVIEW_REJECTED", preview.getShowError())
             return
         }
+        statusTicker?.beginPreview(preview, item.identity)
         handler.removeCallbacks(anchorTick)
         handler.post(anchorTick)
-        log("BUBBLE_PREVIEW_SHOWN_" + item.packageName + "_" + timeout + "s", null)
+        log("BUBBLE_PREVIEW_SHOWN_" + item.packageName + "_dwell3s", null)
     }
 
     private fun dismissPreview(animated: Boolean) {
         handler.removeCallbacks(anchorTick)
         windows.dismissPreview(animated)
         windows.bubble?.setLandingAnimationSuppressed(false)
-    }
-
-    /** 固定超时是下限，正文越长给的时间越多；上限 60s。 */
-    private fun previewTimeoutFor(payload: BubblePayload): Int {
-        if (!settings.previewDynamicTimeout) return settings.previewTimeoutSeconds
-        val text = payload.title.trim() + "\n" + payload.body.trim()
-        var cjk = 0
-        var latin = 0
-        var whitespace = 0
-        for (ch in text) {
-            when {
-                ch.isWhitespace() -> whitespace++
-                ch.code in 0x2E80..0x9FFF -> cjk++
-                else -> latin++
-            }
-        }
-        val seconds =
-            1.8f + cjk / 8.5f + latin / 15f + whitespace / 45f +
-                if (payload.title.isNotEmpty()) 0.8f else 0f
-        return maxOf(
-            settings.previewTimeoutSeconds,
-            minOf(60, maxOf(3, kotlin.math.ceil(seconds.toDouble()).toInt())),
-        )
     }
 
 
@@ -976,6 +960,7 @@ internal class BubbleCoordinator(
             log(if (updated.active) "BUBBLE_FEATURE_ON" else "BUBBLE_FEATURE_OFF", null)
         }
         statusTicker?.applySettings(updated)
+        windows.preview?.setScrollSpeed(updated.statusScrollSpeed)
         // 常亮建议的轮询跟随开关，关掉就立刻停手并释放已经拿到的常亮。
         suggestions?.onSettingsChanged()
         if (!updated.active) {
