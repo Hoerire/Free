@@ -93,6 +93,7 @@ class MainActivity : ComponentActivity() {
                     onZoomSceneExcludedChange = repository::setZoomSceneExcluded,
                     onAutoCloseWindowChange = repository::setAutoCloseWindow,
                     onFloatKeepAliveChange = repository::setFloatKeepAlive,
+                    onFloatHandleWhiteBarChange = repository::setFloatHandleWhiteBar,
                     onFloatHandleMaxCountChange = repository::setFloatHandleMaxCount,
                     onLongPressMuteChange = repository::setLongPressMute,
                     onPredictiveBackEnabledChange = repository::setPredictiveBackEnabled,

@@ -3,6 +3,7 @@ package io.github.hoerire.free.ui
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.CropPortrait
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.ElectricalServices
 import androidx.compose.material.icons.rounded.Layers
@@ -58,6 +59,7 @@ internal fun ZoomOptionsScreen(
     onZoomLandscapeSideChange: (LandscapeZoomSide) -> Unit,
     onHideZoomInRecentsChange: (Boolean) -> Unit,
     onFloatKeepAliveChange: (Boolean) -> Unit,
+    onFloatHandleWhiteBarChange: (Boolean) -> Unit,
     onFloatHandleMaxCountChange: (Int) -> Unit,
     onNavigateToAutoDock: () -> Unit,
     onNavigateToZoomExcluded: () -> Unit,
@@ -189,6 +191,15 @@ internal fun ZoomOptionsScreen(
                     summary = stringResource(R.string.float_keep_alive_summary),
                     enabled = sub,
                     startAction = { PreferenceIcon(Icons.Rounded.ElectricalServices, sub) },
+                )
+                // 贴边白条：紧跟在贴边挂机下面，只换浮标收起态的外观。
+                SwitchPreference(
+                    checked = state.settings.floatHandleWhiteBar,
+                    onCheckedChange = onFloatHandleWhiteBarChange,
+                    title = stringResource(R.string.float_handle_white_bar_title),
+                    summary = stringResource(R.string.float_handle_white_bar_summary),
+                    enabled = sub,
+                    startAction = { PreferenceIcon(Icons.Rounded.CropPortrait, sub) },
                 )
                 // 自动贴边：名单非空即开启，进二级页维护名单。
                 ArrowPreference(

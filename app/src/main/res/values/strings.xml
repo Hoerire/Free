@@ -208,6 +208,8 @@
     <string name="auto_dock_empty_summary">添加后，这些应用上滑返回桌面时自动贴边；小窗状态不触发</string>
     <string name="float_keep_alive_title">贴边挂机</string>
     <string name="float_keep_alive_summary">收成贴边浮标后保持应用继续运行</string>
+    <string name="float_handle_white_bar_title">贴边白条</string>
+    <string name="float_handle_white_bar_summary">浮标收起时显示为白色竖条；点开仍按系统逻辑展开应用图标</string>
     <string name="float_handle_max_title">贴边数量</string>
     <string name="float_handle_max_summary">同时保留的浮标个数，最多 12 个</string>
     <string name="handle_swipe_up_to_mini_title">快速上滑</string>

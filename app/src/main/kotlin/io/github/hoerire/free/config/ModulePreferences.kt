@@ -243,6 +243,14 @@ internal object ModulePreferences {
     const val KEY_FLOAT_KEEP_ALIVE = "float_keep_alive_v1"
     const val DEFAULT_FLOAT_KEEP_ALIVE = false
 
+    /**
+     * 贴边白条：贴边浮标收起时显示为白色胶囊竖条，而不是应用图标。
+     *
+     * 只换外观：点开仍走系统原来的展开/打开逻辑（单浮标直接打开，多浮标先展开图标列表）。
+     */
+    const val KEY_FLOAT_HANDLE_WHITE_BAR = "float_handle_white_bar_v1"
+    const val DEFAULT_FLOAT_HANDLE_WHITE_BAR = false
+
     /** 「禁用浮窗」默认屏蔽项的一次性迁移标记；写过一次设置后就不再自动补。 */
     const val KEY_ZOOM_EXCLUDED_LINKER_MIGRATED = "zoom_excluded_linker_migrated_v1"
 

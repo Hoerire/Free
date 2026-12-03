@@ -16,7 +16,7 @@ internal class SystemServerHookInstaller(
     private val environment = ModuleEnvironmentState(configuration) { code, exception ->
         ModuleLog.warn(code, exception)
     }
-    private val autoDock = AutoDockHook(configuration)
+    private val autoDock = AutoDockHook(module, configuration)
 
     fun install(classLoader: ClassLoader) {
         // 本进程内其他类（如 ColorOsFreeformLauncher）的诊断日志同样写入 LSPosed 日志文件。
@@ -55,6 +55,8 @@ internal class SystemServerHookInstaller(
         CenterZoomWindowHook(module, configuration).install(classLoader)
         // 系统增强：小窗拖到左右边缘变全屏（放开系统本来就有的侧边缩放与最大化判定）。
         EdgeDragFullScreenHook(module, configuration).install(classLoader)
+        // 贴边白条：只换浮标收起态的外观，展开/点击仍走系统自己的图标列表逻辑。
+        FloatHandleWhiteBarHook(module, configuration).install(classLoader)
         // 内容拖拽：给名单里的应用补通用拖拽白名单（名单为空即关，只改「能不能拖」）。
         DragUnlockHookInstaller(module, configuration, environment).install(classLoader)
         // 系统 Home 手势的指针监听器不认挖角，也不受抢流影响，单独在入口吞掉角区按下。
@@ -82,6 +84,8 @@ internal class SystemServerHookInstaller(
         // 分身通知的深链 Intent：在通知入库时捕获，供 SystemUI 点气泡时在目标用户里重建发送。
         // 只读字段 + 主线程写设置，不在钩子里跨进程（见 NotificationCloneCaptureHook 的类注释）。
         NotificationCloneCaptureHook(module, configuration).install(classLoader)
+        // 自动贴边：等回桌面转场真正结束后再收窗（finishTransition 钩子）。
+        autoDock.install(classLoader)
         installForegroundObserver(classLoader)
         try {
             // 厂商初始化入口只能反射定位；缺失时保留系统启动流程。

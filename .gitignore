@@ -63,6 +63,8 @@ Thumbs.db
 /BUBBLE_SWITCHES.md
 /*.js
 /*.sh
+# 反编译材料与临时产物：只在私有快照里，绝不进公开仓库
+/materials/
 /tmp/
 /tools/
 /archive/

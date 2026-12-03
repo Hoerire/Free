@@ -145,6 +145,7 @@
 
 - [Flyna](https://github.com/Mangi-11/Flyna)：上游来源，原作者 Mangi-11
 - [BubbleNotify](https://github.com/congree-ci/BubbleNotify)：气泡通知的视觉与动效参考来源，气泡、堆叠、内容浮层与状态栏滚动的绘制逻辑据此转写
+- [coloros-mod](https://github.com/rikumi/coloros-mod/)：贴边白条（小窗贴边显示为白色竖条）的功能与外观参考来源
 - [Flyme](https://www.flyme.com/)：交互设计参考
 - [libxposed API](https://github.com/libxposed/api)：现代 Xposed API
 - [COUI](https://github.com/suqi8/coui)：ColorOS 17 风格组件库，设置页与弹层基于它实现

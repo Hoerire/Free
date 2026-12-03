@@ -27,6 +27,18 @@ internal object OemReflection {
         return runCatching { field.get(instance) }.getOrNull()
     }
 
+    /**
+     * 写私有字段，返回是否成功。
+     *
+     * 只用于「厂商没有 public setter、又必须临时改一个状态位」的场景（例如浮标滑动时的
+     * mScrollState）；业务状态仍应优先走厂商自己的方法。
+     */
+    fun writeField(instance: Any?, name: String, value: Any?): Boolean {
+        val target = instance ?: return false
+        val field = findField(target.javaClass, name) ?: return false
+        return runCatching { field.set(target, value) }.isSuccess
+    }
+
     fun findField(type: Class<*>, name: String): Field? {
         val key = type.name + "#" + name
         fieldCache[key]?.let { return it }

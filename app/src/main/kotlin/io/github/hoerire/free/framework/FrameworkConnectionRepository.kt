@@ -291,6 +291,10 @@ internal class FrameworkConnectionRepository(private val context: Context) {
     fun setFloatKeepAlive(enabled: Boolean) =
         updateSettings { it.copy(floatKeepAlive = enabled) }
 
+    /** 贴边白条：浮标收起时显示为白色竖条；只换外观，展开与打开仍走系统逻辑。 */
+    fun setFloatHandleWhiteBar(enabled: Boolean) =
+        updateSettings { it.copy(floatHandleWhiteBar = enabled) }
+
 
     fun setBlacklistPackages(packages: List<String>) =
         updateSettings { it.copy(blacklistPackages = ModulePreferences.decodePackages(ModulePreferences.encodePackages(packages))) }

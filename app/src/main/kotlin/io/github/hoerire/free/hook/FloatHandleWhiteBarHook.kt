@@ -1,0 +1,632 @@
+package io.github.hoerire.free.hook
+
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
+import android.content.res.Resources
+import android.graphics.Color
+import android.graphics.Point
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.view.View
+import android.widget.FrameLayout
+import io.github.hoerire.free.log.ModuleLog
+import io.github.hoerire.free.log.VerboseLog
+import io.github.hoerire.free.logic.FloatHandleBarGeometry
+import io.github.libxposed.api.XposedInterface
+import io.github.libxposed.api.XposedModule
+import java.lang.ref.WeakReference
+import java.util.WeakHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
+
+/**
+ * 「贴边白条」：把贴边浮标收起来时的图标外观换成一条白色胶囊竖条。
+ *
+ * **只改外观，不改交互**。这是和参考实现（rikumi/coloros-mod）最重要的差别：
+ * 参考实现把容器宽度永久压到 4dp、隐藏图标列表并跳过展开动画，结果点浮标没有任何反应；
+ * 多个浮标时还会退化成「逐个打开最后一个应用」。本模块的做法是：
+ *
+ * - 只有系统处于**半隐藏态（mode 4）**时才把容器换成白条（4dp 宽、距边 8dp）；
+ *   出现后先保持不透明，空闲 [FADE_DELAY_MS] 后变淡到 50%，与官方半隐藏态一致；
+ * - 一进入展开流程（animateToNewMode(2)）立刻恢复原生容器宽度、背景与图标列表，
+ *   展开动画、findViewHolderByScreenLocation 的命中、单浮标直接打开、多浮标点图标打开
+ *   全部沿用系统原有逻辑；
+ * - 收起动画开始前再套回白条，动画本身仍由系统的 spring 执行，不给动画设 setResult(null)。
+ *
+ * 因此：
+ * - 单个浮标：点白条 = 系统原生「打开这个应用」；
+ * - 多个浮标：点白条 = 系统原生展开图标列表，再点图标打开对应应用；
+ * - 长按拖动沿边缘移动时不做宽度覆盖（交给系统的 free 态动画），松手后重新收成白条。
+ *
+ * 全部是私有实现，系统升级后按 [install] 里的逐项探测重新核对；缺任何一项只打诊断码。
+ */
+internal class FloatHandleWhiteBarHook(
+    private val module: XposedModule,
+    private val configuration: ProcessConfiguration,
+) {
+    private val density = Resources.getSystem().displayMetrics.density
+    private val barWidthPx = FloatHandleBarGeometry.barWidthPx(density)
+    private val edgePx = FloatHandleBarGeometry.edgePx(density)
+
+    /** 已被本功能改过外观的浮标 View。只在主线程（钩子 / post 后的回调）里读写。 */
+    private val styled = WeakHashMap<Any, Boolean>()
+
+    /** 见过的浮标 View：设置从关到开时，已收起的浮标要立刻换外观，不能等下次交互。 */
+    private val seen = WeakHashMap<Any, Boolean>()
+
+    /**
+     * 浮标 View + 它所在线程的 Handler。
+     *
+     * 浮标视图挂在 system_server 的 `android.ui` 线程上，而模块回调可能来自主线程/广播线程；
+     * 所有视图操作都必须 post 回**它自己的** Handler。用错线程会直接
+     * `CalledFromWrongThreadException` 崩掉 system_server（已实测）。
+     */
+    private val tracked = CopyOnWriteArrayList<TrackedView>()
+
+    /** 首次套白条前容器的宽度，读不到控制器时用它恢复。 */
+    private val originalWidths = WeakHashMap<Any, Int>()
+
+    /** 每个 View 复用一个白条 drawable，避免高频重建。 */
+    private val drawables = WeakHashMap<Any, GradientDrawable>()
+
+    /** 每个 View 的「空闲变淡」任务：重新收起/重新套白条时取消并按新时长重排。 */
+    private val fades = WeakHashMap<Any, PendingFade>()
+
+    /** 正在执行的变淡动画：展开或拖动时要立即取消，避免和系统的透明度动画抢值。 */
+    private val fadeAnimators = WeakHashMap<Any, ValueAnimator>()
+
+    private val appliedLogged = AtomicBoolean(false)
+    private val restoredLogged = AtomicBoolean(false)
+    private val fadeFailedLogged = AtomicBoolean(false)
+
+    fun install(classLoader: ClassLoader) {
+        val type = OemReflection.loadOrNull(classLoader, FLOAT_HANDLE_VIEW_CLASS)
+        if (type == null) {
+            ModuleLog.warn("FLOAT_WHITE_BAR_NO_CLASS", null)
+            return
+        }
+        val installed =
+            hookComputeCurrentPosition(type) +
+                hookSetCurrentMode(type) +
+                hookAnimateToNewMode(type) +
+                hookUpdateIconStyle(type) +
+                hookComputeAlphaByMode(type) +
+                hookLongPressDrag(type) +
+                hookRefreshOption(type) +
+                hookScrollDrag(type)
+        if (installed == 0) {
+            ModuleLog.warn("FLOAT_WHITE_BAR_NO_METHOD", null)
+        } else {
+            ModuleLog.install("FLOAT_WHITE_BAR_INSTALLED_" + installed + "_w" + barWidthPx + "_e" + edgePx)
+        }
+        // 设置热切换：关掉时把已经改过的浮标恢复原生外观，打开时把已经收起的浮标立刻换掉。
+        // 监听回调可能来自广播线程，视图操作必须回主线程。
+        runCatching {
+            configuration.observe { snapshot ->
+                val active = snapshot.floatHandleWhiteBarActive
+                // 不能统一 post 到主线程：每个浮标视图都要回到自己的 android.ui 线程。
+                for (entry in tracked) {
+                    val view = entry.ref.get() ?: continue
+                    entry.handler.post { onSettingChanged(view, active) }
+                }
+            }
+        }.onFailure { ModuleLog.warn("FLOAT_WHITE_BAR_OBSERVE_FAILED", it) }
+    }
+
+    /**
+     * 系统算出的收起点是「半隐藏」位置（贴着屏幕边缘）。白条要距边 8dp，
+     * 所以只在 mode 4 改写返回 Point 的 x；y 完全沿用系统，不自己算高度。
+     */
+    private fun hookComputeCurrentPosition(type: Class<*>): Int {
+        val method =
+            OemReflection.findMethod(type, "computeCurrentPosition", Int::class.javaPrimitiveType!!)
+                ?: run {
+                    ModuleLog.warn("FLOAT_WHITE_BAR_NO_POSITION", null)
+                    return 0
+                }
+        return runCatching {
+            method.isAccessible = true
+            module.hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId("free.system.float_white_bar.position")
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    if (!configuration.snapshot.floatHandleWhiteBarActive) return@intercept result
+                    val mode = chain.getArg(0) as? Int ?: return@intercept result
+                    if (mode != MODE_HALF) return@intercept result
+                    val view = chain.thisObject ?: return@intercept result
+                    val point = result as? Point ?: return@intercept result
+                    remember(view)
+                    val screenWidth = screenWidthPx(view) ?: return@intercept result
+                    point.x = FloatHandleBarGeometry.x(sideOf(view), screenWidth, barWidthPx, edgePx)
+                    result
+                }
+            1
+        }.getOrElse {
+            ModuleLog.warn("FLOAT_WHITE_BAR_POSITION_HOOK_FAILED", it)
+            0
+        }
+    }
+
+    /**
+     * 模式变化是「外观切换」的唯一收口：进入半隐藏态就换白条，进入展开态就恢复原生。
+     *
+     * 宽度、背景、图标透明度都只在宽度/引用不同时写入，系统高频调用不会反复触发布局。
+     */
+    private fun hookSetCurrentMode(type: Class<*>): Int {
+        val method =
+            OemReflection.findMethod(type, "setCurrentMode", Int::class.javaPrimitiveType!!)
+                ?: run {
+                    ModuleLog.warn("FLOAT_WHITE_BAR_NO_MODE", null)
+                    return 0
+                }
+        return runCatching {
+            method.isAccessible = true
+            module.hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId("free.system.float_white_bar.mode")
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    val mode = chain.getArg(0) as? Int ?: return@intercept result
+                    val view = chain.thisObject ?: return@intercept result
+                    if (isDragging(view)) return@intercept result
+                    remember(view)
+                    if (!configuration.snapshot.floatHandleWhiteBarActive) {
+                        // 设置刚被关掉时，广播回调可能比这次模式变化晚一拍：这里顺路恢复。
+                        restore(view, mode, clear = true)
+                        return@intercept result
+                    }
+                    if (mode == MODE_HALF) applyBar(view, reposition = true) else restore(view, mode, clear = false)
+                    result
+                }
+            1
+        }.getOrElse {
+            ModuleLog.warn("FLOAT_WHITE_BAR_MODE_HOOK_FAILED", it)
+            0
+        }
+    }
+
+    /**
+     * 展开/收起动画开始前先把容器几何切到目标形态。
+     *
+     * 必须在这里切，不能等动画结束再切：展开动画会用容器的宽度与图标列表的布局，
+     * 等结束才恢复的话，整个展开过程都被 4dp 容器裁掉，用户看到的就是「点了没反应」。
+     */
+    private fun hookAnimateToNewMode(type: Class<*>): Int {
+        val method = OemReflection.findMethodByArity(type, "animateToNewMode", 2) ?: run {
+            ModuleLog.warn("FLOAT_WHITE_BAR_NO_ANIM", null)
+            return 0
+        }
+        return runCatching {
+            method.isAccessible = true
+            module.hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId("free.system.float_white_bar.anim")
+                .intercept { chain ->
+                    val toMode = chain.getArg(0) as? Int
+                    val view = chain.thisObject
+                    if (view != null && toMode != null && configuration.snapshot.floatHandleWhiteBarActive) {
+                        remember(view)
+                        if (toMode == MODE_FULL) {
+                            // 恢复原生宽度与图标，随后系统自己的 animateToExpand() 才能正常跑。
+                            restore(view, MODE_FULL, clear = false)
+                        } else if (toMode == MODE_HALF && !isDragging(view)) {
+                            // 白条在收起动画开始时就位；位置由 spring 动画负责，这里不硬改 translationX。
+                            applyBar(view, reposition = false)
+                        }
+                    }
+                    chain.proceed()
+                }
+            1
+        }.getOrElse {
+            ModuleLog.warn("FLOAT_WHITE_BAR_ANIM_HOOK_FAILED", it)
+            0
+        }
+    }
+
+    /** 框架每次刷新图标都会 setBackgroundColor，这里在它之后按当前模式补一次外观。 */
+    private fun hookUpdateIconStyle(type: Class<*>): Int {
+        val method = OemReflection.findMethodByArity(type, "updateIconStyle", 2) ?: run {
+            ModuleLog.warn("FLOAT_WHITE_BAR_NO_STYLE", null)
+            return 0
+        }
+        return runCatching {
+            method.isAccessible = true
+            module.hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId("free.system.float_white_bar.style")
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    val view = chain.thisObject ?: return@intercept result
+                    if (isDragging(view)) return@intercept result
+                    remember(view)
+                    if (!configuration.snapshot.floatHandleWhiteBarActive) {
+                        restore(view, currentMode(view), clear = true)
+                    } else if (currentMode(view) == MODE_HALF) {
+                        applyBar(view, reposition = true)
+                    } else {
+                        restore(view, currentMode(view), clear = false)
+                    }
+                    result
+                }
+            1
+        }.getOrElse {
+            ModuleLog.warn("FLOAT_WHITE_BAR_STYLE_HOOK_FAILED", it)
+            0
+        }
+    }
+
+    /**
+     * 半隐藏态原生是 50% 透明。白条要求不透明，所以只把 mode 4 的 alpha 改成 1；
+     * 展开态仍是 1，收起动画由 1 到 1，不会闪一下变淡。
+     */
+    private fun hookComputeAlphaByMode(type: Class<*>): Int {
+        val method =
+            OemReflection.findMethod(type, "computeAlphaByMode", Int::class.javaPrimitiveType!!) ?: run {
+                ModuleLog.warn("FLOAT_WHITE_BAR_NO_ALPHA", null)
+                return 0
+            }
+        return runCatching {
+            method.isAccessible = true
+            module.hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId("free.system.float_white_bar.alpha")
+                .intercept { chain ->
+                    val original = chain.proceed()
+                    if (!configuration.snapshot.floatHandleWhiteBarActive) return@intercept original
+                    val mode = chain.getArg(0) as? Int
+                    if (mode == MODE_HALF) ALPHA_OPAQUE else original
+                }
+            1
+        }.getOrElse {
+            ModuleLog.warn("FLOAT_WHITE_BAR_ALPHA_HOOK_FAILED", it)
+            0
+        }
+    }
+
+    /**
+     * 长按拖动开始时把原生外观（宽度、背景、图标）先还回去。
+     *
+     * 白条态下容器只有 4dp、图标 alpha=0；如果直接进入 free 态，拖动过程中会变成一条
+     * 变宽的白色圆角块、没有图标。这里只恢复外观，松手后由 setCurrentMode(4) 再收成白条。
+     * 该入口缺失时不影响点击/展开，只影响拖动观感，所以按可选处理。
+     */
+    private fun hookLongPressDrag(type: Class<*>): Int {
+        val method = OemReflection.findMethodByArity(type, "handleLongPressToDragFreeState", 0)
+            ?: run {
+                ModuleLog.warn("FLOAT_WHITE_BAR_NO_DRAG", null)
+                return 0
+            }
+        return runCatching {
+            method.isAccessible = true
+            module.hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId("free.system.float_white_bar.drag")
+                .intercept { chain ->
+                    val view = chain.thisObject
+                    if (view != null && configuration.snapshot.floatHandleWhiteBarActive) {
+                        remember(view)
+                        restore(view, MODE_FREE, clear = false)
+                        // 空闲淡出后 transitionAlpha 是 0.5；free 态的动画因为 from/to 都是 1
+                        // 不会自己纠正，这里手动拉回不透明，拖动时才不会一直是暗的。
+                        containerOf(view)?.let { container ->
+                            if (container.transitionAlpha != 1f) container.transitionAlpha = 1f
+                        }
+                    }
+                    chain.proceed()
+                }
+            1
+        }.getOrElse {
+            ModuleLog.warn("FLOAT_WHITE_BAR_DRAG_HOOK_FAILED", it)
+            0
+        }
+    }
+
+    /**
+     * 旋转 / 刷新入口 exeRefreshOption() 会在最后把容器背景写回系统颜色，
+     * 这一步排在 updateIconStyle 之后，所以必须在它之后补一次白条，否则转屏后白条变回色块。
+     */
+    private fun hookRefreshOption(type: Class<*>): Int {
+        val method = OemReflection.findMethodByArity(type, "exeRefreshOption", 0) ?: run {
+            ModuleLog.warn("FLOAT_WHITE_BAR_NO_REFRESH", null)
+            return 0
+        }
+        return runCatching {
+            method.isAccessible = true
+            module.hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId("free.system.float_white_bar.refresh")
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    val view = chain.thisObject ?: return@intercept result
+                    if (!configuration.snapshot.floatHandleWhiteBarActive) return@intercept result
+                    remember(view)
+                    if (isDragging(view)) return@intercept result
+                    if (currentMode(view) == MODE_HALF) applyBar(view, reposition = true)
+                    result
+                }
+            1
+        }.getOrElse {
+            ModuleLog.warn("FLOAT_WHITE_BAR_REFRESH_HOOK_FAILED", it)
+            0
+        }
+    }
+
+    /**
+     * 直接上下滑动被厂商角度闸拦住的补丁。
+     *
+     * 原厂 `doScrollHandleView` 要求整段位移与竖直方向夹角 ≤ 约 20°
+     * （SCROLL_MIN_ANGEL = 0.363）；白条只有 4dp 宽，手指自然上下滑时总带一点向内位移，
+     * 第一下 MOVE 就会被判成「往里拉」并把 mScrollState 置 0，整段手势作废——
+     * 日志里就是 right side over min angel。用户体感就是「必须先长按才能拖动」。
+     *
+     * 这里只在**主要竖向**（|dy| >= |dx|）时把 mScrollState 提前定为 1，
+     * 让原厂自己继续做位移与边界钳位；横向内拉仍按原厂行为不响应。
+     */
+    private fun hookScrollDrag(type: Class<*>): Int {
+        val method = OemReflection.findMethodByArity(type, "doScrollHandleView", 4) ?: run {
+            ModuleLog.warn("FLOAT_WHITE_BAR_NO_SCROLL", null)
+            return 0
+        }
+        return runCatching {
+            method.isAccessible = true
+            module.hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId("free.system.float_white_bar.scroll")
+                .intercept { chain ->
+                    val view = chain.thisObject
+                    if (view != null &&
+                        configuration.snapshot.floatHandleWhiteBarActive &&
+                        !isDragging(view)
+                    ) {
+                        val dx = chain.getArg(2) as? Float ?: 0f
+                        val dy = chain.getArg(3) as? Float ?: 0f
+                        if (abs(dy) >= abs(dx) && abs(dy) > 0f) {
+                            val state = OemReflection.readField(view, "mScrollState") as? Int
+                            if (state != 1) {
+                                OemReflection.writeField(view, "mScrollState", 1)
+                                ModuleLog.debug("Free") {
+                                    "FLOAT_WHITE_BAR_SCROLL_dx" + dx.toInt() + "_dy" + dy.toInt()
+                                }
+                            }
+                        }
+                    }
+                    chain.proceed()
+                }
+            1
+        }.getOrElse {
+            ModuleLog.warn("FLOAT_WHITE_BAR_SCROLL_HOOK_FAILED", it)
+            0
+        }
+    }
+
+    // ==================== 外观切换 ====================
+
+    /** 套白条：4dp 宽、白色胶囊、隐藏图标；[reposition] 为 true 时同时摆到距边 8dp。 */
+    private fun applyBar(view: Any, reposition: Boolean) {
+        runCatching {
+            val container =
+                OemReflection.readField(view, "mFloatHandleViewContainer") as? FrameLayout ?: return
+            if (styled[view] != true) {
+                val width =
+                    container.layoutParams?.width?.takeIf { it > 0 }
+                        ?: containerWidthPx(view)
+                        ?: barWidthPx
+                originalWidths[view] = width
+            }
+            styled[view] = true
+
+            val params = container.layoutParams
+            if (params != null && params.width != barWidthPx) {
+                params.width = barWidthPx
+                container.layoutParams = params
+            }
+            val bar = barDrawable(view)
+            if (container.background !== bar) container.background = bar
+            // 刚出现/刚刷新时先保持不透明，空闲一段时间后再变淡。
+            if (container.transitionAlpha != 1f) container.transitionAlpha = 1f
+            // 图标列表不 GONE：GONE 会改变布局与命中（参考实现点不动的原因之一）。
+            // alpha = 0 只是不画，列表自身的展开/堆叠状态照常推进，下一拍能直接展开。
+            iconListOf(view)?.let { list -> if (list.alpha != 0f) list.alpha = 0f }
+            scheduleFade(view)
+            if (reposition && !isDragging(view)) {
+                val screenWidth = screenWidthPx(view)
+                if (screenWidth != null) {
+                    val x =
+                        FloatHandleBarGeometry.x(sideOf(view), screenWidth, barWidthPx, edgePx)
+                            .toFloat()
+                    if (container.translationX != x) container.translationX = x
+                }
+            }
+            if (appliedLogged.compareAndSet(false, true) || VerboseLog.enabled) {
+                ModuleLog.info("FLOAT_WHITE_BAR_APPLIED_w" + barWidthPx + "_e" + edgePx)
+            }
+        }
+    }
+
+    /**
+     * 恢复原生外观：容器宽度、背景色、图标可见性，以及半隐藏态的原生位置/透明度。
+     * 没改过的 View 直接跳过，保证设置一直关着时模块完全不碰浮标。
+     */
+    private fun restore(view: Any, mode: Int, clear: Boolean) {
+        cancelFade(view)
+        if (styled[view] != true) return
+        runCatching {
+            val container =
+                OemReflection.readField(view, "mFloatHandleViewContainer") as? FrameLayout ?: return
+            val width = containerWidthPx(view) ?: originalWidths[view]
+            val params = container.layoutParams
+            if (width != null && width > 0 && params != null && params.width != width) {
+                params.width = width
+                container.layoutParams = params
+            }
+            val background =
+                OemReflection.callNoArg(controllerOf(view), "getHandleViewContainerBackgroundColor") as? Int
+            if (background != null) {
+                container.setBackgroundColor(background)
+            } else if (container.background is GradientDrawable) {
+                container.background = null
+            }
+            iconListOf(view)?.let { list -> if (list.alpha != 1f) list.alpha = 1f }
+            if (mode == MODE_HALF && !isDragging(view)) {
+                // 原生半隐藏态是 50% 透明，位置由系统自己的 computeCurrentPosition(4) 给出。
+                if (container.transitionAlpha != HALF_MODE_ALPHA) {
+                    container.transitionAlpha = HALF_MODE_ALPHA
+                }
+                val point = OemReflection.call(view, "computeCurrentPosition", MODE_HALF) as? Point
+                if (point != null && container.translationX != point.x.toFloat()) {
+                    container.translationX = point.x.toFloat()
+                }
+            }
+            if (clear) styled.remove(view)
+            if (restoredLogged.compareAndSet(false, true) || VerboseLog.enabled) {
+                ModuleLog.info("FLOAT_WHITE_BAR_RESTORED")
+            }
+        }
+    }
+
+    /** 设置热切换的单个视图处理；由 [TrackedView.handler] 投递，保证在自己的 UI 线程执行。 */
+    private fun onSettingChanged(view: Any, active: Boolean) {
+        if (active) {
+            if (currentMode(view) == MODE_HALF && !isDragging(view)) {
+                applyBar(view, reposition = true)
+            }
+        } else {
+            restore(view, currentMode(view), clear = true)
+        }
+    }
+
+    /**
+     * 白条空闲变淡：保持不透明 [FADE_DELAY_MS]，再用 [FADE_DURATION_MS] 淡到 50%。
+     *
+     * 只在 mode 4 且没有拖动时执行；期间只要重新收起/重新套白条就重新计时，
+     * 展开（mode 2）或关开关会由 [restore] 立即取消。
+     */
+    private fun scheduleFade(view: Any) {
+        cancelFade(view)
+        // 必须用视图自己的 Handler：浮标视图在 android.ui 线程，主线程碰它会崩 system_server。
+        val uiHandler = (view as? View)?.handler ?: return
+        val runnable = Runnable {
+            // 这段在 system_server 的 android.ui 线程上裸跑，任何异常都会杀掉 system_server；
+            // 即使线程正确也兜一层，失败只打码、不升级成崩溃。
+            runCatching { fadeNow(view) }.onFailure {
+                if (fadeFailedLogged.compareAndSet(false, true)) {
+                    ModuleLog.warn("FLOAT_WHITE_BAR_FADE_FAILED", it)
+                }
+            }
+        }
+        fades[view] = PendingFade(uiHandler, runnable)
+        runCatching { uiHandler.postDelayed(runnable, FADE_DELAY_MS) }
+    }
+
+    private fun fadeNow(view: Any) {
+        fades.remove(view)
+        if (!configuration.snapshot.floatHandleWhiteBarActive) return
+        if (isDragging(view) || currentMode(view) != MODE_HALF) return
+        val container = containerOf(view) as? View ?: return
+        if (!container.isAttachedToWindow) return
+        val from = container.transitionAlpha
+        if (from <= HALF_MODE_ALPHA) return
+        val animator =
+            ValueAnimator.ofFloat(from, HALF_MODE_ALPHA).apply {
+                duration = FADE_DURATION_MS
+                addUpdateListener { animation ->
+                    runCatching {
+                        container.transitionAlpha = animation.animatedValue as Float
+                    }
+                }
+                addListener(
+                    object : AnimatorListenerAdapter() {
+                        override fun onAnimationEnd(animation: Animator) {
+                            if (fadeAnimators[view] === animation) fadeAnimators.remove(view)
+                        }
+                    },
+                )
+            }
+        fadeAnimators[view] = animator
+        animator.start()
+    }
+
+    private fun cancelFade(view: Any) {
+        fades.remove(view)?.let { it.handler.removeCallbacks(it.runnable) }
+        fadeAnimators.remove(view)?.let { runCatching { it.cancel() } }
+    }
+
+    // ==================== 读取系统状态 ====================
+
+    private fun barDrawable(view: Any): GradientDrawable {
+        drawables[view]?.let { return it }
+        val drawable =
+            GradientDrawable().apply {
+                setColor(Color.WHITE)
+                cornerRadius = barWidthPx / 2f
+            }
+        drawables[view] = drawable
+        return drawable
+    }
+
+    /** 只在视图自己的 UI 线程（钩子回调）里调用，顺便记下它的 Handler。 */
+    private fun remember(view: Any) {
+        if (seen[view] == true) return
+        val uiHandler = (view as? View)?.handler ?: return
+        seen[view] = true
+        tracked += TrackedView(WeakReference(view), uiHandler)
+    }
+
+    private fun containerOf(view: Any): View? =
+        OemReflection.readField(view, "mFloatHandleViewContainer") as? View
+
+    private fun iconListOf(view: Any): View? =
+        OemReflection.readField(view, "mFloatIconListAnimationLayout") as? View
+
+    private fun controllerOf(view: Any): Any? =
+        OemReflection.readField(view, "mFloatHandleController")
+
+    private fun screenWidthPx(view: Any): Int? =
+        (OemReflection.callNoArg(controllerOf(view), "getScreenWidth") as? Int)
+            ?.takeIf { it > 0 }
+            ?: (containerOf(view)?.resources?.displayMetrics?.widthPixels)?.takeIf { it > 0 }
+
+    private fun containerWidthPx(view: Any): Int? =
+        (OemReflection.callNoArg(controllerOf(view), "getHandleViewContainerWidth") as? Int)
+            ?.takeIf { it > 0 }
+
+    private fun sideOf(view: Any): Int =
+        (OemReflection.readField(view, "mCurrentSide") as? Int) ?: 1
+
+    private fun currentMode(view: Any): Int =
+        (OemReflection.callNoArg(view, "getCurrentMode") as? Int)
+            ?: (OemReflection.readField(view, "mCurrentMode") as? Int)
+            ?: MODE_NONE
+
+    private fun isDragging(view: Any): Boolean =
+        OemReflection.readField(view, "mInLongPressDragging") == true ||
+            OemReflection.readField(view, "mInGlobalDragMoving") == true
+
+    /** 一个浮标视图 + 它所在线程的 Handler；跨线程回调只通过这个 Handler 投递。 */
+    private class TrackedView(val ref: WeakReference<Any>, val handler: Handler)
+
+    /** 一次待执行的变淡任务，绑定到视图线程。 */
+    private class PendingFade(val handler: Handler, val runnable: Runnable)
+
+    private companion object {
+        const val FLOAT_HANDLE_VIEW_CLASS = "com.android.server.wm.floathandle.FloatHandleView"
+
+        /** 系统模式：1/8 = 不可见，2 = 展开（图标列表），4 = 半隐藏（收起），16 = 长按拖动自由态。 */
+        const val MODE_NONE = 8
+        const val MODE_FULL = 2
+        const val MODE_HALF = 4
+        const val MODE_FREE = 16
+
+        const val ALPHA_OPAQUE = 1.0f
+        const val HALF_MODE_ALPHA = 0.5f
+
+        /** 白条出现后保持不透明的时长：给用户确认「刚落在这里」的反馈。 */
+        const val FADE_DELAY_MS = 2000L
+
+        /** 从全不透明淡到半透明的时长。 */
+        const val FADE_DURATION_MS = 350L
+    }
+}

@@ -17,6 +17,12 @@
 
 气泡通知的视觉与动效层转写自 congree-ci 的 [BubbleNotify](https://github.com/congree-ci/BubbleNotify)（GPL-3.0）：主气泡 `BubbleSurfaceView`、堆叠层 `BubbleStackOverlay`、内容浮层 `NotificationPreviewView`、状态栏滚动 `StatusScrollOverlay`、调色板 `MaterialPalette`、图标透镜 `BubbleIconRenderer` 与即时建议字形 `MaterialSuggestionIcon` 的形状、色值与动画曲线均取自该项目，按本项目的进程/设置架构重新接入。本项目同以 GPL-3.0 发布，完整协议文本见仓库根目录的 `LICENSE`。
 
+## coloros-mod
+
+贴边白条（小窗贴边浮标收起时显示为白色竖条）的外观与实现思路参考自 rikumi 的 [coloros-mod](https://github.com/rikumi/coloros-mod/)（MIT）。本项目按自己的浮标/设置架构重写：只在半隐藏态压成白条，展开与点开仍交给厂商原有逻辑，没有照搬参考实现里会破坏点开行为的部分。
+
+参考项目以 MIT 许可证发布，其版权归原作者所有；本项目使用其设计思路与外观参数，未直接复制其源码文件。
+
 ## DexKit
 
 本项目使用 LuckyPray 的 [DexKit 2.3.0](https://github.com/LuckyPray/DexKit/tree/2.3.0) 定位桌面 APK 中的混淆输入成员，使用 Maven Central 发布的原始 AAR，未修改库源码。

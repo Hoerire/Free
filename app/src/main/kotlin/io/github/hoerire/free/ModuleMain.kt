@@ -120,6 +120,8 @@ class ModuleMain : XposedModule() {
                     // 自动贴边：开关（名单非空即开）与名单条数。
                     "_ad" + settings.autoDockActive +
                     "_adN" + settings.autoDockPackages.size +
+                    // 贴边白条：只换浮标收起态外观，排查时先看这一位是否随设置变化。
+                    "_fwb" + settings.floatHandleWhiteBarActive +
                     // 横屏小窗位置：0 跟随系统 / 1 靠左 / 2 靠右。
                     "_zside" + settings.zoomLandscapeSide.storedValue
             }

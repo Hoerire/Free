@@ -103,6 +103,8 @@ internal data class ModuleSettingsSnapshot(
     val panelHiddenPackages: List<String> = emptyList(),
     /** 贴边挂机：收成贴边浮标后保持应用继续运行。 */
     val floatKeepAlive: Boolean = ModulePreferences.DEFAULT_FLOAT_KEEP_ALIVE,
+    /** 贴边白条：浮标收起时显示为白色竖条；只换外观，展开与打开仍用系统逻辑。 */
+    val floatHandleWhiteBar: Boolean = ModulePreferences.DEFAULT_FLOAT_HANDLE_WHITE_BAR,
     /**
      * 自动贴边：这些应用回到桌面时自动收成贴边浮标（名单为空即关闭）。
      *
@@ -220,6 +222,9 @@ internal data class ModuleSettingsSnapshot(
     // 因此全部跟着「启用交互」总闸走：总闸关掉时，灰掉的不只是界面，行为也一起停。
     val hideZoomInRecentsEffective: Boolean get() = zoomInteractionActive && hideZoomInRecents
     val floatKeepAliveEffective: Boolean get() = zoomInteractionActive && floatKeepAlive
+    /** 贴边白条属于贴边浮标这一组，界面与行为一起跟「启用交互」总闸走。 */
+    val floatHandleWhiteBarActive: Boolean
+        get() = zoomInteractionActive && floatHandleWhiteBar
     val autoDockActive: Boolean get() = zoomInteractionActive && autoDockPackages.isNotEmpty()
     val zoomLandscapeSideActive: Boolean
         get() = zoomInteractionActive && zoomLandscapeSide != LandscapeZoomSide.FollowSystem
@@ -356,6 +361,7 @@ internal data class ModuleSettingsSnapshot(
             .putBoolean(ModulePreferences.KEY_AUTO_CLOSE_WINDOW, autoCloseWindow)
             .putBoolean(ModulePreferences.KEY_HIDE_ZOOM_IN_RECENTS, hideZoomInRecents)
             .putBoolean(ModulePreferences.KEY_FLOAT_KEEP_ALIVE, floatKeepAlive)
+            .putBoolean(ModulePreferences.KEY_FLOAT_HANDLE_WHITE_BAR, floatHandleWhiteBar)
             .putBoolean(ModulePreferences.KEY_LONG_PRESS_MUTE, longPressMuteEnabled)
             .putBoolean(ModulePreferences.KEY_PREDICTIVE_BACK_ENABLED, predictiveBackEnabled)
             .putInt(
@@ -749,6 +755,10 @@ internal data class ModuleSettingsSnapshot(
                 floatKeepAlive = preferences.getBoolean(
                     ModulePreferences.KEY_FLOAT_KEEP_ALIVE,
                     ModulePreferences.DEFAULT_FLOAT_KEEP_ALIVE,
+                ),
+                floatHandleWhiteBar = preferences.getBoolean(
+                    ModulePreferences.KEY_FLOAT_HANDLE_WHITE_BAR,
+                    ModulePreferences.DEFAULT_FLOAT_HANDLE_WHITE_BAR,
                 ),
                 longPressMuteEnabled = preferences.getBoolean(
                     ModulePreferences.KEY_LONG_PRESS_MUTE,
