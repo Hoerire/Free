@@ -39,7 +39,7 @@ internal data class ColorOsLauncherInputTarget(
                     report("LAUNCHER_DEX_CACHE_REJECTED", exception)
                 }
             }
-            System.loadLibrary("dexkit")
+            DexKitNative.ensureLoaded()
             val symbols = DexKitBridge.create(apk.path).use { bridge ->
                 bridge.setThreadNum(1)
                 LauncherDexQuery.find(bridge)

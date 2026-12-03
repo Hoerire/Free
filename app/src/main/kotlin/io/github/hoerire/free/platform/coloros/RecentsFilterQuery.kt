@@ -30,7 +30,7 @@ internal object RecentsFilterQuery {
 
     /** 在桌面进程里解析并绑定过滤器方法；所有候选都不符合形状时抛异常，由调用方只记一条日志。 */
     fun resolve(loader: ClassLoader, apk: File): Method {
-        System.loadLibrary("dexkit")
+        DexKitNative.ensureLoaded()
         val candidates = DexKitBridge.create(apk.path).use { bridge ->
             bridge.setThreadNum(1)
             find(bridge)

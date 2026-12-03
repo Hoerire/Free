@@ -37,7 +37,7 @@ internal data class ColorOsSidebarVisualTarget(
             val identity = DexApkIdentity.compute(apk, SidebarDexQuery.RULE_VERSION)
             ensureActive()
             // 描述符绑定在 Java 反射失败时也可能走 DexKit native 回退。
-            System.loadLibrary("dexkit")
+            DexKitNative.ensureLoaded()
             val cached = try { SidebarSymbolCache.read(cache, identity) } catch (e: IOException) {
                 report("SIDEBAR_DEX_CACHE_READ_FAILED", e)
                 null

@@ -49,11 +49,25 @@ android {
     }
 
     packaging {
+        // dex 与 .so 都压缩存放：APK 小 200 KB。so 的加载改走 DexKitNative，
+        // 会从解压后的 lib 目录（或 APK 条目）加载，不再依赖「zip 里未压缩」这条路径。
         dex {
+            useLegacyPackaging = true
+        }
+        jniLibs {
             useLegacyPackaging = true
         }
         resources {
             merges += "META-INF/xposed/*"
+            // 依赖自带的许可文本与 v1 签名残留：许可文本我们已经在 assets/licenses 里
+            // 各留一份（多份重复纯属浪费），签名文件由 apksigner 重新生成，旧的必须丢掉。
+            excludes += listOf(
+                "META-INF/androidx/**",
+                "META-INF/MANIFEST.MF",
+                "META-INF/*.SF",
+                "META-INF/*.RSA",
+                "META-INF/*.DSA",
+            )
         }
     }
 }
