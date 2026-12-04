@@ -49,12 +49,12 @@ android {
     }
 
     packaging {
-        // dex 与 .so 都压缩存放：APK 小 200 KB。so 的加载改走 DexKitNative，
-        // 会从解压后的 lib 目录（或 APK 条目）加载，不再依赖「zip 里未压缩」这条路径。
+        // dex 压缩存放，APK 更小。
+        // **.so 必须保持未压缩**：4.1.7 曾把它压起来并改成运行时加载，结果桌面/侧边栏
+        // 进程（注入时机早于 Application）拿不到 Context，DexKit 直接 UnsatisfiedLinkError，
+        // 角区抢流与图标/模糊解析全部失效——用户实测「扇形呼出不灵敏」。
+        // 未压缩时 System.loadLibrary 能从 APK 条目加载，这是唯一稳定的路径。
         dex {
-            useLegacyPackaging = true
-        }
-        jniLibs {
             useLegacyPackaging = true
         }
         resources {
