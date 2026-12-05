@@ -987,6 +987,15 @@ internal class OutsideTapCloseHookInstaller(
             val now = android.os.SystemClock.uptimeMillis()
             if (now - lastCloseAt < CLOSE_DEBOUNCE_MS) return
             lastCloseAt = now
+            // 关闭是用户的明确意图：先让贴边挂机放开这个任务，否则只会暂停、窗口不消失。
+            TaskCloseGuard.begin(
+                runCatching {
+                    task.javaClass.methods
+                        .firstOrNull { it.name == "getTaskId" && it.parameterCount == 0 }
+                        ?.apply { isAccessible = true }
+                        ?.invoke(task) as? Int
+                }.getOrNull() ?: -1,
+            )
             val byStrategy = runCatching {
                 // 2. 让轻量打开状态结清
                 if (caption != null) {

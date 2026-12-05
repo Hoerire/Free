@@ -56,6 +56,8 @@ internal fun SystemEnhanceScreen(
     onPredictiveBackEnabledChange: (Boolean) -> Unit,
     onPredictiveBackModeChange: (PredictiveBackMode) -> Unit,
     onPredictiveBackSwipeDistanceDpChange: (Int) -> Unit,
+    onPredictiveBackTiltChange: (Boolean) -> Unit,
+    onDesktopSwipePanelChange: (Boolean) -> Unit,
     onNavigateToPanelHidden: () -> Unit,
     onNavigateToStatusScrollFilter: () -> Unit,
     onNavigateToBubble: () -> Unit,
@@ -103,6 +105,16 @@ internal fun SystemEnhanceScreen(
                                 summary = stringResource(R.string.external_handle_summary),
                                 enabled = enabled,
                                 startAction = { PreferenceIcon(Icons.Rounded.UnfoldMore, enabled) },
+                            )
+
+                            // 上下滑动：桌面下先上滑再下滑，直接打开「更多」面板。
+                            SwitchPreference(
+                                checked = state.settings.desktopSwipePanel,
+                                onCheckedChange = onDesktopSwipePanelChange,
+                                title = stringResource(R.string.desktop_swipe_title),
+                                summary = stringResource(R.string.desktop_swipe_summary),
+                                enabled = enabled,
+                                startAction = { PreferenceIcon(Icons.Rounded.SwipeDown, enabled) },
                             )
 
                             // 内容拖拽：按应用开启，默认关闭。全局补配置会让部分机型/应用
@@ -254,6 +266,15 @@ internal fun SystemEnhanceScreen(
                                 // 距离没有屏幕叠加预览，回调只为满足滑条接口。
                                 onPreviewChange = {},
                                 onCommit = onPredictiveBackSwipeDistanceDpChange,
+                            )
+                            // 方向提示：个别机型自绘异常时可单独关掉，不影响侧滑动作本身。
+                            SwitchPreference(
+                                checked = state.settings.predictiveBackTilt,
+                                onCheckedChange = onPredictiveBackTiltChange,
+                                title = stringResource(R.string.predictive_back_tilt_title),
+                                summary = stringResource(R.string.predictive_back_tilt_summary),
+                                enabled = enabled && state.settings.predictiveBackEnabled,
+                                startAction = { PreferenceIcon(Icons.Rounded.SwapVert, enabled) },
                             )
                         }
                     }

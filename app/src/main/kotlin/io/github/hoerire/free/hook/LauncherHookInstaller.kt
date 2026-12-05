@@ -2,6 +2,7 @@ package io.github.hoerire.free.hook
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.os.Handler
 import android.os.Looper
@@ -13,6 +14,7 @@ import android.view.MotionEvent
 import android.view.ViewConfiguration
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
+import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.gesture.AdaptiveCornerGestureConfig
 import io.github.hoerire.free.gesture.CornerGestureConfig
 import io.github.hoerire.free.gesture.CornerGestureEngine
@@ -422,6 +424,7 @@ internal class LauncherHookInstaller(
     }
 
     private companion object {
+
         const val WINDOWING_MODE_FREEFORM = 5
         const val WINDOWING_MODE_SPLIT_PRIMARY = 3
         const val WINDOWING_MODE_SPLIT_SECONDARY = 4

@@ -191,11 +191,13 @@ internal class BubbleCoordinator(
     override fun onRemoved(sbn: StatusBarNotification, reason: Int) {
         runCatching {
             val key = sbn.key ?: return
+            // 用户点掉/划掉/打开这条通知后，状态栏不应该继续滚它的内容。
+            // 停止必须发生在队列判断之前：气泡关闭、只开滚动时这条通知从没进过气泡队列，
+            // 原先「queue.remove 拿不到就 return」会让滚动一直转下去。
+            statusTicker?.stopFor(key)
             if (!BubbleRemovalPolicy.shouldDrop(reason)) return
             val headBefore = queue.head
             val removed = queue.remove(key) ?: return
-            // 用户点掉/划掉/打开这条通知后，状态栏不应该继续滚它的内容。
-            statusTicker?.stopFor(key)
             if (headBefore?.notificationKey != key) {
                 updateChildren()
                 return

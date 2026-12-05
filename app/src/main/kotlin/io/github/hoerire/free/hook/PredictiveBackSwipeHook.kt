@@ -3,6 +3,8 @@ package io.github.hoerire.free.hook
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.graphics.Canvas
+import android.view.View
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.hoerire.free.config.ModulePreferences
@@ -74,6 +76,8 @@ internal class PredictiveBackSwipeHook(
     private var sampleY = 0f
     private var sampleAt = 0L
 
+    private val vendorHit = java.util.concurrent.atomic.AtomicBoolean(false)
+
     private var lastIndex = 0
     private var lastDisplay = 0
 
@@ -120,6 +124,7 @@ internal class PredictiveBackSwipeHook(
                     }
                     chain.proceed()
                 }
+            installArrowTilt(classLoader)
             ModuleLog.info("PREDICTIVE_BACK_HOOK_INSTALLED")
         } catch (exception: ReflectiveOperationException) {
             ModuleLog.warn("PREDICTIVE_BACK_TARGET_UNAVAILABLE", exception)
@@ -146,7 +151,7 @@ internal class PredictiveBackSwipeHook(
         lastIndex = (chain.getArg(3) as? Number)?.toInt() ?: 0
         lastDisplay = (chain.getArg(4) as? Number)?.toInt() ?: 0
         leftEdge = downX < screenWidth / 2f
-        if (!configuration.snapshot.predictiveBackEffective) return
+        if (!configuration.snapshot.predictiveBackTiltEffective) return
         armed = true
         ModuleLog.debug("Free") { "PREDICTIVE_BACK_ARMED" }
     }
@@ -202,6 +207,8 @@ internal class PredictiveBackSwipeHook(
         }
         // 竖向行程只从锚点算：横滑段已经被移出。
         val delta = y - anchorY
+        // 画面反馈：拉出后往上/往下走，返回箭头跟着倾斜到 ±45°。
+        updateArrowTilt(delta)
         // 上滑单独用更短的阈值：内滑后手腕已内旋，再上抬要先克服这个角度，
         // 同样的物理行程体感更远。下拉沿用设置值。
         val up = threshold * UPWARD_FACTOR
@@ -260,7 +267,7 @@ internal class PredictiveBackSwipeHook(
     /** 滑够距离：通知 system_server 执行动作，并结束这次返回手势。 */
     private fun fire(action: String) {
         if (!armed || fired) return
-        if (!configuration.snapshot.predictiveBackEffective) {
+        if (!configuration.snapshot.predictiveBackTiltEffective) {
             armed = false
             return
         }
@@ -326,11 +333,109 @@ internal class PredictiveBackSwipeHook(
         }
     }
 
+    /** 返回箭头倾斜：拦 BackPanel#onDraw，按当前方向重绘箭头；失败退回原绘制。 */
+    private fun installArrowTilt(classLoader: ClassLoader) {
+        val panel = PredictiveBackArrowTilt.panelClass(classLoader)
+        if (panel == null) {
+            ModuleLog.warn("PREDICTIVE_BACK_TILT_NO_PANEL", null)
+            return
+        }
+        val method =
+            runCatching {
+                panel.getDeclaredMethod("onDraw", Canvas::class.java).apply { isAccessible = true }
+            }.getOrNull() ?: run {
+                ModuleLog.warn("PREDICTIVE_BACK_TILT_NO_ON_DRAW", null)
+                return
+            }
+        module
+            .hook(method)
+            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .setId("free.systemui.back_panel.tilt")
+            .intercept { chain ->
+                val view = chain.thisObject as? View
+                val canvas = chain.getArg(0) as? Canvas
+                if (view == null || canvas == null ||
+                    !PredictiveBackArrowTilt.isActive() ||
+                    !configuration.snapshot.predictiveBackTiltEffective
+                ) {
+                    chain.proceed()
+                } else if (PredictiveBackArrowTilt.drawTilted(view, canvas)) {
+                    null
+                } else {
+                    chain.proceed()
+                }
+            }
+        ModuleLog.info("PREDICTIVE_BACK_TILT_INSTALLED")
+
+        // ColorOS 的侧滑预览是自绘视图（窗口名 ColorSideGestureLeft/Right），
+        // 不是 AOSP 的 BackPanel；两条都挂，命中哪条用哪条。
+        val vendor = PredictiveBackArrowTilt.vendorClass(classLoader)
+        if (vendor == null) {
+            ModuleLog.warn("PREDICTIVE_BACK_TILT_NO_VENDOR_VIEW", null)
+            return
+        }
+        val vendorDraw =
+            runCatching {
+                vendor.getDeclaredMethod("onDraw", Canvas::class.java).apply { isAccessible = true }
+            }.getOrNull() ?: run {
+                ModuleLog.warn("PREDICTIVE_BACK_TILT_VENDOR_NO_ON_DRAW", null)
+                return
+            }
+        module
+            .hook(vendorDraw)
+            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .setId("free.systemui.side_gesture.tilt")
+            .intercept { chain ->
+                if (vendorHit.compareAndSet(false, true)) {
+                    ModuleLog.debug("Free") { "PREDICTIVE_BACK_TILT_VENDOR_HIT" }
+                }
+                val view = chain.thisObject as? View
+                val canvas = chain.getArg(0) as? Canvas
+                if (view == null || canvas == null ||
+                    !PredictiveBackArrowTilt.isActive() ||
+                    !configuration.snapshot.predictiveBackTiltEffective
+                ) {
+                    chain.proceed()
+                } else if (PredictiveBackArrowTilt.drawVendorTilted(view, canvas)) {
+                    null
+                } else {
+                    chain.proceed()
+                }
+            }
+        ModuleLog.info("PREDICTIVE_BACK_TILT_VENDOR_INSTALLED")
+    }
+
+    /** 竖向位移超过死区后按比例倾斜到 45°：上滑朝左上，下拉朝左下。 */
+    private fun updateArrowTilt(delta: Float) {
+        if (!configuration.snapshot.predictiveBackTiltEffective) {
+            PredictiveBackArrowTilt.set(0f)
+            return
+        }
+        if (delta == 0f) return
+        val up = delta < 0f
+        // 死区 + 爬升：小位移完全不倾斜，过了死区再逐步到 45°。
+        // 上滑丢行程更多（见 UPWARD_FACTOR 注释），死区与爬升都单独放宽。
+        val dead = (if (up) TILT_UP_DEAD_DP else TILT_DOWN_DEAD_DP) * density
+        val span = (if (up) TILT_UP_FULL_DP else TILT_DOWN_FULL_DP) * density
+        val magnitude = kotlin.math.abs(delta)
+        val progress = ((magnitude - dead) / span).coerceIn(0f, 1f)
+        val next = (if (up) 1f else -1f) * 45f * progress
+        if (kotlin.math.abs(next - PredictiveBackArrowTilt.target()) >= 1f) {
+            PredictiveBackArrowTilt.set(next)
+            if (VerboseLog.enabled) {
+                ModuleLog.debug("Free") {
+                    "PREDICTIVE_BACK_TILT_deg" + next.toInt() + "_dy" + delta.toInt()
+                }
+            }
+        }
+    }
+
     private fun resetGesture() {
         armed = false
         fired = false
         recentDx = 0f
         recentDy = 0f
+        PredictiveBackArrowTilt.reset()
     }
 
     private companion object {
@@ -353,6 +458,14 @@ internal class PredictiveBackSwipeHook(
 
         /** 采样段的最小纵向位移（dp）：太小的抖动不参与方向判定。 */
         const val MIN_SAMPLE_DP = 6f
+
+        /** 倾斜死区（dp）：小于它完全不倾斜，避免手一抖箭头就歪。 */
+        const val TILT_UP_DEAD_DP = 5f
+        const val TILT_DOWN_DEAD_DP = 12f
+
+        /** 从死区边缘走到满 45° 需要的额外行程（dp）。 */
+        const val TILT_UP_FULL_DP = 16f
+        const val TILT_DOWN_FULL_DP = 30f
 
         /**
          * 横向占优的判据：最近一段的 |dx| 超过 |dy| 的这个倍数，就认为这一段是横滑

@@ -166,6 +166,14 @@ internal object ModulePreferences {
      * 默认 [PredictiveBackMode.ZoomUpMoreDown]：上滑切小窗、下滑打开「更多」，
      * 与 4.0.7 之前的行为一致，升级后不改变手感。
      */
+    /** 侧滑方向提示：返回箭头随上滑/下拉倾斜；默认关闭，个别机型绘制异常时可整体停用。 */
+    const val KEY_PREDICTIVE_BACK_TILT = "predictive_back_tilt_v1"
+    const val DEFAULT_PREDICTIVE_BACK_TILT = false
+
+    /** 上下滑动：桌面下上滑再下滑，直接打开「更多」面板；默认关闭。 */
+    const val KEY_DESKTOP_SWIPE_PANEL = "desktop_swipe_panel_v1"
+    const val DEFAULT_DESKTOP_SWIPE_PANEL = false
+
     const val KEY_PREDICTIVE_BACK_MODE = "predictive_back_mode_v1"
     val DEFAULT_PREDICTIVE_BACK_MODE = PredictiveBackMode.ZoomUpMoreDown
 

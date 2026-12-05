@@ -953,7 +953,9 @@ internal class FloatKeepAliveHook(
     }
 
     /** 保活负责的浮标任务：还在浮标列表里，或本轮保活记录过的（原厂可能已先摘了浮标）。 */
-    private fun isKeptFloat(taskId: Int): Boolean = taskId > 0 && (isFloating(taskId) || rotationRecords[taskId]?.get() != null)
+    private fun isKeptFloat(taskId: Int): Boolean =
+        taskId > 0 && !TaskCloseGuard.active(taskId) &&
+            (isFloating(taskId) || rotationRecords[taskId]?.get() != null)
 
     /**
      * 保活期间放行音频焦点。
@@ -1760,12 +1762,36 @@ internal class FloatKeepAliveHook(
         if (OemReflection.readField(record, "finishing") == true) return false
         val task = OemReflection.readField(record, "task") ?: OemReflection.readField(record, "mTask") ?: return false
         val taskId = (OemReflection.readField(task, "mTaskId") as? Int) ?: return false
-        if (!isFloating(taskId)) return false
+        // 用户主动关窗时保活必须让路：浮标展开的任务通常仍在浮动列表里，
+        // 否则关闭只会把应用暂停、窗口不消失。
+        if (TaskCloseGuard.active(taskId)) return false
+        if (!isFloating(taskId)) {
+            // 自动贴边：浮标要等 home 转场结束才建，而应用在这次转场里就已经被暂停/停止。
+            // 命中「马上要收窗」的标记时先按保活处理，否则贴边挂机对自动收窗的应用不生效
+            //（手动拖到边缘收窗时应用仍在运行，所以一直正常）。
+            val pending = PendingAutoDock.matches(packageOfRecord(record))
+            if (!pending) return false
+            if (pendingDockLogged.add(taskId)) {
+                ModuleLog.info("FLOAT_KEEP_ALIVE_PENDING_DOCK_task" + taskId + "_" + packageOfRecord(record))
+            }
+            // 只是转场兜底：不登记旋转/豁免状态，避免在真正收窗前就把任务当成浮标。
+            return true
+        }
         if (rotationRecords[taskId]?.get() !== record) {
             rotationRecords[taskId] = WeakReference(record)
         }
         exemptFloat(record)
         return true
+    }
+
+    private val pendingDockLogged = ConcurrentHashMap.newKeySet<Int>()
+
+    /** ActivityRecord 的包名：优先公开字段，取不到再退回 ActivityInfo。 */
+    private fun packageOfRecord(record: Any?): String? {
+        val direct = OemReflection.readField(record, "packageName") as? String
+        if (direct != null) return direct
+        val info = OemReflection.readField(record, "info") ?: return null
+        return OemReflection.readField(info, "packageName") as? String
     }
 
     private fun isFloating(taskId: Int): Boolean {

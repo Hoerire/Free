@@ -107,6 +107,8 @@ internal class AutoDockHook(
         }
         val target = previousPackage ?: return
         pendingPackage = target
+        // 转场里目标应用会先被暂停/停止；浮标要等转场结束才建，先挂上标记让保活守卫兜住。
+        PendingAutoDock.arm(target)
         pendingAt = SystemClock.uptimeMillis()
         pendingGeneration++
         handler.removeCallbacks(pendingTimeout)
@@ -135,6 +137,7 @@ internal class AutoDockHook(
                 if (generation != pendingGeneration) return@postDelayed
                 if (!AutoDockPolicy.isHome(currentForeground)) return@postDelayed
                 executeDock(target)
+                PendingAutoDock.clear()
             },
             POST_FINISH_SETTLE_MS,
         )
@@ -154,6 +157,7 @@ internal class AutoDockHook(
         handler.removeCallbacks(pendingTimeout)
         ModuleLog.info("AUTO_DOCK_TRANSITION_TIMEOUT_" + target)
         executeDock(target)
+        PendingAutoDock.clear()
     }
 
     private fun executeDock(packageName: String) {
@@ -172,6 +176,7 @@ internal class AutoDockHook(
         if (pendingPackage == null) return
         pendingPackage = null
         handler.removeCallbacks(pendingTimeout)
+        PendingAutoDock.clear()
         ModuleLog.info("AUTO_DOCK_CANCEL_" + reason)
     }
 

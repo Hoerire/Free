@@ -42,6 +42,8 @@ internal class StatusTickerController(
             .onFailure { logger("STATUS_TICKER_VIEW_HOOK_FAILED", it) }
         runCatching { installWindowHooks(classLoader) }
             .onFailure { logger("STATUS_TICKER_WINDOW_HOOK_FAILED", it) }
+        runCatching { installClickHook(classLoader) }
+            .onFailure { logger("STATUS_TICKER_CLICK_HOOK_FAILED", it) }
         if (settings().statusScrollActive) ensureScanner()
     }
 
@@ -363,6 +365,50 @@ internal class StatusTickerController(
         val speed: Int,
     ) {
         val key: String? get() = identity.notificationKey
+    }
+
+    /**
+     * 点开通知时立刻停掉这条的滚动。
+     *
+     * 气泡关闭、只开滚动时，点抬头横幅走的是 SystemUI 的 NotificationClicker；
+     * 通知若 autoCancel=false 根本不会被移除，只靠 onRemoved 停不下来。
+     */
+    private fun installClickHook(classLoader: ClassLoader) {
+        // 原厂和厂商各有一个点击器，命中哪个取决于 ROM；两个都挂，重复点击也无副作用。
+        val classes =
+            listOf(
+                "com.android.systemui.statusbar.notification.NotificationClicker",
+                "com.oplus.systemui.statusbar.notification.OplusNotificationClicker",
+            )
+        var installed = 0
+        for (name in classes) {
+            val type = runCatching { classLoader.loadClass(name) }.getOrNull() ?: continue
+            val method =
+                runCatching {
+                    type.getDeclaredMethod("onClick", View::class.java).apply { isAccessible = true }
+                }.getOrNull() ?: continue
+            module
+                .hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId("free.status_ticker.click." + installed)
+                .intercept { chain ->
+                    runCatching {
+                        val key = notificationKeyOf(chain.getArg(0))
+                        if (key != null) stopFor(key)
+                    }
+                    chain.proceed()
+                }
+            installed++
+        }
+        if (installed == 0) logger("STATUS_TICKER_CLICK_HOOK_MISSING", null)
+    }
+
+    private fun notificationKeyOf(row: Any?): String? {
+        val entry = io.github.hoerire.free.hook.OemReflection.readField(row, "mEntry") ?: return null
+        val direct = io.github.hoerire.free.hook.OemReflection.callNoArg(entry, "getKey") as? String
+        if (direct != null) return direct
+        val sbn = io.github.hoerire.free.hook.OemReflection.readField(entry, "mSbn") ?: return null
+        return io.github.hoerire.free.hook.OemReflection.readField(sbn, "key") as? String
     }
 
     private companion object {

@@ -99,6 +99,8 @@ class MainActivity : ComponentActivity() {
                     onPredictiveBackEnabledChange = repository::setPredictiveBackEnabled,
                     onPredictiveBackModeChange = repository::setPredictiveBackMode,
                     onPredictiveBackSwipeDistanceDpChange = repository::setPredictiveBackSwipeDistanceDp,
+                    onPredictiveBackTiltChange = repository::setPredictiveBackTilt,
+                    onDesktopSwipePanelChange = repository::setDesktopSwipePanel,
                     onRadialInteractionEnabledChange = repository::setRadialInteractionEnabled,
                     onZoomInteractionEnabledChange = repository::setZoomInteractionEnabled,
                     onRadialKeepOpenChange = repository::setRadialKeepOpen,

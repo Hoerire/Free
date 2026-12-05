@@ -190,6 +190,10 @@
     <string name="predictive_back_enable_title">启用侧滑扩展</string>
     <string name="predictive_back_summary">轻滑后上下滑动触发指定手势；不动或滑回去都算取消</string>
     <string name="predictive_back_mode_title">手势模式</string>
+    <string name="predictive_back_tilt_title">方向提示</string>
+    <string name="desktop_swipe_title">桌面手势</string>
+    <string name="desktop_swipe_summary">桌面下快速上滑再折返下滑，直接打开「更多」面板；普通上滑、翻页与负一屏不受影响</string>
+    <string name="predictive_back_tilt_summary">侧滑拉出后，箭头随上滑/下拉倾斜 45°；个别机型显示异常时可关掉，不影响手势</string>
     <string name="predictive_back_mode_summary">内滑之后往哪个方向滑、执行什么动作</string>
     <string name="predictive_back_mode_both">上滑切窗 · 下滑更多</string>
     <string name="predictive_back_mode_more_up">上滑更多 · 下滑切窗</string>

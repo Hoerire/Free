@@ -1,0 +1,35 @@
+package io.github.hoerire.free.hook
+
+import android.os.SystemClock
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * 「正在主动关窗」的短标记。
+ *
+ * 贴边挂机的守卫按浮标列表生效：浮标展开成小窗后，任务通常仍留在浮动列表里，
+ * 用户点关闭时系统走 ExitFlexibleTaskToBackStrategy → 任务回后台并停止；
+ * 保活会把这次停止一并挡下，于是窗口只暂停、不消失。
+ *
+ * 关闭是用户的明确意图，必须优先于保活：closeTask 开始时按任务号挂上标记，
+ * [FloatKeepAliveHook] 在这段时间内不再接管该任务的暂停/停止。
+ */
+internal object TaskCloseGuard {
+
+    /** 覆盖退出动画 + 状态收尾；关闭失败时也会很快自然过期。 */
+    private const val WINDOW_MS = 1_500L
+
+    private val closing = ConcurrentHashMap<Int, Long>()
+
+    fun begin(taskId: Int) {
+        if (taskId <= 0) return
+        closing[taskId] = SystemClock.uptimeMillis() + WINDOW_MS
+    }
+
+    fun active(taskId: Int): Boolean {
+        if (taskId <= 0) return false
+        val until = closing[taskId] ?: return false
+        if (SystemClock.uptimeMillis() <= until) return true
+        closing.remove(taskId)
+        return false
+    }
+}

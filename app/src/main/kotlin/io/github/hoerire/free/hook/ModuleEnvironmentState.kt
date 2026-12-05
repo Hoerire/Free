@@ -191,6 +191,9 @@ internal class ModuleEnvironmentState(
      */
     fun previousForeground(): String? = previousForegroundPackage
 
+    /** 当前前台包名；系统侧手势判定用。 */
+    fun foregroundPackageName(): String? = foregroundPackage
+
     /**
      * 指定包是否在排除列表内（闸门 2）。
      *

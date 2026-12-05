@@ -274,6 +274,14 @@ internal class FrameworkConnectionRepository(private val context: Context) {
     fun setPredictiveBackMode(mode: PredictiveBackMode) =
         updateSettings { it.copy(predictiveBackMode = mode) }
 
+    /** 侧滑方向提示：返回箭头随上滑/下拉倾斜。 */
+    fun setPredictiveBackTilt(enabled: Boolean) =
+        updateSettings { it.copy(predictiveBackTilt = enabled) }
+
+    /** 上下滑动：桌面下上滑再下滑打开「更多」面板。 */
+    fun setDesktopSwipePanel(enabled: Boolean) =
+        updateSettings { it.copy(desktopSwipePanel = enabled) }
+
     /** 侧滑扩展的触发距离（dp）：内滑后上滑或下拉超过该距离才接管。 */
     fun setPredictiveBackSwipeDistanceDp(dp: Int) =
         updateSettings {

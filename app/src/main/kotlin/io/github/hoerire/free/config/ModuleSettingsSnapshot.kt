@@ -94,6 +94,10 @@ internal data class ModuleSettingsSnapshot(
         ModulePreferences.DEFAULT_PREDICTIVE_BACK_SWIPE_DISTANCE_DP,
     /** 侧滑扩展的手势模式：上滑切窗+下滑更多 / 下滑切窗 / 下滑更多。 */
     val predictiveBackMode: PredictiveBackMode = ModulePreferences.DEFAULT_PREDICTIVE_BACK_MODE,
+    /** 侧滑方向提示：返回箭头随上滑/下拉倾斜 45°；默认关闭。 */
+    val predictiveBackTilt: Boolean = ModulePreferences.DEFAULT_PREDICTIVE_BACK_TILT,
+    /** 上下滑动：桌面下上滑再下滑打开「更多」面板。 */
+    val desktopSwipePanel: Boolean = ModulePreferences.DEFAULT_DESKTOP_SWIPE_PANEL,
     /**
      * 隐藏应用：不出现在「更多」面板的列表里（收藏、最近、全部三处一起生效）。
      *
@@ -233,6 +237,12 @@ internal data class ModuleSettingsSnapshot(
     /** 侧滑扩展只跟模块总开关走：模块停用时等同关闭。 */
     val predictiveBackEffective: Boolean get() = enabled && predictiveBackEnabled
 
+    /** 方向提示：总闸、侧滑扩展开关与提示开关同时成立。 */
+    val predictiveBackTiltEffective: Boolean get() = predictiveBackEffective && predictiveBackTilt
+
+    /** 上下滑动：模块总开关与自身开关同时成立，不依赖侧滑扩展。 */
+    val desktopSwipePanelEffective: Boolean get() = enabled && desktopSwipePanel
+
 
 
     /** 侧滑扩展的触发距离（dp），已按上下限钳位。 */
@@ -369,6 +379,8 @@ internal data class ModuleSettingsSnapshot(
                 ModulePreferences.coercePredictiveBackSwipeDistanceDp(predictiveBackSwipeDistanceDp),
             )
             .putInt(ModulePreferences.KEY_PREDICTIVE_BACK_MODE, predictiveBackMode.storedValue)
+            .putBoolean(ModulePreferences.KEY_PREDICTIVE_BACK_TILT, predictiveBackTilt)
+            .putBoolean(ModulePreferences.KEY_DESKTOP_SWIPE_PANEL, desktopSwipePanel)
             .putString(
                 ModulePreferences.KEY_PANEL_HIDDEN_PACKAGES,
                 ModulePreferences.encodePackages(panelHiddenPackages),
@@ -786,6 +798,14 @@ internal data class ModuleSettingsSnapshot(
                             ModulePreferences.DEFAULT_PREDICTIVE_BACK_MODE.storedValue,
                         ),
                     ),
+                predictiveBackTilt = preferences.getBoolean(
+                    ModulePreferences.KEY_PREDICTIVE_BACK_TILT,
+                    ModulePreferences.DEFAULT_PREDICTIVE_BACK_TILT,
+                ),
+                desktopSwipePanel = preferences.getBoolean(
+                    ModulePreferences.KEY_DESKTOP_SWIPE_PANEL,
+                    ModulePreferences.DEFAULT_DESKTOP_SWIPE_PANEL,
+                ),
                 panelHiddenPackages = ModulePreferences.decodePackages(
                     preferences.getString(ModulePreferences.KEY_PANEL_HIDDEN_PACKAGES, null),
                 ),

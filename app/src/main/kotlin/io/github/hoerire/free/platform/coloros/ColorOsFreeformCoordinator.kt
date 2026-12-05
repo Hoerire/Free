@@ -261,6 +261,7 @@ internal class ColorOsFreeformCoordinator(
     @Volatile
     private var systemUiUid = -2
 
+
     @Volatile
     private var catalogSnapshot = AppCatalogSnapshot()
     private var pointerListener: Any? = null
@@ -513,9 +514,14 @@ internal class ColorOsFreeformCoordinator(
         val monitor = SystemServerGestureMonitor(
             context = context,
             onEvent = { event ->
-                // 先喂原始流（窗口手势 / 菜单外点击 / 角区归属），再回答"这一帧抢不抢"。
-                handleRawPointer(event, generation)
-                shouldStartPilfer(event)
+                // 桌面「上下滑动」：满足条件时直接抢流并开面板。
+                if (handleDesktopVSwipe(event)) {
+                    true
+                } else {
+                    // 先喂原始流（窗口手势 / 菜单外点击 / 角区归属），再回答"这一帧抢不抢"。
+                    handleRawPointer(event, generation)
+                    shouldStartPilfer(event)
+                }
             },
             logger = { priority, code, throwable -> logger(priority, code, throwable) },
         )
@@ -524,6 +530,74 @@ internal class ColorOsFreeformCoordinator(
         pointerRegistered = true
         debug("SYSTEM_GESTURE_MONITOR_ACTIVE")
         return true
+    }
+
+    private var deskSwipeTracking = false
+    private var deskSwipeUp = false
+    private var deskSwipeTriggered = false
+    private var deskSwipeDownY = 0f
+    private var deskSwipePeakY = 0f
+    private var deskSwipeAt = 0L
+
+    /**
+     * 桌面「上下滑动」：快速上滑再折返下滑 → 打开「更多」面板。
+     *
+     * 在 system_server 的 InputMonitor 上判定（桌面自己的输入入口收不到真实触摸），
+     * 只在桌面前台、单指、整段 ≤ [DESK_SWIPE_FAST_MS] 且两段都够长时接管；
+     * 命中后返回 true，由监视器执行 pilferPointers，桌面收到 CANCEL、不会停在半开抽屉。
+     */
+    private fun handleDesktopVSwipe(event: MotionEvent): Boolean {
+        val settings = lastSettings
+        if (!settings.desktopSwipePanelEffective) {
+            deskSwipeTracking = false
+            return false
+        }
+        val density = context.resources.displayMetrics.density
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                deskSwipeTracking = false
+                deskSwipeUp = false
+                deskSwipeTriggered = false
+                if (event.pointerCount != 1) return false
+                if (environmentState.foregroundPackageName() !in LAUNCHER_PACKAGES) return false
+                deskSwipeTracking = true
+                deskSwipeDownY = event.rawY
+                deskSwipePeakY = event.rawY
+                deskSwipeAt = android.os.SystemClock.uptimeMillis()
+                return false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!deskSwipeTracking) return false
+                if (deskSwipeTriggered) return true
+                val y = event.rawY
+                if (y < deskSwipePeakY) deskSwipePeakY = y
+                if (!deskSwipeUp) {
+                    if (deskSwipeDownY - y >= DESK_SWIPE_UP_DP * density) deskSwipeUp = true
+                    return false
+                }
+                if (android.os.SystemClock.uptimeMillis() - deskSwipeAt > DESK_SWIPE_FAST_MS) {
+                    deskSwipeTracking = false
+                    return false
+                }
+                if (y - deskSwipePeakY >= DESK_SWIPE_DOWN_DP * density) {
+                    deskSwipeTriggered = true
+                    val width = context.resources.displayMetrics.widthPixels
+                    val leftSide = event.rawX < width / 2f
+                    logger(Log.INFO, "DESKTOP_SWIPE_PANEL_TRIGGER", null)
+                    handler.post { openMorePanelFromGesture(leftSide, event.rawX, event.rawY) }
+                    return true
+                }
+                return false
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val consumed = deskSwipeTriggered
+                deskSwipeTracking = false
+                deskSwipeUp = false
+                deskSwipeTriggered = false
+                return consumed
+            }
+        }
+        return false
     }
 
     /** 原始指针流：浮动窗口手势、菜单外点击、角区归属都在这里判一次。 */
@@ -2661,6 +2735,16 @@ internal class ColorOsFreeformCoordinator(
 
     private companion object {
         const val CATALOG_THREAD_NAME = "Free-Catalog"
+
+        /** 桌面「上下滑动」：起手必须在前台应用为桌面之一。 */
+        val LAUNCHER_PACKAGES = setOf("com.android.launcher", "com.android.launcher3", "com.oplus.launcher")
+
+        /** 上滑段/折返下滑段的最小行程（dp）。 */
+        const val DESK_SWIPE_UP_DP = 24f
+        const val DESK_SWIPE_DOWN_DP = 24f
+
+        /** 整段手势必须在这个时间内完成。 */
+        const val DESK_SWIPE_FAST_MS = 700L
 
         /** 恢复原因串：与系统点击用的 "onSingleTapConfirmed" 区分，便于在系统日志里识别。 */
         const val RESTORE_REASON = "freeFanRestore"

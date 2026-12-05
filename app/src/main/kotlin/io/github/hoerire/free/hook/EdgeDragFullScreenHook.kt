@@ -200,10 +200,15 @@ internal class EdgeDragFullScreenHook(
                         val band = ((EDGE_DP * density) / scale).toInt()
                         val top = ((TOP_BAR_DP * density) / scale).toInt()
                         if (band <= 0 || top >= height) return@intercept result
+                        // 底部让出来：横屏小窗的输入框/发送按钮贴着窗口下沿与右沿，
+                        // 侧边可拖区如果一直铺到底，会把「发送」这类边缘按钮的点击吞给标题栏。
+                        val bottomInset = ((BOTTOM_BAR_DP * density) / scale).toInt()
+                        val bottom = (height - bottomInset).coerceAtLeast(top)
+                        if (bottom <= top) return@intercept result
                         val merged = android.graphics.Region(region)
-                        merged.op(android.graphics.Region(0, top, band, height), android.graphics.Region.Op.UNION)
+                        merged.op(android.graphics.Region(0, top, band, bottom), android.graphics.Region.Op.UNION)
                         merged.op(
-                            android.graphics.Region(width - band, top, width, height),
+                            android.graphics.Region(width - band, top, width, bottom),
                             android.graphics.Region.Op.UNION,
                         )
                         if (io.github.hoerire.free.log.VerboseLog.enabled) {
@@ -231,6 +236,14 @@ internal class EdgeDragFullScreenHook(
 
         /** 顶部留给横条与按钮的高度（dp）：固定值，按窗口缩放折算，别用比例。 */
         const val TOP_BAR_DP = 40f
+
+        /**
+         * 侧边可拖区在窗口底部让出的高度（dp）。
+         *
+         * 横屏小窗的输入行贴底，发送按钮常常落在右侧 ~18dp 带内；不让出这一段，
+         * 点击会被 caption 的可触摸区域接走，表现为「输入框能点、发送点不了」。
+         */
+        const val BOTTOM_BAR_DP = 96f
 
         /** 向外拉这么多 dp 就判定为「要全屏」：随便拉一点点即可，不用拖到屏幕边缘。 */
         const val OUTWARD_DP = 12f
