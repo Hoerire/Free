@@ -1,6 +1,5 @@
 package io.github.hoerire.free.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,11 +34,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,7 +45,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.hoerire.free.R
 import io.github.hoerire.free.apps.SelectableEntry
 import io.github.hoerire.free.bubble.CloneApp
@@ -68,280 +63,8 @@ import io.github.suqi8.coui.kmp.window.WindowBottomSheet
 /** 气泡设置的写入口：页面只描述“下一个快照长什么样”。 */
 internal typealias BubbleSettingsTransform = (ModuleSettingsSnapshot) -> ModuleSettingsSnapshot
 
-private enum class BubblePage {
-    Overview,
-    Apps,
-    Appearance,
-    Timing,
-    Preview,
-    Suggestions,
-}
-
-/**
- * 气泡通知设置：总览页只放「总开关 + 分类入口」，具体开关进二级页。
- *
- * 这样一屏能看清有哪些能力，不会被十几个开关混在一起；每页只保留同一类语义的项。
- */
 @Composable
-internal fun BubbleScreen(
-    state: FrameworkConnectionState,
-    apps: List<SelectableEntry>,
-    clones: List<CloneApp>,
-    onRefreshClones: () -> Unit,
-    onBack: () -> Unit,
-    onSettingsChange: (transform: BubbleSettingsTransform) -> Unit,
-) {
-    // 二级页走与顶层路由同一套滑动转场：graphicsLayer 平移，不重排页面、不产生输入阻断层。
-    val pageStack = remember { mutableStateListOf(BubblePage.Overview) }
-    val transition = remember { RouteTransitionState(BubblePage.Overview) }
-    val page = pageStack.last()
-    val navigateTo: (BubblePage) -> Unit = { target ->
-        if (pageStack.last() != target) {
-            pageStack.add(target)
-            transition.switchTo(target, forward = true)
-        }
-    }
-    val backToOverview: () -> Unit = {
-        if (pageStack.size > 1) {
-            pageStack.removeAt(pageStack.lastIndex)
-            transition.switchTo(pageStack.last(), forward = false)
-        }
-    }
-    var pickerOpen by remember { mutableStateOf(false) }
-    var pickerQuery by remember { mutableStateOf("") }
-    LifecycleResumeEffect(Unit) {
-        onRefreshClones()
-        onPauseOrDispose {}
-    }
-    val goBack: () -> Unit = {
-        if (page == BubblePage.Overview) onBack() else backToOverview()
-    }
-
-    BackHandler(enabled = page != BubblePage.Overview) { backToOverview() }
-
-    PageStackHost(
-        stack = pageStack,
-        state = transition,
-        stateKey = { it.name },
-    ) { current ->
-        when (current) {
-        BubblePage.Overview ->
-            BubbleOverview(
-                state = state,
-                onBack = onBack,
-                onNavigate = navigateTo,
-                onSettingsChange = onSettingsChange,
-            )
-        BubblePage.Apps ->
-            BubbleAppsPage(
-                state = state,
-                apps = apps,
-                clones = clones,
-                onBack = goBack,
-                onAdd = {
-                    pickerQuery = ""
-                    pickerOpen = true
-                    onRefreshClones()
-                },
-                onRefreshClones = onRefreshClones,
-                onSettingsChange = onSettingsChange,
-            )
-        BubblePage.Appearance ->
-            BubbleAppearancePage(state, goBack, onSettingsChange)
-        BubblePage.Timing ->
-            BubbleTimingPage(state, goBack, onSettingsChange)
-        BubblePage.Preview ->
-            BubblePreviewPage(state, goBack, onSettingsChange)
-        BubblePage.Suggestions ->
-            BubbleSuggestionsPage(state, goBack, onSettingsChange)
-        }
-    }
-
-    if (pickerOpen) {
-        BubblePickerSheet(
-            apps = apps,
-            clones = clones,
-            selectedMain = state.settings.bubbleWhitelist.toSet(),
-            selectedClones = state.settings.bubbleCloneWhitelist.toSet(),
-            query = pickerQuery,
-            onQueryChange = { pickerQuery = it },
-            onToggleMain = { key ->
-                onSettingsChange { snapshot ->
-                    val next =
-                        if (key in snapshot.bubbleWhitelist) {
-                            snapshot.bubbleWhitelist - key
-                        } else {
-                            snapshot.bubbleWhitelist + key
-                        }
-                    snapshot.copy(
-                        bubbleWhitelist =
-                            ModulePreferences.decodeBubbleKeys(
-                                ModulePreferences.encodeBubbleKeys(next),
-                            ),
-                    )
-                }
-            },
-            onToggleClone = { key ->
-                onSettingsChange { snapshot ->
-                    val next =
-                        if (key in snapshot.bubbleCloneWhitelist) {
-                            snapshot.bubbleCloneWhitelist - key
-                        } else {
-                            snapshot.bubbleCloneWhitelist + key
-                        }
-                    snapshot.copy(
-                        bubbleCloneWhitelist =
-                            ModulePreferences.decodeBubbleKeys(
-                                ModulePreferences.encodeBubbleKeys(next),
-                            ),
-                    )
-                }
-            },
-            onDismiss = { pickerOpen = false },
-        )
-    }
-}
-
-@Composable
-private fun BubbleOverview(
-    state: FrameworkConnectionState,
-    onBack: () -> Unit,
-    onNavigate: (BubblePage) -> Unit,
-    onSettingsChange: (transform: BubbleSettingsTransform) -> Unit,
-) {
-    val settings = state.settings
-    // 模块总开关决定能否改动；气泡总闸决定下面所有条目是否可用。
-    val masterEditable = state.settingsEditable && settings.enabled
-    val bubbleEditable = masterEditable && settings.bubbleEnabled
-    SettingsPage(title = stringResource(R.string.bubble_screen_title), onBack = onBack) {
-        item(key = "intro") {
-            Text(
-                text = stringResource(R.string.bubble_screen_subtitle),
-                modifier = Modifier.padding(start = 32.dp, end = 16.dp, top = 2.dp, bottom = 2.dp),
-                style = COUITheme.textStyles.bodyS,
-                color = COUITheme.colorScheme.labelSecondary,
-            )
-        }
-        item(key = "master") {
-            SettingsGroup(modifier = Modifier.fillMaxWidth()) {
-                SwitchPreference(
-                    checked = settings.bubbleEnabled,
-                    onCheckedChange = { value ->
-                        onSettingsChange { it.copy(bubbleEnabled = value) }
-                    },
-                    title = stringResource(R.string.bubble_enabled_title),
-                    summary = stringResource(R.string.bubble_enabled_summary),
-                    enabled = masterEditable,
-                    startAction = { PreferenceIcon(Icons.Rounded.Notifications, masterEditable) },
-                )
-                SwitchPreference(
-                    checked = settings.bubblePreviewSuppressBanner,
-                    onCheckedChange = { value ->
-                        onSettingsChange { it.copy(bubblePreviewSuppressBanner = value) }
-                    },
-                    title = stringResource(R.string.bubble_suppress_banner_title),
-                    summary = stringResource(R.string.bubble_suppress_banner_summary),
-                    enabled = bubbleEditable,
-                    startAction = { PreferenceIcon(Icons.Rounded.Block, bubbleEditable) },
-                )
-            }
-        }
-        item(key = "categories") {
-            SettingsGroup(modifier = Modifier.fillMaxWidth()) {
-                ArrowPreference(
-                    title = stringResource(R.string.bubble_group_apps),
-                    summary =
-                        stringResource(
-                            R.string.bubble_apps_summary,
-                            settings.bubbleWhitelist.size,
-                            settings.bubbleCloneWhitelist.size,
-                        ),
-                    onClick = { onNavigate(BubblePage.Apps) },
-                    enabled = bubbleEditable,
-                    startAction = { PreferenceIcon(Icons.Rounded.Widgets, bubbleEditable) },
-                )
-                ArrowPreference(
-                    title = stringResource(R.string.bubble_group_appearance),
-                    summary =
-                        stringResource(
-                            R.string.bubble_appearance_summary,
-                            settings.bubbleSizePercent,
-                            settings.bubbleIconPercent,
-                        ),
-                    onClick = { onNavigate(BubblePage.Appearance) },
-                    enabled = bubbleEditable,
-                    startAction = { PreferenceIcon(Icons.Rounded.Layers, bubbleEditable) },
-                )
-                ArrowPreference(
-                    title = stringResource(R.string.bubble_group_timing),
-                    summary = timingSummary(settings),
-                    onClick = { onNavigate(BubblePage.Timing) },
-                    enabled = bubbleEditable,
-                    startAction = { PreferenceIcon(Icons.Rounded.Notifications, bubbleEditable) },
-                )
-                ArrowPreference(
-                    title = stringResource(R.string.bubble_group_preview),
-                    summary = previewSummary(settings),
-                    onClick = { onNavigate(BubblePage.Preview) },
-                    enabled = bubbleEditable,
-                    startAction = { PreferenceIcon(Icons.Rounded.ContentCopy, bubbleEditable) },
-                )
-                ArrowPreference(
-                    title = stringResource(R.string.bubble_group_suggestions),
-                    summary =
-                        if (settings.suggestionsActive) {
-                            stringResource(R.string.bubble_suggestions_summary_on)
-                        } else {
-                            stringResource(R.string.bubble_suggestions_summary_off)
-                        },
-                    onClick = { onNavigate(BubblePage.Suggestions) },
-                    enabled = bubbleEditable,
-                    startAction = { PreferenceIcon(Icons.Rounded.Lightbulb, bubbleEditable) },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun timingSummary(settings: ModuleSettingsSnapshot): String =
-    if (settings.bubbleAutoDismiss || settings.bubbleNoticeOnly) {
-        stringResource(
-            R.string.bubble_timing_summary_seconds,
-            settings.bubbleTimeoutSeconds,
-            stringResource(
-                when {
-                    settings.bubbleNoticeOnly -> R.string.bubble_timeout_notice_only
-                    settings.bubbleDismissOnTimeout -> R.string.bubble_timeout_dismiss
-                    settings.bubbleDimOnTimeout -> R.string.bubble_timeout_dim_kept
-                    else -> R.string.bubble_timeout_dock
-                },
-            ),
-        )
-    } else {
-        stringResource(R.string.bubble_timing_summary_off)
-    }
-
-@Composable
-private fun previewSummary(settings: ModuleSettingsSnapshot): String {
-    if (!settings.bubblePreviewEnabled) return stringResource(R.string.bubble_preview_summary_off)
-    val edge =
-        stringResource(
-            if (settings.bubblePreviewEdgeOnly) {
-                R.string.bubble_preview_edge_on
-            } else {
-                R.string.bubble_preview_edge_off
-            },
-        )
-    return stringResource(
-        R.string.bubble_preview_summary_on,
-        edge,
-        stringResource(R.string.bubble_preview_fixed_dwell),
-    )
-}
-
-@Composable
-private fun BubbleAppsPage(
+internal fun BubbleAppsPage(
     state: FrameworkConnectionState,
     apps: List<SelectableEntry>,
     clones: List<CloneApp>,
@@ -499,7 +222,7 @@ private fun BubbleAppsPage(
 }
 
 @Composable
-private fun BubbleAppearancePage(
+internal fun BubbleAppearancePage(
     state: FrameworkConnectionState,
     onBack: () -> Unit,
     onSettingsChange: (transform: BubbleSettingsTransform) -> Unit,
@@ -588,7 +311,7 @@ private fun BubbleAppearancePage(
 }
 
 @Composable
-private fun BubbleTimingPage(
+internal fun BubbleTimingPage(
     state: FrameworkConnectionState,
     onBack: () -> Unit,
     onSettingsChange: (transform: BubbleSettingsTransform) -> Unit,
@@ -686,7 +409,7 @@ private fun BubbleTimingPage(
 }
 
 @Composable
-private fun BubblePreviewPage(
+internal fun BubblePreviewPage(
     state: FrameworkConnectionState,
     onBack: () -> Unit,
     onSettingsChange: (transform: BubbleSettingsTransform) -> Unit,
@@ -743,7 +466,7 @@ private fun BubblePreviewPage(
 }
 
 @Composable
-private fun BubbleSuggestionsPage(
+internal fun BubbleSuggestionsPage(
     state: FrameworkConnectionState,
     onBack: () -> Unit,
     onSettingsChange: (transform: BubbleSettingsTransform) -> Unit,
@@ -909,7 +632,7 @@ private fun BubbleAppIcon(icon: android.graphics.Bitmap?, cloneNumber: Int) {
 }
 
 @Composable
-private fun BubblePickerSheet(
+internal fun BubblePickerSheet(
     apps: List<SelectableEntry>,
     clones: List<CloneApp>,
     selectedMain: Set<String>,

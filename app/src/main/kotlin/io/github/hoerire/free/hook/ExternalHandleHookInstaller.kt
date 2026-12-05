@@ -14,7 +14,7 @@ import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * 小窗的底部横条与顶部三点（设置项：小窗交互 → 横条沉浸）。
+ * 小窗的底部横条与顶部三点（设置项：灵动小窗 → 横条沉浸）。
  *
  * ## 行为
  *

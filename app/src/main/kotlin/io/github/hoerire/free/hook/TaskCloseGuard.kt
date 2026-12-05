@@ -32,4 +32,27 @@ internal object TaskCloseGuard {
         closing.remove(taskId)
         return false
     }
+
+    /**
+     * 「这个包刚被用户关掉」的包名级短标记。
+     *
+     * 关掉从浮标打开的小窗后，应用退到后台、桌面成为前台，自动贴边会把这次切换
+     * 误判成「上滑返回桌面」，0.6 秒后给它重新挂一个浮标 —— 桌面上就多出一个残留浮标。
+     * 自动贴边在标记有效期内直接跳过。
+     */
+    private val closingPackages = ConcurrentHashMap<String, Long>()
+    private const val PACKAGE_WINDOW_MS = 2_500L
+
+    fun markClosingPackage(packageName: String?) {
+        if (packageName.isNullOrEmpty()) return
+        closingPackages[packageName] = SystemClock.uptimeMillis() + PACKAGE_WINDOW_MS
+    }
+
+    fun closingPackage(packageName: String?): Boolean {
+        if (packageName.isNullOrEmpty()) return false
+        val until = closingPackages[packageName] ?: return false
+        if (SystemClock.uptimeMillis() <= until) return true
+        closingPackages.remove(packageName)
+        return false
+    }
 }

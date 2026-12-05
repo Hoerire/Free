@@ -15,9 +15,9 @@ internal data class RadialLayout(
 )
 
 internal object RadialGeometry {
-    /** 扇形张开的总角度。图标半径的间距也按它反推（见 `RadialIconGeometry`）。 */
+    /** 菜单张开的总角度。图标半径的间距也按它反推（见 `RadialIconGeometry`）。 */
     internal const val SPAN_DEGREES = 84f
-    /** 圆弧两端各让出的角度：布局与设置页预览共用。 */
+    /** 圆弧两端各让出的角度（布局用）。 */
     internal const val SAFE_DEGREES = 3f
 
     fun layout(
@@ -35,7 +35,7 @@ internal object RadialGeometry {
         val centers =
             List(itemCount) { index ->
                 // “更多”占最靠近角落的 0 号槽；应用按列表顺序从外侧向角落排列，
-                // 因此列表第一个应用使用最外侧的槽位，避免设置页与扇形视觉顺序相反。
+                // 因此列表第一个应用使用最外侧的槽位，避免设置页与菜单视觉顺序相反。
                 val slot = itemCount - index - 1
                 val angle =
                     if (side == CornerSide.Left) {
@@ -93,7 +93,7 @@ internal object RadialGeometry {
             val center = centers[previous]
             if (hypot(x - center.x, y - center.y) <= keep) return previous
         }
-        // 命中范围以「屏幕直角（扇形原点）」为基准：离原点的距离落在圆弧半径
+        // 命中范围以「屏幕直角（菜单原点）」为基准：离原点的距离落在圆弧半径
         // ±enter 的环带内就算命中，再按角度取最近的那一格。
         // 不能按「图标圆心」判距离：那样手指必须先精确滑到某个图标附近才响应，
         // 圈看起来很大、实际却要越过圈才选中。

@@ -54,7 +54,7 @@ internal data class AdaptiveOverlayMetrics(
     val panel: PanelVisualMetrics,
 )
 
-/** 扇形使用统一比例；面板保留自身的系统图标尺度与排版预算。 */
+/** 菜单使用统一比例；面板保留自身的系统图标尺度与排版预算。 */
 internal object AdaptiveOverlayGeometry {
     fun calculate(
         width: Float,

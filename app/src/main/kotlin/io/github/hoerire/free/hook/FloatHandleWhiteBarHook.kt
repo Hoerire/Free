@@ -29,7 +29,8 @@ import kotlin.math.abs
  * 多个浮标时还会退化成「逐个打开最后一个应用」。本模块的做法是：
  *
  * - 只有系统处于**半隐藏态（mode 4）**时才把容器换成白条（4dp 宽、距边 8dp）；
- *   出现后先保持不透明，空闲 [FADE_DELAY_MS] 后变淡到 50%，与官方半隐藏态一致；
+ *   出现后先保持不透明 [FADE_DELAY_MS]，再用 [FADE_DURATION_MS] 淡到「透明程度」设置
+ *   （[ModuleSettingsSnapshot.floatHandleWhiteBarRestAlpha]，默认 50% 与官方半隐藏态一致）；
  * - 一进入展开流程（animateToNewMode(2)）立刻恢复原生容器宽度、背景与图标列表，
  *   展开动画、findViewHolderByScreenLocation 的命中、单浮标直接打开、多浮标点图标打开
  *   全部沿用系统原有逻辑；
@@ -259,8 +260,8 @@ internal class FloatHandleWhiteBarHook(
     }
 
     /**
-     * 半隐藏态原生是 50% 透明。白条要求不透明，所以只把 mode 4 的 alpha 改成 1；
-     * 展开态仍是 1，收起动画由 1 到 1，不会闪一下变淡。
+     * 半隐藏态先按不透明收尾（原生是 50%）：白条要求「先亮 2 秒」，
+     * 真正的透明度由 [scheduleFade] 在空闲后统一淡过去，两边不抢 alpha。
      */
     private fun hookComputeAlphaByMode(type: Class<*>): Int {
         val method =
@@ -309,7 +310,7 @@ internal class FloatHandleWhiteBarHook(
                     if (view != null && configuration.snapshot.floatHandleWhiteBarActive) {
                         remember(view)
                         restore(view, MODE_FREE, clear = false)
-                        // 空闲淡出后 transitionAlpha 是 0.5；free 态的动画因为 from/to 都是 1
+                        // 空闲淡出后 transitionAlpha 是设定值（默认 0.5）；free 态的动画因为 from/to 都是 1
                         // 不会自己纠正，这里手动拉回不透明，拖动时才不会一直是暗的。
                         containerOf(view)?.let { container ->
                             if (container.transitionAlpha != 1f) container.transitionAlpha = 1f
@@ -425,8 +426,10 @@ internal class FloatHandleWhiteBarHook(
             }
             val bar = barDrawable(view)
             if (container.background !== bar) container.background = bar
-            // 刚出现/刚刷新时先保持不透明，空闲一段时间后再变淡。
-            if (container.transitionAlpha != 1f) container.transitionAlpha = 1f
+            // 刚出现/刚刷新时先保持不透明，空闲一段时间后再淡到「透明程度」设置值。
+            if (container.transitionAlpha != ALPHA_OPAQUE) {
+                container.transitionAlpha = ALPHA_OPAQUE
+            }
             // 图标列表不 GONE：GONE 会改变布局与命中（参考实现点不动的原因之一）。
             // alpha = 0 只是不画，列表自身的展开/堆叠状态照常推进，下一拍能直接展开。
             iconListOf(view)?.let { list -> if (list.alpha != 0f) list.alpha = 0f }
@@ -499,10 +502,10 @@ internal class FloatHandleWhiteBarHook(
     }
 
     /**
-     * 白条空闲变淡：保持不透明 [FADE_DELAY_MS]，再用 [FADE_DURATION_MS] 淡到 50%。
+     * 白条空闲淡出：保持不透明 [FADE_DELAY_MS]，再用 [FADE_DURATION_MS] 淡到「透明程度」。
      *
      * 只在 mode 4 且没有拖动时执行；期间只要重新收起/重新套白条就重新计时，
-     * 展开（mode 2）或关开关会由 [restore] 立即取消。
+     * 展开（mode 2）或关开关会由 [restore] / [cancelFade] 立即取消。
      */
     private fun scheduleFade(view: Any) {
         cancelFade(view)
@@ -528,9 +531,11 @@ internal class FloatHandleWhiteBarHook(
         val container = containerOf(view) as? View ?: return
         if (!container.isAttachedToWindow) return
         val from = container.transitionAlpha
-        if (from <= HALF_MODE_ALPHA) return
+        // 目标就是「透明程度」：0 为不透明，100 为完全透明。
+        val target = configuration.snapshot.floatHandleWhiteBarRestAlpha
+        if (from <= target) return
         val animator =
-            ValueAnimator.ofFloat(from, HALF_MODE_ALPHA).apply {
+            ValueAnimator.ofFloat(from, target).apply {
                 duration = FADE_DURATION_MS
                 addUpdateListener { animation ->
                     runCatching {
@@ -621,12 +626,13 @@ internal class FloatHandleWhiteBarHook(
         const val MODE_FREE = 16
 
         const val ALPHA_OPAQUE = 1.0f
+        /** 原生半隐藏态的 alpha：白条关闭、恢复原生外观时用。 */
         const val HALF_MODE_ALPHA = 0.5f
 
         /** 白条出现后保持不透明的时长：给用户确认「刚落在这里」的反馈。 */
         const val FADE_DELAY_MS = 2000L
 
-        /** 从全不透明淡到半透明的时长。 */
+        /** 从全不透明淡到「透明程度」设定值的时长。 */
         const val FADE_DURATION_MS = 350L
     }
 }

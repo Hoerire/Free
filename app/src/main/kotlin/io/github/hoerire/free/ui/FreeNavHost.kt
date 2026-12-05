@@ -67,7 +67,7 @@ internal sealed interface AppRoute {
     /** 选中光圈进去的流光参数页。 */
     object RadialShimmer : AppRoute
 
-    /** 外观参数页：命中范围 / 图标大小 / 扇形大小 / 背景遮罩。 */
+    /** 外观参数页：命中范围 / 图标大小 / 菜单大小 / 背景遮罩。 */
     object RadialSize : AppRoute
 
     /** 选中特效二级页：光圈 / 流光 / 选中放大，流光参数再往里一层。 */
@@ -76,11 +76,12 @@ internal sealed interface AppRoute {
     /** 手势交互二级页：快速上滑 / 长按静音 / 关闭方式。 */
     object ZoomGesture : AppRoute
 
-    /** 系统增强二级页：横条沉浸 / 侧滑扩展 / 贴边浮标。 */
+    /** 系统增强二级页：横条沉浸 / 内容拖拽 / 手势增强 / 面板过滤 / 贴边浮标。 */
     object SystemEnhance : AppRoute
 
-    /** 气泡通知设置页：应用 / 分身应用两组白名单 + 外观。 */
-    object Bubble : AppRoute
+    /** 灵动通知：气泡通知与滚动通知两个入口（滚动通知还带一层二级页）。 */
+    object Notifications : AppRoute
+
 
     object About : AppRoute
 }
@@ -137,7 +138,9 @@ internal fun FreeNavHost(
     onAutoCloseWindowChange: (Boolean) -> Unit,
     onFloatKeepAliveChange: (Boolean) -> Unit,
     onFloatHandleWhiteBarChange: (Boolean) -> Unit,
+    onFloatHandleWhiteBarAlphaChange: (Int) -> Unit,
     onFloatHandleMaxCountChange: (Int) -> Unit,
+    onNetSpeedRefreshChange: (Boolean) -> Unit,
     onLongPressMuteChange: (Boolean) -> Unit,
     onPredictiveBackEnabledChange: (Boolean) -> Unit,
     onPredictiveBackModeChange: (PredictiveBackMode) -> Unit,
@@ -210,8 +213,9 @@ internal fun FreeNavHost(
     val navigateToGesture: () -> Unit = remember(backStack) { { pushRoute(AppRoute.ZoomGesture) } }
     val navigateToSystemEnhance: () -> Unit =
         remember(backStack) { { pushRoute(AppRoute.SystemEnhance) } }
+    val navigateToNotifications: () -> Unit =
+        remember(backStack) { { pushRoute(AppRoute.Notifications) } }
     val navigateToAbout: () -> Unit = remember(backStack) { { pushRoute(AppRoute.About) } }
-    val navigateToBubble: () -> Unit = remember(backStack) { { pushRoute(AppRoute.Bubble) } }
     val navigateToZoomOptions: () -> Unit =
         remember(backStack) { { pushRoute(AppRoute.ZoomOptions) } }
     val navigateToZoomLaunchScenes: () -> Unit =
@@ -284,17 +288,9 @@ internal fun FreeNavHost(
                     onNavigateToRadialSettings = navigateToRadialSettings,
                     onNavigateToBlacklist = navigateToBlacklist,
                     onNavigateToZoomOptions = navigateToZoomOptions,
+                    onNavigateToNotifications = navigateToNotifications,
                     onNavigateToSystemEnhance = navigateToSystemEnhance,
                     onNavigateToAbout = navigateToAbout,
-                )
-            AppRoute.Bubble ->
-                BubbleScreen(
-                    state = state,
-                    apps = apps,
-                    clones = clones,
-                    onRefreshClones = onRefreshClones,
-                    onBack = popBackStack,
-                    onSettingsChange = onBubbleSettingsChange,
                 )
             AppRoute.About ->
                 AboutScreen(
@@ -327,25 +323,41 @@ internal fun FreeNavHost(
                     onHandleSwipeUpToMiniEnabledChange = onHandleSwipeUpToMiniEnabledChange,
                     onLongPressMuteChange = onLongPressMuteChange,
                     onOutsideTapCloseModeChange = onOutsideTapCloseModeChange,
-                    onEdgeDragFullScreenChange = onEdgeDragFullScreenChange,
+                )
+            AppRoute.Notifications ->
+                NotificationsScreen(
+                    state = state,
+                    active = route == AppRoute.Notifications,
+                    onBack = popBackStack,
+                    onStatusScrollEnabledChange = onStatusScrollEnabledChange,
+                    onStatusScrollRoundsChange = onStatusScrollRoundsChange,
+                    onStatusScrollSpeedChange = onStatusScrollSpeedChange,
+                    onNavigateToStatusScrollFilter = navigateToStatusScrollFilter,
+                    apps = apps,
+                    clones = clones,
+                    onRefreshClones = onRefreshClones,
+                    onBubbleSettingsChange = onBubbleSettingsChange,
                 )
             AppRoute.SystemEnhance ->
                 SystemEnhanceScreen(
                     state = state,
+                    active = route == AppRoute.SystemEnhance,
                     onBack = popBackStack,
                     onExternalHandleEnabledChange = onExternalHandleEnabledChange,
                     onNavigateToDragUnlock = navigateToDragUnlock,
-                    onStatusScrollEnabledChange = onStatusScrollEnabledChange,
-                    onStatusScrollRoundsChange = onStatusScrollRoundsChange,
-                    onStatusScrollSpeedChange = onStatusScrollSpeedChange,
                     onPredictiveBackEnabledChange = onPredictiveBackEnabledChange,
                     onPredictiveBackModeChange = onPredictiveBackModeChange,
                     onPredictiveBackSwipeDistanceDpChange = onPredictiveBackSwipeDistanceDpChange,
                     onPredictiveBackTiltChange = onPredictiveBackTiltChange,
                     onDesktopSwipePanelChange = onDesktopSwipePanelChange,
                     onNavigateToPanelHidden = navigateToPanelHidden,
-                    onNavigateToStatusScrollFilter = navigateToStatusScrollFilter,
-                    onNavigateToBubble = navigateToBubble,
+                    // 贴边浮标整组已从「灵动小窗」搬进本页，回调与路由一并接过来。
+                    onFloatKeepAliveChange = onFloatKeepAliveChange,
+                    onFloatHandleWhiteBarChange = onFloatHandleWhiteBarChange,
+                    onFloatHandleWhiteBarAlphaChange = onFloatHandleWhiteBarAlphaChange,
+                    onFloatHandleMaxCountChange = onFloatHandleMaxCountChange,
+                    onNavigateToAutoDock = navigateToAutoDock,
+                    onNetSpeedRefreshChange = onNetSpeedRefreshChange,
                 )
             AppRoute.RadialEffect ->
                 RadialEffectScreen(
@@ -383,10 +395,7 @@ internal fun FreeNavHost(
                     onZoomMaxWindowCountChange = onZoomMaxWindowCountChange,
                     onZoomLandscapeSideChange = onZoomLandscapeSideChange,
                     onHideZoomInRecentsChange = onHideZoomInRecentsChange,
-                    onFloatKeepAliveChange = onFloatKeepAliveChange,
-                    onFloatHandleWhiteBarChange = onFloatHandleWhiteBarChange,
-                    onFloatHandleMaxCountChange = onFloatHandleMaxCountChange,
-                    onNavigateToAutoDock = navigateToAutoDock,
+                    onEdgeDragFullScreenChange = onEdgeDragFullScreenChange,
                     onNavigateToZoomExcluded = navigateToZoomExcluded,
                     onNavigateToZoomLaunchScenes = navigateToZoomLaunchScenes,
                     onNavigateToGesture = navigateToGesture,
@@ -562,7 +571,7 @@ private fun routeOfName(name: String): AppRoute? =
         AppRoute.RadialEffect.javaClass.name -> AppRoute.RadialEffect
         AppRoute.ZoomGesture.javaClass.name -> AppRoute.ZoomGesture
         AppRoute.SystemEnhance.javaClass.name -> AppRoute.SystemEnhance
-        AppRoute.Bubble.javaClass.name -> AppRoute.Bubble
+        AppRoute.Notifications.javaClass.name -> AppRoute.Notifications
         AppRoute.About.javaClass.name -> AppRoute.About
         else -> null
     }

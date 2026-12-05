@@ -135,7 +135,7 @@ internal class ModuleEnvironmentState(
     /**
      * 是否处于游戏模式。
      *
-     * 与扇形的「游戏模式暂停」开关无关：没有手势入口的能力（如解除拖拽限制）在游戏模式下
+     * 与菜单的「游戏模式暂停」开关无关：没有手势入口的能力（如解除拖拽限制）在游戏模式下
      * 一律不施加，避免抢走游戏里的长按。横屏不算，横屏不屏蔽。
      * 环境监控尚未就绪时按「非游戏模式」处理，宁可放行也不误伤。
      */
@@ -211,10 +211,10 @@ internal class ModuleEnvironmentState(
     fun isForegroundExcluded(): Boolean = isExcluded(foregroundPackage)
 
     /**
-     * 当前是否处于不该响应扇形手势的系统页面。
+     * 当前是否处于不该响应菜单手势的系统页面。
      *
      * 多任务（Recents/Overview）与负一屏（智能助理）都是系统页面：
-     * 在其中呼出扇形菜单会盖住内容，也没有「打开应用」的语义，因此直接禁止。
+     * 在其中呼出菜单会盖住内容，也没有「打开应用」的语义，因此直接禁止。
      */
     fun isSystemPanelForeground(): Boolean {
         val name = foregroundActivity ?: return false
@@ -241,7 +241,7 @@ internal class ModuleEnvironmentState(
     /**
      * 模块是否处于可工作状态，不受暂停策略影响。
      *
-     * 横屏与游戏模式的暂停针对扇形菜单的呼出手势；作用于已打开小窗的能力
+     * 横屏与游戏模式的暂停针对菜单的呼出手势；作用于已打开小窗的能力
      * （窗外关闭、快速上滑转迷你窗）与之无关，使用本判定。
      */
     fun isModuleActive(refreshKeyguard: Boolean = false): Boolean {

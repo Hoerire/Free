@@ -101,9 +101,9 @@ import kotlinx.coroutines.launch
 
 @SuppressLint("ViewConstructor")
 /**
- * 扇形浮层的 Compose 容器（运行在 system_server）。
+ * 菜单浮层的 Compose 容器（运行在 system_server）。
  *
- * 职责：绘制扇形/更多面板、把触摸坐标换算成选中格（[RadialGeometry]）、
+ * 职责：绘制菜单/更多面板、把触摸坐标换算成选中格（[RadialGeometry]）、
  * 管理入场/退场动画与提交时机。
  *
  * 提交时机（[dismissAnimated]）：松手当帧即回调 [Listener.onEntryCommitted]，
@@ -191,7 +191,7 @@ internal class CornerRadialOverlayView(
     private var radialHitRangeDp = ModulePreferences.DEFAULT_RADIAL_HIT_RANGE_DP
     private var radialIconSizeDp = ModulePreferences.DEFAULT_RADIAL_ICON_SIZE_DP
 
-    /** 扇形半径百分比：左右两侧共用，随每次呼出由设置注入。 */
+    /** 菜单半径百分比：左右两侧共用，随每次呼出由设置注入。 */
     private var radialRadiusPercent = ModulePreferences.DEFAULT_RADIAL_RADIUS_PERCENT
 
     /** 展开/收回时长（毫秒）：用户在设置里调，见 `ModulePreferences.DEFAULT_RADIAL_*_DURATION_MS`。 */
@@ -203,7 +203,7 @@ internal class CornerRadialOverlayView(
     /** 流光特效：常亮光圈、星头与运动轨迹（动态），独立于选中光圈。 */
     private var shimmerEnabled = ModulePreferences.DEFAULT_RADIAL_SHIMMER_ENABLED
 
-    /** 呼吸特效：扇形里的图标持续轻微起伏；周期比气泡快得多，见 [BREATHING_PERIOD_SECONDS]。 */
+    /** 呼吸特效：菜单里的图标持续轻微起伏；周期比气泡快得多，见 [BREATHING_PERIOD_SECONDS]。 */
     private var breathingEnabled = ModulePreferences.DEFAULT_RADIAL_BREATHING_ENABLED
 
     /** 选中流光的可调参数，随每次呼出由设置注入。 */
@@ -219,7 +219,7 @@ internal class CornerRadialOverlayView(
      * 手指当前位置（绘制阶段读取）。
      *
      * 用 Compose 状态而不是普通字段：MOVE 每帧都更新，Canvas 直接读它，
-     * 只在绘制阶段失效重绘，不触发整棵树重组。扇形「跟随距离拉伸」就靠它驱动。
+     * 只在绘制阶段失效重绘，不触发整棵树重组。菜单「跟随距离拉伸」就靠它驱动。
      */
     private val fingerX = mutableFloatStateOf(0f)
     private val fingerY = mutableFloatStateOf(0f)
@@ -1004,7 +1004,7 @@ internal class CornerRadialOverlayView(
                     )
                     drawStar(Offset(headX, headY), starRadius, arcAlpha)
                 }
-                // 左右扇形的角标分别位于左下角、右下角，避开相邻图标，不参与圆形裁剪。
+                // 左右菜单的角标分别位于左下角、右下角，避开相邻图标，不参与圆形裁剪。
                 radialImages.value.getOrNull(index)?.let { image ->
                     image.badge?.let { badge ->
                         drawBadge(
@@ -1656,7 +1656,7 @@ internal class CornerRadialOverlayView(
 
     private fun currentRadialInsets(): OverlaySafeInsets {
         val windowInsets = appliedWindowInsets ?: rootWindowInsets ?: return OverlaySafeInsets()
-        // 扇形属于角落手势本身；系统手势保留区及屏幕圆角不是整页绘制边距。
+        // 菜单属于角落手势本身；系统手势保留区及屏幕圆角不是整页绘制边距。
         // 只避让实际系统栏、缺口和键盘，正常竖屏圆心落在物理侧边与导航栏顶边。
         val insets = windowInsets.getInsets(
             WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime(),
@@ -1778,7 +1778,7 @@ internal class CornerRadialOverlayView(
         /**
          * 遮罩浓度：只留极淡一层。
          *
-         * 压暗主要由窗口的背景模糊负责，这里仅用于把扇形和模糊后的背景拉开一点层次。
+         * 压暗主要由窗口的背景模糊负责，这里仅用于把菜单和模糊后的背景拉开一点层次。
          */
         const val BACKDROP_ALPHA = 0.06f
 
@@ -1801,7 +1801,7 @@ internal class CornerRadialOverlayView(
         /**
          * 呼吸特效的周期（秒）与振幅。
          *
-         * 气泡是常驻的，4.2 秒一口气慢慢来正好；扇形只存在"按住到松手"这一两秒，
+         * 气泡是常驻的，4.2 秒一口气慢慢来正好；菜单只存在"按住到松手"这一两秒，
          * 同一个周期根本看不到一次起伏，所以这里压缩到 2 秒（约半秒一个抬头），
          * 振幅也略加一点，保证在这短短几秒里肉眼看得见。
          */

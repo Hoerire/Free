@@ -1,7 +1,10 @@
 package io.github.hoerire.free.ui
 
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -58,17 +61,23 @@ internal fun UpdateOverlay(
             }
         },
     ) {
-        pending?.notes?.takeIf { it.isNotBlank() }?.let { notes ->
+        // OverlayDialog 的 content 插槽不带内边距（COUI 文档明确说明），
+        // 所以说明文字要自己左右各留 24dp（与标题/摘要的 insideMargin 对齐），
+        // 否则文字会贴着弹窗圆角边缘。按钮条已有自己的内边距，这里只补文字与按钮之间的间距。
+        val notes = pending?.notes?.takeIf { it.isNotBlank() }
+        if (notes != null) {
             Text(
                 text = notes,
                 modifier =
                     Modifier
                         .fillMaxWidth()
+                        .padding(horizontal = 24.dp)
                         .heightIn(max = 300.dp)
                         .verticalScroll(notesScroll),
                 style = COUITheme.textStyles.bodyS,
                 color = COUITheme.colorScheme.labelSecondary,
             )
+            Spacer(Modifier.height(8.dp))
         }
         DialogButtonBar(
             negative =

@@ -15,7 +15,8 @@ import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.ElectricalServices
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.PictureInPicture
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.SwipeRight
 import androidx.compose.material.icons.rounded.Tune
@@ -75,6 +76,7 @@ internal fun ControlScreen(
     onNavigateToRadialSettings: () -> Unit,
     onNavigateToBlacklist: () -> Unit,
     onNavigateToZoomOptions: () -> Unit,
+    onNavigateToNotifications: () -> Unit,
     onNavigateToSystemEnhance: () -> Unit,
     onNavigateToAbout: () -> Unit,
 ) {
@@ -102,6 +104,7 @@ internal fun ControlScreen(
                             featuresEnabled = featuresEnabled,
                             onNavigateToRadialSettings = onNavigateToRadialSettings,
                             onNavigateToZoomOptions = onNavigateToZoomOptions,
+                            onNavigateToNotifications = onNavigateToNotifications,
                             onNavigateToSystemEnhance = onNavigateToSystemEnhance,
                             onNavigateToBlacklist = onNavigateToBlacklist,
                         )
@@ -119,6 +122,7 @@ private fun EntryCard(
     featuresEnabled: Boolean,
     onNavigateToRadialSettings: () -> Unit,
     onNavigateToZoomOptions: () -> Unit,
+    onNavigateToNotifications: () -> Unit,
     onNavigateToSystemEnhance: () -> Unit,
     onNavigateToBlacklist: () -> Unit,
 ) {
@@ -135,7 +139,15 @@ private fun EntryCard(
             summary = stringResource(R.string.zoom_options_summary),
             onClick = onNavigateToZoomOptions,
             enabled = featuresEnabled,
-            startAction = { PreferenceIcon(Icons.Rounded.LockOpen, featuresEnabled) },
+            startAction = { PreferenceIcon(Icons.Rounded.PictureInPicture, featuresEnabled) },
+        )
+        // 灵动通知紧跟在灵动小窗下面：两者都是「应用在屏幕上怎么呈现」。
+        ArrowPreference(
+            title = stringResource(R.string.notifications_title),
+            summary = stringResource(R.string.notifications_entry_summary),
+            onClick = onNavigateToNotifications,
+            enabled = featuresEnabled,
+            startAction = { PreferenceIcon(Icons.Rounded.Notifications, featuresEnabled) },
         )
         ArrowPreference(
             title = stringResource(R.string.system_enhance_title),

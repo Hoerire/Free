@@ -25,7 +25,7 @@ import java.util.zip.ZipFile
  *
  * 桌面进程里这个函数在**应用还没创建**时就被调用（LSPosed 在 Application 之前装钩子），
  * 那一刻 ActivityThread.currentApplication() 是 null。4.1.7 的第一版就是因为只认 Context，
- * 在桌面进程直接抛 UnsatisfiedLinkError，角区抢流装不上、扇形呼出不灵敏（用户实测日志：
+ * 在桌面进程直接抛 UnsatisfiedLinkError，角区抢流装不上、菜单呼出不灵敏（用户实测日志：
  * `LAUNCHER_CORNER_INPUT_TARGET_LINKAGE_FAILED_UnsatisfiedLinkError_dexkit: current application unavailable`）。
  *
  * 所以这里先用 [applicationInfo] 拿模块自己的 ApplicationInfo——它走 AppGlobals 的

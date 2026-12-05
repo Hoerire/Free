@@ -8,16 +8,16 @@ internal data class ModuleSettingsSnapshot(
     val rightCornerEnabled: Boolean = ModulePreferences.DEFAULT_CORNER_ENABLED,
     val cornerTriggerRangeDp: Int = ModulePreferences.DEFAULT_CORNER_TRIGGER_RANGE_DP,
     val radialHitRangeDp: Int = ModulePreferences.DEFAULT_RADIAL_HIT_RANGE_DP,
-    /** 扇形图标基准直径（dp）：应用图标、「更多」圆盘与面板图标都按它缩放。 */
+    /** 菜单图标基准直径（dp）：应用图标、「更多」圆盘与面板图标都按它缩放。 */
     val radialIconSizeDp: Int = ModulePreferences.DEFAULT_RADIAL_ICON_SIZE_DP,
 
-    /** 扇形展开/收回的动画时长（毫秒）；同时驱动背景压暗与模糊的渐变量。 */
+    /** 菜单展开/收回的动画时长（毫秒）；同时驱动背景压暗与模糊的渐变量。 */
     val radialExpandDurationMs: Int = ModulePreferences.DEFAULT_RADIAL_EXPAND_DURATION_MS,
     val radialRetractDurationMs: Int = ModulePreferences.DEFAULT_RADIAL_RETRACT_DURATION_MS,
     val pinsSaved: Boolean = false,
     val pinnedTargets: List<PinnedTarget> = emptyList(),
     /**
-     * 第二组扇形固定项：与 [pinnedTargets] 完全独立，同一项不得同时出现在两组。
+     * 第二组菜单固定项：与 [pinnedTargets] 完全独立，同一项不得同时出现在两组。
      *
      * 默认空：升级上来的用户左右两侧仍按 [pinnedTargets] 显示，行为不变。
      */
@@ -35,12 +35,14 @@ internal data class ModuleSettingsSnapshot(
     /** 横条沉浸：小窗横条与三点、全面屏手势指示条平时隐藏，触摸后重新显示。 */
     val externalHandleEnabled: Boolean =
         ModulePreferences.DEFAULT_EXTERNAL_HANDLE_ENABLED,
+    /** 网速刷新：每秒自己采样并接管状态栏网速的数值来源与刷新频率。 */
+    val netSpeedRefresh: Boolean = ModulePreferences.DEFAULT_NET_SPEED_REFRESH,
     val pauseInLandscape: Boolean = ModulePreferences.DEFAULT_PAUSE_IN_LANDSCAPE,
     val pauseInGameMode: Boolean = ModulePreferences.DEFAULT_PAUSE_IN_GAME_MODE,
-    /** 屏蔽键盘：输入法弹出时暂停扇形手势（默认关闭）。 */
+    /** 屏蔽键盘：输入法弹出时暂停菜单手势（默认关闭）。 */
     val pauseInKeyboard: Boolean = ModulePreferences.DEFAULT_PAUSE_IN_KEYBOARD,
     val verboseLogEnabled: Boolean = ModulePreferences.DEFAULT_VERBOSE_LOG,
-    /** 这些应用在前台时不触发扇形菜单。 */
+    /** 这些应用在前台时不触发菜单。 */
     val blacklistPackages: List<String> = emptyList(),
     /** 横屏时小窗固定落在哪一侧；默认跟随系统。 */
     val zoomLandscapeSide: LandscapeZoomSide = LandscapeZoomSide.FollowSystem,
@@ -87,19 +89,19 @@ internal data class ModuleSettingsSnapshot(
     val hideZoomInRecents: Boolean = ModulePreferences.DEFAULT_HIDE_ZOOM_IN_RECENTS,
     /** 长按迷你窗静音，再次长按恢复；普通小窗不响应。 */
     val longPressMuteEnabled: Boolean = ModulePreferences.DEFAULT_LONG_PRESS_MUTE,
-    /** 侧滑扩展：边缘内滑后上滑切小窗、下拉打开更多。 */
+    /** 手势增强·侧滑：边缘内滑后上滑切小窗、下拉打开更多。 */
     val predictiveBackEnabled: Boolean = ModulePreferences.DEFAULT_PREDICTIVE_BACK_ENABLED,
-    /** 侧滑扩展的触发距离（dp）：内滑后上滑或下拉超过该距离才接管。 */
+    /** 侧滑的触发距离（dp）：内滑后上滑或下拉超过该距离才接管。 */
     val predictiveBackSwipeDistanceDp: Int =
         ModulePreferences.DEFAULT_PREDICTIVE_BACK_SWIPE_DISTANCE_DP,
-    /** 侧滑扩展的手势模式：上滑切窗+下滑更多 / 下滑切窗 / 下滑更多。 */
+    /** 侧滑手势：上滑切窗+下滑更多 / 上滑更多+下滑切窗 / 关闭。 */
     val predictiveBackMode: PredictiveBackMode = ModulePreferences.DEFAULT_PREDICTIVE_BACK_MODE,
     /** 侧滑方向提示：返回箭头随上滑/下拉倾斜 45°；默认关闭。 */
     val predictiveBackTilt: Boolean = ModulePreferences.DEFAULT_PREDICTIVE_BACK_TILT,
     /** 上下滑动：桌面下上滑再下滑打开「更多」面板。 */
     val desktopSwipePanel: Boolean = ModulePreferences.DEFAULT_DESKTOP_SWIPE_PANEL,
     /**
-     * 隐藏应用：不出现在「更多」面板的列表里（收藏、最近、全部三处一起生效）。
+     * 面板过滤：不出现在「更多」面板的列表里（收藏、最近、全部三处一起生效）。
      *
      * 只影响面板展示，不碰侧边栏自己的配置；与 [blacklistPackages]（暂停模块增强）、
      * [zoomExcludedPackages]（禁用浮窗）是三条互不相干的语义。
@@ -109,32 +111,34 @@ internal data class ModuleSettingsSnapshot(
     val floatKeepAlive: Boolean = ModulePreferences.DEFAULT_FLOAT_KEEP_ALIVE,
     /** 贴边白条：浮标收起时显示为白色竖条；只换外观，展开与打开仍用系统逻辑。 */
     val floatHandleWhiteBar: Boolean = ModulePreferences.DEFAULT_FLOAT_HANDLE_WHITE_BAR,
+    /** 贴边白条的透明程度（0–100，100 为完全透明）；只与白条开关绑定。 */
+    val floatHandleWhiteBarAlpha: Int = ModulePreferences.DEFAULT_FLOAT_HANDLE_WHITE_BAR_ALPHA,
     /**
      * 自动贴边：这些应用回到桌面时自动收成贴边浮标（名单为空即关闭）。
      *
      * 与 [floatKeepAlive] 分开存：收成浮标由这里决定，收走之后还跑不跑由那份开关决定。
      */
     val autoDockPackages: List<String> = emptyList(),
-    /** 扇形呼出后未选择任何条目时保持显示，不自动收起。 */
+    /** 菜单呼出后未选择任何条目时保持显示，不自动收起。 */
     val radialKeepOpen: Boolean = ModulePreferences.DEFAULT_RADIAL_KEEP_OPEN,
-    /** 扇形交互总开关：关闭后底角不再呼出扇形菜单，其余配置保留。 */
+    /** 底角手势总开关：关闭后底角不再呼出菜单，其余配置保留。 */
     val radialInteractionEnabled: Boolean = ModulePreferences.DEFAULT_RADIAL_INTERACTION_ENABLED,
-    /** 小窗交互总开关：关闭后所有小窗改写一并退出，其余配置保留。 */
+    /** 灵动小窗总开关：关闭后所有小窗改写一并退出，其余配置保留。 */
     val zoomInteractionEnabled: Boolean = ModulePreferences.DEFAULT_ZOOM_INTERACTION_ENABLED,
     /**
      * 内容拖拽：给名单里的应用补一份通用拖拽配置，任意页面都能长按拖起文字/图片。
      * 只影响「能不能拖」，不参与「拖给谁」；名单为空即关闭，不再默认全局生效。
      */
     val dragUnlockPackages: List<String> = emptyList(),
-    /** 边缘拖动：把小窗拖到屏幕左右边缘时变成全屏。 */
+    /** 左右拖动：把小窗的左右边向外拉时变成全屏。 */
     val edgeDragFullScreen: Boolean = ModulePreferences.DEFAULT_EDGE_DRAG_FULLSCREEN,
     /** 流光特效：选中项外沿的动效（光圈、星头、轨迹），独立于选中光圈。 */
     val radialShimmerEnabled: Boolean = ModulePreferences.DEFAULT_RADIAL_SHIMMER_ENABLED,
     /** 选中流光的参数（速度、亮度、宽度、发光等）。 */
     val radialShimmer: RadialShimmer = RadialShimmer(),
-    /** 呼吸特效：扇形图标持续轻微起伏。 */
+    /** 呼吸特效：菜单图标持续轻微起伏。 */
     val radialBreathingEnabled: Boolean = ModulePreferences.DEFAULT_RADIAL_BREATHING_ENABLED,
-    /** 扇形半径百分比：左右两侧同步放大或缩小。 */
+    /** 菜单半径百分比：左右两侧同步放大或缩小。 */
     val radialRadiusPercent: Int = ModulePreferences.DEFAULT_RADIAL_RADIUS_PERCENT,
 
     // ---- 气泡通知 ----------------------------------------------------------
@@ -196,7 +200,7 @@ internal data class ModuleSettingsSnapshot(
     /**
      * 底角手势是否参与：模块总开关 ×「启用交互」× 至少一侧角区开启。
      *
-     * 关掉「启用交互」等价于把整套底角手势关掉 —— 扇形、抢流、防穿透、
+     * 关掉「启用交互」等价于把整套底角手势关掉 —— 菜单、抢流、防穿透、
      * 桌面端上滑接管、系统手势抑制都不再介入，触摸原样交给系统。
      */
     val cornerInteractionActive: Boolean
@@ -206,7 +210,8 @@ internal data class ModuleSettingsSnapshot(
     /**
      * 小窗相关 hook 的总闸：模块总开关 ×「启用交互」。
      *
-     * 下面每个 xxxEffective 都是「总闸 && 该项开关」，hook 一律只读这些派生值：
+     * 下面每个 xxxEffective 都是「总闸 && 该项开关」（**贴边浮标整组例外**，只跟模块总开关走），
+     * hook 一律只读这些派生值：
      * 总闸关闭时整组能力都不介入系统，而不是只把界面变灰 —— 与其它同类模块
      * 同时装时，用户关掉这一项就等于把整条小窗链路让出去。
      */
@@ -222,44 +227,61 @@ internal data class ModuleSettingsSnapshot(
         get() = zoomInteractionActive && zoomLaunchClipboard
     val autoCloseWindowEffective: Boolean
         get() = zoomInteractionActive && autoCloseWindow
-    // 隐藏卡片 / 贴边挂机 / 自动贴边 / 横屏小窗位置都搬进了「小窗交互」，
-    // 因此全部跟着「启用交互」总闸走：总闸关掉时，灰掉的不只是界面，行为也一起停。
+    // 隐藏卡片 / 横屏小窗位置都搬进了「灵动小窗」，因此跟着「启用交互」总闸走：
+    // 总闸关掉时，灰掉的不只是界面，行为也一起停。
     val hideZoomInRecentsEffective: Boolean get() = zoomInteractionActive && hideZoomInRecents
-    val floatKeepAliveEffective: Boolean get() = zoomInteractionActive && floatKeepAlive
-    /** 贴边白条属于贴边浮标这一组，界面与行为一起跟「启用交互」总闸走。 */
+    // **贴边浮标整组（贴边挂机 / 贴边白条 / 自动贴边 / 贴边数量）不受「启用交互」总闸管理**：
+    // 它管的是窗口收成浮标之后怎么活、怎么画，与「改写小窗行为」是两件事；
+    // 只跟模块总开关走，关掉「启用交互」时这些开关照旧生效。
+    val floatKeepAliveEffective: Boolean get() = enabled && floatKeepAlive
     val floatHandleWhiteBarActive: Boolean
-        get() = zoomInteractionActive && floatHandleWhiteBar
-    val autoDockActive: Boolean get() = zoomInteractionActive && autoDockPackages.isNotEmpty()
+        get() = enabled && floatHandleWhiteBar
+
+    /** 白条透明程度（已钳位）：100 为完全透明，0 为不透明。 */
+    val floatHandleWhiteBarAlphaEffective: Int
+        get() = ModulePreferences.coerceFloatHandleWhiteBarAlpha(floatHandleWhiteBarAlpha)
+
+    /** 白条的不透明度（0f–1f）：钩子直接写进浮标容器，只在白条生效时使用。 */
+    val floatHandleWhiteBarRestAlpha: Float
+        get() = ModulePreferences.floatHandleWhiteBarOpacity(floatHandleWhiteBarAlphaEffective)
+    val autoDockActive: Boolean get() = enabled && autoDockPackages.isNotEmpty()
     val zoomLandscapeSideActive: Boolean
         get() = zoomInteractionActive && zoomLandscapeSide != LandscapeZoomSide.FollowSystem
-    /** 长按迷你窗跟小窗交互总闸走（属于「手势交互」页）。 */
+    /** 长按迷你窗跟灵动小窗总闸走（属于「手势交互」页）。 */
     val longPressMuteEffective: Boolean get() = zoomInteractionActive && longPressMuteEnabled
-    /** 侧滑扩展只跟模块总开关走：模块停用时等同关闭。 */
+    /** 手势增强页总开关（「启用扩展」）：模块停用时等同关闭。 */
     val predictiveBackEffective: Boolean get() = enabled && predictiveBackEnabled
 
-    /** 方向提示：总闸、侧滑扩展开关与提示开关同时成立。 */
-    val predictiveBackTiltEffective: Boolean get() = predictiveBackEffective && predictiveBackTilt
+    /** 侧滑这一条链路是否生效：总开关成立且「侧滑手势」没有选关闭。 */
+    val predictiveBackSwipeActive: Boolean
+        get() = predictiveBackEffective && predictiveBackMode != PredictiveBackMode.Disabled
 
-    /** 上下滑动：模块总开关与自身开关同时成立，不依赖侧滑扩展。 */
-    val desktopSwipePanelEffective: Boolean get() = enabled && desktopSwipePanel
+    /** 方向提示：侧滑生效且提示开关打开。 */
+    val predictiveBackTiltEffective: Boolean get() = predictiveBackSwipeActive && predictiveBackTilt
+
+    /** 桌面手势：与「手势增强」页其它功能一致，跟最上面的「启用扩展」总开关走。 */
+    val desktopSwipePanelEffective: Boolean get() = predictiveBackEffective && desktopSwipePanel
 
 
 
-    /** 侧滑扩展的触发距离（dp），已按上下限钳位。 */
+    /** 侧滑的触发距离（dp），已按上下限钳位。 */
     val predictiveBackSwipeDistanceDpEffective: Int
         get() =
             ModulePreferences.coercePredictiveBackSwipeDistanceDp(predictiveBackSwipeDistanceDp)
-    /** 快速上滑转迷你独立于启动场景开关，跟小窗交互总闸走。 */
+    /** 快速上滑转迷你独立于启动场景开关，跟灵动小窗总闸走。 */
     val handleSwipeUpToMiniEffective: Boolean
         get() = zoomInteractionActive && handleSwipeUpToMiniEnabled
 
     /** 横条沉浸属于「系统增强」，只跟模块总开关走。 */
     val externalHandleEffective: Boolean get() = enabled && externalHandleEnabled
 
+    /** 网速刷新属于「系统增强」，只跟模块总开关走。 */
+    val netSpeedRefreshEffective: Boolean get() = enabled && netSpeedRefresh
+
     /** 内容拖拽属于「系统增强」，只跟模块总开关走；名单为空即关。 */
     val dragUnlockActive: Boolean get() = enabled && dragUnlockPackages.isNotEmpty()
 
-    /** 边缘拖动属于「小窗交互」，与小窗总闸一起开关。 */
+    /** 左右拖动属于灵动小窗，与「启用交互」总开关一起开关。 */
     val edgeDragFullScreenActive: Boolean
         get() = zoomInteractionActive && edgeDragFullScreen
 
@@ -311,7 +333,7 @@ internal data class ModuleSettingsSnapshot(
         }
 
     /**
-     * 该目标是否属于任一组扇形固定项。
+     * 该目标是否属于任一组菜单固定项。
      *
      * 启动前的准入校验必须按「两组都算」来判断：只看默认组的话，
      * 第二组里的工具/快捷方式会被判成不在固定项里而静默丢弃。
@@ -372,6 +394,10 @@ internal data class ModuleSettingsSnapshot(
             .putBoolean(ModulePreferences.KEY_HIDE_ZOOM_IN_RECENTS, hideZoomInRecents)
             .putBoolean(ModulePreferences.KEY_FLOAT_KEEP_ALIVE, floatKeepAlive)
             .putBoolean(ModulePreferences.KEY_FLOAT_HANDLE_WHITE_BAR, floatHandleWhiteBar)
+            .putInt(
+                ModulePreferences.KEY_FLOAT_HANDLE_WHITE_BAR_ALPHA,
+                ModulePreferences.coerceFloatHandleWhiteBarAlpha(floatHandleWhiteBarAlpha),
+            )
             .putBoolean(ModulePreferences.KEY_LONG_PRESS_MUTE, longPressMuteEnabled)
             .putBoolean(ModulePreferences.KEY_PREDICTIVE_BACK_ENABLED, predictiveBackEnabled)
             .putInt(
@@ -531,6 +557,10 @@ internal data class ModuleSettingsSnapshot(
                 ModulePreferences.KEY_EXTERNAL_HANDLE_ENABLED,
                 externalHandleEnabled,
             )
+            .putBoolean(
+                ModulePreferences.KEY_NET_SPEED_REFRESH,
+                netSpeedRefresh,
+            )
         if (pinsSaved) {
             editor.putString(
                 ModulePreferences.KEY_PINNED_TARGETS,
@@ -611,6 +641,11 @@ internal data class ModuleSettingsSnapshot(
                 preferences.getBoolean(
                     ModulePreferences.KEY_EXTERNAL_HANDLE_ENABLED,
                     ModulePreferences.DEFAULT_EXTERNAL_HANDLE_ENABLED,
+                )
+            val netSpeedRefresh =
+                preferences.getBoolean(
+                    ModulePreferences.KEY_NET_SPEED_REFRESH,
+                    ModulePreferences.DEFAULT_NET_SPEED_REFRESH,
                 )
             val hasTargets = preferences.contains(ModulePreferences.KEY_PINNED_TARGETS)
             val pinsSaved = hasTargets || preferences.contains(ModulePreferences.KEY_CORNER_PINS)
@@ -698,6 +733,7 @@ internal data class ModuleSettingsSnapshot(
                 outsideTapCloseMode = outsideTapCloseMode,
                 handleSwipeUpToMiniEnabled = handleSwipeUpToMiniEnabled,
                 externalHandleEnabled = externalHandleEnabled,
+                netSpeedRefresh = netSpeedRefresh,
                 pauseInLandscape = preferences.getBoolean(
                     ModulePreferences.KEY_PAUSE_IN_LANDSCAPE,
                     ModulePreferences.DEFAULT_PAUSE_IN_LANDSCAPE,
@@ -772,6 +808,13 @@ internal data class ModuleSettingsSnapshot(
                     ModulePreferences.KEY_FLOAT_HANDLE_WHITE_BAR,
                     ModulePreferences.DEFAULT_FLOAT_HANDLE_WHITE_BAR,
                 ),
+                floatHandleWhiteBarAlpha =
+                    ModulePreferences.coerceFloatHandleWhiteBarAlpha(
+                        preferences.getInt(
+                            ModulePreferences.KEY_FLOAT_HANDLE_WHITE_BAR_ALPHA,
+                            ModulePreferences.DEFAULT_FLOAT_HANDLE_WHITE_BAR_ALPHA,
+                        ),
+                    ),
                 longPressMuteEnabled = preferences.getBoolean(
                     ModulePreferences.KEY_LONG_PRESS_MUTE,
                     ModulePreferences.DEFAULT_LONG_PRESS_MUTE,

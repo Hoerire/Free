@@ -1,0 +1,486 @@
+package io.github.hoerire.free.hook
+
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.View
+import android.view.ViewGroup
+import io.github.hoerire.free.log.ModuleLog
+import io.github.libxposed.api.XposedInterface
+import io.github.libxposed.api.XposedModule
+import java.lang.reflect.Field
+import java.lang.reflect.Method
+import java.util.WeakHashMap
+
+/**
+ * 网速刷新（系统增强）。
+ *
+ * 原厂网速不准的根因是「只压短了重发间隔，没改差分窗口」：分母忽大忽小，
+ * 瞬时抖动被放大，实测 1.2 KB/s 会显示成 7.00。这里不改原厂定时器，
+ * 而是接管**数值来源与刷新频率**：
+ *
+ * 1. 每秒读 `/proc/net/dev`，**只累加物理出口网卡**，按真实时间差算 B/s；
+ * 2. hook `NetworkSpeedIconState.getSpeedText()` 返回我们的值（原厂返回的就是字节/秒，
+ *    单位换算、KB/s ↔ MB/s、小数位、显隐全交给原厂）；
+ * 3. 每秒反射调一次 `NetworkSpeedView.applyNetworkState(mState)`，让显示跟上真实值
+ *    （原厂 4 秒才刷一次 TextView，算得再快也看不出来）。
+ *
+ * 约束（见 ColorOS-SignalStack 的 CONSTRAINTS.md，都是踩过的坑）：
+ * - **不能用 TrafficStats**：走 VPN/代理时同一份流量经 `tun0` 与 `wlan0` 被算两遍，实测翻倍；
+ *   SystemUI 读不到 `/sys/class/net`，只能靠 `/proc/net/dev` + 名字前缀区分接口；
+ * - 多实例表**不能按 isAttachedToWindow() 淘汰**：下拉栏/锁屏那份收起时本来就是 detach 的，
+ *   删掉之后系统再展开不会重新驱动它（表现为下拉栏网速不动）；这里用 WeakHashMap 交给 GC；
+ * - 原厂用负值表示「隐藏」，这种返回值必须原样放行；
+ * - 某些重新挂载路径会把宽度算成 0，光 requestLayout 不够，要把 LayoutParams.width 钉回见过的最大值；
+ * - 不往 StatusIconContainer 插 View、不改 gravity/padding，只改数值、只清宽度。
+ *
+ * 本 hook 不创建图标：原厂网速显示仍要用户在系统设置里打开，否则没有 View 可驱动。
+ */
+internal class NetSpeedRefreshHook(
+    private val module: XposedModule,
+    private val configuration: ProcessConfiguration,
+) {
+
+    private val handler = Handler(Looper.getMainLooper())
+
+    /** 开关（含模块总开关）。关闭时 hook 原样放行、ticker 停止。只在主线程写。 */
+    @Volatile
+    private var enabled = false
+
+    /** 当前速率（B/s）。getSpeedText 在其它线程被调用时也能读到。 */
+    @Volatile
+    private var speedBps = 0L
+
+    private var lastRx = 0L
+    private var lastTx = 0L
+    private var lastSampleMs = 0L
+
+    /** 出现过的网速格。弱引用即可：不按 attached 淘汰，见类注释。 */
+    private val views = WeakHashMap<View, Boolean>()
+
+    /** 见过的网速格最大宽度（px）：宽度被算成 0 时用它钉回去。 */
+    private var maxCellWidth = 0
+
+    /** mState 字段与 applyNetworkState 方法的反射缓存（按类缓存，一次查找反复使用）。 */
+    private val stateFields = HashMap<Class<*>, Cached<Field>>()
+    /** 键是**视图类**，值是该视图上的 applyNetworkState。 */
+    private val applyMethods = HashMap<Class<*>, Cached<Method>>()
+
+    /** 键是 state 类：copy()、speedText 字段、visible 字段。 */
+    private val copyMethods = HashMap<Class<*>, Cached<Method>>()
+    private val speedFields = HashMap<Class<*>, Cached<Field>>()
+    private val visibleFields = HashMap<Class<*>, Cached<Field>>()
+
+    private var applyFailureLogged = false
+    private var noViewLogged = false
+
+    private val tick =
+        object : Runnable {
+            override fun run() {
+                if (!enabled) return
+                runCatching {
+                    if (sample()) repaint()
+                }.onFailure {
+                    ModuleLog.warn("NET_SPEED_TICK_FAILED", it)
+                }
+                handler.postDelayed(this, INTERVAL_MS)
+            }
+        }
+
+    fun install(classLoader: ClassLoader) {
+        val stateClass =
+            runCatching {
+                Class.forName(STATE_CLASS, false, classLoader)
+            }.getOrNull()
+        if (stateClass == null) {
+            // 类没加载到不算失败：其它厂商/版本没有这个类，功能保持关闭即可。
+            ModuleLog.warn("NET_SPEED_HOOK_NO_CLASS")
+            return
+        }
+        val getSpeedText =
+            runCatching { stateClass.getDeclaredMethod("getSpeedText") }.getOrNull()
+        if (getSpeedText == null) {
+            ModuleLog.warn("NET_SPEED_HOOK_NO_GET")
+            return
+        }
+        runCatching {
+            module
+                .hook(getSpeedText)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId("free.systemui.netspeed.value")
+                .intercept { chain ->
+                    val original = chain.proceed()
+                    // proceed() 可能被其它 hook 改成 null：拿不到原值就原样放行。
+                    val originalValue = original as? Long
+                    if (!enabled || originalValue == null || originalValue < 0L) {
+                        // 原厂负值 = 要隐藏（无网络/数据关闭），这种不能覆盖。
+                        original
+                    } else {
+                        speedBps
+                    }
+                }
+        }.onSuccess {
+            ModuleLog.info("NET_SPEED_HOOK_INSTALLED_1")
+        }.onFailure {
+            ModuleLog.warn("NET_SPEED_HOOK_INSTALL_FAILED", it)
+        }
+
+        installApplyHook(classLoader)
+
+        // 初始状态与后续变更都走同一个入口：快照里的 effective 已经包含模块总开关。
+        configuration.observe { snapshot -> dispatchActive(snapshot.netSpeedRefreshEffective) }
+    }
+
+    /**
+     * hook NetworkSpeedView.applyNetworkState(state)，把入参换成「带我们速率的新 state」。
+     *
+     * 为什么必须换对象：原厂每次更新都是 copy() 出一份新 state 再应用，
+     * 拿同一个实例反复 apply 不会产生可见变化（实测每秒都调用了，画面仍是 4 秒一跳）。
+     * 这样连原厂那 4 秒一次的 apply 也会显示我们的值，不会出现两种数值来回抢。
+     */
+    private fun installApplyHook(classLoader: ClassLoader) {
+        val viewClass =
+            runCatching { Class.forName(VIEW_CLASS, false, classLoader) }.getOrNull()
+        if (viewClass == null) {
+            ModuleLog.warn("NET_SPEED_HOOK_NO_VIEW_CLASS")
+            return
+        }
+        val method =
+            runCatching {
+                viewClass.declaredMethods.firstOrNull {
+                    it.name == APPLY_METHOD && it.parameterCount == 1
+                }
+            }.getOrNull()
+        if (method == null) {
+            ModuleLog.warn("NET_SPEED_HOOK_NO_APPLY")
+            return
+        }
+        runCatching {
+            module
+                .hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId("free.systemui.netspeed.apply")
+                .intercept { chain ->
+                    // 原厂每 4 秒一定会对**真正在屏幕上的**那份实例调用 apply：
+                    // 顺手把它登记进来，比扫描 WindowManagerGlobal 可靠（实测扫到的都是影子实例）。
+                    (chain.thisObject as? View)?.let { views[it] = true }
+                    if (!enabled) return@intercept chain.proceed()
+                    val state = chain.args?.getOrNull(0) ?: return@intercept chain.proceed()
+                    val patched = patchedState(state) ?: return@intercept chain.proceed()
+                    chain.proceed(arrayOf<Any?>(patched))
+                }
+        }.onSuccess {
+            ModuleLog.info("NET_SPEED_APPLY_HOOK_INSTALLED_1")
+        }.onFailure {
+            ModuleLog.warn("NET_SPEED_APPLY_HOOK_FAILED", it)
+        }
+    }
+
+    /**
+     * 复制一份当前 state 并写入我们的速率；取不到就返回 null（原样放行）。
+     *
+     * 原厂用 visible=false / 负值表示隐藏，这类状态必须原样交给原厂处理，不能改成我们的值。
+     */
+    private fun patchedState(state: Any): Any? =
+        try {
+            val stateClass = state.javaClass
+            val visibleField =
+                visibleFields.getOrPut(stateClass) {
+                    Cached(findField(stateClass, VISIBLE_FIELD))
+                }.value
+            if (visibleField != null) {
+                visibleField.isAccessible = true
+                if (!visibleField.getBoolean(state)) return null
+            }
+            val speedField =
+                speedFields.getOrPut(stateClass) {
+                    Cached(findField(stateClass, SPEED_FIELD))
+                }.value ?: return null
+            speedField.isAccessible = true
+            // 原厂负值 = 隐藏（无网络/数据关闭），这种状态整份放行，不覆盖。
+            if (speedField.getLong(state) < 0L) return null
+            val copy =
+                copyMethods.getOrPut(stateClass) {
+                    Cached(findMethod(stateClass, COPY_METHOD, parameterCount = 0))
+                }.value ?: return null
+            copy.isAccessible = true
+            val fresh = copy.invoke(state) ?: return null
+            speedField.setLong(fresh, speedBps)
+            fresh
+        } catch (_: Throwable) {
+            null
+        }
+
+    /** observe 可能来自任意线程（安装期在主线程，广播在接收线程），统一切回主线程。 */
+    private fun dispatchActive(next: Boolean) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            setActive(next)
+        } else {
+            handler.post { setActive(next) }
+        }
+    }
+
+    private fun setActive(next: Boolean) {
+        if (next == enabled) return
+        enabled = next
+        handler.removeCallbacks(tick)
+        if (!next) {
+            // 关闭：立刻停止覆盖，速度清零，让原厂 4 秒刷新重新接管。
+            speedBps = 0L
+            lastSampleMs = 0L
+            return
+        }
+        // 开启：先建立基线（第一拍只记累计值），下一秒开始才有速率。
+        lastSampleMs = 0L
+        lastRx = 0L
+        lastTx = 0L
+        handler.post(tick)
+    }
+
+    // ==================== 采样 ====================
+
+    /** @return 是否算出了新速率（建立基线的那一拍返回 false）。 */
+    private fun sample(): Boolean {
+        val now = SystemClock.uptimeMillis()
+        val bytes = readBytes()
+        if (lastSampleMs == 0L) {
+            lastRx = bytes[0]
+            lastTx = bytes[1]
+            lastSampleMs = now
+            speedBps = 0L
+            return false
+        }
+        val elapsed = now - lastSampleMs
+        if (elapsed < MIN_SAMPLE_WINDOW_MS) return false
+        var delta = (bytes[0] - lastRx) + (bytes[1] - lastTx)
+        if (delta < 0L) delta = 0L // 计数器回绕按 0 处理
+        speedBps = delta * 1000L / elapsed
+        lastRx = bytes[0]
+        lastTx = bytes[1]
+        lastSampleMs = now
+        return true
+    }
+
+    /**
+     * 读累计收发字节，只算物理出口接口。
+     *
+     * 不能用 TrafficStats.getTotalRxBytes()：VPN/代理下同一份数据先经 tun0 再经 wlan0 被算两遍。
+     * SystemUI 域读不到 /sys/class/net，只能按名字前缀判断。
+     */
+    private fun readBytes(): LongArray {
+        var rx = 0L
+        var tx = 0L
+        runCatching {
+            java.io.File(PROC_NET_DEV).bufferedReader().use { reader ->
+                // 前两行是表头。
+                reader.readLine()
+                reader.readLine()
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    val colon = line.indexOf(':')
+                    if (colon < 0) continue
+                    val name = line.substring(0, colon).trim()
+                    if (!isPhysicalIface(name)) continue
+                    val fields = line.substring(colon + 1).trim().split(WHITESPACE)
+                    if (fields.size < 9) continue
+                    rx += fields[0].toLongOrNull() ?: 0L
+                    tx += fields[8].toLongOrNull() ?: 0L
+                }
+            }
+        }
+        return longArrayOf(rx, tx)
+    }
+
+    /** 物理出口接口：WiFi / 蜂窝 / 有线。隧道、回环、虚拟网桥都不算。 */
+    private fun isPhysicalIface(name: String): Boolean =
+        name.startsWith("wlan") || name.startsWith("rmnet_data") || name.startsWith("eth")
+
+    // ==================== 重绘 ====================
+
+    private fun repaint() {
+        scanViews(deep = false)
+        var applied = applyAll()
+        // 一个可见的都没有 → 手里的都是旧实例：同一轮重扫并补一次，
+        // 否则要等下一秒才亮，看起来就是「网速消失了一会儿」。
+        if (visibleCount() == 0) {
+            scanViews(deep = true)
+            applied += applyAll()
+        }
+        if (applied == 0) {
+            if (!noViewLogged) {
+                noViewLogged = true
+                // 不是错误：用户可能没在系统设置里打开网速显示（本功能不创建图标）。
+                ModuleLog.debug("Free") { "NET_SPEED_NO_VIEW_n" + views.size }
+            }
+        } else {
+            noViewLogged = false
+        }
+        ModuleLog.debug("Free") {
+            "NET_SPEED_TICK_s" + speedBps + "_n" + views.size + "_a" + applied +
+                "_sh" + visibleCount() +
+                "_v" + views.keys.count { it.visibility == View.VISIBLE } +
+                "_w" + maxCellWidth
+        }
+    }
+
+    /**
+     * 扫一遍所有窗口，登记网速格。
+     *
+     * [deep] 为 true 时额外按资源 id 名（含 network_speed）兜底：
+     * 只在「一个可见实例都没找到」时启用，避免每秒对整棵视图树做资源名查找。
+     */
+    private fun scanViews(deep: Boolean) {
+        val roots =
+            runCatching {
+                val global = Class.forName("android.view.WindowManagerGlobal")
+                val instance = global.getMethod("getInstance").invoke(null)
+                val windowViews =
+                    global.getMethod("getWindowViews").invoke(instance) as? List<*>
+                windowViews.orEmpty().filterIsInstance<View>()
+            }.getOrDefault(emptyList())
+        for (root in roots) collect(root, 0, deep)
+    }
+
+    private fun collect(view: View, depth: Int, deep: Boolean) {
+        if (depth > MAX_SCAN_DEPTH) return
+        if (isSpeedView(view, deep)) views[view] = true
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) {
+                val child = view.getChildAt(index) ?: continue
+                collect(child, depth + 1, deep)
+            }
+        }
+    }
+
+    private fun isSpeedView(view: View, deep: Boolean): Boolean {
+        if (view.javaClass.simpleName == SPEED_VIEW_CLASS) return true
+        if (!deep) return false
+        val id = view.id
+        if (id == View.NO_ID) return false
+        return runCatching {
+            view.resources.getResourceEntryName(id).contains(SPEED_VIEW_ID_NAME)
+        }.getOrDefault(false)
+    }
+
+    /** 真正在屏幕上的实例数（下拉栏/锁屏收起时是 detach 的，不算「可见」）。 */
+    private fun visibleCount(): Int = views.keys.count { runCatching { it.isShown }.getOrDefault(false) }
+
+    /** 对每个可见实例把当前状态重新 apply 一次，返回成功次数。 */
+    private fun applyAll(): Int {
+        var applied = 0
+        for (view in views.keys) {
+            if (view.visibility != View.VISIBLE) continue
+            try {
+                val state = stateOf(view) ?: continue
+                val apply = applyMethodOf(view.javaClass, state.javaClass) ?: continue
+                apply.invoke(view, state)
+                applied++
+                pinWidth(view)
+            } catch (throwable: Throwable) {
+                if (!applyFailureLogged) {
+                    applyFailureLogged = true
+                    ModuleLog.warn("NET_SPEED_APPLY_FAILED", throwable)
+                }
+            }
+        }
+        return applied
+    }
+
+    /** 沿继承链找 mState（NetworkSpeedView 的当前状态对象）。 */
+    private fun stateOf(view: View): Any? {
+        val field =
+            stateFields.getOrPut(view.javaClass) {
+                Cached(findField(view.javaClass, STATE_FIELD))
+            }.value ?: return null
+        field.isAccessible = true
+        return field.get(view)
+    }
+
+    /**
+     * 找 applyNetworkState(state)。
+     *
+     * **必须沿视图类的继承链找**（17.99.02 上声明在 NetworkSpeedView 自己身上），
+     * 不是沿 state 类的继承链——照着 state 类找会一路走到 Object，永远找不到。
+     * 参数按实际 state 类型匹配（含子类）。
+     */
+    private fun applyMethodOf(viewClass: Class<*>, stateClass: Class<*>): Method? {
+        val cached = applyMethods[viewClass]
+        if (cached != null) {
+            val value = cached.value
+            if (value != null && value.parameterTypes[0].isAssignableFrom(stateClass)) return value
+        }
+        var found: Method? = null
+        for (clazz in generateSequence(viewClass) { it.superclass }) {
+            // declaredMethods：applyNetworkState 未必是 public，也不一定声明在当前类上。
+            for (method in clazz.declaredMethods) {
+                if (method.name != APPLY_METHOD || method.parameterCount != 1) continue
+                if (!method.parameterTypes[0].isAssignableFrom(stateClass)) continue
+                found = method
+                break
+            }
+            if (found != null) break
+        }
+        found?.isAccessible = true
+        applyMethods[viewClass] = Cached(found)
+        return found
+    }
+
+    private fun findMethod(clazz: Class<*>, name: String, parameterCount: Int): Method? {
+        for (current in generateSequence(clazz) { it.superclass }) {
+            val method =
+                runCatching {
+                    current.declaredMethods.firstOrNull {
+                        it.name == name && it.parameterCount == parameterCount
+                    }
+                }.getOrNull() ?: continue
+            return method
+        }
+        return null
+    }
+
+    private fun findField(clazz: Class<*>, name: String): Field? {
+        for (current in generateSequence(clazz) { it.superclass }) {
+            val field =
+                runCatching { current.getDeclaredField(name) }.getOrNull() ?: continue
+            return field
+        }
+        return null
+    }
+
+    /**
+     * 宽度归零的兜底：某些重新挂载路径不会重走 measure，sticky 在 0 上。
+     * 只改 LayoutParams.width（不改 gravity/padding），钉回见过的最大宽度。
+     */
+    private fun pinWidth(view: View) {
+        val width = view.width
+        if (width > maxCellWidth) maxCellWidth = width
+        if (width != 0 || maxCellWidth <= 0) return
+        val params = view.layoutParams ?: return
+        if (params.width == maxCellWidth) return
+        params.width = maxCellWidth
+        view.layoutParams = params
+        ModuleLog.debug("Free") { "NET_SPEED_PIN_WIDTH_$maxCellWidth" }
+    }
+
+    /** 反射缓存的空值标记：[HashMap] 里 null 值无法区分「没查过」与「查过没有」。 */
+    private class Cached<T>(val value: T?)
+
+    private companion object {
+        const val INTERVAL_MS = 1000L
+        const val MIN_SAMPLE_WINDOW_MS = 200L
+        const val PROC_NET_DEV = "/proc/net/dev"
+        const val STATE_CLASS =
+            "com.oplus.systemui.statusbar.phone.netspeed.NetworkSpeedIconState"
+        const val SPEED_VIEW_CLASS = "NetworkSpeedView"
+        const val SPEED_VIEW_ID_NAME = "network_speed"
+        const val STATE_FIELD = "mState"
+        const val SPEED_FIELD = "speedText"
+        const val VISIBLE_FIELD = "visible"
+        const val COPY_METHOD = "copy"
+        const val VIEW_CLASS =
+            "com.oplus.systemui.statusbar.phone.netspeed.widget.NetworkSpeedView"
+        const val APPLY_METHOD = "applyNetworkState"
+        const val MAX_SCAN_DEPTH = 12
+        val WHITESPACE = Regex("\\s+")
+    }
+}

@@ -114,13 +114,17 @@ internal class FrameworkConnectionRepository(private val context: Context) {
     fun setExternalHandleEnabled(enabled: Boolean) =
         updateSettings { it.copy(externalHandleEnabled = enabled) }
 
+    /** 网速刷新：每秒自己采样并接管状态栏网速的数值来源与刷新频率。 */
+    fun setNetSpeedRefresh(enabled: Boolean) =
+        updateSettings { it.copy(netSpeedRefresh = enabled) }
+
     fun setPauseInLandscape(enabled: Boolean) =
         updateSettings { it.copy(pauseInLandscape = enabled) }
 
     fun setPauseInGameMode(enabled: Boolean) =
         updateSettings { it.copy(pauseInGameMode = enabled) }
 
-    /** 屏蔽键盘：输入法弹出时暂停扇形手势。 */
+    /** 屏蔽键盘：输入法弹出时暂停菜单手势。 */
     fun setPauseInKeyboard(enabled: Boolean) =
         updateSettings { it.copy(pauseInKeyboard = enabled) }
 
@@ -130,11 +134,11 @@ internal class FrameworkConnectionRepository(private val context: Context) {
     fun setRadialKeepOpen(enabled: Boolean) =
         updateSettings { it.copy(radialKeepOpen = enabled) }
 
-    /** 扇形交互总开关：关闭后底角不再呼出扇形菜单。 */
+    /** 底角手势总开关：关闭后底角不再呼出菜单。 */
     fun setRadialInteractionEnabled(enabled: Boolean) =
         updateSettings { it.copy(radialInteractionEnabled = enabled) }
 
-    /** 边缘拖动：小窗拖到屏幕左右边缘时变全屏。 */
+    /** 左右拖动：把小窗的左右边向外拉时变全屏。 */
     fun setEdgeDragFullScreen(enabled: Boolean) =
         updateSettings { it.copy(edgeDragFullScreen = enabled) }
 
@@ -146,7 +150,7 @@ internal class FrameworkConnectionRepository(private val context: Context) {
             )
         }
 
-    /** 小窗交互总开关：关闭后整组小窗改写退出，把这条链路让给系统或其它模块。 */
+    /** 灵动小窗总开关：关闭后整组小窗改写退出，把这条链路让给系统或其它模块。 */
     fun setZoomInteractionEnabled(enabled: Boolean) =
         updateSettings { it.copy(zoomInteractionEnabled = enabled) }
 
@@ -154,7 +158,7 @@ internal class FrameworkConnectionRepository(private val context: Context) {
     fun setRadialShimmerEnabled(enabled: Boolean) =
         updateSettings { it.copy(radialShimmerEnabled = enabled) }
 
-    /** 呼吸特效：扇形图标持续轻微起伏。 */
+    /** 呼吸特效：菜单图标持续轻微起伏。 */
     fun setRadialBreathingEnabled(enabled: Boolean) =
         updateSettings { it.copy(radialBreathingEnabled = enabled) }
 
@@ -162,13 +166,13 @@ internal class FrameworkConnectionRepository(private val context: Context) {
     fun setRadialShimmer(value: RadialShimmer) =
         updateSettings { it.copy(radialShimmer = value) }
 
-    /** 扇形半径百分比：左右两侧同步缩放。 */
+    /** 菜单半径百分比：左右两侧同步缩放。 */
     fun setRadialRadiusPercent(value: Int) =
         updateSettings {
             it.copy(radialRadiusPercent = ModulePreferences.coerceRadialRadiusPercent(value))
         }
 
-    /** 隐藏应用：不出现在「更多」面板列表里。 */
+    /** 面板过滤：不出现在「更多」面板列表里。 */
     fun setPanelHiddenPackages(packages: List<String>) =
         updateSettings {
             it.copy(
@@ -266,11 +270,11 @@ internal class FrameworkConnectionRepository(private val context: Context) {
     fun setLongPressMute(enabled: Boolean) =
         updateSettings { it.copy(longPressMuteEnabled = enabled) }
 
-    /** 侧滑扩展：边缘内滑后上滑切小窗、下拉打开更多。 */
+    /** 手势增强·侧滑：边缘内滑后上滑切小窗、下拉打开更多。 */
     fun setPredictiveBackEnabled(enabled: Boolean) =
         updateSettings { it.copy(predictiveBackEnabled = enabled) }
 
-    /** 侧滑扩展的手势模式：上滑切窗+下滑更多 / 下滑切窗 / 下滑更多。 */
+    /** 侧滑手势：上滑切窗+下滑更多 / 上滑更多+下滑切窗 / 关闭。 */
     fun setPredictiveBackMode(mode: PredictiveBackMode) =
         updateSettings { it.copy(predictiveBackMode = mode) }
 
@@ -282,7 +286,7 @@ internal class FrameworkConnectionRepository(private val context: Context) {
     fun setDesktopSwipePanel(enabled: Boolean) =
         updateSettings { it.copy(desktopSwipePanel = enabled) }
 
-    /** 侧滑扩展的触发距离（dp）：内滑后上滑或下拉超过该距离才接管。 */
+    /** 侧滑的触发距离（dp）：内滑后上滑或下拉超过该距离才接管。 */
     fun setPredictiveBackSwipeDistanceDp(dp: Int) =
         updateSettings {
             it.copy(
@@ -302,6 +306,15 @@ internal class FrameworkConnectionRepository(private val context: Context) {
     /** 贴边白条：浮标收起时显示为白色竖条；只换外观，展开与打开仍走系统逻辑。 */
     fun setFloatHandleWhiteBar(enabled: Boolean) =
         updateSettings { it.copy(floatHandleWhiteBar = enabled) }
+
+    /** 贴边白条的透明程度（0–100，100 完全透明）；只在白条样式下生效。 */
+    fun setFloatHandleWhiteBarAlpha(transparency: Int) =
+        updateSettings {
+            it.copy(
+                floatHandleWhiteBarAlpha =
+                    ModulePreferences.coerceFloatHandleWhiteBarAlpha(transparency),
+            )
+        }
 
 
     fun setBlacklistPackages(packages: List<String>) =
@@ -323,7 +336,7 @@ internal class FrameworkConnectionRepository(private val context: Context) {
         }
 
     /**
-     * 某一组扇形固定项。
+     * 某一组菜单固定项。
      *
      * 同一项不允许同时出现在两组：写入前按另一组过滤一次，界面上的拦截之外再兜一层。
      */

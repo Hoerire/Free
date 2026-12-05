@@ -50,7 +50,7 @@ import io.github.hoerire.free.hook.OemClasses
  * 链路：[SystemServerGestureMonitor] 把整条指针流喂进 [gestureEngine]；引擎判定激活后
  * 在这里创建 Compose 浮层窗口。为什么 monitor 必须在本进程：pilferPointers() 抢下的
  * 只是「这一个 monitor 通道」，事件继续投递给本进程；monitor 若建在 SystemUI，
- * 抢完的 MOVE 全落到另一个进程，这里的引擎只收到 DOWN，扇形永远不激活。
+ * 抢完的 MOVE 全落到另一个进程，这里的引擎只收到 DOWN，菜单永远不激活。
  *
  * 松手时按选中目标分两条启动路径：
  * 松手时按选中目标分两条启动路径：
@@ -59,7 +59,7 @@ import io.github.hoerire.free.hook.OemClasses
  *   （见 [io.github.hoerire.free.platform.coloros.ColorOsEntryCatalog]）。
  *
  * 环境门禁：横屏/游戏模式暂停、关键系统界面在前台、目标在前台黑名单内时一律不接管手势。
- * 浮层窗口类型见 [createOverlayParams]，需压在输入法之上，否则键盘弹出会遮挡扇形。
+ * 浮层窗口类型见 [createOverlayParams]，需压在输入法之上，否则键盘弹出会遮挡菜单。
  */
 internal class ColorOsFreeformCoordinator(
     private val controller: Any,
@@ -83,7 +83,7 @@ internal class ColorOsFreeformCoordinator(
     private val windowManager = context.getSystemService(WindowManager::class.java)
     private val gestureEngine = CornerGestureEngine()
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
-    // 扇形启动绕开 ActivityStarter，这里把「禁用浮窗」的判定直接传给启动器。
+    // 菜单启动绕开 ActivityStarter，这里把「禁用浮窗」的判定直接传给启动器。
     private val launcher = ColorOsFreeformLauncher(
         context,
         isZoomBlocked = { packageName ->
@@ -165,7 +165,7 @@ internal class ColorOsFreeformCoordinator(
         }
 
     /**
-     * 侧滑扩展：SystemUI 在边缘内滑后按滑动方向触发对应动作。
+     * 手势增强·侧滑：SystemUI 在边缘内滑后按滑动方向触发对应动作。
      *
      * - 上滑 → [ModulePreferences.ACTION_PREDICTIVE_BACK_ZOOM]：焦点应用在「全屏 ↔ 小窗」之间切换；
      * - 下拉 → [ModulePreferences.ACTION_PREDICTIVE_BACK_MORE_PANEL]：打开「更多」面板。
@@ -287,7 +287,7 @@ internal class ColorOsFreeformCoordinator(
     private var lastSettings = ModuleSettingsSnapshot(enabled = false)
     private var activeEnvironmentApproved = false
     private var activeGestureConfig: CornerGestureConfig? = null
-    /** 当前这次扇形是从哪个下角拉起的：决定小窗从哪一侧出现。 */
+    /** 当前这次菜单是从哪个下角拉起的：决定小窗从哪一侧出现。 */
     private var overlayAtLeft = true
     /** 浮层显示时刻与待执行的延迟移除标记：低于最小可见时长时不得拆除。 */
 
@@ -442,10 +442,10 @@ internal class ColorOsFreeformCoordinator(
         // 长按静音被关掉（或模块整体停用）时把还静着的应用恢复回去，否则会永久没声音。
         if (!settings.longPressMuteEffective) windowGestures.releaseAll()
         overlay?.setBackdropAlpha(ModulePreferences.backdropShadeAlpha(settings.backdropLevel))
-        // monitor 只看"模块是否启用 + 扇形交互是否开启 + 角落是否开启"，不再看环境：
+        // monitor 只看"模块是否启用 + 底角手势是否开启 + 角落是否开启"，不再看环境：
         // 环境判定本来就分两层（isInCornerZone 与 handlePointerEvent 都会拒），
         // 若这里还按环境决定是否注销，改设置时一旦环境判定暂时为 false，
-        // monitor 就被拆掉且再也没人重建，表现是"改完触发范围后扇形完全拉不出来"。
+        // monitor 就被拆掉且再也没人重建，表现是"改完触发范围后菜单完全拉不出来"。
         // 「启用交互」关掉时按同一套流程拆掉 monitor：不再吃底角手势，直接把事件交回系统。
         if (settings.enabled && settings.radialInteractionEnabled &&
             (settings.leftCornerEnabled || settings.rightCornerEnabled)
@@ -505,7 +505,7 @@ internal class ColorOsFreeformCoordinator(
         // 改用 system_server 内建 monitor（收到全部事件副本、不消费）后，
         // 在首个有效 MOVE（6px 阈值）调 pilferPointers 抢流，穿透消失。
         if (RomFlavor.isColorOs17OrNewer && startSystemGestureMonitor(generation)) return
-        // 退路：WMS 指针监听（只观察，不抢流）。扇形能用，但左滑会穿透到下层应用。
+        // 退路：WMS 指针监听（只观察，不抢流）。菜单能用，但左滑会穿透到下层应用。
         registerWindowPointerListener(generation)
     }
 
@@ -755,7 +755,7 @@ internal class ColorOsFreeformCoordinator(
         }
     }
 
-    // 「更多」面板开着时指针流必须继续：否则扇形呼不出来，页就没有机会把面板收掉。
+    // 「更多」面板开着时指针流必须继续：否则菜单呼不出来，页就没有机会把面板收掉。
     private fun shouldKeepPointerStream(): Boolean =
         activeEnvironmentApproved && when (gestureEngine.phase) {
             GesturePhase.Armed, GesturePhase.Revealing, GesturePhase.Selecting -> true
@@ -826,8 +826,8 @@ internal class ColorOsFreeformCoordinator(
                     // 只让这一帧，不弃权整条手势。
                     // 从底部角落起手时手指天然先往上走，首帧的 upward 必然偏大；
                     // 此处不得 cancel 并把 pilferConfig 置空：该流一旦不再被抢，
-                    // 而 UI 引擎逐帧重判，稍后方向转内时扇形仍然激活，
-                    // 结果是扇形弹出但事件留在应用侧，形成穿透。
+                    // 而 UI 引擎逐帧重判，稍后方向转内时菜单仍然激活，
+                    // 结果是菜单弹出但事件留在应用侧，形成穿透。
                     if (upward > inward * VERTICAL_ABORT_RATIO) return false
                     // 另一头：几乎纯水平的内向拖动也不是角区手势。
                     // 视频进度条、横向滑动的列表就在触发范围内，拖动时 upward≈0 而 inward 很大；
@@ -835,14 +835,14 @@ internal class ColorOsFreeformCoordinator(
                     // 表现为进度条拖不动、视频没法快进后退。
                     // 同样只让这一帧、不 cancel：手指后续转成斜向时仍会正常抢流。
                     // 比例必须与 CornerGestureEngine.MIN_UPWARD_RATIO 一致，
-                    // 否则会出现「扇形激活但流没被抢」的穿透。
+                    // 否则会出现「菜单激活但流没被抢」的穿透。
                     if (upward < inward * CornerGestureEngine.MIN_UPWARD_RATIO) return false
                     // 诊断：抢流这一刻手指已经移动了多远。数值大说明应用在抢流前就收到了足够的位移。
                     logFirstPilfer(moved)
                     // 抢流即激活：抢流判定已确认这是角区斜推手势（非上滑方向），
                     // 记下方向与原始落点，等重发 DOWN 到达 UI 引擎时直接进入 Revealing，
                     // 不再等后续 MOVE 攒位移。快速轻扫（抢流后数毫秒内抬手）的 MOVE 流
-                    // 太短，等 MOVE 判定来不及，表现为扇形划不出来。
+                    // 太短，等 MOVE 判定来不及，表现为菜单划不出来。
                     pilferActivateSide = if (isLeftSide) CornerSide.Left else CornerSide.Right
                     pilferActivateX = pilferDownX
                     pilferActivateY = pilferDownY
@@ -877,10 +877,10 @@ internal class ColorOsFreeformCoordinator(
 
     private fun handlePointerEvent(event: MotionEvent) {
         // 会话间隙保护：抢流后如果流被系统掐断（没有 UP/CANCEL），pilferSessionActive 会一直
-        // 停在 true，之后每一次新的按下都被当成"重复 DOWN"走 rebase，扇形再也激活不了。
+        // 停在 true，之后每一次新的按下都被当成"重复 DOWN"走 rebase，菜单再也激活不了。
         //
         // 只在**新的按下**时判定：手指按住不动挑选图标时，两次 MOVE 之间超过这个间隔很正常，
-        // 若在任意事件上判"间隔过长"，就会把还活着的手势当成死流复位，表现为「挑着挑着扇形失灵」。
+        // 若在任意事件上判"间隔过长"，就会把还活着的手势当成死流复位，表现为「挑着挑着菜单失灵」。
         val now = android.os.SystemClock.uptimeMillis()
         if (event.actionMasked == MotionEvent.ACTION_DOWN &&
             pilferSessionActive && now - lastPointerEventAt > SESSION_GAP_MS
@@ -909,14 +909,14 @@ internal class ColorOsFreeformCoordinator(
         if (event.actionMasked == MotionEvent.ACTION_DOWN && pilferSessionActive) {
             // 抢流后系统重发的那次 DOWN：坐标是手指当前位置，不是原始落点。
             // 不能 rebase（把 origin 挪到当前位置）：抢流发生在 6~9px 时，引擎已积累的
-            // 位移会被清零，激活阈值实际变成「从重发点起算 14dp」，短滑就划不出扇形。
+            // 位移会被清零，激活阈值实际变成「从重发点起算 14dp」，短滑就划不出菜单。
             // 直接忽略这次重发 DOWN，保留原 origin——MOVE 是屏幕绝对坐标，
             // 相对原落点的位移才是手势的真实位移。也不 reset：会把引擎打回 Armed，
             // 接着 CANCEL 一来整条流就断了，菜单定格。
             // 抢流即激活：抢流判定已经确认这是角区斜推（方向闸门在抢流时已过），
             // 快速轻扫的 MOVE 流在抢流后数毫秒就被 UP/CANCEL 掐断，等 MOVE 攒到
             // 14dp 激活阈值来不及。这里直接消费抢流时
-            // 记下的方向与原始落点，立即弹出扇形——激活与抢流合并成同一事件。
+            // 记下的方向与原始落点，立即弹出菜单——激活与抢流合并成同一事件。
             val pendingSide = pilferActivateSide
             if (pendingSide != null && overlay == null) {
                 pilferActivateSide = null
@@ -935,7 +935,7 @@ internal class ColorOsFreeformCoordinator(
             // 手势生命周期的第一行，无条件记；每根手指只有一行，热路径负担可以忽略。
             pilferLoggedThisGesture = false
             // 把「屏蔽键盘」的两个输入也打出来：设置值 + 当前 IME 可见性，
-            // 排查「开关开了但扇形照出」时一眼能看出是哪一环没到。
+            // 排查「开关开了但菜单照出」时一眼能看出是哪一环没到。
             // isInputMethodVisible 走 WMS 反射链，先确认详细日志开着再求值，
             // 否则每个 DOWN 都在为一条不会输出的日志付整条反射。
             if (io.github.hoerire.free.log.VerboseLog.enabled) {
@@ -1002,7 +1002,7 @@ internal class ColorOsFreeformCoordinator(
                 // 多指按下不再取消主手势，只忽略新增的那根手指。
                 MotionEvent.ACTION_POINTER_DOWN -> GestureAction.Ignore
                 // 抬起的那根如果是主手指就正常提交；是误触的另一根则完全忽略，
-                // 不能落到下面的 else 分支去 cancel——那会让扇形在挑选时失去跟踪。
+                // 不能落到下面的 else 分支去 cancel——那会让菜单在挑选时失去跟踪。
                 MotionEvent.ACTION_POINTER_UP -> {
                     val lifted = event.getPointerId(event.actionIndex)
                     if (gestureEngine.isTracking(lifted)) gestureEngine.up(lifted)
@@ -1026,8 +1026,8 @@ internal class ColorOsFreeformCoordinator(
                     "SYSTEM_GESTURE_ACTIVATE_" + action.side.name + "_" +
                         action.x.toInt() + "_" + action.y.toInt(),
                 )
-                // 保持挂起时屏幕上已经有一份扇形：此时从角区起手的上滑（返回桌面、
-                // 进多任务）也会被判成 Activate，若照常重建，就会看到"扇形收起来又冒出来"。
+                // 保持挂起时屏幕上已经有一份菜单：此时从角区起手的上滑（返回桌面、
+                // 进多任务）也会被判成 Activate，若照常重建，就会看到"菜单收起来又冒出来"。
                 // 已有浮层时不再重建，把这个手势交回系统。
                 if (overlay != null && lastSettings.radialKeepOpen) {
                     trace("SYSTEM_GESTURE_ACTIVATE_IGNORED_PINNED")
@@ -1046,10 +1046,10 @@ internal class ColorOsFreeformCoordinator(
             }
             is GestureAction.Commit -> {
                 val view = overlay
-                // 开了「保持挂起」时不判误触：该模式下用户期望滑动后扇形保持显示，
+                // 开了「保持挂起」时不判误触：该模式下用户期望滑动后菜单保持显示，
                 // 再按「展开动画是否跑完」去拦，会变成"要等一会儿才挂得住"。
                 if (view != null && !view.isSettled() && !lastSettings.radialKeepOpen) {
-                    // 扇形还在展开中就抬手：快速上滑容易命中第一格而"秒启动"，判为误触。
+                    // 菜单还在展开中就抬手：快速上滑容易命中第一格而"秒启动"，判为误触。
                     debug("SYSTEM_GESTURE_COMMIT_TOO_EARLY")
                     view.cancelGesture()
                 } else {
@@ -1059,7 +1059,7 @@ internal class ColorOsFreeformCoordinator(
 
             }
             // 手势被判取消时不要立刻收起：交给抬手（Commit）或系统 ACTION_CANCEL 决定，
-            // 否则滑动过程中一旦被判取消，扇形就会自己消失。
+            // 否则滑动过程中一旦被判取消，菜单就会自己消失。
             GestureAction.Cancel -> Unit
             GestureAction.Ignore, GestureAction.PassThrough -> Unit
         }
@@ -1070,7 +1070,7 @@ internal class ColorOsFreeformCoordinator(
         }
     }
 
-    /** 打开「更多」面板前按最新最近任务重排一次；扇形呼出不走这里。 */
+    /** 打开「更多」面板前按最新最近任务重排一次；菜单呼出不走这里。 */
     private fun refreshPanelRecents() {
         val now = android.os.SystemClock.uptimeMillis()
         if (now - lastRecentsCheckAt < RECENTS_CHECK_INTERVAL_MS) return
@@ -1130,7 +1130,7 @@ internal class ColorOsFreeformCoordinator(
         if (overlayAtLeft) CornerSide.Left else CornerSide.Right
 
     /**
-     * 某一侧实际要显示的扇形条目。
+     * 某一侧实际要显示的菜单条目。
      *
      * 分组选择只在这里解析一次：浮层、命中判定与启动路径拿到的仍然是「一组条目」，
      * 不需要知道分组的存在，打开逻辑与原来完全一致。
@@ -1145,7 +1145,7 @@ internal class ColorOsFreeformCoordinator(
     ) {
         entryLaunchGeneration++
         removeOverlay()
-        // 扇形呼出时收掉「更多」面板：面板是应用层之上的 overlay，留着会盖住扇形，
+        // 菜单呼出时收掉「更多」面板：面板是应用层之上的 overlay，留着会盖住菜单，
         // 也会盖住随后打开的小窗。这里只做这一件事，面板内部状态机不动。
         if (sidebar.isPanelActive()) {
             sidebar.cancel()
@@ -1167,7 +1167,7 @@ internal class ColorOsFreeformCoordinator(
                 "_BLACKLIST_" + lastSettings.blacklistPackages.size,
         )
         if (sideCatalog.radialApps.isEmpty()) {
-            // 目录尚未就绪时扇形只有「更多」一格；触发一次刷新，下次呼出恢复。
+            // 目录尚未就绪时菜单只有「更多」一格；触发一次刷新，下次呼出恢复。
             debug("SYSTEM_CATALOG_EMPTY_REFRESH")
             appCatalog.refresh(lastSettings, reloadApps = true)
         }
@@ -1179,12 +1179,12 @@ internal class ColorOsFreeformCoordinator(
         pendingOverlayBlurPx = blurTargetPx
         overlayBlurAnimator?.cancel()
         overlayBlurAnimator = null
-        // 模糊从 0 半径起步，随扇形展开逐帧拉开：窗口创建时就把标记挂上（半径 0 不可见），
+        // 模糊从 0 半径起步，随菜单展开逐帧拉开：窗口创建时就把标记挂上（半径 0 不可见），
         // 否则第一帧会是"整屏突然糊掉"。
         val initialBlurPx = if (blurTargetPx > 0) 0 else NO_OVERLAY_BLUR
         // 层级按"此刻输入法是否真的可见"决定。键盘刚收起（或本来没起）时不能用输入法层：
         // 那一层会跟着输入法的退场一起被隐藏/动画，浮层画出来了却看不见，
-        // 表现就是"从应用返回桌面后立刻呼出，扇形一下子全展开、没有展开动画"。
+        // 表现就是"从应用返回桌面后立刻呼出，菜单一下子全展开、没有展开动画"。
         overlayWindowType = overlayTypeForCurrentIme()
         trace("SYSTEM_OVERLAY_LAYER_" + overlayWindowType)
         val params = createOverlayParams(blurRadiusPx = initialBlurPx)
@@ -1210,7 +1210,7 @@ internal class ColorOsFreeformCoordinator(
                 breathingEnabled = lastSettings.radialBreathingEnabled,
             )
             overlay = view
-            // 扇形展开才读侧边栏目录：Provider 按需启动，早读必然失败。
+            // 菜单展开才读侧边栏目录：Provider 按需启动，早读必然失败。
             if (hasSidebarPins(lastSettings)) entryCatalog.refresh()
             try {
                 windowManager.addView(view, params)
@@ -1218,7 +1218,7 @@ internal class ColorOsFreeformCoordinator(
                 trace("SYSTEM_OVERLAY_SHOWN_" + overlayWindowType)
                 trace("SYSTEM_OVERLAY_TYPE_" + overlayWindowType)
             } catch (exception: RuntimeException) {
-                // 输入法层的窗口类型被系统拒绝时，退回普通悬浮窗，至少保证扇形可用。
+                // 输入法层的窗口类型被系统拒绝时，退回普通悬浮窗，至少保证菜单可用。
                 val fallback =
                     createOverlayParams(type = FALLBACK_OVERLAY_TYPE, blurRadiusPx = initialBlurPx)
                 windowManager.addView(view, fallback)
@@ -1228,7 +1228,7 @@ internal class ColorOsFreeformCoordinator(
             }
             // 主窗口只是画；点选必须另有人接。
             attachTouchRegion()
-            // 模糊由 onEntryAnimationStarted 拉起：和扇形入场动画同一帧起步。
+            // 模糊由 onEntryAnimationStarted 拉起：和菜单入场动画同一帧起步。
         } catch (exception: RuntimeException) {
             handleOverlayFailure(view, "SYSTEM_OVERLAY_ADD_FAILED", exception)
         } catch (error: LinkageError) {
@@ -1244,7 +1244,7 @@ internal class ColorOsFreeformCoordinator(
         gestureEngine.cancel()
         if (view != null) {
             overlay = view
-            // 扇形展开才读侧边栏目录：Provider 按需启动，早读必然失败。
+            // 菜单展开才读侧边栏目录：Provider 按需启动，早读必然失败。
             if (hasSidebarPins(lastSettings)) entryCatalog.refresh()
             removeOverlay()
         } else {
@@ -1253,7 +1253,7 @@ internal class ColorOsFreeformCoordinator(
         logOverlayFailure(diagnosticCode, throwable)
     }
 
-    /** 详细日志里标注扇形为什么被拦下：暂停规则 / 关键系统界面在前台。 */
+    /** 详细日志里标注菜单为什么被拦下：暂停规则 / 关键系统界面在前台。 */
     private fun environmentRejectionReason(): String {
         val foreground = focusedWindowPackage()
         return when {
@@ -1290,7 +1290,7 @@ internal class ColorOsFreeformCoordinator(
     }
 
     override fun onEntryCommitted(entry: RadialEntry) {
-        // 诊断：扇形里一次提交的最早落点。没有这行说明点击没进模块的浮层（可能是原生面板）。
+        // 诊断：菜单里一次提交的最早落点。没有这行说明点击没进模块的浮层（可能是原生面板）。
         debug(
             "FAN_COMMIT_" + entry.target.javaClass.simpleName + "_" +
                 ((entry.target as? PinnedTarget.Sidebar)?.alias ?: "") + "_gen" + pointerGeneration,
@@ -1323,7 +1323,7 @@ internal class ColorOsFreeformCoordinator(
     }
 
     /**
-     * 扇形入场动画刚开始（窗口已画出第一帧）：模糊与它同一条时间线拉开。
+     * 菜单入场动画刚开始（窗口已画出第一帧）：模糊与它同一条时间线拉开。
      *
      * 不能提前到 addView 之后：从应用返回桌面时窗口要等转场结束才参与合成，
      * 提前跑完的模糊等于没有。
@@ -1338,7 +1338,7 @@ internal class ColorOsFreeformCoordinator(
     }
 
     private fun launchCommittedEntry(entry: RadialEntry) {
-        // 诊断：扇形提交后进入启动流程的落点（受「详细日志」控制）。
+        // 诊断：菜单提交后进入启动流程的落点（受「详细日志」控制）。
         debug(
             "SYSTEM_LAUNCH_ENTER_" + entry.target.javaClass.simpleName + "_" +
                 ((entry.target as? PinnedTarget.Sidebar)?.alias ?: ""),
@@ -1409,7 +1409,7 @@ internal class ColorOsFreeformCoordinator(
             return
         }
         val form = windowFormOf(tasks, target.packageName)
-        // 目标已经是一个可见的小窗：扇形再点它 → 切成迷你窗
+        // 目标已经是一个可见的小窗：菜单再点它 → 切成迷你窗
         // （等于在小窗底部横条上快速上滑）。不处理会让这一下「点了没反应」。
         if (form == WindowForm.VisibleWindow) {
             val zoomTask = visibleOrdinaryZoomTaskOf(tasks, target.packageName)
@@ -1507,7 +1507,7 @@ internal class ColorOsFreeformCoordinator(
     override fun onMorePanelRequested() {
         debug("SYSTEM_MORE_PANEL_REQUESTED")
         announcePanelFocus()
-        // 「更多」面板按最新的最近任务重排（扇形本身不使用最近任务）。
+        // 「更多」面板按最新的最近任务重排（菜单本身不使用最近任务）。
         refreshPanelRecents()
         if (!isGestureEnvironmentAllowed()) {
             removeOverlay()
@@ -1622,10 +1622,10 @@ internal class ColorOsFreeformCoordinator(
      * 浮层的背景模糊按给定时长淡入/淡出。
      *
      * 模糊是窗口级效果（[FLAG_BLUR_BEHIND] + 半径），Compose 碰不到它，也没有逐帧的原生
-     * 通道；这里每帧改一次半径再交给 WindowManager。窗口本身每一帧都在重绘（扇形动画），
+     * 通道；这里每帧改一次半径再交给 WindowManager。窗口本身每一帧都在重绘（菜单动画），
      * 这次 relayout 会搭在同一轮 traversal 上，不会额外触发一轮绘制。
      *
-     * 时长与扇形一致（取设置里的展开/收回时长，同样跟随系统动画缩放）。
+     * 时长与菜单一致（取设置里的展开/收回时长，同样跟随系统动画缩放）。
      * 中途反向时从当前半径接着走，不会跳变。
      */
     private fun rampOverlayBlur(toPx: Int, durationMillis: Long) {
@@ -1715,8 +1715,8 @@ internal class ColorOsFreeformCoordinator(
      * 菜单之外的一次按下：关闭菜单。
      *
      * 现在整屏都由 [CornerTouchRegionView] 接住（底部手势条除外），这条路径只兜底
-     * 手势条那一条边：monitor 看到按下就先把挂起的扇形收起来。
-     * 从底部上滑是"离开当前界面"，挂起的扇形必须一起收起，否则它会留在窗口栈里、
+     * 手势条那一条边：monitor 看到按下就先把挂起的菜单收起来。
+     * 从底部上滑是"离开当前界面"，挂起的菜单必须一起收起，否则它会留在窗口栈里、
      * 回到桌面后重新显示出来。
      */
     private fun handleOutsideTouch(y: Float) {
@@ -1729,9 +1729,9 @@ internal class ColorOsFreeformCoordinator(
         val inMenuRegion = y >= menuTop && y < height - inset
         if (inMenuRegion) return
         // 其余一律关闭，**包括底部手势区**：
-        // 从底部上滑是"离开当前界面"（回桌面 / 进多任务），扇形必须一起收起来。
-        // 手势区不设例外：一旦保留挂起的扇形，它会留在窗口栈中，
-        // 回到桌面后重新显示，表现为扇形自行弹出。
+        // 从底部上滑是"离开当前界面"（回桌面 / 进多任务），菜单必须一起收起来。
+        // 手势区不设例外：一旦保留挂起的菜单，它会留在窗口栈中，
+        // 回到桌面后重新显示，表现为菜单自行弹出。
         trace("SYSTEM_OVERLAY_OUTSIDE_CLOSE")
         // 只启动缩回动画：cancelActiveGesture 内部会调 overlay.cancelGesture()，
         // 动画播完由 completeRadialExit → onDismissRequested 收场。
@@ -1742,7 +1742,7 @@ internal class ColorOsFreeformCoordinator(
     /**
      * 挂上"接住触摸"的窗口：覆盖整屏，底部让出手势条。
      *
-     * 扇形激活之后屏幕上的触摸一律先由模块接住：落在扇形上选格，落在扇形之外则是
+     * 菜单激活之后屏幕上的触摸一律先由模块接住：落在菜单上选格，落在菜单之外则是
      * 「点空白关闭」。只盖下半屏会让上半屏的触摸直接落到下面的应用（点进按钮、
      * 拖动列表），表现为"划着划着划到下层应用"。
      */
@@ -1800,7 +1800,7 @@ internal class ColorOsFreeformCoordinator(
     }
 
     /**
-     * 触摸窗口收到的事件转成屏幕坐标，喂给扇形做命中判定。
+     * 触摸窗口收到的事件转成屏幕坐标，喂给菜单做命中判定。
      *
      * 这条路径只在「菜单已经挂出来」时使用：手势进行中的选格走 gesture monitor，
      * 这里是窗口点选（含保持挂起后的单击）。
@@ -1819,7 +1819,7 @@ internal class ColorOsFreeformCoordinator(
             MotionEvent.ACTION_UP -> {
                 val selected = view.updateGesture(x, y)
                 if (selected == null) {
-                    // 点在扇形之外：即点空白关闭。没有这一支的话，
+                    // 点在菜单之外：即点空白关闭。没有这一支的话，
                     // 主窗口又不可触摸，菜单会一直挂在屏幕上无法关闭。
                     trace("SYSTEM_OVERLAY_TOUCH_BLANK_CLOSE")
                     cancelActiveGesture()
@@ -1835,7 +1835,7 @@ internal class ColorOsFreeformCoordinator(
     /**
      * 内建「更多」面板的窗口参数。
      *
-     * 与扇形主窗口的唯一区别是**可触摸**。回退到内建面板时系统侧边栏未接收输入事件，
+     * 与菜单主窗口的唯一区别是**可触摸**。回退到内建面板时系统侧边栏未接收输入事件，
      * 如果窗口还带 FLAG_NOT_TOUCHABLE、触摸层又被摘掉，面板就收不到任何点击，
      * 下一次按下会被 monitor 当成"点空白"直接把它关掉
      * 同时去掉 FLAG_NOT_FOCUSABLE，让返回键能关闭面板。
@@ -1853,7 +1853,7 @@ internal class ColorOsFreeformCoordinator(
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.FILL
-            // 主动申请高刷：扇形展开/收起、选中与流光都是逐帧动画，
+            // 主动申请高刷：菜单展开/收起、选中与流光都是逐帧动画，
             // 不声明的话 WMS 会按内容省电策略压到 120 甚至 60。
             preferredRefreshRate = PREFERRED_REFRESH_RATE
             layoutInDisplayCutoutMode =
@@ -1865,10 +1865,10 @@ internal class ColorOsFreeformCoordinator(
     }
 
     /**
-     * 扇形主窗口的参数：只负责「画」，一律不接收触摸。
+     * 菜单主窗口的参数：只负责「画」，一律不接收触摸。
      *
      * 触摸由另建的 [CornerTouchRegionView] 接住——它覆盖整屏（底部手势条除外），
-     * 所以扇形打开期间点击/滑动不会落到下层应用；扇形之外按下即关闭。
+     * 所以菜单打开期间点击/滑动不会落到下层应用；菜单之外按下即关闭。
      * 主窗口自身带 FLAG_NOT_TOUCHABLE，因此不会把系统的窗口内触摸判据全部吃掉。
      */
     private fun createOverlayParams(
@@ -1895,7 +1895,7 @@ internal class ColorOsFreeformCoordinator(
             // 压暗由 Compose 那一层绘制（遮罩浓度可调），窗口本身不参与调暗。
             // 模糊是另一档开关：只有开启「系统模糊」才把半径交给系统合成，
             // 关闭时窗口表面完全透明，行为与引入该开关之前一致。
-            // 允许以 0 半径挂上标记：模糊要随扇形淡入，窗口创建时先不给半径，
+            // 允许以 0 半径挂上标记：模糊要随菜单淡入，窗口创建时先不给半径，
             // 由 [rampOverlayBlur] 逐帧拉开。
             if (blurRadiusPx >= 0) applyBlurBehind(blurRadiusPx)
         }
@@ -2005,7 +2005,7 @@ internal class ColorOsFreeformCoordinator(
     private fun isGestureEnvironmentAllowed(): Boolean {
         if (!environmentState.isGestureAllowed(refreshKeyguard = true)) return false
         if (isCriticalSystemUiForeground()) return false
-        // 屏蔽键盘：输入法弹出时暂停扇形，否则打字时从底角起手会误触。
+        // 屏蔽键盘：输入法弹出时暂停菜单，否则打字时从底角起手会误触。
         if (lastSettings.pauseInKeyboard && isInputMethodVisible()) return false
         // 排除列表命中时不接管手势：不是「呼出后再关闭」，而是保持系统原样。
         return !lastSettings.isBlacklisted(focusedWindowPackage())
@@ -2018,7 +2018,7 @@ internal class ColorOsFreeformCoordinator(
     /**
      * 浮层该挂哪一层。
      *
-     * 输入法真的在屏上时用输入法对话框层（压在键盘之上，否则键盘会盖住扇形）；
+     * 输入法真的在屏上时用输入法对话框层（压在键盘之上，否则键盘会盖住菜单）；
      * 其余时候一律用普通悬浮层——输入法层会随键盘退场一起被隐藏/动画，
      * 键盘刚收起的那几百毫秒里浮层即使已经画出来也看不见。
      */
@@ -2214,7 +2214,7 @@ internal class ColorOsFreeformCoordinator(
     private fun flexibleWindowService(): Any? =
         OemReflection.readField(controller, "mFlexibleWindowManagerService")
 
-    /** 侧滑扩展的触发通道：SystemUI 在边缘内滑触发动作时发来广播。 */
+    /** 侧滑手势的触发通道：SystemUI 在边缘内滑触发动作时发来广播。 */
     private fun registerPredictiveBackObserver() {
         try {
             context.registerReceiver(
@@ -2247,9 +2247,9 @@ internal class ColorOsFreeformCoordinator(
     /**
      * 内滑下拉：打开「更多」面板。
      *
-     * 复用扇形菜单点「更多」的整条链路（原生面板 + 模块遮罩 + 内建面板兜底）：
+     * 复用菜单点「更多」的整条链路（原生面板 + 模块遮罩 + 内建面板兜底）：
      * 先按起手那一侧把浮层建出来（面板接口与遮罩都挂在它上面），再走 [onMorePanelRequested]。
-     * 浮层创建时会带上扇形入场动画，这里立刻切成「只留遮罩」的面板态，视觉上不会闪出扇形。
+     * 浮层创建时会带上菜单入场动画，这里立刻切成「只留遮罩」的面板态，视觉上不会闪出菜单。
      */
     internal fun openMorePanelFromGesture(sideLeft: Boolean, x: Float, y: Float) {
         if (!lastSettings.enabled) return
@@ -2268,9 +2268,9 @@ internal class ColorOsFreeformCoordinator(
     }
 
     /**
-     * 在「全屏」与「小窗」之间切换焦点应用（侧滑扩展触发）。
+     * 在「全屏」与「小窗」之间切换焦点应用（侧滑手势触发）。
      *
-     * 按窗口状态分流，与扇形菜单同一套判断：
+     * 按窗口状态分流，与菜单同一套判断：
      *   - 全屏：`switchFocusedTaskToZoom` 就地变小窗，不重启 Activity；
      *   - 焦点在普通小窗：`moveFocusedTaskToFullscreen` 变回全屏；
      *   - 迷你窗 / 贴边浮标不在焦点上，不走这条（点一下会先变回小窗）；
@@ -2327,7 +2327,7 @@ internal class ColorOsFreeformCoordinator(
             false
         }
 
-    /** 侧滑扩展的发起方只认 SystemUI、系统进程与模块自身。 */
+    /** 侧滑手势的发起方只认 SystemUI、系统进程与模块自身。 */
     private fun isPredictiveBackSender(uid: Int): Boolean {
         if (uid < 0) return false
         if (uid == android.os.Process.SYSTEM_UID || uid == moduleUid()) return true
@@ -2753,7 +2753,7 @@ internal class ColorOsFreeformCoordinator(
         const val DEFAULT_SWITCH_STATE = 1
         const val MINI_SWITCH_STATE = 2
 
-        /** 扇形点已开的小窗 → 切成迷你窗时用的原因串。 */
+        /** 菜单点已开的小窗 → 切成迷你窗时用的原因串。 */
         const val MINI_REASON = "freeFanMini"
 
         const val FLOAT_HANDLE_CONTROLLER_CLASS =
@@ -2770,7 +2770,7 @@ internal class ColorOsFreeformCoordinator(
         /** 与 FloatHandleView.REASON_START_FREEFORM_ONSINGLE_TAPUP 一致。 */
         const val BALL_OPEN_REASON = "onSingleTapUp"
 
-        /** 侧滑扩展触发后的形态切换重试：转场未结束时第一次可能切不动。 */
+        /** 侧滑手势触发后的形态切换重试：转场未结束时第一次可能切不动。 */
         const val PREDICTIVE_BACK_RETRY_MAX = 2
         const val PREDICTIVE_BACK_RETRY_DELAY_MS = 160L
 
@@ -2793,7 +2793,7 @@ internal class ColorOsFreeformCoordinator(
          * 抢流被 CANCEL 后，等这么久没有 MOVE 就按取消收场。
          *
          * 观察窗必须覆盖「按住不动挑图标」的停顿：取 150ms 时，手指停顿半秒就会被判成
-         * 死流，扇形在挑选过程中自己收起。400ms 仍能及时回收真正断掉的流。
+         * 死流，菜单在挑选过程中自己收起。400ms 仍能及时回收真正断掉的流。
          */
         const val CANCEL_WATCH_MS = 400L
         /**
@@ -2827,7 +2827,7 @@ internal class ColorOsFreeformCoordinator(
         /** 预热浮层的最长存活时间：超时没等到键盘就撤掉，不留空窗口。 */
         const val OVERLAY_PREWARM_LIFETIME_MS = 400L
         // 窗口层级取值：APPLICATION_OVERLAY=111000，INPUT_METHOD=131000。
-        // 用 APPLICATION_OVERLAY 时键盘一弹出就盖住扇形，故选输入法对话框层（141000），
+        // 用 APPLICATION_OVERLAY 时键盘一弹出就盖住菜单，故选输入法对话框层（141000），
         // 只压在键盘之上，仍低于状态栏等更高层系统窗口。被系统拒绝时回落到 APPLICATION_OVERLAY。
         /**
          * 输入法对话框层的窗口类型：压在其它窗口与键盘之上。

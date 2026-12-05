@@ -32,7 +32,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 /**
  * 包名列表页：排除列表与「禁用浮窗」共用这一套骨架，只有文案与数据源不同。
  *
- * 行样式与「扇形应用」页里的列表保持一致；数据由调用方按各自语义取。
+ * 行样式与「底角应用」页里的列表保持一致；数据由调用方按各自语义取。
  */
 @Composable
 internal fun PackageListScreen(
@@ -111,7 +111,7 @@ internal fun PackageListScreen(
     }
 }
 
-/** 排除列表：这些应用在前台时，角落手势不会呼出扇形菜单。 */
+/** 排除列表：这些应用在前台时，角落手势不会呼出菜单。 */
 @Composable
 internal fun BlacklistScreen(
     state: FrameworkConnectionState,
@@ -302,7 +302,7 @@ private fun EntryIcon(entry: SelectableEntry?) {
     )
 }
 
-/** 隐藏应用：不出现在「更多」面板里。 */
+/** 面板过滤：不出现在「更多」面板里。 */
 @Composable
 internal fun PanelHiddenScreen(
     state: FrameworkConnectionState,
@@ -326,7 +326,7 @@ internal fun PanelHiddenScreen(
     )
 }
 
-/** 隐藏应用的应用选择页。 */
+/** 面板过滤的应用选择页。 */
 @Composable
 internal fun PanelHiddenPickerScreen(
     state: FrameworkConnectionState,

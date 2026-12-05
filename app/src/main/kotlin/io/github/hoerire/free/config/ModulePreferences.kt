@@ -39,7 +39,7 @@ internal object ModulePreferences {
     const val KEY_RADIAL_HIT_RANGE_DP = "radial_hit_range_dp"
 
     /**
-     * 扇形展开 / 收回的动画时长（毫秒），由用户自己调。
+     * 菜单展开 / 收回的动画时长（毫秒），由用户自己调。
      *
      * 默认值展开 380、收回 500。上限 1000 是「再长就等得难受」
      * 的经验值；下限 100 保证动画仍然可读——再短等于没有动画。
@@ -50,7 +50,7 @@ internal object ModulePreferences {
     const val KEY_RADIAL_RETRACT_DURATION_MS = "radial_retract_duration_ms_v1"
 
     /**
-     * 扇形背景的合并滑条：负值为黑色遮罩浓度，正值为系统模糊，0 为不处理背景。
+     * 菜单背景的合并滑条：负值为黑色遮罩浓度，正值为系统模糊，0 为不处理背景。
      *
      * 两个方向共用同一条滑块：往左压暗，往右模糊，中间即原样透出背后内容。
      */
@@ -61,10 +61,10 @@ internal object ModulePreferences {
     const val LEGACY_KEY_RADIAL_BLUR_ENABLED = "radial_blur_enabled"
 
 
-    /** 扇形图标的基准直径（dp）；第三方主题图标与「更多」圆盘都按它对齐。 */
+    /** 菜单图标的基准直径（dp）；第三方主题图标与「更多」圆盘都按它对齐。 */
     const val KEY_RADIAL_ICON_SIZE_DP = "radial_icon_size_dp"
     const val KEY_PINNED_TARGETS = "corner_targets_v2"
-    /** 第二组扇形固定项：与 [KEY_PINNED_TARGETS] 各存各的，互不影响。 */
+    /** 第二组菜单固定项：与 [KEY_PINNED_TARGETS] 各存各的，互不影响。 */
     const val KEY_PINNED_TARGETS_ALTERNATE = "corner_targets_alt_v1"
     /** 第二组生效位置（[RadialGroupSide.storedValue]）：默认不启用，两侧都用默认组。 */
     const val KEY_SECONDARY_GROUP_SIDE = "secondary_group_side_v1"
@@ -79,10 +79,18 @@ internal object ModulePreferences {
      * 与其他手势项一致，只受模块总开关约束。默认关闭：关掉后系统显隐完全按原厂处理。
      */
     const val KEY_EXTERNAL_HANDLE_ENABLED = "external_handle_enabled_v1"
+
+    /**
+     * 网速刷新：自己每秒采样（只算物理网卡），接管状态栏网速的数值与刷新频率。
+     *
+     * 不改原厂定时器，也不负责创建图标：原厂网速显示仍要用户在系统设置里打开。
+     * 默认关闭，关闭时 getSpeedText 原样放行。
+     */
+    const val KEY_NET_SPEED_REFRESH = "net_speed_refresh_v1"
     const val KEY_PAUSE_IN_LANDSCAPE = "pause_in_landscape"
     const val KEY_PAUSE_IN_GAME_MODE = "pause_in_game_mode"
 
-    /** 屏蔽键盘：输入法弹出时暂停扇形手势（默认关闭）。 */
+    /** 屏蔽键盘：输入法弹出时暂停菜单手势（默认关闭）。 */
     const val KEY_PAUSE_IN_KEYBOARD = "pause_in_keyboard_v1"
     const val KEY_VERBOSE_LOG = "verbose_log_enabled"
     const val KEY_BLACKLIST_PACKAGES = "foreground_blacklist_v1"
@@ -91,7 +99,7 @@ internal object ModulePreferences {
      * 「禁用浮窗」：这些应用不会被以任何形式的自由浮窗打开。
      *
      * 与 [KEY_BLACKLIST_PACKAGES] 不是同一个语义，键必须分开：黑名单管的是「暂停模块增强」
-     * （扇形、窗外关闭等），这份只影响启动改写。
+     * （菜单、窗外关闭等），这份只影响启动改写。
      */
     const val KEY_ZOOM_EXCLUDED_PACKAGES = "zoom_launch_excluded_v1"
     const val KEY_ZOOM_MAX_WINDOW_COUNT = "zoom_max_window_count"
@@ -149,10 +157,10 @@ internal object ModulePreferences {
     const val DEFAULT_LONG_PRESS_MUTE = false
 
     /**
-     * 侧滑扩展：边缘内滑开始返回手势后，手指**上滑或下拉**超过设定距离执行对应动作。
+     * 手势增强·侧滑：边缘内滑开始返回手势后，手指**上滑或下拉**超过设定距离执行对应动作。
      *
      * 方向即动作，具体由 [KEY_PREDICTIVE_BACK_MODE] 决定：
-     * 上滑切窗 + 下滑更多，或上滑更多 + 下滑切窗。
+     * 上滑切窗 + 下滑更多、上滑更多 + 下滑切窗，或「关闭」（只停侧滑这一条链路）。
      * 判据是方向 + 距离，没有时长：手指停多久都不会触发，停住期间滑回去就等于取消。
      *
      * 默认关闭，避免升级后行为突变。
@@ -161,7 +169,7 @@ internal object ModulePreferences {
     const val DEFAULT_PREDICTIVE_BACK_ENABLED = false
 
     /**
-     * 侧滑扩展的手势模式，见 [PredictiveBackMode]。
+     * 侧滑手势（两个模式 + 关闭），见 [PredictiveBackMode]。
      *
      * 默认 [PredictiveBackMode.ZoomUpMoreDown]：上滑切小窗、下滑打开「更多」，
      * 与 4.0.7 之前的行为一致，升级后不改变手感。
@@ -223,7 +231,7 @@ internal object ModulePreferences {
         "io.github.hoerire.free.action.PREDICTIVE_BACK_MORE_PANEL"
 
     /**
-     * 隐藏应用：这些应用不出现在「更多」面板的列表里（收藏、最近、全部三处一起生效）。
+     * 面板过滤：这些应用不出现在「更多」面板的列表里（收藏、最近、全部三处一起生效）。
      *
      * 只影响面板展示，不改动侧边栏自己的配置：面板数据由 [FavoriteGroupInjector] 在
      * 写入 adapter 前过滤。与 [KEY_BLACKLIST_PACKAGES]（暂停模块增强）和
@@ -259,6 +267,24 @@ internal object ModulePreferences {
     const val KEY_FLOAT_HANDLE_WHITE_BAR = "float_handle_white_bar_v1"
     const val DEFAULT_FLOAT_HANDLE_WHITE_BAR = false
 
+    /**
+     * 贴边白条的透明程度（百分比）：0 完全不透明，100 完全透明。
+     *
+     * 与白条开关绑定：白条关掉时不参与任何绘制。默认 50 与引入设置前的观感一致，
+     * 升级后已开着白条的用户看不到变化。
+     */
+    const val KEY_FLOAT_HANDLE_WHITE_BAR_ALPHA = "float_handle_white_bar_alpha_v1"
+    const val DEFAULT_FLOAT_HANDLE_WHITE_BAR_ALPHA = 50
+    const val MIN_FLOAT_HANDLE_WHITE_BAR_ALPHA = 0
+    const val MAX_FLOAT_HANDLE_WHITE_BAR_ALPHA = 100
+
+    fun coerceFloatHandleWhiteBarAlpha(value: Int): Int =
+        value.coerceIn(MIN_FLOAT_HANDLE_WHITE_BAR_ALPHA, MAX_FLOAT_HANDLE_WHITE_BAR_ALPHA)
+
+    /** 白条的不透明度（0f–1f）：由透明程度换算，钩子直接写进浮标容器的 alpha。 */
+    fun floatHandleWhiteBarOpacity(transparency: Int): Float =
+        1f - coerceFloatHandleWhiteBarAlpha(transparency) / 100f
+
     /** 「禁用浮窗」默认屏蔽项的一次性迁移标记；写过一次设置后就不再自动补。 */
     const val KEY_ZOOM_EXCLUDED_LINKER_MIGRATED = "zoom_excluded_linker_migrated_v1"
 
@@ -272,10 +298,12 @@ internal object ModulePreferences {
 
 
     /**
-     * 小窗交互总闸（默认开）。
+     * 灵动小窗总闸（默认开）。
      *
      * 关掉后整组小窗改写全部退出：启动改写、数量裁决、自动收窗、隐藏卡片、
-     * 横条沉浸、点窗外关闭、快速上滑转迷你、长按静音、贴边挂机、解除限制。
+     * 点窗外关闭、快速上滑转迷你、长按静音、解除限制。
+     * **不含贴边浮标整组**（贴边挂机 / 贴边白条 / 自动贴边 / 贴边数量）：那一组是
+     * 「收成浮标之后怎么活」，只跟模块总开关走，关掉本项不影响它。
      * 与其它同类模块同时装时，用它一次性让出这条链路，不必逐项去关。
      */
     const val KEY_ZOOM_INTERACTION_ENABLED = "zoom_interaction_enabled_v1"
@@ -286,7 +314,7 @@ internal object ModulePreferences {
      */
     const val KEY_DRAG_UNLOCK = "drag_unlock_enabled_v1"
 
-    /** 边缘拖动：把小窗拖到屏幕左右边缘时变成全屏（系统默认只有下拉底部会变全屏）。 */
+    /** 左右拖动：把小窗的左右边向外拉时变成全屏（系统默认只有下拉底部会变全屏）。 */
     const val KEY_EDGE_DRAG_FULLSCREEN = "edge_drag_fullscreen_v1"
 
     /** 内容拖拽：给这些应用补通用拖拽白名单（名单为空即关闭，不再默认全局生效）。 */
@@ -295,9 +323,9 @@ internal object ModulePreferences {
     const val KEY_RADIAL_KEEP_OPEN = "radial_keep_open"
 
     /**
-     * 扇形交互总开关（默认开）。
+     * 底角手势总开关（默认开）。
      *
-     * 关掉后底角不再呼出扇形菜单，monitor 一并拆掉、手势原样交回系统；
+     * 关掉后底角不再呼出菜单，monitor 一并拆掉、手势原样交回系统；
      * 已配置的应用、特效与尺寸全部保留，重新打开即可恢复。
      */
     const val KEY_RADIAL_INTERACTION_ENABLED = "radial_interaction_enabled_v1"
@@ -314,14 +342,14 @@ internal object ModulePreferences {
     const val KEY_RADIAL_SHIMMER = "radial_shimmer_v1"
 
     /**
-     * 呼吸特效：扇形里的图标持续轻微起伏。
+     * 呼吸特效：菜单里的图标持续轻微起伏。
      *
      * 和气泡贴边时那口气一样：振幅 ±2%、周期 4.2 秒，逐格错开一点相位，
      * 看起来是整排图标在缓缓呼吸，而不是齐刷刷同时缩放。
      */
     const val KEY_RADIAL_BREATHING_ENABLED = "radial_breathing_enabled_v1"
 
-    /** 扇形半径（百分比）：左右两侧共用同一个值，同时放大或缩小。 */
+    /** 菜单半径（百分比）：左右两侧共用同一个值，同时放大或缩小。 */
     const val KEY_RADIAL_RADIUS_PERCENT = "radial_radius_percent_v1"
 
     // ---- 气泡通知 ----------------------------------------------------------
@@ -516,7 +544,7 @@ internal object ModulePreferences {
     const val MIN_RADIAL_ICON_SIZE_DP = 32
     const val MAX_RADIAL_ICON_SIZE_DP = 56
 
-    /** 扇形展开/收回时长：默认与引入设置之前的固定值一致，升级后观感不变。 */
+    /** 菜单展开/收回时长：默认与引入设置之前的固定值一致，升级后观感不变。 */
     const val DEFAULT_RADIAL_EXPAND_DURATION_MS = 380
     const val DEFAULT_RADIAL_RETRACT_DURATION_MS = 500
     const val MIN_RADIAL_DURATION_MS = 100
@@ -525,11 +553,12 @@ internal object ModulePreferences {
     val DEFAULT_OUTSIDE_TAP_CLOSE_MODE = OutsideTapCloseMode.Disabled
     const val DEFAULT_HANDLE_SWIPE_UP_TO_MINI_ENABLED = false
     const val DEFAULT_EXTERNAL_HANDLE_ENABLED = false
+    const val DEFAULT_NET_SPEED_REFRESH = false
     const val DEFAULT_PAUSE_IN_LANDSCAPE = true
     const val DEFAULT_PAUSE_IN_GAME_MODE = true
     const val DEFAULT_PAUSE_IN_KEYBOARD = false
     const val DEFAULT_VERBOSE_LOG = false
-    /** 默认不处理背景：呼出扇形时既不压暗也不模糊。 */
+    /** 默认不处理背景：呼出菜单时既不压暗也不模糊。 */
     const val DEFAULT_BACKDROP_LEVEL = 0
     const val MIN_BACKDROP_LEVEL = -100
     const val MAX_BACKDROP_LEVEL = 100
@@ -548,20 +577,20 @@ internal object ModulePreferences {
     const val MAX_FLOAT_HANDLE_MAX_COUNT = 12
     const val DEFAULT_ZOOM_ALLOW_ANY_APP = false
 
-    /** 边缘拖动默认关闭：属于增强交互，用户主动打开才接管。 */
+    /** 左右拖动默认关闭：属于增强交互，用户主动打开才接管。 */
     const val DEFAULT_EDGE_DRAG_FULLSCREEN = false
     const val DEFAULT_RADIAL_KEEP_OPEN = false
-    /** 扇形交互默认开启：不想要扇形菜单的用户在设置里关掉即可。 */
+    /** 底角手势默认开启：不想要菜单的用户在设置里关掉即可。 */
     const val DEFAULT_RADIAL_INTERACTION_ENABLED = true
-    /** 小窗交互默认开启：与其它同类模块冲突时由用户主动关掉。 */
+    /** 灵动小窗默认开启：与其它同类模块冲突时由用户主动关掉。 */
     const val DEFAULT_ZOOM_INTERACTION_ENABLED = true
     const val DEFAULT_RADIAL_SHIMMER_ENABLED = false
     /** 呼吸特效默认开启：幅度只有 ±2%，不喜欢可以在外观细节里关掉。 */
     const val DEFAULT_RADIAL_BREATHING_ENABLED = false
     /**
-     * 扇形最多能放几个应用（收藏上限同值）。须定义在引用它的常量之前。
+     * 菜单最多能放几个应用（收藏上限同值）。须定义在引用它的常量之前。
      *
-     * 扇形里还有一个常驻的「更多」格，所以实际槽位是 [MAX_PINNED_APPS] + 1，
+     * 菜单里还有一个常驻的「更多」格，所以实际槽位是 [MAX_PINNED_APPS] + 1，
      * 最多 8 格；`RadialIconGeometry` 按槽位数反推最小半径，保证不互相贴住。
      */
     const val MAX_PINNED_APPS = 7
@@ -574,7 +603,7 @@ internal object ModulePreferences {
      */
     const val MAX_RADIAL_HIT_RANGE_DP = 220
 
-    /** 扇形半径的允许区间与默认值（百分比，100 为基准半径）。 */
+    /** 菜单半径的允许区间与默认值（百分比，100 为基准半径）。 */
     const val MIN_RADIAL_RADIUS_PERCENT = 70
     const val MAX_RADIAL_RADIUS_PERCENT = 140
     const val DEFAULT_RADIAL_RADIUS_PERCENT = 100

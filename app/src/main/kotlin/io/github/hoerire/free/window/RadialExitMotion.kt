@@ -7,7 +7,7 @@ internal data class RadialExitVisuals(
 )
 
 /**
- * 让扇形条目留在原地，内容与遮罩各自按不同时间线退出。
+ * 让菜单条目留在原地，内容与遮罩各自按不同时间线退出。
  *
  * 退场时长不在这里：取消与选中后收起共用设置项「收回时长」
  *（[io.github.hoerire.free.config.ModulePreferences.DEFAULT_RADIAL_RETRACT_DURATION_MS] 是默认值），

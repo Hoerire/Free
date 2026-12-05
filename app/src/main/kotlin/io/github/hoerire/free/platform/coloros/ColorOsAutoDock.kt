@@ -36,6 +36,12 @@ internal class ColorOsAutoDock(
     private var pendingTaskId = -1
     private var pendingAt = 0L
 
+    /** 前台时刻记下的方向：回桌面会先转竖屏，收窗时再读就不准了（见 rememberOrientation）。 */
+    private val orientationLock = Any()
+    private var rememberedPackage: String? = null
+    private var rememberedOrientation = ORIENTATION_UNSPECIFIED
+    private var rememberedAt = 0L
+
     /**
      * 安装时记录直建浮标所需的控制器、方法和信息类是否可用。
      * system_server 启动后即可从诊断码定位缺失项，无需等待手势触发。
@@ -86,6 +92,11 @@ internal class ColorOsAutoDock(
                 }
         if (task == null) return
         val taskId = taskIdOf(task)
+        // 兜底：任务正在关闭（标题栏 × / 横条 / 点窗外）时不要再收一次。
+        if (io.github.hoerire.free.hook.TaskCloseGuard.active(taskId)) {
+            logger("AUTO_DOCK_SKIP_CLOSING_" + packageName, null)
+            return
+        }
         if (isPending(taskId)) {
             logger("AUTO_DOCK_PENDING_" + packageName, null)
             return
@@ -96,10 +107,12 @@ internal class ColorOsAutoDock(
             runCatching {
                 OemReflection.requireMethod(task.javaClass, "getBounds", 0).invoke(task) as? Rect
             }.getOrNull()
-        dock(task, packageName, startBounds)
+        val (orientation, source) = orientationFor(task, startBounds, packageName)
+        logger("AUTO_DOCK_ORIENT_" + packageName + "_v" + orientation + "_src" + source, null)
+        dock(task, packageName, startBounds, orientation)
     }
 
-    private fun dock(task: Any, packageName: String, startBounds: Rect?) {
+    private fun dock(task: Any, packageName: String, startBounds: Rect?, orientation: Int) {
         val state = ColorOsFlexibleWindowState.zoomStateOf(task)
         if (state == ColorOsFlexibleWindowState.MINI || state == ColorOsFlexibleWindowState.READY) {
             logger("AUTO_DOCK_ALREADY_" + state + "_" + packageName, null)
@@ -111,7 +124,7 @@ internal class ColorOsAutoDock(
         }
         logger("AUTO_DOCK_DOCKING_" + packageName, null)
         // 主路径：跳过小窗，直接建浮标（见 directToFloat 的注释）。
-        if (directToFloat(task, packageName, startBounds)) {
+        if (directToFloat(task, packageName, startBounds, orientation)) {
             logger("AUTO_DOCKED_" + packageName, null)
             return
         }
@@ -281,7 +294,12 @@ internal class ColorOsAutoDock(
      * 「按屏幕比例重算默认 bounds」的分支，得到一个普通小窗；如果填 calcFlexibleInfo 的结果，
      * 拿到的是迷你窗尺寸——那正是「点开极小窗」的根因。
      */
-    private fun directToFloat(task: Any, packageName: String, startBounds: Rect?): Boolean {
+    private fun directToFloat(
+        task: Any,
+        packageName: String,
+        startBounds: Rect?,
+        orientation: Int,
+    ): Boolean {
         val loader = controller.javaClass.classLoader
         val handle = runCatching {
             Class.forName(OemClasses.FLOAT_HANDLE_CONTROLLER, false, loader)
@@ -311,7 +329,9 @@ internal class ColorOsAutoDock(
         val centerX = bounds?.centerX() ?: 0
         val anchorY =
             bounds?.let { (it.top + it.height() * BALL_ANCHOR_FRACTION).toInt() } ?: 0
-        val info = buildFloatHandleInfo(handle, task, packageName, centerX, anchorY) ?: return false
+        val info =
+            buildFloatHandleInfo(handle, task, packageName, centerX, anchorY, orientation)
+                ?: return false
         val added = runCatching {
             val add = handle.javaClass.declaredMethods
                 .filter { method ->
@@ -388,6 +408,7 @@ internal class ColorOsAutoDock(
         packageName: String,
         centerX: Int,
         top: Int,
+        orientation: Int,
     ): Any? {
         val loader = controller.javaClass.classLoader
         val flexibleTaskInfo = buildBareFlexibleTaskInfo(loader) ?: return null
@@ -418,6 +439,15 @@ internal class ColorOsAutoDock(
             }
             val info = runCatching { method.invoke(handle, *filled.toTypedArray()) }.getOrNull()
                 ?: continue
+            // 点开浮标时 startActivityByFloatInfo 会拿 info.appOrientation 调
+            // calcDefaultLaunchBounds（反编译确认）。我们自己造的信息默认 -2（未指定），
+            // 横屏应用会被算成竖屏小窗——这里补上收窗时定下的屏幕方向。
+            if (orientation >= 0) {
+                runCatching { OemReflection.writeField(info, "appOrientation", orientation) }
+                runCatching {
+                    OemReflection.writeField(flexibleTaskInfo, "appOrientation", orientation)
+                }
+            }
             // createFloatHandleInfo 用 componentName 推包名，个别任务推不出来，补一次。
             runCatching {
                 if (OemReflection.readField(info, "packageName") == null) {
@@ -461,6 +491,104 @@ internal class ColorOsAutoDock(
             builderClass.getMethod("setCornerRadius", Int::class.javaPrimitiveType).invoke(builder, -1)
         }.onFailure { logger("AUTO_DOCK_DIRECT_INFO_BUILD_ERROR", it as? RuntimeException) }
         return runCatching { builderClass.getMethod("build").invoke(builder) }.getOrNull()
+    }
+
+    /**
+     * 原始任务的屏幕方向：ActivityInfo.screenOrientation（0 = 横屏，1 = 竖屏…）。
+     *
+     * 取不到时返回 -2（未指定），保持系统默认行为。
+     */
+    private fun orientationOf(task: Any): Int {
+        val activity =
+            runCatching {
+                OemReflection.requireMethod(task.javaClass, "getTopNonFinishingActivity", 0)
+                    .invoke(task)
+            }.getOrNull() ?: return ORIENTATION_UNSPECIFIED
+        val activityInfo =
+            OemReflection.readField(activity, "info")
+                ?: OemReflection.readField(activity, "mActivityInfo")
+                ?: return ORIENTATION_UNSPECIFIED
+        return OemReflection.readField(activityInfo, "screenOrientation") as? Int
+            ?: ORIENTATION_UNSPECIFIED
+    }
+
+    /**
+     * 在「桌面刚成为前台」这一刻记下目标应用的方向。
+     *
+     * 回桌面时系统会先把显示转回竖屏：实测 CF 的 `ROTATION_90 → ROTATION_0` 发生在
+     * 01:37:55.002，而收窗在 :55.142——等转场结束再读任务 bounds / configuration 已经是竖屏，
+     * 方向必然补错。所以要在应用任务仍是横屏全屏的这一刻先记一份。
+     */
+    fun rememberOrientation(packageName: String) {
+        runCatching {
+            val tasks = tasksOfFocusedDisplay() ?: return
+            val task = tasks.firstOrNull { packageOfTask(it) == packageName } ?: return
+            val value = taskOrientationOf(task)
+            if (value < 0) return
+            synchronized(orientationLock) {
+                rememberedPackage = packageName
+                rememberedOrientation = value
+                rememberedAt = SystemClock.uptimeMillis()
+            }
+        }
+    }
+
+    private fun rememberedOrientationOf(packageName: String): Int =
+        synchronized(orientationLock) {
+            if (
+                rememberedPackage == packageName &&
+                    SystemClock.uptimeMillis() - rememberedAt <= REMEMBERED_ORIENTATION_TTL_MS
+            ) {
+                rememberedOrientation
+            } else {
+                ORIENTATION_UNSPECIFIED
+            }
+        }
+
+    /** 收窗时定方向：前台时刻记下的 → 声明值 → 任务配置 → bounds 横竖。 */
+    private fun orientationFor(task: Any, bounds: Rect?, packageName: String): Pair<Int, String> {
+        val remembered = rememberedOrientationOf(packageName)
+        if (remembered >= 0) return remembered to "remembered"
+        val declared = orientationOf(task)
+        if (declared >= 0) return declared to "declared"
+        val fromConfig = configOrientationOf(task)
+        if (fromConfig >= 0) return fromConfig to "config"
+        if (bounds != null && bounds.width() > 0 && bounds.height() > 0) {
+            val landscape = bounds.width() > bounds.height()
+            return (if (landscape) ORIENTATION_LANDSCAPE else ORIENTATION_PORTRAIT) to "bounds"
+        }
+        return ORIENTATION_UNSPECIFIED to "none"
+    }
+
+    /**
+     * 任务此刻的方向。
+     *
+     * 游戏常用 `SCREEN_ORIENTATION_UNSPECIFIED`（实测 CF），声明值永远拿不到，
+     * 只能看它当前实际是横还是竖（configuration → bounds）。
+     */
+    private fun taskOrientationOf(task: Any): Int {
+        val declared = orientationOf(task)
+        if (declared >= 0) return declared
+        val fromConfig = configOrientationOf(task)
+        if (fromConfig >= 0) return fromConfig
+        val bounds =
+            runCatching {
+                OemReflection.requireMethod(task.javaClass, "getBounds", 0).invoke(task) as? Rect
+            }.getOrNull() ?: return ORIENTATION_UNSPECIFIED
+        if (bounds.width() <= 0 || bounds.height() <= 0) return ORIENTATION_UNSPECIFIED
+        return if (bounds.width() > bounds.height()) ORIENTATION_LANDSCAPE else ORIENTATION_PORTRAIT
+    }
+
+    private fun configOrientationOf(task: Any): Int {
+        val config =
+            runCatching {
+                OemReflection.requireMethod(task.javaClass, "getConfiguration", 0).invoke(task)
+            }.getOrNull() ?: return ORIENTATION_UNSPECIFIED
+        return when (OemReflection.readField(config, "orientation") as? Int) {
+            2 -> ORIENTATION_LANDSCAPE
+            1 -> ORIENTATION_PORTRAIT
+            else -> ORIENTATION_UNSPECIFIED
+        }
     }
 
     private fun isPending(taskId: Int): Boolean {
@@ -583,6 +711,16 @@ internal class ColorOsAutoDock(
 
         /** 浮标竖向锚点占窗口高度的比例。 */
         const val BALL_ANCHOR_FRACTION = 0.6f
+
+        /** 取不到任务方向时的占位值，沿用系统的「未指定」。 */
+        const val ORIENTATION_UNSPECIFIED = -2
+
+        /** ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE / PORTRAIT。 */
+        const val ORIENTATION_LANDSCAPE = 0
+        const val ORIENTATION_PORTRAIT = 1
+
+        /** 前台时刻记下的方向只在这一次收窗里可信。 */
+        const val REMEMBERED_ORIENTATION_TTL_MS = 30_000L
 
         const val FLOAT_HANDLE_INFO_CLASS =
             "com.android.server.wm.floathandle.FloatHandleInfo"

@@ -9,7 +9,7 @@ import io.github.hoerire.free.log.ModuleLog
  *
  * `com.coloros.colordirectservice` 一旦被系统判成 `RUN_ANY_IN_BACKGROUND: ignore`，
  * 连 uid 1000 的 `startForegroundService` 都会被拒（AMS 日志 "Background start not allowed"），
- * 侧边栏、更多面板、扇形三条路径同时失效。出厂状态通常是 allow，被省电策略、清理工具
+ * 侧边栏、更多面板、菜单三条路径同时失效。出厂状态通常是 allow，被省电策略、清理工具
  * 或用户手动限制过之后才会变成 ignore。
  *
  * 模块跑在 system_server 内，持有 `MANAGE_APP_OPS_MODES`，每次开机纠正一次，

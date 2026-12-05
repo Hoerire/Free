@@ -7,7 +7,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
-/** 扇形条目的绘制配色；“更多”数值取自同模式下 ColorOS 17 工具栏溢出按钮的实机测量。 */
+/** 菜单条目的绘制配色；“更多”数值取自同模式下 ColorOS 17 工具栏溢出按钮的实机测量。 */
 @Immutable
 internal data class RadialItemColors(
     val iconShadeAlpha: Float,
@@ -70,7 +70,7 @@ internal val LocalMorePanelColors = staticCompositionLocalOf { LightMorePanelCol
 
 @Composable
 internal fun CornerOverlayTheme(content: @Composable () -> Unit) {
-    // 深浅色只在这里解析一次，扇形条目配色与「更多」面板配色共用同一结果。
+    // 深浅色只在这里解析一次，菜单条目配色与「更多」面板配色共用同一结果。
     val dark = isSystemInDarkTheme()
     val radialItemColors = if (dark) DarkRadialItemColors else LightRadialItemColors
     val morePanelColors = if (dark) DarkMorePanelColors else LightMorePanelColors

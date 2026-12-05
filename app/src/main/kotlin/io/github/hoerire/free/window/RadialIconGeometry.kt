@@ -5,14 +5,14 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 /**
- * 扇形与图标共享屏幕比例。
+ * 菜单与图标共享屏幕比例。
  *
  * 条目数量主要改变角度；当槽位多到 84° 弧上排不下时（8 格），半径按弦长自动放大，
  * 保证图标之间始终留有 [ITEM_MIN_GAP_DP] 的缝隙。
  */
 internal object RadialIconGeometry {
     private const val BASE_SHORT_EDGE_DP = 400f
-    /** 基准半径：扇形布局与设置页预览共用。 */
+    /** 基准半径：菜单布局用。 */
     internal const val BASE_RADIUS_DP = 242f
     /** 44 dp 基准；设置页「图标大小」默认值与面板图标缩放的比例基准。 */
     const val BASE_ICON_DIAMETER_DP = 44f
@@ -48,7 +48,7 @@ internal object RadialIconGeometry {
         hitRadiusDp: Float? = null,
         /** 设置页「图标大小」；缺省用 44 dp 基准。 */
         iconSizeDp: Float = BASE_ICON_DIAMETER_DP,
-        /** 设置页「扇形大小」（百分比）：左右两侧共用，100 为基准半径。 */
+        /** 设置页「菜单大小」（百分比）：左右两侧共用，100 为基准半径。 */
         radiusPercent: Float = 100f,
     ): RadialVisualMetrics {
         require(width.isFinite() && width > 0f && height.isFinite() && height > 0f)
@@ -68,7 +68,7 @@ internal object RadialIconGeometry {
         val minRadiusDp = (iconDp + ITEM_MIN_GAP_DP) / (2f * sin(stepRadians / 2f))
         val baseRadiusDp =
             maxOf(BASE_RADIUS_DP + (iconDp - BASE_ICON_DIAMETER_DP) / 2f, minRadiusDp)
-        // 「扇形大小」可以缩小，但不能小到格与格重叠。
+        // 「菜单大小」可以缩小，但不能小到格与格重叠。
         val radiusDp =
             maxOf(
                 baseRadiusDp * (radiusPercent.coerceIn(60f, 150f) / 100f),

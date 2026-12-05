@@ -90,11 +90,13 @@ class ModuleMain : XposedModule() {
                     "_scnSu" + settings.handleSwipeUpToMiniEnabled +
                     // 横条沉浸：小窗横条与三点、手势指示条，排查时先看这一位是否随设置变化。
                     "_exth" + settings.externalHandleEnabled +
+                    // 网速刷新：接管状态栏网速的数值来源与刷新频率（SystemUI 侧每秒 ticker）。
+                    "_netSpeed" + settings.netSpeedRefreshEffective +
                     // 底角手势总闸：关掉后抢流/防穿透/桌面接管都不参与，排查时先看这一位。
                     "_radial" + settings.cornerInteractionActive +
-                    // 小窗交互总闸：关掉时整组小窗改写不参与，排查冲突先看这一位。
+                    // 灵动小窗总闸：关掉时整组小窗改写不参与，排查冲突先看这一位。
                     "_zoom" + settings.zoomInteractionActive +
-                    // 边缘拖动：小窗拖到左右边缘变全屏。
+                    // 左右拖动：拖动小窗左右边变全屏（灵动小窗 → 左右拖动）。
                     "_edgeDrag" + settings.edgeDragFullScreenActive +
                     // 内容拖拽：只给名单里的应用补通用拖拽白名单（条数为 0 即关闭）。
                     "_drag" + settings.dragUnlockActive +
@@ -108,10 +110,11 @@ class ModuleMain : XposedModule() {
                     "_zx" + settings.zoomExcludedPackages.size +
                     // 按场景排除的条目总数（各场景相加）；为 0 即默认不排除。
                     "_sx" + settings.zoomSceneExcluded.values.sumOf { it.size } +
-                    // 侧滑扩展：方向触发的开关与滑动距离（dp）。
+                    // 手势增强·侧滑：页面总开关、侧滑链路开关与滑动距离（dp）。
                     "_pb" + settings.predictiveBackEffective +
+                    "_pbSwipe" + settings.predictiveBackSwipeActive +
                     "_pbDp" + settings.predictiveBackSwipeDistanceDpEffective +
-                    // 侧滑扩展的手势模式（0 上滑切窗+下滑更多 / 1 下滑切窗 / 2 下滑更多）。
+                    // 侧滑手势（0 上滑切窗+下滑更多 / 3 上滑更多+下滑切窗 / 4 关闭）。
                     "_pbMode" + settings.predictiveBackMode.storedValue +
                     // 气泡「只通知模式」：开启后气泡不接收触摸、到点直接消失。
                     "_noti" + settings.bubbleNoticeOnly +
@@ -122,6 +125,8 @@ class ModuleMain : XposedModule() {
                     "_adN" + settings.autoDockPackages.size +
                     // 贴边白条：只换浮标收起态外观，排查时先看这一位是否随设置变化。
                     "_fwb" + settings.floatHandleWhiteBarActive +
+                    // 白条透明程度（0–100，100 完全透明）：与上面一位配合看。
+                    "_fwbA" + settings.floatHandleWhiteBarAlphaEffective +
                     // 横屏小窗位置：0 跟随系统 / 1 靠左 / 2 靠右。
                     "_zside" + settings.zoomLandscapeSide.storedValue
             }

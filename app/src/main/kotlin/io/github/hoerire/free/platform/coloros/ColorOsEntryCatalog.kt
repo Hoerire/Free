@@ -20,7 +20,7 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 /**
- * 扇形用的侧边栏目录：**本进程直读**，没有广播、没有 system_server 转发、没有 bindService。
+ * 菜单用的侧边栏目录：**本进程直读**，没有广播、没有 system_server 转发、没有 bindService。
  *
  * 之前这里是一个跨进程代理（广播 → system_server → 绑侧边栏 :ui → 回调），
  * 在部分机型上绑定必失败且不可自愈。现在 system_server 自己打开侧边栏 APK 读同一份

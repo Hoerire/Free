@@ -25,10 +25,10 @@ import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * 扇形里的固定项顺序 = 用户在设置页拖出来的顺序，不做任何重排。
+ * 菜单里的固定项顺序 = 用户在设置页拖出来的顺序，不做任何重排。
  *
  * 工具与快捷方式不占用应用名额，因此这里做过一次「工具垫底」的稳定排序；
- * 代价是工具的顺序被永久钉死——设置页能拖，扇形不跟随（表现：小布识屏、截屏
+ * 代价是工具的顺序被永久钉死——设置页能拖，菜单不跟随（表现：小布识屏、截屏
  * 一直压在最后）。顺序应当只有一处来源，就是 pinnedTargets 本身。
  */
 private fun radialPinOrder(targets: List<PinnedTarget>): List<PinnedTarget> = targets
@@ -43,7 +43,7 @@ internal data class RadialEntry(
      * 可见内容直径占外框的比例（1 = 满幅）。
      *
      * 第三方主题图标常带透明内边距，同一个外框直径画出来会比系统图标小一圈；
-     * 扇形里没有对应图标的「更多」圆盘要靠这个值缩到同样的视觉直径。
+     * 菜单里没有对应图标的「更多」圆盘要靠这个值缩到同样的视觉直径。
      */
     val iconContentRatio: Float = 1f,
 )
@@ -58,14 +58,14 @@ internal data class AppCatalogSnapshot(
     /**
      * 目录是否需要重算。
      *
-     * 扇形条目数由固定项决定，不再有上限设置，因此只需比对固定项本身。
+     * 菜单条目数由固定项决定，不再有上限设置，因此只需比对固定项本身。
      */
     fun matches(settings: ModuleSettingsSnapshot): Boolean =
         this.settings.pinsSaved == settings.pinsSaved &&
             this.settings.pinnedTargets == settings.pinnedTargets &&
             this.settings.alternatePinnedTargets == settings.alternatePinnedTargets
 
-    /** 换成「某一侧实际要画的那一组」：扇形视图只认 [radialApps]，不需要知道分组。 */
+    /** 换成「某一侧实际要画的那一组」：菜单视图只认 [radialApps]，不需要知道分组。 */
     fun forGroup(group: RadialGroup): AppCatalogSnapshot =
         if (group == RadialGroup.Alternate) copy(radialApps = alternateRadialApps) else this
 }
@@ -85,7 +85,7 @@ internal class ColorOsAppCatalog(
      * 最终图标（塑形 + 裁圆后的位图）按目标缓存。
      *
      * 最近任务变化会触发目录重建，而图标本身不受影响；不缓存的话每次重建都要
-     * 重新 getIcon/toBitmap/塑形/裁圆，正是呼出扇形时卡顿的来源。
+     * 重新 getIcon/toBitmap/塑形/裁圆，正是呼出菜单时卡顿的来源。
      */
     private val iconCache = java.util.WeakHashMap<PinnedTarget, Bitmap>()
     private var cachedContent: CatalogContent? = null // 仅目录工作线程访问。
@@ -109,7 +109,7 @@ internal class ColorOsAppCatalog(
         // 侧边栏会频繁推送同一份目录，内容没变就不重建。
         if (next == sidebarEntries) return
         sidebarEntries = next
-        // 目录变了必须让缓存失效，否则复用旧快照，扇形里的快捷项会「消失」。
+        // 目录变了必须让缓存失效，否则复用旧快照，菜单里的快捷项会「消失」。
         sidebarRevision++
         refresh(settings)
     }
@@ -117,7 +117,7 @@ internal class ColorOsAppCatalog(
     fun refresh(
         settings: ModuleSettingsSnapshot,
         reloadApps: Boolean = true,
-        /** 按最新「最近任务」重排：只在打开「更多」面板时用，呼出扇形不付这个代价。 */
+        /** 按最新「最近任务」重排：只在打开「更多」面板时用，呼出菜单不付这个代价。 */
         forceRecentOrder: Boolean = false,
     ) {
         if (reloadApps) contentRevision.incrementAndGet()
@@ -160,7 +160,7 @@ internal class ColorOsAppCatalog(
                                 entry.icon
                             }
                         }
-                        // 扇形里的图标统一裁成圆：绘制期裁切对满底位图不生效，因此在生成阶段一次成圆。
+                        // 菜单里的图标统一裁成圆：绘制期裁切对满底位图不生效，因此在生成阶段一次成圆。
                         val icon = IconContentMetrics.circular(base)
                         iconCache[entry.target] = icon
                         entry.copy(
@@ -235,7 +235,7 @@ internal class ColorOsAppCatalog(
                 identity = RadialEntry::target,
                 limit = ModulePreferences.MAX_PINNED_APPS,
             )
-        // 「更多」面板不重复出现已经在任一组扇形里的条目。
+        // 「更多」面板不重复出现已经在任一组菜单里的条目。
         val excluded = (radial + alternate).mapTo(HashSet(), RadialEntry::target)
         val panel =
             AppSelectionPolicy.panelItems(

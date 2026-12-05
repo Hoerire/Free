@@ -27,7 +27,7 @@ internal object IconContentMetrics {
     /** 内容占比的下限：再小就不是"图标偏小"而是图本身有问题，别把圆盘缩成一个点。 */
     private const val MIN_RATIO = 0.2f
 
-    /** 裁圆结果缓存：同一位图只裁一次，避免每次呼出扇形都重做合成。 */
+    /** 裁圆结果缓存：同一位图只裁一次，避免每次呼出菜单都重做合成。 */
     private val circleCache = java.util.WeakHashMap<Bitmap, Bitmap>()
 
     /** 内容占比缓存：目录重建时会重复问同一批位图。 */

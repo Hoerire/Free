@@ -58,14 +58,22 @@ internal class SystemUiHookInstaller(
                         }.onFailure {
                             ModuleLog.warn("SYSTEMUI_NAV_HANDLE_IMMERSIVE_FAILED", it)
                         }
-                        // 侧滑扩展：边缘内滑后按方向执行动作。
-                        // 只在 ColorOS 17+ 接线（侧滑扩展手势与本地小窗切换都是这一代才有）。
+                        // 手势增强·侧滑：边缘内滑后按方向执行动作。
+                        // 只在 ColorOS 17+ 接线（侧滑手势与本地小窗切换都是这一代才有）。
                         if (RomFlavor.isColorOs17OrNewer) {
                             runCatching {
                                 PredictiveBackSwipeHook(module, configuration, context)
                                     .install(classLoader)
                             }.onFailure {
                                 ModuleLog.warn("SYSTEMUI_PREDICTIVE_BACK_INSTALL_FAILED", it)
+                            }
+                            // 网速刷新：自己每秒采样、接管 getSpeedText 的返回值。
+                            // 只改数值与刷新频率，不创建图标；找不到类/方法只打诊断码。
+                            runCatching {
+                                NetSpeedRefreshHook(module, configuration)
+                                    .install(classLoader)
+                            }.onFailure {
+                                ModuleLog.warn("SYSTEMUI_NET_SPEED_INSTALL_FAILED", it)
                             }
                             // 不要在这里 hook SideGestureDetector 的竖向取消分支。
                             // 当前手势路径的诊断未命中该分支，
@@ -77,7 +85,7 @@ internal class SystemUiHookInstaller(
                         // 这条通道在低版系统上会引起 SystemUI 崩溃循环；17 上角区抢流已改由
                         // system_server 内建 monitor 承担，本通道在 17 上整场收不到事件
                         //（日志可见 CORNER_TRACK 一直为 0）。所以低版直接不启动它：
-                        // 角区手势退回 WMS 旁观者（扇形可用、左滑穿透存在）——
+                        // 角区手势退回 WMS 旁观者（菜单可用、左滑穿透存在）——
                         // 低版本以系统界面稳定性优先，不启动此抢流通道。
                         if (RomFlavor.isColorOs17OrNewer) {
                             runCatching {

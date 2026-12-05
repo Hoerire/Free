@@ -106,6 +106,16 @@ internal class AutoDockHook(
             return
         }
         val target = previousPackage ?: return
+        // 刚被用户关掉的小窗也会让桌面成为前台：那不是「上滑返回桌面」，
+        // 否则会在关窗 0.6 秒后重新挂一个浮标（桌面残留）。
+        if (TaskCloseGuard.closingPackage(target)) {
+            ModuleLog.info("AUTO_DOCK_SKIP_RECENT_CLOSE_" + target)
+            return
+        }
+        // 桌面刚成为前台的这一刻，目标任务还是横屏全屏；再晚一步系统就把显示转回竖屏了。
+        // 先记下方向，收窗时用它补 appOrientation（否则横屏游戏点开浮标会变成竖屏小窗）。
+        runCatching { executor?.rememberOrientation(target) }
+            .onFailure { ModuleLog.warn("AUTO_DOCK_ORIENT_RECORD_FAILED", it) }
         pendingPackage = target
         // 转场里目标应用会先被暂停/停止；浮标要等转场结束才建，先挂上标记让保活守卫兜住。
         PendingAutoDock.arm(target)

@@ -13,8 +13,8 @@ import android.view.WindowManager
  * 只用来"接住"触摸的透明窗口。
  *
  * 主窗口 [CornerRadialOverlayView] 现在是 FLAG_NOT_TOUCHABLE，只负责画；点选必须有人接，
- * 于是单独开这一个窗口：**覆盖整屏，只让出底部手势条**。扇形激活后整屏都属于模块——
- * 落在扇形上选格，落在扇形之外关闭扇形，都不会再穿透到下层应用。
+ * 于是单独开这一个窗口：**覆盖整屏，只让出底部手势条**。菜单激活后整屏都属于模块——
+ * 落在菜单上选格，落在菜单之外关闭菜单，都不会再穿透到下层应用。
  *
  * 不用 touchableRegion 裁主窗口的原因：两个成员都是 @hide，反射赋值不生效
  * （final 字段 + 系统侧不重算），所以直接用窗口尺寸来表达可触摸范围。
@@ -54,9 +54,9 @@ internal class CornerTouchRegionView(
         /**
          * 创建这个触摸窗口的布局参数：从屏幕顶部一直到手势条上沿。
          *
-         * 扇形一旦激活就等于进入模态：屏幕上的触摸先由模块接住，
-         *   - 落在扇形上 → 选格；
-         *   - 落在扇形之外 → 关闭扇形（见 [ColorOsFreeformCoordinator.handleTouchRegionEvent]），
+         * 菜单一旦激活就等于进入模态：屏幕上的触摸先由模块接住，
+         *   - 落在菜单上 → 选格；
+         *   - 落在菜单之外 → 关闭菜单（见 [ColorOsFreeformCoordinator.handleTouchRegionEvent]），
          *     **不再落到下层应用**（只盖下半屏时，点上半屏会把点击/tap 送给应用）。
          * 底部手势条仍然让给系统，从底部上滑回桌面/进多任务照常可用。
          */

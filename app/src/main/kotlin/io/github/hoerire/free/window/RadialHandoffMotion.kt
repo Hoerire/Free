@@ -9,7 +9,7 @@ internal data class RadialHandoffVisuals(
     val scrimProgress: Float,
 )
 
-/** 面板接手视觉状态时，让刚松手的扇形几何保持不动。 */
+/** 面板接手视觉状态时，让刚松手的菜单几何保持不动。 */
 internal object RadialHandoffMotion {
     const val DURATION_MILLIS = 160L
 

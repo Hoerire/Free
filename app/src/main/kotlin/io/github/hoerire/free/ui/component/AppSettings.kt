@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -77,7 +78,12 @@ internal fun SettingsPage(
     }
 }
 
-/** 首页骨架：COUI 大标题顶栏（无返回按钮）+ 列表页面。 */
+/**
+ * 首页骨架：紧凑大标题顶栏（无返回按钮）+ 列表页面。
+ *
+ * 不用 COUI 的大标题 TopAppBar：它固定 110dp 高度 + 54dp 顶内边距，
+ * 标题上方会留出一大块空白。这里按同一套字号（displayS）自绘，只保留状态栏 inset + 少量留白。
+ */
 @Composable
 internal fun HomeScaffold(
     title: String,
@@ -85,12 +91,7 @@ internal fun HomeScaffold(
     content: LazyListScope.() -> Unit,
 ) {
     Scaffold(
-        topBar = {
-            io.github.suqi8.coui.kmp.basic.TopAppBar(
-                title = title,
-                largeTitle = title,
-            )
-        },
+        topBar = { HomeHeader(title) },
     ) { padding ->
         androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
             LazyColumn(
@@ -102,6 +103,24 @@ internal fun HomeScaffold(
             }
             overlay()
         }
+    }
+}
+
+/** 首页标题：字号沿用 COUI 的大标题（displayS），上下留白压到最小。 */
+@Composable
+private fun HomeHeader(title: String) {
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 8.dp),
+    ) {
+        androidx.compose.material3.Text(
+            text = title,
+            style = COUITheme.textStyles.displayS,
+            color = COUITheme.colorScheme.labelPrimary,
+        )
     }
 }
 

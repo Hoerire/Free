@@ -6,7 +6,7 @@ import io.github.libxposed.api.XposedModule
 import io.github.hoerire.free.log.ModuleLog
 
 /**
- * 「边缘拖动」：把小窗拖到屏幕左右边缘时变成全屏。
+ * 「左右拖动」：把小窗的左右边向外拉时变成全屏。
  *
  * 系统现状（反编译确认，ColorOS 17）：
  * - 窗口底部有缩放区，下拉到底部「最大化区域」会变全屏（`FlexibleTaskScaleManager#isInMaxingRegion`）；
@@ -14,7 +14,7 @@ import io.github.hoerire.free.log.ModuleLog
  *   （`FlexibleCaptionViewTouchRegionMgr#updateTouchRegionInFlexible` 的两个分支），
  *   本机为空 —— 所以「左右两侧是空的、拖不动」。
  *
- * 这里补三处，都受「系统增强 → 边缘拖动」控制：
+ * 这里补三处，都受「灵动小窗 → 左右拖动」控制：
  * 1. `updateTouchRegion`：把左右各 [EDGE_DP] 的一条并进 caption 的可触摸区域（否则触摸到不了）；
  * 2. `getFlexibleTaskActionFlag`：原始判定为「没碰到任何区」时，把左右这两条改判为 5 / 7
  *    （左右边缘缩放），侧边因此可以拖动缩放；

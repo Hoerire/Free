@@ -29,7 +29,7 @@ internal class ColorOsFreeformLauncher(
     /**
      * 该包是否禁止以浮窗打开。
      *
-     * 扇形走厂商 zoom 入口，不经过 ActivityStarter，那边的三道闸门管不到这里，
+     * 菜单走厂商 zoom 入口，不经过 ActivityStarter，那边的三道闸门管不到这里，
      * 所以启动源头必须自己判一次；命中就退化成普通全屏启动。
      */
     private val isZoomBlocked: (String) -> Boolean = { false },
@@ -137,7 +137,7 @@ internal class ColorOsFreeformLauncher(
      *
      * 「改图标/改名字」类功能（图标包、应用内改名，如 Salt Player）的实现是把启动入口
      * 做成多个 activity-alias，切换时把旧别名 `setComponentEnabledSetting(DISABLED)`、
-     * 启用新别名。扇形里记录的是当时的入口，改名后就变成 disabled，直接按记录启动会失败。
+     * 启用新别名。菜单里记录的是当时的入口，改名后就变成 disabled，直接按记录启动会失败。
      * 顺序：
      *   1. 系统解析的启动入口（getLaunchIntentForPackage）；
      *   2. PMS 按 MAIN/LAUNCHER 枚举——AMS.startActivity 内部走的就是这条解析引擎，
@@ -166,7 +166,7 @@ internal class ColorOsFreeformLauncher(
             // 信任枚举结果：getLaunchIntentForPackage / queryIntentActivities / LauncherApps
             // 三个同源枚举认可的入口，就是桌面会启动的那个。不要再用 unavailableReason
             // （getActivityInfo.enabled）否决它——改名类应用的枚举唯一入口恰好就是
-            // 扇形记录的组件，getActivityInfo 却可能误报 ACTIVITY_DISABLED，
+            // 菜单记录的组件，getActivityInfo 却可能误报 ACTIVITY_DISABLED，
             // 「候选必须 != requested」的过滤会把唯一可用入口排除掉，启动必然失败。
             // 就算组件真不可用，startActivity 的失败与不过滤时相同，不会更糟。
             val first = results?.firstOrNull()?.activityInfo ?: return null

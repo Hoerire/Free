@@ -1,6 +1,6 @@
 package io.github.hoerire.free.logic
 
-/** 扇形松手后对目标要执行的动作。 */
+/** 菜单松手后对目标要执行的动作。 */
 enum class FanLaunchAction {
     FrontExisting,
     ToggleFlexible,

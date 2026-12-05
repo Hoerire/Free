@@ -3,9 +3,7 @@ package io.github.hoerire.free.ui
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material.icons.rounded.CropPortrait
 import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.ElectricalServices
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.OpenInNew
@@ -28,12 +26,16 @@ import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.component.SwitchPreference
 
 /**
- * 小窗交互。
+ * 灵动小窗。
  *
  * 排版遵循系统设置页的既有节奏：**分组标题在卡片外侧**，卡片内部只放原生偏好项。
  *
  * **本页所有功能都受「启用交互」总闸控制**（总闸那一行本身除外）：灰掉不是摆设，
  * 对应的 effective 判定也都在快照里与 zoomInteractionActive 相与。
+ *
+ * 贴边浮标整组（贴边挂机 / 贴边白条 / 自动贴边 / 贴边数量）已整卡搬去「系统增强」，
+ * 而且**不受本页「启用交互」总闸管理**（只跟模块总开关走）——它管的是收成浮标之后怎么活，
+ * 与「改写小窗行为」是两件事。别把总闸再套回这一组。
  */
 
 /** 已开启的启动场景数量，用于二级入口的 summary。 */
@@ -58,10 +60,7 @@ internal fun ZoomOptionsScreen(
     onZoomMaxWindowCountChange: (Int) -> Unit,
     onZoomLandscapeSideChange: (LandscapeZoomSide) -> Unit,
     onHideZoomInRecentsChange: (Boolean) -> Unit,
-    onFloatKeepAliveChange: (Boolean) -> Unit,
-    onFloatHandleWhiteBarChange: (Boolean) -> Unit,
-    onFloatHandleMaxCountChange: (Int) -> Unit,
-    onNavigateToAutoDock: () -> Unit,
+    onEdgeDragFullScreenChange: (Boolean) -> Unit,
     onNavigateToZoomExcluded: () -> Unit,
     onNavigateToZoomLaunchScenes: () -> Unit,
     onNavigateToGesture: () -> Unit,
@@ -134,6 +133,15 @@ internal fun ZoomOptionsScreen(
                     enabled = sub,
                     startAction = { PreferenceIcon(Icons.Rounded.VisibilityOff, sub) },
                 )
+                // 左右拖动：把窗口左右边向外拉一点、松手变全屏；属于小窗的形态操作。
+                SwitchPreference(
+                    checked = state.settings.edgeDragFullScreen,
+                    onCheckedChange = onEdgeDragFullScreenChange,
+                    title = stringResource(R.string.edge_drag_title),
+                    summary = stringResource(R.string.edge_drag_summary),
+                    enabled = sub,
+                    startAction = { PreferenceIcon(Icons.Rounded.SwipeRight, sub) },
+                )
                 RemoteDpSliderPreference(
                     icon = Icons.Rounded.Layers,
                     confirmedValue = state.settings.zoomMaxWindowCount,
@@ -178,59 +186,6 @@ internal fun ZoomOptionsScreen(
                 )
             }
         }
-        // 贴边浮标从「系统增强」搬过来：它同样是小窗的形态之一。
-        item(key = "float_title") {
-            SectionTitle(text = stringResource(R.string.float_group_title))
-        }
-        item(key = "float") {
-            SettingsGroup(modifier = Modifier.fillMaxWidth()) {
-                SwitchPreference(
-                    checked = state.settings.floatKeepAlive,
-                    onCheckedChange = onFloatKeepAliveChange,
-                    title = stringResource(R.string.float_keep_alive_title),
-                    summary = stringResource(R.string.float_keep_alive_summary),
-                    enabled = sub,
-                    startAction = { PreferenceIcon(Icons.Rounded.ElectricalServices, sub) },
-                )
-                // 贴边白条：紧跟在贴边挂机下面，只换浮标收起态的外观。
-                SwitchPreference(
-                    checked = state.settings.floatHandleWhiteBar,
-                    onCheckedChange = onFloatHandleWhiteBarChange,
-                    title = stringResource(R.string.float_handle_white_bar_title),
-                    summary = stringResource(R.string.float_handle_white_bar_summary),
-                    enabled = sub,
-                    startAction = { PreferenceIcon(Icons.Rounded.CropPortrait, sub) },
-                )
-                // 自动贴边：名单非空即开启，进二级页维护名单。
-                ArrowPreference(
-                    title = stringResource(R.string.auto_dock_title),
-                    summary = autoDockSummary(state),
-                    onClick = onNavigateToAutoDock,
-                    enabled = sub,
-                    startAction = { PreferenceIcon(Icons.Rounded.SwipeRight, sub) },
-                )
-                RemoteDpSliderPreference(
-                    icon = Icons.Rounded.SwipeRight,
-                    confirmedValue = state.settings.floatHandleMaxCount,
-                    isUpdating = state.isUpdating,
-                    enabled = sub,
-                    title = stringResource(R.string.float_handle_max_title),
-                    summary = stringResource(R.string.float_handle_max_summary),
-                    minDp = ModulePreferences.MIN_FLOAT_HANDLE_MAX_COUNT,
-                    maxDp = ModulePreferences.MAX_FLOAT_HANDLE_MAX_COUNT,
-                    coerceDp = ModulePreferences::coerceFloatHandleMaxCount,
-                    onPreviewChange = {},
-                    onCommit = onFloatHandleMaxCountChange,
-                    showDpUnit = false,
-                )
-            }
-        }
     }
 }
 
-/** 自动贴边入口：报条数，没配就是「关」。 */
-@Composable
-private fun autoDockSummary(state: FrameworkConnectionState): String {
-    val count = state.settings.autoDockPackages.size
-    return if (count == 0) stringResource(R.string.entry_off) else "$count 个应用"
-}

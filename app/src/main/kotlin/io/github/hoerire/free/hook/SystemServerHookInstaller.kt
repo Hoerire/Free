@@ -30,7 +30,7 @@ internal class SystemServerHookInstaller(
         // 横屏小窗位置：只改系统算出来的落点，不动尺寸与动画。
         LandscapeZoomSideHook(module, configuration).install(classLoader)
         HandleSwipeUpHookInstaller(module, configuration, environment).install(classLoader)
-        // 横条沉浸（小窗交互 → 横条沉浸）：只调系统自身的显隐入口，不建视图、不改布局参数。
+        // 横条沉浸（灵动小窗 → 横条沉浸）：只调系统自身的显隐入口，不建视图、不改布局参数。
         ExternalHandleHookInstaller(module, configuration).install(classLoader)
         io.github.hoerire.free.hook.launch.ActivityStarterZoomInjector(
             module,

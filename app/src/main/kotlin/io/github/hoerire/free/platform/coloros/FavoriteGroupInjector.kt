@@ -236,7 +236,7 @@ internal object FavoriteGroupInjector {
         }
         val recent = recentItems(loader, context)
         val head = makeTitle(loader, null, "收藏")
-        // 收藏区先过滤隐藏应用，再用它的别名去给「最近」去重：
+        // 收藏区先按面板过滤名单剔除应用，再用它的别名去给「最近」去重：
         // 收藏里已经出现过的条目不该在最近里再出现一次。
         val favoriteRows = dropHidden(picked)
         val favoriteAliases = favoriteRows.mapNotNull { aliasOf(it) }
@@ -366,7 +366,7 @@ internal object FavoriteGroupInjector {
             val groupTitles = items.filter { it?.javaClass?.simpleName == "TitleLabelData" }
             val head = groupTitles.getOrNull(0)
             val second = groupTitles.getOrNull(1)
-            // 收藏段过滤隐藏应用，并用它的别名给下面的「最近」去重（同 buildRows）。
+            // 收藏段按面板过滤名单剔除应用，并用它的别名给下面的「最近」去重（同 buildRows）。
             val favoriteRows = dropHidden(picked)
             val favoriteAliases = favoriteRows.mapNotNull { aliasOf(it) }
             // 最近打开：直接采用侧边栏基于使用情况访问权限统计出的名单。
@@ -377,7 +377,7 @@ internal object FavoriteGroupInjector {
             val out = ArrayList<Any?>(picked.size + recentItems.size + 2)
             head?.let { out.add(it) }
             out.addAll(favoriteRows)
-            // 最近：先过滤隐藏应用，再去掉收藏区已有的条目（扇形固定项不参与）。
+            // 最近：先按面板过滤名单剔除应用，再去掉收藏区已有的条目（菜单固定项不参与）。
             val recentVisible = dropHidden(recentItems)
             val recentKept = keepByAlias(
                 recentVisible,
@@ -814,7 +814,7 @@ internal object FavoriteGroupInjector {
         }
     }
 
-    /** 过滤掉隐藏应用；非应用条目（分组标题、工具）原样保留。 */
+    /** 按面板过滤名单剔除应用；非应用条目（分组标题、工具）原样保留。 */
     private fun dropHidden(items: List<Any?>): List<Any?> {
         val hidden = hiddenPackages()
         if (hidden.isEmpty()) return items

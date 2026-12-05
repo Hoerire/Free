@@ -1,7 +1,7 @@
 package io.github.hoerire.free.logic
 
 /**
- * 目标包在屏幕上的状态，供扇形启动判断用。
+ * 目标包在屏幕上的状态，供菜单启动判断用。
  */
 enum class WindowForm {
     None,

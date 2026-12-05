@@ -31,7 +31,7 @@ import io.github.hoerire.free.ui.component.SwitchPreference
 import io.github.hoerire.free.ui.component.PreferenceIcon
 
 /**
- * 扇形相关的二级页面。
+ * 底角手势的二级页面。
  *
  * 只放「怎么呼出、呼出后怎么用」：触发位置、保持挂起、应用入口、触发范围与各页入口。
  * 尺寸、时长和背景参数集中于「外观细节」页，「选中特效」也由该页进入，避免入口重复。
@@ -68,7 +68,7 @@ internal fun RadialSettingsScreen(
         }
     val appsSummary =
         when {
-            // 没有固定项时扇形里只有「更多」入口。
+            // 没有固定项时菜单里只有「更多」入口。
             state.settings.pinnedTargets.isEmpty() -> stringResource(R.string.radial_apps_empty_summary)
             else -> stringResource(R.string.radial_apps_count_summary, state.settings.pinnedTargets.size)
         }
@@ -89,7 +89,7 @@ internal fun RadialSettingsScreen(
         // 整页只有一个卡片：九项都是同一层级的开关或入口，再分四段会让页面被标题切成碎片。
         item(key = "radialSettings") {
             SettingsGroup(modifier = Modifier.fillMaxWidth()) {
-                // 总开关放在最上面：不想要扇形菜单的直接关掉即可，下面的配置全部保留。
+                // 总开关放在最上面：不想要菜单的直接关掉即可，下面的配置全部保留。
                 SwitchPreference(
                     checked = state.settings.radialInteractionEnabled,
                     onCheckedChange = onRadialInteractionEnabledChange,
@@ -152,7 +152,7 @@ internal fun RadialSettingsScreen(
                     minDp = ModulePreferences.MIN_RADIAL_HIT_RANGE_DP,
                     maxDp = ModulePreferences.MAX_RADIAL_HIT_RANGE_DP,
                     coerceDp = ModulePreferences::coerceRadialHitRangeDp,
-                    // 没有屏幕叠加预览：命中圈的可视化在外观页顶的示意图里。
+                    // 没有屏幕叠加预览：命中范围直接在菜单里生效。
                     onPreviewChange = {},
                     onCommit = onRadialHitRangeChange,
                 )

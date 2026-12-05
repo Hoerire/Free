@@ -15,13 +15,13 @@ import io.github.hoerire.free.logic.PredictiveBackAngle
 import java.lang.reflect.Method
 
 /**
- * 侧滑扩展：边缘内滑开始返回手势后，手指**上滑或下拉**超过设定距离执行对应动作。
+ * 手势增强·侧滑：边缘内滑开始返回手势后，手指**上滑或下拉**超过设定距离执行对应动作。
  *
  * 方向即动作，具体由 [io.github.hoerire.free.config.PredictiveBackMode] 决定：
- * 默认「上滑切窗 · 下拉更多」，也可以选「上滑更多 · 下拉切窗」。
+ * 默认「上滑切窗 · 下拉更多」，也可以选「上滑更多 · 下拉切窗」或「关闭」（不接管）。
  *
  * 原厂行为是「松手才返回」：手势过程中只是预览，`ACTION_UP` 才真正提交返回。
- * 这里接在侧滑扩展手势的入口 `BackAnimationController.onMotionEvent(x, y, action, index,
+ * 这里接在侧滑手势的入口 `BackAnimationController.onMotionEvent(x, y, action, index,
  * displayId)` 上，只观察、不改写任何事件——没滑够距离就松手时走的是原厂路径，行为完全不变。
  *
  * 判据是**方向 + 距离**而不是停留时长：手指在屏幕上停多久都不会触发，停住期间把手指滑回
@@ -29,7 +29,7 @@ import java.lang.reflect.Method
  * 想反悔已经晚了。
  *
  * 滑够距离时做两件事：
- *   1. 给 system_server 发一条广播，由它执行动作（小窗切换 / 打开面板，链路与扇形菜单一致）；
+ *   1. 给 system_server 发一条广播，由它执行动作（小窗切换 / 打开面板，链路与菜单一致）；
  *   2. 立刻向控制器注入一次 `ACTION_CANCEL`，结束这次返回手势，之后松手不会再返回。
  */
 @SuppressLint("PrivateApi")
@@ -38,7 +38,7 @@ internal class PredictiveBackSwipeHook(
     private val configuration: ProcessConfiguration,
     private val context: Context,
 ) {
-    /** 本次手势是否在跟踪（侧滑扩展已开启且起手落在生效边缘）。 */
+    /** 本次手势是否在跟踪（侧滑已开启且起手落在生效边缘）。 */
     @Volatile private var armed = false
 
     /** 本次手势是否已经触发过动作：触发后到松手之间的事件全部吞掉。 */
@@ -151,7 +151,8 @@ internal class PredictiveBackSwipeHook(
         lastIndex = (chain.getArg(3) as? Number)?.toInt() ?: 0
         lastDisplay = (chain.getArg(4) as? Number)?.toInt() ?: 0
         leftEdge = downX < screenWidth / 2f
-        if (!configuration.snapshot.predictiveBackTiltEffective) return
+        // 只看「侧滑链路」是否生效：方向提示是可选绘制，关掉它不能把侧滑动作一起停掉。
+        if (!configuration.snapshot.predictiveBackSwipeActive) return
         armed = true
         ModuleLog.debug("Free") { "PREDICTIVE_BACK_ARMED" }
     }
@@ -215,6 +216,8 @@ internal class PredictiveBackSwipeHook(
         // 方向即动作。两种模式都是双方向，互换了"哪个方向做哪件事"。
         val action =
             when (snapshot.predictiveBackMode) {
+                // 「关闭」时不会 arm，这里只是让 when 穷尽；真走到也直接放弃。
+                PredictiveBackMode.Disabled -> null
                 PredictiveBackMode.ZoomUpMoreDown ->
                     when {
                         // 上滑（y 变小）：切窗口形态。

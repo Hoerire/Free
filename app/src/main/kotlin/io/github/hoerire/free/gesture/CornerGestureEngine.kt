@@ -106,13 +106,13 @@ internal class CornerGestureEngine {
     ): GestureAction {
         val activeSide = side ?: return GestureAction.PassThrough
         // 只跟随发起手势的那根手指：滑到图标附近时拇指侧面、手掌常常会多报一根手指。
-        // 非跟踪手指的事件一律忽略，不能取消主手势——否则表现为「划着划着扇形自己没了」。
+        // 非跟踪手指的事件一律忽略，不能取消主手势——否则表现为「划着划着菜单自己没了」。
         if (pointerId != this.pointerId) return GestureAction.Ignore
 
         val inward = if (activeSide == CornerSide.Left) x - originX else originX - x
         val upward = originY - y
         // 滑动期间不因反向移动取消：只有抬手或系统取消触摸才结束手势，
-        // 否则滑到图标附近时手指轻微回退，就会出现"划着划着扇形自己没了"。
+        // 否则滑到图标附近时手指轻微回退，就会出现"划着划着菜单自己没了"。
         if (!claimed) {
             val reverseLimit = config.reverseTolerance * 3f
             if (inward < -reverseLimit || upward < -reverseLimit) {
@@ -125,7 +125,7 @@ internal class CornerGestureEngine {
             }
             // 垂直上滑不是角区手势，那是系统的「回桌面 / 最近任务」。
             // 激活条件不能只看 inward ≥ 14dp、upward ≥ 4dp：手指从角落往上滑时
-            // 少量横向抖动即可超过 49px，上滑会因此误激活扇形。
+            // 少量横向抖动即可超过 49px，上滑会因此误激活菜单。
             // 角区手势是斜向的（inward 与 upward 量级相当），系统上滑几乎是纯垂直。
             if (upward > inward * VERTICAL_UPWARD_RATIO) {
                 return GestureAction.PassThrough
@@ -162,7 +162,7 @@ internal class CornerGestureEngine {
          *
          * ⚠️ 抢流判定（`ColorOsFreeformCoordinator.shouldStartPilfer`、
          * `CornerInputPilferMonitor`）用的是**同一个常量**：两处必须一致，
-         * 否则会出现「扇形激活了但流没被抢」的穿透。
+         * 否则会出现「菜单激活了但流没被抢」的穿透。
          */
         const val MIN_UPWARD_RATIO = 0.25f
     }

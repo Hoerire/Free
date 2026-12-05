@@ -297,6 +297,7 @@ class ModuleSettingsSnapshotTest {
                 handleSwipeUpToMiniEnabled = true,
                 hideZoomInRecents = true,
                 floatKeepAlive = true,
+                edgeDragFullScreen = true,
                 autoCloseWindow = true,
                 zoomLaunchNotice = true,
                 zoomMaxWindowCount = 3,
@@ -316,9 +317,13 @@ class ModuleSettingsSnapshotTest {
         assertEquals(3, off.zoomMaxWindowCountEffective)
         assertTrue(off.externalHandleEffective)
         assertTrue(off.dragUnlockActive)
-        // 贴边挂机、隐藏卡片已搬进「小窗交互」：随总闸一起停。
-        assertFalse(off.floatKeepAliveEffective)
+        // 隐藏卡片、左右拖动已搬进「灵动小窗」：随总闸一起停。
         assertFalse(off.hideZoomInRecentsEffective)
+        assertFalse(off.edgeDragFullScreenActive)
+        // 贴边浮标整组不受「启用交互」总闸管理，只跟模块总开关走。
+        assertTrue(off.floatKeepAliveEffective)
+        assertTrue(off.copy(floatHandleWhiteBar = true).floatHandleWhiteBarActive)
+        assertTrue(off.copy(autoDockPackages = listOf("com.tencent.mm")).autoDockActive)
 
         // 往返：开关独立存盘，互不覆盖。
         val preferences = InMemoryPreferences()
@@ -367,6 +372,77 @@ class ModuleSettingsSnapshotTest {
         )
     }
 
+
+    @Test
+    fun gestureEnhanceMasterSwitchGatesEveryItemOnThePage() {
+        val on =
+            ModuleSettingsSnapshot(
+                enabled = true,
+                predictiveBackEnabled = true,
+                predictiveBackTilt = true,
+                desktopSwipePanel = true,
+            )
+        assertTrue(on.predictiveBackEffective)
+        assertTrue(on.predictiveBackTiltEffective)
+        assertTrue(on.desktopSwipePanelEffective)
+
+        // 「手势增强」页里的所有功能（含桌面手势）都跟最上面的「启用扩展」走。
+        val off = on.copy(predictiveBackEnabled = false)
+        assertFalse(off.predictiveBackEffective)
+        assertFalse(off.predictiveBackTiltEffective)
+        assertFalse(off.desktopSwipePanelEffective)
+    }
+
+    @Test
+    fun sideSwipeModeOffStopsOnlyTheSwipeChain() {
+        val on =
+            ModuleSettingsSnapshot(
+                enabled = true,
+                predictiveBackEnabled = true,
+                predictiveBackTilt = true,
+                desktopSwipePanel = true,
+                edgeDragFullScreen = true,
+            )
+        assertTrue(on.predictiveBackSwipeActive)
+
+        val off = on.copy(predictiveBackMode = PredictiveBackMode.Disabled)
+        // 「启用扩展」还开着，关的只是侧滑这一条链路。
+        assertTrue(off.predictiveBackEffective)
+        assertFalse(off.predictiveBackSwipeActive)
+        assertFalse(off.predictiveBackTiltEffective)
+        // 桌面手势不受影响。
+        assertTrue(off.desktopSwipePanelEffective)
+
+        // 存储值 4 往返；1 / 2 这两个已删除的旧值仍回落默认。
+        val preferences = InMemoryPreferences()
+        off.writeTo(preferences.edit()).commit()
+        assertEquals(
+            PredictiveBackMode.Disabled,
+            ModuleSettingsSnapshot.readFrom(preferences).predictiveBackMode,
+        )
+        assertEquals(4, PredictiveBackMode.Disabled.storedValue)
+    }
+
+    @Test
+    fun whiteBarTransparencyRoundTripsAndClamps() {
+        val preferences = InMemoryPreferences()
+        // 越界值写盘时先钳到 100：这类百分比滑条不该把非法值落进配置。
+        ModuleSettingsSnapshot(floatHandleWhiteBar = true, floatHandleWhiteBarAlpha = 130)
+            .writeTo(preferences.edit())
+            .commit()
+
+        assertEquals(
+            ModulePreferences.MAX_FLOAT_HANDLE_WHITE_BAR_ALPHA,
+            preferences.getInt(ModulePreferences.KEY_FLOAT_HANDLE_WHITE_BAR_ALPHA, -1),
+        )
+        val restored = ModuleSettingsSnapshot.readFrom(preferences)
+        assertEquals(100, restored.floatHandleWhiteBarAlpha)
+        // 100% 透明 = 不透明度 0，钩子直接把这个值写进浮标容器。
+        assertEquals(0f, restored.floatHandleWhiteBarRestAlpha, 0.0001f)
+
+        // 默认 50%：与引入设置前「空闲淡到 50%」的观感一致。
+        assertEquals(0.5f, ModuleSettingsSnapshot().floatHandleWhiteBarRestAlpha, 0.0001f)
+    }
 
     @Test
     fun predictiveBackModeRoundTripsAndDefaultsToBothDirections() {

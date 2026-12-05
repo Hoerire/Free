@@ -9,7 +9,7 @@ internal data class RadialEntryVisuals(
     val iconScale: Float,
 )
 
-/** 扇形进场：半径从角落铺开到满值，图标一路放大并轻微回弹。 */
+/** 菜单进场：半径从角落铺开到满值，图标一路放大并轻微回弹。 */
 internal object RadialEntryMotion {
     // 进场时长不在这里：它由设置项「展开时长」决定（ModulePreferences.DEFAULT_RADIAL_EXPAND_DURATION_MS
     // 是默认值），浮层按「抬手时刻 + 该时长」倒推首帧起点，见 CornerRadialOverlayView 的入场补偿。

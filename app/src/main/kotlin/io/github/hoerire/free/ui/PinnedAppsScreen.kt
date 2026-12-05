@@ -91,7 +91,7 @@ internal fun PinnedAppsScreen(
         onPauseOrDispose { cancelCatalog() }
     }
     // 应用列表现在包含全部已安装应用（排除列表要按包名选到没有图标的组件），
-    // 但扇形只能启动有启动入口的应用：这里把没有入口的条目挡在添加列表之外。
+    // 但菜单只能启动有启动入口的应用：这里把没有入口的条目挡在添加列表之外。
     val launchableApps =
         remember(apps) {
             apps.filter { entry ->
@@ -305,7 +305,7 @@ internal fun PinnedAppsScreen(
                 R.string.entry_group_cloned_apps to candidates.filter {
                     (it.target as? PinnedTarget.Sidebar)?.kind == PinnedTarget.Kind.CloneApp
                 },
-                // 只列可启动的应用：系统服务在豁免/黑名单里可选，但没有启动入口，不能进扇形。
+                // 只列可启动的应用：系统服务在豁免/黑名单里可选，但没有启动入口，不能进菜单。
             R.string.entry_group_apps to candidates.filter {
                 (it.target as? PinnedTarget.App)?.className?.isNotEmpty() == true
             },
@@ -592,7 +592,7 @@ internal fun radialGroupSideLabel(side: RadialGroupSide): String =
  * 分身目录（SystemUI 侧扫描后广播过来），不新增任何通道。
  *
  * 别名固定为 `包名#用户id`：两侧（App 与 system_server）都必须算出同一个值，
- * 否则固定项在扇形里匹配不上。启动 Activity 由 system_server 侧按目标用户现查，
+ * 否则固定项在菜单里匹配不上。启动 Activity 由 system_server 侧按目标用户现查，
  * 不写进别名——同一个包在不同用户下解析到的入口可能不同。
  */
 private fun cloneEntries(context: android.content.Context, clones: List<CloneApp>): List<SelectableEntry> {

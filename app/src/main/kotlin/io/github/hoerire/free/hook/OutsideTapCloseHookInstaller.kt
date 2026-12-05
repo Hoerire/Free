@@ -269,6 +269,17 @@ internal class OutsideTapCloseHookInstaller(
                     return@intercept null
                 }
                 val strategy = chain.args.getOrNull(0)
+                // 标题栏 ×、系统自己的关闭入口也走这里，不经过 closeTask。
+                // 用户明确关窗时必须先挂「正在关窗」标记：否则贴边挂机会把这次的
+                // makeInvisible / setVisibleRequested(false) 挡下——任务回后台、应用停止，
+                // 窗口却留在屏幕上（点一下窗口又会恢复），表现为「关了没消失、卡住」。
+                if (strategy != null && backStrategyClass.isInstance(strategy)) {
+                    val closingId = taskIdOfStrategy(strategy)
+                    if (closingId > 0) TaskCloseGuard.begin(closingId)
+                    // 关窗会让应用退到后台、桌面成为前台，自动贴边会把它误判成「上滑返回桌面」
+                    // 并重新挂一个浮标（桌面残留浮标）。按包名打个短标记让自动贴边跳过。
+                    TaskCloseGuard.markClosingPackage(packageOfStrategy(strategy))
+                }
                 val isFloatExit = strategy != null && floatStrategyClass.isInstance(strategy)
                 // 长按静音的回收：退成浮标的窗口还有效，静音保持；其余退场（回后台、被替换关闭）
                 // 就是窗口没了，交给 WindowMuteEvents。任务被直接移除那条路在 WindowMuteHook 里。
@@ -499,6 +510,19 @@ internal class OutsideTapCloseHookInstaller(
 
 
     /** 退场策略里的任务号；取不到返回 -1（事件侧会忽略）。 */
+    /** 退出策略里的任务包名（用于关窗后的自动贴边误判屏蔽）。 */
+    private fun packageOfStrategy(strategy: Any?): String? {
+        val target = strategy ?: return null
+        val task = runCatching { fieldInHierarchy(target.javaClass, "mTask")?.get(target) }
+            .getOrNull() ?: return null
+        val intent = runCatching {
+            task.javaClass.methods.firstOrNull { it.name == "getBaseIntent" && it.parameterCount == 0 }
+                ?.apply { isAccessible = true }
+                ?.invoke(task)
+        }.getOrNull() as? android.content.Intent
+        return intent?.component?.packageName
+    }
+
     private fun taskIdOfStrategy(strategy: Any?): Int {
         if (strategy == null) return -1
         val task = runCatching { fieldInHierarchy(strategy.javaClass, "mTask")?.get(strategy) }.getOrNull()
@@ -988,14 +1012,14 @@ internal class OutsideTapCloseHookInstaller(
             if (now - lastCloseAt < CLOSE_DEBOUNCE_MS) return
             lastCloseAt = now
             // 关闭是用户的明确意图：先让贴边挂机放开这个任务，否则只会暂停、窗口不消失。
-            TaskCloseGuard.begin(
+            val taskId =
                 runCatching {
                     task.javaClass.methods
                         .firstOrNull { it.name == "getTaskId" && it.parameterCount == 0 }
                         ?.apply { isAccessible = true }
                         ?.invoke(task) as? Int
-                }.getOrNull() ?: -1,
-            )
+                }.getOrNull() ?: -1
+            TaskCloseGuard.begin(taskId)
             val byStrategy = runCatching {
                 // 2. 让轻量打开状态结清
                 if (caption != null) {
@@ -1035,7 +1059,30 @@ internal class OutsideTapCloseHookInstaller(
             io.github.hoerire.free.log.ModuleLog.info(
                 "BOTTOM_CLOSE_STRATEGY_" + byStrategy,
             )
-            if (!byStrategy) closeByViewLayer(caption)
+            if (!byStrategy) {
+                closeByViewLayer(caption)
+            } else {
+                // 复核：从浮标还原、刚转过方向的任务偶尔会让这次退出被系统吞掉，
+                // 窗口停在原地（表现为「点了横条没反应」）。等退出动画走完再看一眼，
+                // 还是同一个顶层小窗就退回 View 层点一次关闭按钮。
+                mainHandler.postDelayed(
+                    {
+                        runCatching {
+                            if (TaskCloseGuard.active(taskId) &&
+                                getTopZoomTask.invokeUnwrapped(controller) === task &&
+                                isOrdinaryZoom(controller, task)
+                            ) {
+                                io.github.hoerire.free.log.ModuleLog.warn(
+                                    "BOTTOM_CLOSE_STUCK_task" + taskId,
+                                    null,
+                                )
+                                closeByViewLayer(caption)
+                            }
+                        }
+                    },
+                    CLOSE_VERIFY_MS,
+                )
+            }
         }
 
         /**
@@ -1237,6 +1284,9 @@ internal class OutsideTapCloseHookInstaller(
 
         /** 关闭后这段时间内不改写触摸区域：留给系统做剩余浮标的重排。 */
         const val REGION_QUIET_MS = 900L
+
+        /** 提交关闭后多久复核窗口是否真的没了；超过退出动画时长即可。 */
+        const val CLOSE_VERIFY_MS = 500L
 
 
 

@@ -300,7 +300,7 @@ internal class LauncherHookInstaller(
         installSettingsSync(owner)
         val settings = configuration.snapshot
         if (!settings.enabled) return null
-        // 「启用交互」关掉 = 整套底角手势关掉：桌面这边也不再接管上滑与扇形呼出。
+        // 「启用交互」关掉 = 整套底角手势关掉：桌面这边也不再接管上滑与菜单呼出。
         if (!settings.cornerInteractionActive) return null
         if (!configuration.isAvailable) return null
         if (!event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) return null

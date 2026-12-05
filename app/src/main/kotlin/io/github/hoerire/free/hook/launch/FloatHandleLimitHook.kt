@@ -90,7 +90,8 @@ internal class FloatHandleLimitHook(
     /** 当前应当生效的上限；模块关闭或前台被排除时保持系统原值。 */
     private fun wantedLimit(): Int? {
         val settings = configuration.snapshot
-        if (!settings.zoomInteractionActive) return null
+        // 贴边浮标不受「启用交互」总闸管理：只跟模块总开关走。
+        if (!settings.enabled) return null
         if (environment?.isForegroundExcluded() == true) return null
         return settings.floatHandleMaxCountEffective
     }

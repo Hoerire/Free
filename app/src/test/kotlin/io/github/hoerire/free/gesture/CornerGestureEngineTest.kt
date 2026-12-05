@@ -37,7 +37,7 @@ class CornerGestureEngineTest {
         assertFalse(reverse.isClaimed)
 
         // 第二根手指不参与判定：引擎只跟随发起手势的那根手指，
-        // 否则滑到图标附近拇指侧面多报一根手指时，扇形会像断触一样自己关掉。
+        // 否则滑到图标附近拇指侧面多报一根手指时，菜单会像断触一样自己关掉。
         val multi = CornerGestureEngine()
         multi.down(0, 5f, 1995f, config)
         assertTrue(multi.move(0, 2, 30f, 1980f, config) is GestureAction.Activate)
