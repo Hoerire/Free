@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">Free</string>
     <!-- API 102 规范：模块名称取 android:label，模块描述取 android:description。 -->
-    <string name="module_description">为 ColorOS 提供小窗增强手势与浮窗能力，支持 ColorOS 15~17</string>
+    <string name="module_description">ColorOS 增强模块：小窗、手势、通知与状态栏的系统级增强。</string>
 
     <string name="framework_service_title">框架服务</string>
     <string name="framework_status_waiting">等待连接</string>
