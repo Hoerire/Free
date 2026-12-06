@@ -125,7 +125,7 @@ internal class StatusIconHider(
         // ColorOS 真正的下拉进度入口（通知中心 / 控制中心 / 锁屏过渡）。
         runCatching { hookOplusFraction(classLoader) }
             .onFailure { ModuleLog.warn("HIDE_ICON_OPLUS_FRACTION_FAILED", it) }
-        // 网络制式文字（Compose）：直接把 NetworkTypeTextInfo 置空。
+        // 网络制式文字（Compose）：只在没开「信号」、单独勾制式时置空。
         runCatching { hookNetworkType(classLoader) }
             .onFailure { ModuleLog.warn("HIDE_ICON_TYPE_FAILED", it) }
         // 网络指示（上/下活动箭头）：按资源名换透明图。
@@ -404,8 +404,11 @@ internal class StatusIconHider(
     private fun shouldHide(key: String): Boolean = selected(key) && !shadeOpen && !isKeyguardLocked()
 
     /**
-     * 网络制式（5G/4G 文字）：主状态栏由 Compose 的 `getNetworkTypeTextInfo()` 提供，
-     * 返回 null 就不画制式文字；View 路径（锁屏）另在 `applyTypeText` 里处理。
+     * 网络制式（5G/4G 文字）。
+     *
+     * 只在**没开「信号」**、单独勾「网络制式」时把 getNetworkTypeTextInfo 置空；
+     * 开了「信号」就完全放行——信号包装的整块 alpha 已经盖住制式文字。
+     * 组合期置空没有可逆性：面板展开不会重新组合，文字会一直缺（r51 实测）。
      */
     private fun hookNetworkType(classLoader: ClassLoader) {
         val type =
@@ -424,7 +427,10 @@ internal class StatusIconHider(
             .setId("free.hide_icons.type")
             .intercept { chain ->
                 val result = chain.proceed()
-                if (result == null || !shouldHide(StatusIconOption.NetworkType.key)) {
+                val hide =
+                    !selected(StatusIconOption.Signal.key) &&
+                        shouldHide(StatusIconOption.NetworkType.key)
+                if (result == null || !hide) {
                     result
                 } else {
                     if (!logged) {
@@ -466,6 +472,11 @@ internal class StatusIconHider(
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                 .setId("free.hide_icons.activity")
                 .intercept { chain ->
+                    // 勾了「信号」时整块由绘制层 alpha 隐藏：这里换透明图会被面板缓存，
+                    // 下拉时箭头回不来（网络制式同理）。
+                    if (selected(StatusIconOption.Signal.key)) {
+                        return@intercept chain.proceed()
+                    }
                     if (!shouldHide(StatusIconOption.NetworkActivity.key)) {
                         return@intercept chain.proceed()
                     }
