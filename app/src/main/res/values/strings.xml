@@ -236,7 +236,7 @@
     <string name="hidden_icons_summary_on">已隐藏 %1$d 个图标</string>
     <string name="hidden_icons_all_title">全部隐藏</string>
     <string name="hidden_icons_all_summary">一次勾选下面所有图标</string>
-    <string name="hidden_icon_statusbar">状态栏（整条）</string>
+    <string name="hidden_icon_statusbar">状态栏</string>
     <string name="hidden_icon_signal">信号</string>
     <string name="hidden_icon_signal_summary">同时隐藏 WiFi、数据网络、网络制式与上下行指示</string>
     <string name="hidden_icon_follows_signal">由「信号」统一控制</string>

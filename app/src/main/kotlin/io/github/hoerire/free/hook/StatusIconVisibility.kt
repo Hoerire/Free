@@ -236,6 +236,8 @@ internal class StatusIconVisibility(
      * 视觉上把空档合上；展开时 gate=false，这里直接返回 0，不参与绘制。
      */
     private fun offsetFor(parent: ViewGroup, child: View): Float {
+        // 新补位走容器 onLayout 的真实 translationX（镜像能吃到），这里不再重复平移。
+        if (state.layoutShiftActive()) return 0f
         if (!state.isHidingAnything() || !isCompactParent(parent)) return 0f
         val time = parent.drawingTime
         val cached = frames[parent]

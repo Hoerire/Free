@@ -222,24 +222,6 @@ internal fun SystemEnhanceScreen(
                 SettingsPage(title = stringResource(R.string.hidden_icons_title), onBack = goBack) {
                     item(key = "hiddenIcons") {
                         SettingsGroup(modifier = Modifier.fillMaxWidth()) {
-                            // 全部隐藏：一次勾选/清空所有项。
-                            SwitchPreference(
-                                checked =
-                                    state.settings.hiddenStatusIcons.size ==
-                                        StatusIconOption.entries.size,
-                                onCheckedChange = { all ->
-                                    onHiddenStatusIconsChange(
-                                        if (all) {
-                                            StatusIconOption.entries.map { it.key }
-                                        } else {
-                                            emptyList()
-                                        },
-                                    )
-                                },
-                                title = stringResource(R.string.hidden_icons_all_title),
-                                summary = stringResource(R.string.hidden_icons_all_summary),
-                                enabled = enabled,
-                            )
                             // 「信号」打开时，WiFi / 制式 / 网络指示由它统一接管：
                             // 行变灰、显示为已隐藏，单独勾选不受影响（未开信号时照常可用）。
                             val signalOn =

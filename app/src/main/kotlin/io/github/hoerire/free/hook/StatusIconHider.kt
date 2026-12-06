@@ -87,6 +87,58 @@ internal class StatusIconHider(
     /** 整条状态栏用 alpha 隐藏：保留触摸，避免下拉手势被一起藏没。 */
     private val alphaBackup = Collections.synchronizedMap(WeakHashMap<View, Float>())
 
+    /**
+     * 时钟 / 电池这类独立视图用真实可见性隐藏。
+     *
+     * 它们不在 StatusIconContainer 里，绘制层 alpha 不会让宿主重排，空档收不回去；
+     * 系统自己的「时间显示 / 电池样式：不显示」就是改可见性，跟着它做才能一起收回宽度。
+     * 绘制层登记保留：无缝镜像帧仍按 alpha 隐藏。
+     */
+    private val visibilityBackup = Collections.synchronizedMap(WeakHashMap<View, Int>())
+
+    /** 已挂 onLayout 的容器 class；以及容器实例（reveal 变化时请求重排）。 */
+    private val layoutHookedClasses = Collections.synchronizedSet(HashSet<String>())
+
+    @Volatile
+    private var layoutShiftHooked = false
+
+    private val iconContainers = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
+
+    @Volatile
+    private var lastShiftReveal = -1f
+
+    /** 视图 → 宿主布局基准 translationX（onLayout 时刷新）。 */
+    private val baseTranslations = Collections.synchronizedMap(WeakHashMap<View, Float>())
+
+    @Volatile
+    private var shiftActive = false
+
+    @Volatile
+    private var lastConfigReload = 0L
+
+    /** 所有出现过图标的窗口根（主状态栏 / 下拉 / 控制中心 / 锁屏），逐个按窗口类型处理。 */
+    private val roots = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
+
+    /** 制式文字的 Compose alpha 状态（snapshot state，写值会触发读取它的图层重放）。 */
+    @Volatile
+    private var typeAlphaState: Any? = null
+    private var typeAlphaGet: java.lang.reflect.Method? = null
+    private var typeAlphaSet: java.lang.reflect.Method? = null
+
+    /**
+     * 上下行箭头的可见性状态（snapshot state）。
+     * 在 VM getter 里读它：这个读发生在 Compose 组合里，会被记录成依赖；
+     * apply() 写值就能触发重组，箭头才会跟着收起/下拉变化，而不是停在组合那一刻。
+     */
+    @Volatile
+    private var activityVisibleState: Any? = null
+    private var activityVisibleGet: java.lang.reflect.Method? = null
+    private var activityVisibleSet: java.lang.reflect.Method? = null
+
+
+
+    internal fun layoutShiftActive(): Boolean = layoutShiftHooked
+
     private val reportedSlots = Collections.synchronizedSet(HashSet<String>())
     private val byIdReported = Collections.synchronizedSet(HashSet<String>())
     private val fractionHooked = AtomicBoolean()
@@ -116,17 +168,25 @@ internal class StatusIconHider(
         // ColorOS 真正的下拉进度入口（通知中心 / 控制中心 / 锁屏过渡）。
         runCatching { hookOplusFraction(classLoader) }
             .onFailure { ModuleLog.warn("HIDE_ICON_OPLUS_FRACTION_FAILED", it) }
-        // 网络制式文字（Compose）：只在没开「信号」、单独勾制式时置空。
+        // 网络制式文字（Compose）：单独勾「网络制式」时置空（组合期兜底）。
         runCatching { hookNetworkType(classLoader) }
             .onFailure { ModuleLog.warn("HIDE_ICON_TYPE_FAILED", it) }
-        // 网络指示（上/下活动箭头）：按资源名换透明图。
+        // 网络指示（上/下活动箭头）：加载期换透明图（独立信号栏兜底）。
         runCatching { hookActivityDrawables() }
             .onFailure { ModuleLog.warn("HIDE_ICON_ACTIVITY_FAILED", it) }
+        // 合并（堆叠）布局：制式文字/箭头由 Compose 绘制，需要 Compose 层可控 alpha / 状态。
+        runCatching { hookComposeNetworkText(classLoader) }
+            .onFailure { ModuleLog.warn("HIDE_ICON_COMPOSE_TYPE_FAILED", it) }
+        runCatching { hookStackedActivity(classLoader) }
+            .onFailure { ModuleLog.warn("HIDE_ICON_STACKED_ACTIVITY_FAILED", it) }
         runCatching { hookIconView(classLoader) }
             .onFailure { ModuleLog.warn("HIDE_ICON_VIEW_FAILED", it) }
         // Compose 图标包装：按它自己的 setVisibleState 登记，不依赖 sweep 扫到哪个窗口。
         runCatching { hookComposeWrapper(classLoader) }
             .onFailure { ModuleLog.warn("HIDE_ICON_WRAPPER_FAILED", it) }
+        // Compose 层 alpha 钩子不再使用：它的 graphicsLayer 在「取消隐藏」时不一定会重组，
+        // 容易把制式文字/箭头永久停在 alpha=0；现在改由 applyComposeAlpha 直接给
+        // 包装里的 ComposeView 设 View alpha（每 200ms 跟随 reveal，能可靠还原）。
         postApply(700L)
         postApply(2500L)
         postApply(6000L)
@@ -269,14 +329,20 @@ internal class StatusIconHider(
 
     internal fun selectedForHide(key: String): Boolean = selected(key)
 
-    /** 重新计算目标显现程度；keyguard / 是否有真实 fraction / 触摸兜底都在这里收口。 */
+    /**
+     * 重新计算目标显现程度。
+     *
+     * 顺序很重要：**面板交互对象最可信**，fraction 只作连续动画的补充。
+     * r51~r53 实测：Oplus 的 fraction 回调可能停在 0（重启/通知中心不回调），
+     * 一旦 hasFraction 为 true 就只信 fraction，会让图标「永久隐藏」、下拉也不恢复。
+     */
     private fun refreshReveal() {
         keyguardLocked = isKeyguardLocked()
         val target =
             when {
                 keyguardLocked -> 1f
-                hasFraction -> shadeFraction
                 shadeOpen -> 1f
+                hasFraction -> shadeFraction
                 else -> 0f
             }
         setReveal(target, animate = true)
@@ -289,6 +355,7 @@ internal class StatusIconHider(
         revealAnimator?.cancel()
         if (!animate) {
             reveal = bounded
+            if (layoutShiftHooked) runCatching { applyShifts() }
             notifyPresentation()
             return
         }
@@ -297,6 +364,7 @@ internal class StatusIconHider(
                 duration = if (bounded < reveal) 180L else 120L
                 addUpdateListener { animation ->
                     reveal = animation.animatedValue as Float
+                    if (layoutShiftHooked) runCatching { applyShifts() }
                     notifyPresentation()
                 }
             }
@@ -338,11 +406,8 @@ internal class StatusIconHider(
     private fun shouldHide(key: String): Boolean = selected(key) && !shadeOpen && !isKeyguardLocked()
 
     /**
-     * 网络制式（5G/4G 文字）。
-     *
-     * 只在**没开「信号」**、单独勾「网络制式」时把 getNetworkTypeTextInfo 置空；
-     * 开了「信号」就完全放行——信号包装的整块 alpha 已经盖住制式文字。
-     * 组合期置空没有可逆性：面板展开不会重新组合，文字会一直缺（r51 实测）。
+     * 网络制式（5G/4G 文字）：单独勾「网络制式」时把 getNetworkTypeTextInfo 置空（组合期兜底）。
+     * 勾了「信号」就完全放行——整组隐藏由信号包装负责。
      */
     private fun hookNetworkType(classLoader: ClassLoader) {
         val type =
@@ -376,10 +441,7 @@ internal class StatusIconHider(
             }
     }
 
-    /**
-     * 网络指示（上/下活动箭头）：宿主按资源名加载
-     * `stat_signal_activity_inout_*` 这类图，收起时换成透明图即可，不影响信号格本身。
-     */
+    /** 网络指示（上/下活动箭头）：加载期换透明图（组合/加载期兜底）。 */
     private fun hookActivityDrawables() {
         val resources = android.content.res.Resources::class.java
         val targets =
@@ -406,8 +468,6 @@ internal class StatusIconHider(
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                 .setId("free.hide_icons.activity")
                 .intercept { chain ->
-                    // 勾了「信号」时整块由绘制层 alpha 隐藏：这里换透明图会被面板缓存，
-                    // 下拉时箭头回不来（网络制式同理）。
                     if (selected(StatusIconOption.Signal.key)) {
                         return@intercept chain.proceed()
                     }
@@ -444,6 +504,228 @@ internal class StatusIconHider(
                     }
                 }
         }
+    }
+
+
+    /** 在宿主侧创建 Compose snapshot state；返回 [state, getValue, setValue]。 */
+    private fun createHostState(classLoader: ClassLoader, initial: Any): Array<Any?>? {
+        val runtime =
+            runCatching { classLoader.loadClass("androidx.compose.runtime.SnapshotStateKt") }
+                .getOrNull() ?: return null
+        val mutableStateType =
+            runCatching { classLoader.loadClass("androidx.compose.runtime.MutableState") }
+                .getOrNull() ?: return null
+        val state =
+            runCatching {
+                val direct =
+                    runtime.methods.firstOrNull {
+                        it.name == "mutableStateOf" && it.parameterCount == 2
+                    }
+                if (direct != null) {
+                    val policy = runtime.getMethod("structuralEqualityPolicy").invoke(null)
+                    direct.invoke(null, initial, policy)
+                } else {
+                    val withDefault =
+                        runtime.methods.firstOrNull {
+                            it.name == "mutableStateOf" + '$' + "default" &&
+                                it.parameterCount == 4
+                        } ?: return null
+                    withDefault.invoke(null, initial, null, 2, null)
+                }
+            }.getOrNull() ?: return null
+        val get = runCatching { mutableStateType.getMethod("getValue") }.getOrNull() ?: return null
+        val set =
+            runCatching { mutableStateType.getMethod("setValue", Any::class.java) }.getOrNull()
+                ?: return null
+        return arrayOf(state, get, set)
+    }
+
+    /**
+     * 合并（堆叠）布局的制式文字。
+     *
+     * hook `NetworkTypeText` / `TigoFiveGNetworkTypeText` 的 Modifier 参数（下标 3），
+     * 追加一个 graphicsLayer；alpha 读宿主侧 snapshot state，apply() 每 200ms 写一次
+     * drawReveal(NetworkType)。写 snapshot state 会触发读取它的图层重放，
+     * 不需要整棵 Compose 重组，也就不会出现「图层停住不恢复」。
+     */
+    private fun hookComposeNetworkText(classLoader: ClassLoader) {
+        val modifierType =
+            runCatching { classLoader.loadClass("androidx.compose.ui.Modifier") }.getOrNull()
+                ?: return
+        val runtime =
+            runCatching { classLoader.loadClass("androidx.compose.runtime.SnapshotStateKt") }
+                .getOrNull() ?: return
+        val mutableStateType =
+            runCatching { classLoader.loadClass("androidx.compose.runtime.MutableState") }
+                .getOrNull() ?: return
+        val state =
+            runCatching {
+                val direct =
+                    runtime.methods.firstOrNull {
+                        it.name == "mutableStateOf" && it.parameterCount == 2
+                    }
+                if (direct != null) {
+                    val policy = runtime.getMethod("structuralEqualityPolicy").invoke(null)
+                    direct.invoke(null, 1f, policy)
+                } else {
+                    val withDefault =
+                        runtime.methods.firstOrNull {
+                            it.name == "mutableStateOf" + '$' + "default" && it.parameterCount == 4
+                        } ?: return
+                    withDefault.invoke(null, 1f, null, 2, null)
+                }
+            }.getOrNull() ?: return
+        val getValue =
+            runCatching { mutableStateType.getMethod("getValue") }.getOrNull() ?: return
+        val setValue =
+            runCatching { mutableStateType.getMethod("setValue", Any::class.java) }
+                .getOrNull() ?: return
+        val gfxType =
+            runCatching {
+                classLoader.loadClass("androidx.compose.ui.graphics.GraphicsLayerModifierKt")
+            }.getOrNull() ?: return
+        val scopeType =
+            runCatching {
+                classLoader.loadClass("androidx.compose.ui.graphics.GraphicsLayerScope")
+            }.getOrNull() ?: return
+        val functionType =
+            runCatching { classLoader.loadClass("kotlin.jvm.functions.Function1") }.getOrNull()
+                ?: return
+        val graphicsLayer =
+            runCatching {
+                gfxType.declaredMethods.firstOrNull { method ->
+                    method.name == "graphicsLayer" && method.parameterCount == 2 &&
+                        method.parameterTypes[0] == modifierType &&
+                        method.parameterTypes[1] == functionType
+                }
+            }.getOrNull() ?: return
+        val setAlpha =
+            runCatching { scopeType.getMethod("setAlpha", Float::class.javaPrimitiveType) }
+                .getOrNull() ?: return
+        val block =
+            java.lang.reflect.Proxy.newProxyInstance(
+                functionType.classLoader,
+                arrayOf(functionType),
+            ) { proxy, method, args ->
+                when (method.name) {
+                    "invoke" -> {
+                        val scope = args?.getOrNull(0)
+                        if (scope != null) {
+                            val alpha =
+                                runCatching { getValue.invoke(state) as? Float }.getOrNull() ?: 1f
+                            runCatching { setAlpha.invoke(scope, alpha) }
+                        }
+                        null
+                    }
+                    "getArity" -> 1
+                    "hashCode" -> System.identityHashCode(proxy)
+                    "equals" -> proxy === args?.getOrNull(0)
+                    "toString" -> "FreeTypeAlpha"
+                    else -> null
+                }
+            }
+        graphicsLayer.isAccessible = true
+        var installed = 0
+        for (className in COMPOSE_TYPE_TEXT_CLASSES) {
+            val type = runCatching { classLoader.loadClass(className) }.getOrNull() ?: continue
+            for (method in type.declaredMethods) {
+                if (!method.name.startsWith("NetworkTypeText") &&
+                    !method.name.startsWith("TigoFiveGNetworkTypeText")
+                ) continue
+                val params = method.parameterTypes
+                if (params.size <= 3 || params[3] != modifierType) continue
+                method.isAccessible = true
+                runCatching {
+                    module
+                        .hook(method)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setId("free.hide_icons.compose_type")
+                        .intercept { chain ->
+                            val args = chain.args ?: return@intercept chain.proceed()
+                            val original = args.getOrNull(3) ?: return@intercept chain.proceed()
+                            val wrapped =
+                                runCatching { graphicsLayer.invoke(null, original, block) }
+                                    .getOrNull() ?: return@intercept chain.proceed()
+                            val next = ArrayList<Any?>(args)
+                            next[3] = wrapped
+                            chain.proceed(next.toTypedArray())
+                        }
+                }.onSuccess { installed++ }
+                    .onFailure { ModuleLog.warn("HIDE_ICON_COMPOSE_TYPE_HOOK_FAILED", it) }
+            }
+        }
+        typeAlphaState = state
+        typeAlphaGet = getValue
+        typeAlphaSet = setValue
+        if (installed > 0) ModuleLog.info("HIDE_ICON_COMPOSE_TYPE_HOOKED_" + installed)
+    }
+
+    /**
+     * 合并布局的上下行箭头：可见性由 VM 的 activity*Visible 布尔控制，
+     * 单独勾「网络指示」时让它们返回 false（宿主自己就不画箭头容器）。
+     */
+    private fun hookStackedActivity(classLoader: ClassLoader) {
+        // 布尔 snapshot state：在 getter 里读 → 组合期记录依赖；apply 写 → 触发重组。
+        val created = createHostState(classLoader, true)
+        if (created != null) {
+            activityVisibleState = created[0]
+            activityVisibleGet = created[1] as? java.lang.reflect.Method
+            activityVisibleSet = created[2] as? java.lang.reflect.Method
+        }
+        var installed = 0
+        for (className in STACKED_ACTIVITY_CLASSES) {
+            val type = runCatching { classLoader.loadClass(className) }.getOrNull() ?: continue
+            for (methodName in ACTIVITY_VISIBLE_METHODS) {
+                val method = runCatching { type.getMethod(methodName) }.getOrNull() ?: continue
+                method.isAccessible = true
+                runCatching {
+                    module
+                        .hook(method)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setId("free.hide_icons.stacked_activity")
+                        .intercept { chain ->
+                            val real = chain.proceed()
+                            val visible =
+                                runCatching {
+                                    activityVisibleGet?.invoke(activityVisibleState) as? Boolean
+                                }.getOrNull() ?: true
+                            if (visible) real else false
+                        }
+                }.onSuccess { installed++ }
+                    .onFailure { ModuleLog.warn("HIDE_ICON_STACKED_ACTIVITY_HOOK_FAILED", it) }
+            }
+            // 合并布局真正画箭头的是 activityIndicatorIconResId 指向的图；置 0 让它画不出来。
+            var searchClass: Class<*>? = type
+            var foundIdMethod: java.lang.reflect.Method? = null
+            while (searchClass != null && foundIdMethod == null) {
+                foundIdMethod =
+                    runCatching {
+                        searchClass!!.declaredMethods.firstOrNull {
+                            it.name == "getActivityIndicatorIconResId" && it.parameterCount == 0
+                        }
+                    }.getOrNull()
+                searchClass = searchClass.superclass
+            }
+            val iconIdMethod = foundIdMethod
+            if (iconIdMethod != null) {
+                iconIdMethod.isAccessible = true
+                runCatching {
+                    module
+                        .hook(iconIdMethod)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setId("free.hide_icons.stacked_activity_id")
+                        .intercept { chain ->
+                            val visible =
+                                runCatching {
+                                    activityVisibleGet?.invoke(activityVisibleState) as? Boolean
+                                }.getOrNull() ?: true
+                            if (visible) chain.proceed() else 0
+                        }
+                }.onSuccess { installed++ }
+                    .onFailure { ModuleLog.warn("HIDE_ICON_STACKED_ACTIVITY_ID_FAILED", it) }
+            }
+        }
+        if (installed > 0) ModuleLog.info("HIDE_ICON_STACKED_ACTIVITY_HOOKED_" + installed)
     }
 
     /**
@@ -651,6 +933,7 @@ internal class StatusIconHider(
                             val view = chain.thisObject as? View
                             if (view != null) {
                                 rootView = view.rootView
+                                roots[view.rootView] = true
                                 val slot =
                                     runCatching { slotMethod?.invoke(view) as? String }
                                         .getOrNull()
@@ -698,6 +981,8 @@ internal class StatusIconHider(
                     val result = chain.proceed()
                     val view = chain.thisObject as? View
                     if (view != null) {
+                        roots[view.rootView] = true
+                        rootView = view.rootView
                         nestedSlotKey(view)?.let { registerDrawKey(view, it) }
                     }
                     result
@@ -706,6 +991,7 @@ internal class StatusIconHider(
         }
         if (hooked > 0) ModuleLog.info("HIDE_ICON_WRAPPER_HOOKED_" + hooked)
     }
+
 
     /** Compose 图标包装：在子树里找一个带 slot 的 StatusBarIconView，返回它对应的 key。 */
     private fun nestedSlotKey(view: View): String? {
@@ -746,8 +1032,7 @@ internal class StatusIconHider(
      */
     private fun isShadeOpen(): Boolean {
         if (isKeyguardLocked()) return true
-        // ColorOS 自己的下拉比例最可信：任一侧 >0 就显示。
-        if (hasFraction) return shadeFraction > SHADE_THRESHOLD
+        // 面板交互对象最可信：手指拖动 / 展开都会反映在 isTracking / isFullyCollapsed 上。
         val interactor = expansionInteractor
         if (interactor != null) {
             val tracking =
@@ -757,9 +1042,111 @@ internal class StatusIconHider(
             if (tracking == true) return true
             if (collapsed != null) return !collapsed
         }
+        // 没有交互对象时才退回 Oplus 的下拉比例（它可能停在 0，不能当唯一依据）。
+        if (hasFraction) return shadeFraction > SHADE_THRESHOLD
         if (shadeFraction > SHADE_THRESHOLD) return true
-        // 状态未知：保持当前判断（默认为显示）。
-        return shadeOpen || expansionInteractor == null
+        return shadeOpen
+    }
+
+    /**
+     * 容器 onLayout 之后按真实布局补位（见 shiftChildren）。
+     *
+     * 补位必须落在视图自己的 translationX 上：收起态状态栏由无缝镜像绘制，
+     * 父容器 drawChild / canvas.translate 不进镜像的 display list，改了也看不出来。
+     */
+    private fun hookContainerLayout(group: android.view.ViewGroup) {
+        val type = group.javaClass
+        iconContainers[group] = true
+        if (!layoutHookedClasses.add(type.name)) return
+        var search: Class<*>? = type
+        var method: java.lang.reflect.Method? = null
+        while (search != null && method == null) {
+            method =
+                runCatching {
+                    search!!.getDeclaredMethod(
+                        "onLayout",
+                        Boolean::class.javaPrimitiveType,
+                        Int::class.javaPrimitiveType,
+                        Int::class.javaPrimitiveType,
+                        Int::class.javaPrimitiveType,
+                        Int::class.javaPrimitiveType,
+                    )
+                }.getOrNull()
+            search = search.superclass
+        }
+        val onLayout = method ?: return
+        onLayout.isAccessible = true
+        module
+            .hook(onLayout)
+            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .setId("free.hide_icons.container_layout")
+            .intercept { chain ->
+                val result = chain.proceed()
+                (chain.thisObject as? android.view.ViewGroup)?.let { container ->
+                    runCatching {
+                        captureBaseTranslations(container)
+                        applyShiftsTo(container)
+                    }
+                }
+                result
+            }
+        layoutShiftHooked = true
+    }
+
+    /** 记录宿主布局给的基准 translationX（每次 onLayout 都刷新）。 */
+    private fun captureBaseTranslations(group: android.view.ViewGroup) {
+        for (index in 0 until group.childCount) {
+            val child = group.getChildAt(index)
+            if (child.visibility == View.GONE) continue
+            baseTranslations[child] = child.translationX
+        }
+    }
+
+    /** 补位：按基准位置 + 空档宽度重算，每次 apply 都跑，开关切换立刻生效/还原。 */
+    private fun applyShiftsTo(group: android.view.ViewGroup): Boolean {
+        val factor = if (isHidingAnything()) 1f - revealProgress() else 0f
+        var anyShift = false
+        val holes = ArrayList<FloatArray>()
+        if (factor > 0.01f) {
+            for (index in 0 until group.childCount) {
+                val child = group.getChildAt(index)
+                if (child.visibility == View.GONE || child.width <= 0) continue
+                val key = drawKeys[child] ?: continue
+                if (!selected(key)) continue
+                val base = baseTranslations[child] ?: child.translationX
+                holes.add(floatArrayOf(base, child.width.toFloat()))
+            }
+        }
+        for (index in 0 until group.childCount) {
+            val child = group.getChildAt(index)
+            if (child.visibility == View.GONE) continue
+            val base = baseTranslations[child] ?: continue
+            var shift = 0f
+            if (holes.isNotEmpty()) {
+                val key = drawKeys[child]
+                if (key == null || !selected(key)) {
+                    for (hole in holes) {
+                        if (hole[0] > base) shift += hole[1]
+                    }
+                }
+            }
+            val target = base + shift * factor
+            if (kotlin.math.abs(target - base) > 0.5f) anyShift = true
+            if (kotlin.math.abs(child.translationX - target) > 0.5f) {
+                child.translationX = target
+            }
+        }
+        return anyShift
+    }
+
+    private fun applyShifts() {
+        var any = false
+        for (container in synchronized(iconContainers) { ArrayList(iconContainers.keys) }) {
+            val group = container as? android.view.ViewGroup ?: continue
+            if (!group.rootView.javaClass.name.contains("StatusBarWindowView")) continue
+            if (runCatching { applyShiftsTo(group) }.getOrDefault(false)) any = true
+        }
+        shiftActive = any
     }
 
     /** 锁屏上状态栏图标要照常显示，不参与隐藏。 */
@@ -774,11 +1161,54 @@ internal class StatusIconHider(
         }.getOrDefault(false)
 
     private fun apply() {
-        val root = rootView ?: return
+        // 每个窗口都要处理，但**只有主状态栏**参与「收起/展开」判定。
+        // 之前所有窗口共用 shadeOpen/reveal，面板窗口把 shadeOpen 置 true、
+        // 主状态栏又置回 false，200ms 一轮来回翻，所有被隐藏的图标就一起闪烁。
+        val all = synchronized(roots) { ArrayList(roots.keys) }
+        val mainRoot = all.firstOrNull { it.rootView.javaClass.name.contains("StatusBarWindowView") }
+        if (mainRoot != null) runCatching { applyTo(mainRoot, true) }
+        for (root in all) {
+            if (root === mainRoot) continue
+            runCatching { applyTo(root, false) }
+        }
+    }
+
+    private fun applyTo(root: View, mainBar: Boolean) {
+        // 兜底：设置变化依赖 App 广播，广播丢了/进程没收到时这里每 2 秒重读一次，
+        // 避免「关掉开关后图标不恢复」要重启才能生效。
+        val nowMs = android.os.SystemClock.uptimeMillis()
+        if (nowMs - lastConfigReload > 2000L) {
+            lastConfigReload = nowMs
+            runCatching { configuration.forceReload() }
+        }
+        if (layoutShiftHooked && mainBar) applyShifts()
         scheduleTreeDump(root.rootView)
-        shadeOpen = isShadeOpen()
-        refreshReveal()
-        val collapsed = !shadeOpen
+        // 只有主状态栏更新全局展开状态；下拉/控制中心/锁屏头部一律按「展开」处理，
+        // 既不参与隐藏，也不会反过来改主状态栏的 reveal。
+        if (mainBar) {
+            shadeOpen = isShadeOpen()
+            refreshReveal()
+            // 合并布局制式文字的 Compose alpha（写 snapshot state，图层会自行重放）。
+            runCatching {
+                val state = typeAlphaState
+                val setter = typeAlphaSet
+                if (state != null && setter != null) {
+                    setter.invoke(state, drawReveal(StatusIconOption.NetworkType.key))
+                }
+            }
+            // 合并布局箭头：写布尔 state，读取它的 getter 会触发重组。
+            runCatching {
+                val state = activityVisibleState
+                val setter = activityVisibleSet
+                if (state != null && setter != null) {
+                    setter.invoke(
+                        state,
+                        !shouldHide(StatusIconOption.NetworkActivity.key),
+                    )
+                }
+            }
+        }
+        val collapsed = mainBar && !shadeOpen
         // 独立视图：实时网速。
         val speedId =
             runCatching {
@@ -795,19 +1225,49 @@ internal class StatusIconHider(
                 registerDrawKey(speed, StatusIconOption.NetSpeed.key)
             }
         }
-        // 整条状态栏：alpha 0（保留触摸，手势还能下拉）+ 把能单独控制的部件全部隐藏。
-        hideByAlpha(root, "status_bar", StatusIconOption.StatusBar.key, collapsed)
-        hideById(root, "notification_icon_area", StatusIconOption.StatusBar.key, collapsed)
-        // 独立视图：时钟 / 电池（也可能走 slot，这里是 id 兜底）。
-        hideById(root, "clock", StatusIconOption.Clock.key, collapsed)
-        hideById(root, "battery", StatusIconOption.Battery.key, collapsed)
+        // 可见性类的隐藏只由主状态栏窗口执行。
+        // 之前每个窗口都跑：面板窗口的 applyTo(collapsed=false) 会把同一批视图还原，
+        // 主状态栏再藏，200ms 一轮来回翻，电池/时钟的宽度就永远收不回去。
+        if (mainBar) {
+            // 整条状态栏：alpha 0（保留触摸，手势还能下拉）+ 把能单独控制的部件全部隐藏。
+            hideByAlpha(root, "status_bar", StatusIconOption.StatusBar.key, collapsed)
+            hideById(root, "notification_icon_area", StatusIconOption.StatusBar.key, collapsed)
+            // 独立视图：时钟 / 电池（也可能走 slot，这里是 id 兜底）。
+            // 用真实可见性隐藏，宿主重排后自然收回空档（与系统自带的「时钟/电池不显示」一致）。
+            hideClockVisibility(root, collapsed)
+            hideByIdVisibility(root, "battery", StatusIconOption.Battery.key, collapsed)
+        }
         // 直接把整个窗口扫一遍：主状态栏、下拉镜像、重建出来的实例都不会漏。
         // 之前只处理 setVisibleState 见过的实例，信号格（mobile/stacked_mobile）在重建后没被捕获，
         // 表现为「信号藏不掉/只剩一个小点、空间也挤不掉」。
         sweepWindow(root)
-        applyTypeText(root, collapsed)
+        applyComposeAlpha()
+        if (mainBar) applyTypeText(root, collapsed)
         if (reportedSlots.isNotEmpty()) {
             ModuleLog.debug("Free") { "HIDE_ICON_APPLY_n" + hidden.size + "_c" + collapsed }
+        }
+    }
+
+    /**
+     * Compose 内容兜底：直接改「信号」包装里 ComposeView 的 alpha。
+     *
+     * drawChild 的 alpha 只对走 ViewGroup.drawChild 的子视图有效，Compose 内容走自己的
+     * RenderNode，实测盖不住堆叠布局里的制式文字和活动箭头。改 ComposeView 这个真实
+     * View 的 alpha 对整棵 Compose 内容生效；apply 每 200ms 跑一次，跟着 reveal 连续变化，
+     * 不依赖 Compose 重组是否发生。
+     */
+    private fun applyComposeAlpha() {
+        for (view in synchronized(drawKeys) { ArrayList(drawKeys.keys) }) {
+            val key = drawKeys[view] ?: continue
+            if (!view.javaClass.name.contains("ComposeIconView")) continue
+            if (view !is android.view.ViewGroup) continue
+            // 取消勾选时也要把 alpha 设回 1，否则会停在 0（「关掉开关也恢复不了」）。
+            val reveal = drawReveal(key)
+            for (index in 0 until view.childCount) {
+                val child = view.getChildAt(index)
+                if (!child.javaClass.name.contains("ComposeView")) continue
+                if (child.alpha != reveal) child.alpha = reveal
+            }
         }
     }
 
@@ -954,7 +1414,6 @@ internal class StatusIconHider(
         }
     }
 
-
     /** 遍历窗口里的所有图标视图：StatusBarIconView / NetworkSpeedView / StatClock，按条件 GONE。 */
     private fun sweepWindow(root: View) {
         val window = root.rootView as? android.view.ViewGroup ?: return
@@ -985,6 +1444,11 @@ internal class StatusIconHider(
                 // 只登记，不改 visibility，让补位拿得到真实宽度。
                 registerDrawKey(view, key)
             }
+            if (view is android.view.ViewGroup &&
+                name.contains("StatusIconContainer")
+            ) {
+                runCatching { hookContainerLayout(view) }
+            }
             if (view is android.view.ViewGroup) {
                 for (index in 0 until view.childCount) queue.add(view.getChildAt(index))
             }
@@ -1007,6 +1471,75 @@ internal class StatusIconHider(
             view.alpha = previous
         }
     }
+
+    /**
+     * 按资源 id 用真实可见性隐藏（时钟 / 电池）。
+     *
+     * 宿主对可见性变化会重新布局，隐藏项占的宽度自然被收回；
+     * 同时仍登记绘制层，镜像帧（复用 display list）继续按 alpha 隐藏。
+     * 只还原我们改过的视图，宿主自己的 GONE（例如系统设置里已关掉电池）不会被强行显示。
+     */
+    private fun hideByIdVisibility(root: View, idName: String, key: String, collapsed: Boolean) {
+        val id =
+            runCatching {
+                root.rootView.resources.getIdentifier(idName, "id", "com.android.systemui")
+            }.getOrDefault(0)
+        if (id == 0) return
+        val view = runCatching { root.rootView.findViewById<View>(id) }.getOrNull() ?: return
+        registerDrawKey(view, key)
+        val hide = collapsed && selected(key) && !isKeyguardLocked()
+        if (hide) {
+            if (!visibilityBackup.containsKey(view)) visibilityBackup[view] = view.visibility
+            if (view.visibility != View.GONE) view.visibility = View.GONE
+        } else {
+            val previous = visibilityBackup.remove(view) ?: return
+            if (view.visibility != previous) view.visibility = previous
+        }
+    }
+
+    /**
+     * 时钟：宿主没有稳定的资源 id（本机 `getIdentifier("clock")` 为 0），
+     * 按类名（StatClock / ClockTimeView）找叶子视图，用真实可见性隐藏。
+     *
+     * 绘制层还是会把它标脏/隐藏（sweep 已登记），这里只负责让宿主重排、收回宽度。
+     */
+    private fun hideClockVisibility(root: View, collapsed: Boolean) {
+        val window = root.rootView
+        val hide = collapsed && selected(StatusIconOption.Clock.key) && !isKeyguardLocked()
+        val queue = ArrayDeque<View>()
+        queue.add(window)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 900) {
+            val view = queue.removeFirst()
+            visited++
+            val name = view.javaClass.name
+            val idName = idNameOf(view)
+            val isClock =
+                name.contains("StatClock") ||
+                    name.contains("ClockTimeView") ||
+                    (idName != null && idName.contains("clock") && !idName.contains("footer"))
+            if (isClock) {
+                if (hide) {
+                    if (!visibilityBackup.containsKey(view)) visibilityBackup[view] = view.visibility
+                    if (view.visibility != View.GONE) view.visibility = View.GONE
+                } else {
+                    val previous = visibilityBackup.remove(view) ?: continue
+                    if (view.visibility != previous) view.visibility = previous
+                }
+            }
+            if (view is android.view.ViewGroup) {
+                for (index in 0 until view.childCount) queue.add(view.getChildAt(index))
+            }
+        }
+    }
+
+    /** 资源 id 名（时钟按类名查，电池按 id 查，两处都要用）。 */
+    private fun idNameOf(view: View): String? =
+        if (view.id == View.NO_ID) {
+            null
+        } else {
+            runCatching { view.resources.getResourceEntryName(view.id) }.getOrNull()
+        }
 
     /** 按资源 id 登记一个独立视图；隐藏同样只走绘制层，不改宿主可见性。 */
     private fun hideById(root: View, idName: String, key: String, collapsed: Boolean) {
@@ -1035,17 +1568,19 @@ internal class StatusIconHider(
      */
     private fun scheduleTick() {
         handler.removeCallbacks(tick)
-        if (hidden.isEmpty()) return
+        // 名单空了但还有补位位移时要多跑几轮，把 translationX 还原回去。
+        if (hidden.isEmpty() && !shiftActive) return
         handler.postDelayed(tick, TICK_INTERVAL_MS)
     }
 
     private val tick =
         object : Runnable {
             override fun run() {
-                if (hidden.isEmpty()) return
+                if (hidden.isEmpty() && !shiftActive) return
                 // 先刷新「是否已下拉」，再套用；手指刚动一点也会立刻显示。
                 shadeOpen = isShadeOpen()
                 runCatching { apply() }
+                if (hidden.isEmpty() && !shiftActive) return
                 handler.postDelayed(this, TICK_INTERVAL_MS)
             }
         }
@@ -1111,5 +1646,34 @@ internal class StatusIconHider(
 
         /** 抬手后等面板落定再校正状态。 */
         const val TOUCH_SETTLE_MS = 500L
+
+        /** 合并（堆叠）布局里绘制制式文字的 composable 所在类（Modifier 在第 4 个参数）。 */
+        val COMPOSE_TYPE_TEXT_CLASSES =
+            listOf(
+                "com.android.systemui.statusbar.pipeline.shared.ui.composable" +
+                    ".OplusStackedMobileIconLayoutStrategyKt",
+                "com.android.systemui.statusbar.pipeline.shared.ui.composable" +
+                    ".TigoFiveGStackedMobileIconLayoutStrategyKt",
+            )
+
+        /** 控制上下行箭头可见性的 VM 实现。 */
+        val STACKED_ACTIVITY_CLASSES =
+            listOf(
+                "com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel" +
+                    ".StackedMobileIconViewModelImpl",
+                "com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel" +
+                    ".CellularIconViewModel",
+                // 合并布局实际用的是 Oplus 的 VM 实现（NetworkTypeText/箭头都吃它）。
+                "com.oplus.systemui.statusbar.pipeline.ui.viewmodel" +
+                    ".OplusStackedMobileIconViewModelImpl",
+            )
+
+        val ACTIVITY_VISIBLE_METHODS =
+            listOf(
+                "getActivityContainerVisible",
+                "getActivityInVisible",
+                "getActivityOutVisible",
+            )
+
     }
 }
