@@ -72,9 +72,6 @@ internal class StatusIconHider(
     /** 一次性视图树诊断：只在第一次 apply 后跑一遍，用来确认图标到底由谁画。 */
     private val treeDumped = AtomicBoolean()
 
-    /** StatusBarIconView → 它的 slot 名。 */
-    private val iconSlots = Collections.synchronizedMap(WeakHashMap<View, String>())
-
     /**
      * 绘制层用的预计算表：视图 → 选项 key。
      *
@@ -83,13 +80,6 @@ internal class StatusIconHider(
      */
     private val drawKeys = Collections.synchronizedMap(WeakHashMap<View, String>())
 
-    /**
-     * 图标视图最后一次正常绘制时的几何（left, width）。
-     *
-     * 被 GONE 的图标 getWidth() 会变成 0，但 StatusIconContainer 不会把其它图标的槽位回收
-     * （实测收起后网速与电池之间仍留着信号的空档）。绘制层用这份缓存算「邻居要补多少」。
-     */
-    private val lastGeometry = Collections.synchronizedMap(WeakHashMap<View, FloatArray>())
 
     /** 被我们主动隐藏的视图；只恢复这些，不碰宿主自己的隐藏逻辑。 */
     private val hiddenViews = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
@@ -98,6 +88,7 @@ internal class StatusIconHider(
     private val alphaBackup = Collections.synchronizedMap(WeakHashMap<View, Float>())
 
     private val reportedSlots = Collections.synchronizedSet(HashSet<String>())
+    private val byIdReported = Collections.synchronizedSet(HashSet<String>())
     private val fractionHooked = AtomicBoolean()
     private val fractionFirst = java.util.Collections.synchronizedSet(HashSet<Int>())
 
@@ -131,14 +122,11 @@ internal class StatusIconHider(
         // 网络指示（上/下活动箭头）：按资源名换透明图。
         runCatching { hookActivityDrawables() }
             .onFailure { ModuleLog.warn("HIDE_ICON_ACTIVITY_FAILED", it) }
-        // 时钟/实时网速会自己 setVisibility，必须拦在宿主那一层，否则每 200ms 才盖一次 → 闪烁/失效。
-        runCatching { hookVisibilityGuard() }
-            .onFailure { ModuleLog.warn("HIDE_ICON_VISIBILITY_FAILED", it) }
-        // 实时网速：宿主用 setVisibleState 更新，不经过 setVisibility，单独拦。
-        runCatching { hookNetworkSpeedView(classLoader) }
-            .onFailure { ModuleLog.warn("HIDE_ICON_NETSPEED_HOOK_FAILED", it) }
         runCatching { hookIconView(classLoader) }
             .onFailure { ModuleLog.warn("HIDE_ICON_VIEW_FAILED", it) }
+        // Compose 图标包装：按它自己的 setVisibleState 登记，不依赖 sweep 扫到哪个窗口。
+        runCatching { hookComposeWrapper(classLoader) }
+            .onFailure { ModuleLog.warn("HIDE_ICON_WRAPPER_FAILED", it) }
         postApply(700L)
         postApply(2500L)
         postApply(6000L)
@@ -228,56 +216,6 @@ internal class StatusIconHider(
     }
 
     /**
-     * 宿主自己的 `View.setVisibility` 会覆盖我们的 GONE（实时网速每秒更新、时钟每分钟更新）。
-     *
-     * 只对两类视图生效：`NetworkSpeedView`（实时网速）和状态栏时钟（id `clock` / StatClock）。
-     * 命中且处于隐藏条件时，把 VISIBLE 改写成 GONE；其余视图原样放行。
-     */
-    private fun hookVisibilityGuard() {
-        val method =
-            runCatching {
-                android.view.View::class.java.getDeclaredMethod(
-                    "setVisibility",
-                    Int::class.javaPrimitiveType,
-                )
-            }.getOrNull() ?: return
-        method.isAccessible = true
-        module
-            .hook(method)
-            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-            .setId("free.hide_icons.visibility")
-            .intercept { chain ->
-                val view = chain.thisObject as? View
-                if (view != null && shouldForceHide(view)) {
-                    chain.proceed(arrayOf<Any?>(View.GONE))
-                } else {
-                    chain.proceed()
-                }
-            }
-    }
-
-    /** 这个视图现在是否应该被强制 GONE。 */
-    private fun shouldForceHide(view: View): Boolean {
-        val name = view.javaClass.name
-        if (name.contains("StatusBarIconView")) {
-            val slot = iconSlots[view] ?: slotOf(view) ?: return false
-            val key = matchKey(slot) ?: return false
-            return shouldHide(key)
-        }
-        if (name.contains("NetworkSpeedView")) {
-            return shouldHide(StatusIconOption.NetSpeed.key)
-        }
-        if (name.contains("StatClock")) {
-            return shouldHide(StatusIconOption.Clock.key)
-        }
-        if (name.contains("Clock")) {
-            val clockId = view.resources.getIdentifier("clock", "id", "com.android.systemui")
-            return clockId != 0 && view.id == clockId && shouldHide(StatusIconOption.Clock.key)
-        }
-        return false
-    }
-
-    /**
      * 某个图标是否被选中隐藏。
      *
      * 「状态栏（整条）」等于把下面所有项全选；「信号」合并整套网络连通性图标——
@@ -296,36 +234,26 @@ internal class StatusIconHider(
     private fun registerDrawKey(view: View, key: String) {
         val previous = drawKeys[view]
         drawKeys[view] = key
-        rememberGeometry(view)
         if (previous != key) requestPresentationInvalidate()
     }
 
-    /**
-     * 记录图标视图当前的 x/width；只在 width>0 时更新，GONE 之后继续用最后一次值。
-     *
-     * 用 `getX()` 而不是 `getLeft()`：StatusIconContainer 的子视图 left 全是 0，
-     * 实际位置靠 translationX（诊断日志里 l0_w63 就是证据）。
-     */
-    internal fun rememberGeometry(view: View) {
-        val width = view.width
-        if (width <= 0) return
-        lastGeometry[view] = floatArrayOf(view.x, width.toFloat())
-    }
-
-    internal fun cachedGeometry(view: View): FloatArray? = lastGeometry[view]
-
-    /** 当前有没有任何图标需要绘制层隐藏（收起态且名单非空）。 */
-    internal fun isHidingAnything(): Boolean = drawGate && hidden.isNotEmpty()
+    /** 当前有没有任何图标需要绘制层隐藏（名单非空且还没完全显现）。 */
+    internal fun isHidingAnything(): Boolean = hidden.isNotEmpty() && reveal < 0.999f
 
     /**
-     * 当前是否处于「收起态」。
+     * 0 = 完全隐藏（收起），1 = 完全显示（下拉/锁屏）。
      *
-     * 下拉一开始（fraction > 0、触摸向下）就翻成 false；绘制层据此**完全放行**，
-     * 不再参与任何绘制。翻转时通知绘制层把已缓存的父容器标脏重录，
-     * 否则下拉面板会一直复用带 alpha=0 的旧 display list（r39 的表现：下拉后图标不回来）。
+     * 跟随下拉比例连续变化：收起时按比例淡出、下拉时按比例淡入，
+     * 不再一翻状态就整块突然消失/出现。
      */
     @Volatile
-    private var drawGate = false
+    private var reveal = 0f
+
+    /** 锁屏判断结果缓存；每 200ms 在 tick 里刷新一次，绘制路径不查 KeyguardManager。 */
+    @Volatile
+    private var keyguardLocked = false
+
+    private var revealAnimator: android.animation.ValueAnimator? = null
 
     @Volatile
     private var presentationListener: (() -> Unit)? = null
@@ -334,70 +262,76 @@ internal class StatusIconHider(
         presentationListener = listener
     }
 
-    private fun refreshDrawGate() {
-        val next = !shadeOpen && shadeFraction <= SHADE_THRESHOLD
-        if (next == drawGate) return
-        drawGate = next
-        requestPresentationInvalidate()
-    }
+    /** 绘制层读取：选中项按 reveal 淡入淡出，其它项始终 1。 */
+    internal fun drawReveal(key: String): Float = if (selected(key)) reveal else 1f
 
-    /** 立即让绘制层重录受影响的父容器（主线程）。 */
-    internal fun requestPresentationInvalidate() {
-        val listener = presentationListener ?: return
-        handler.post { runCatching { listener() } }
-    }
+    internal fun revealProgress(): Float = reveal
 
-    /**
-     * 绘制层判断：这一帧是否要把该选项的图标画成透明。
-     *
-     * 只读内存字段——drawChild 在每条绘制路径上，不能做反射或 KeyguardManager 调用。
-     * 下拉/锁屏/展开时 [drawGate] 为 false，这里直接返回 false（完全不接管）。
-     */
-    internal fun hideForDraw(key: String): Boolean = drawGate && selected(key)
+    internal fun selectedForHide(key: String): Boolean = selected(key)
 
-    /**
-     * 实时网速：`NetworkSpeedView` 是 FrameLayout，宿主通过 `setVisibleState(int[, boolean])`
-     * 控制显示（不走 `setVisibility`），所以单独强制成隐藏态 0。
-     */
-    private fun hookNetworkSpeedView(classLoader: ClassLoader) {
-        val type =
-            runCatching {
-                classLoader.loadClass(
-                    "com.oplus.systemui.statusbar.phone.netspeed.widget.NetworkSpeedView",
-                )
-            }.getOrNull() ?: return
-        var logged = false
-        type.declaredMethods
-            .filter { it.name == "setVisibleState" }
-            .forEach { method ->
-                method.isAccessible = true
-                runCatching {
-                    module
-                        .hook(method)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .setId("free.hide_icons.netspeed_state")
-                        .intercept { chain ->
-                            val view = chain.thisObject as? View
-                            if (view == null || !shouldHide(StatusIconOption.NetSpeed.key)) {
-                                return@intercept chain.proceed()
-                            }
-                            val hiddenArgs: Array<Any?> =
-                                if (method.parameterCount >= 2) {
-                                    arrayOf(0, false)
-                                } else {
-                                    arrayOf(0)
-                                }
-                            val result = chain.proceed(hiddenArgs)
-                            view.visibility = View.GONE
-                            view.alpha = 0f
-                            if (!logged) {
-                                logged = true
-                                ModuleLog.info("HIDE_ICON_NETSPEED_applied")
-                            }
-                            result
-                        }
-                }.onFailure { ModuleLog.warn("HIDE_ICON_NETSPEED_STATE_FAILED", it) }
+    /** 重新计算目标显现程度；keyguard / 是否有真实 fraction / 触摸兜底都在这里收口。 */
+    private fun refreshReveal() {
+        keyguardLocked = isKeyguardLocked()
+        val target =
+            when {
+                keyguardLocked -> 1f
+                hasFraction -> shadeFraction
+                shadeOpen -> 1f
+                else -> 0f
             }
+        setReveal(target, animate = true)
+    }
+
+    private fun setReveal(target: Float, animate: Boolean) {
+        if (!target.isFinite()) return
+        val bounded = target.coerceIn(0f, 1f)
+        if (kotlin.math.abs(bounded - reveal) < 0.001f) return
+        revealAnimator?.cancel()
+        if (!animate) {
+            reveal = bounded
+            notifyPresentation()
+            return
+        }
+        val animator =
+            android.animation.ValueAnimator.ofFloat(reveal, bounded).apply {
+                duration = if (bounded < reveal) 180L else 120L
+                addUpdateListener { animation ->
+                    reveal = animation.animatedValue as Float
+                    notifyPresentation()
+                }
+            }
+        revealAnimator = animator
+        animator.start()
+    }
+
+    private fun notifyPresentation() {
+        val listener = presentationListener ?: return
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            runCatching { listener() }
+        } else {
+            handler.post { runCatching { listener() } }
+        }
+    }
+
+    /**
+     * 立即让绘制层重录受影响的父容器（主线程）。
+     *
+     * 除了已经套过 alpha 的容器，还要把**所有已登记图标的父容器**一起标脏：
+     * 时钟/电池这类设置变化后第一次登记的图标，父容器还没进过绘制层名单，
+     * 只通知已套 alpha 的容器会导致它们不实时生效（要等下一次自然重绘）。
+     */
+    internal fun requestPresentationInvalidate() {
+        val listener = presentationListener
+        val views = ArrayList(drawKeys.keys)
+        handler.post {
+            for (view in views) {
+                runCatching {
+                    view.invalidate()
+                    (view.parent as? android.view.ViewGroup)?.invalidate()
+                }
+            }
+            runCatching { listener?.invoke() }
+        }
     }
 
     /** 是否该隐藏某个选项：必须「选中 + 收起 + 非锁屏」。 */
@@ -639,7 +573,11 @@ internal class StatusIconHider(
                     "_" + bounded,
             )
         }
-        refreshDrawGate()
+        if (hasFraction) {
+            revealAnimator?.cancel()
+            reveal = shadeFraction.coerceIn(0f, 1f)
+            notifyPresentation()
+        }
         postApply()
     }
 
@@ -671,7 +609,7 @@ internal class StatusIconHider(
                             if (down >= 0f && event.rawY - down > TOUCH_PULL_THRESHOLD_PX) {
                                 if (!shadeOpen) {
                                     shadeOpen = true
-                                    refreshDrawGate()
+                                    if (!hasFraction) setReveal(1f, animate = true)
                                     postApply()
                                 }
                             }
@@ -681,7 +619,7 @@ internal class StatusIconHider(
                             handler.postDelayed(
                                 {
                                     shadeOpen = isShadeOpen()
-                                    refreshDrawGate()
+                                    refreshReveal()
                                     postApply()
                                 },
                                 TOUCH_SETTLE_MS,
@@ -717,8 +655,18 @@ internal class StatusIconHider(
                                     runCatching { slotMethod?.invoke(view) as? String }
                                         .getOrNull()
                                 if (slot != null) {
-                                    iconSlots[view] = slot
-                                    matchKey(slot)?.let { registerDrawKey(view, it) }
+                                    matchKey(slot)?.let { key ->
+                                        registerDrawKey(view, key)
+                                        // 信号格这类图标真正绘制的是外层 Compose 包装；
+                                        // 这里顺手按内层 dot 的 slot 把包装层也登记上，
+                                        // 不依赖 sweep 是否扫到当前窗口（否则偶尔会露出来）。
+                                        val parent = view.parent
+                                        if (parent is View &&
+                                            parent.javaClass.name.contains("ComposeIconView")
+                                        ) {
+                                            registerDrawKey(parent, key)
+                                        }
+                                    }
                                     reportSlot(slot)
                                 }
                             }
@@ -726,6 +674,37 @@ internal class StatusIconHider(
                         }
                 }.onFailure { ModuleLog.warn("HIDE_ICON_SLOT_HOOK_FAILED", it) }
             }
+    }
+
+    /**
+     * Compose 图标包装（信号格等）：它自己是容器的直接子视图，但内部 dot 才有 slot。
+     * 直接挂包装层的 setVisibleState：任何窗口里的实例都会在绑定/更新时登记，
+     * 不再依赖 sweepWindow 是否恰好扫到了那个窗口。
+     */
+    private fun hookComposeWrapper(classLoader: ClassLoader) {
+        var hooked = 0
+        for (name in COMPOSE_WRAPPER_CLASSES) {
+            val type = runCatching { classLoader.loadClass(name) }.getOrNull() ?: continue
+            val method =
+                runCatching {
+                    type.getDeclaredMethod("setVisibleState", Int::class.javaPrimitiveType)
+                }.getOrNull() ?: continue
+            method.isAccessible = true
+            module
+                .hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId("free.hide_icons.wrapper")
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    val view = chain.thisObject as? View
+                    if (view != null) {
+                        nestedSlotKey(view)?.let { registerDrawKey(view, it) }
+                    }
+                    result
+                }
+            hooked++
+        }
+        if (hooked > 0) ModuleLog.info("HIDE_ICON_WRAPPER_HOOKED_" + hooked)
     }
 
     /** Compose 图标包装：在子树里找一个带 slot 的 StatusBarIconView，返回它对应的 key。 */
@@ -751,7 +730,7 @@ internal class StatusIconHider(
     private fun slotOf(view: View): String? =
         runCatching {
             view.javaClass.getMethod("getSlot").invoke(view) as? String
-        }.getOrNull()?.also { iconSlots[view] = it }
+        }.getOrNull()
 
     private fun reportSlot(slot: String) {
         if (reportedSlots.add(slot) && reportedSlots.size <= SLOT_PROBE_LIMIT) {
@@ -798,7 +777,7 @@ internal class StatusIconHider(
         val root = rootView ?: return
         scheduleTreeDump(root.rootView)
         shadeOpen = isShadeOpen()
-        refreshDrawGate()
+        refreshReveal()
         val collapsed = !shadeOpen
         // 独立视图：实时网速。
         val speedId =
@@ -812,8 +791,8 @@ internal class StatusIconHider(
         if (speedId != 0) {
             val speed = runCatching { root.rootView.findViewById<View>(speedId) }.getOrNull()
             if (speed != null) {
-                drawKeys[speed] = StatusIconOption.NetSpeed.key
-                setHidden(speed, collapsed && selected(StatusIconOption.NetSpeed.key), true)
+                // 只登记；可见性交给绘制层，宿主自己的 setVisibleState 保持原样。
+                registerDrawKey(speed, StatusIconOption.NetSpeed.key)
             }
         }
         // 整条状态栏：alpha 0（保留触摸，手势还能下拉）+ 把能单独控制的部件全部隐藏。
@@ -841,9 +820,63 @@ internal class StatusIconHider(
                     val lines = ArrayList<String>()
                     walkTree(root, 0, lines, intArrayOf(0))
                     for (line in lines.take(70)) ModuleLog.info(line)
+                    dumpIconArea(root)
                 }
             },
             6000L,
+        )
+    }
+
+    /**
+     * 一次性把状态栏右侧图标区（StatusIconContainer）的两层子视图全部打出来：
+     * 类名 / id / 可见性 / x / 宽 / TextView 文本，用来定位堆叠模式下制式文字和
+     * 上下行指示器到底挂在哪个视图上。
+     */
+    private fun dumpIconArea(root: View) {
+        val queue = ArrayDeque<View>()
+        queue.add(root)
+        var container: View? = null
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 800) {
+            val view = queue.removeFirst()
+            visited++
+            if (view is android.view.ViewGroup &&
+                view.javaClass.name.contains("StatusIconContainer")
+            ) {
+                container = view
+                break
+            }
+            if (view is android.view.ViewGroup) {
+                for (index in 0 until view.childCount) queue.add(view.getChildAt(index))
+            }
+        }
+        val group = container as? android.view.ViewGroup ?: return
+        ModuleLog.raw(android.util.Log.INFO, "HIDE_ICON_AREA_" + group.javaClass.simpleName + "_n" + group.childCount, null)
+        for (index in 0 until group.childCount) {
+            val child = group.getChildAt(index)
+            logAreaView(child, index.toString() + "_")
+            if (child is android.view.ViewGroup) {
+                for (nested in 0 until child.childCount) {
+                    logAreaView(child.getChildAt(nested), index.toString() + "." + nested + "_")
+                }
+            }
+        }
+    }
+
+    private fun logAreaView(view: View, prefix: String) {
+        val id =
+            if (view.id != View.NO_ID) {
+                runCatching { view.resources.getResourceEntryName(view.id) }.getOrNull()
+            } else {
+                null
+            }
+        val text = (view as? android.widget.TextView)?.text?.toString()?.take(12)
+        ModuleLog.raw(
+            android.util.Log.INFO,
+            "HIDE_ICON_AREA_" + prefix + view.javaClass.simpleName + "_" + (id ?: "-") +
+                "_v" + view.visibility + "_x" + view.x.toInt() + "_w" + view.width +
+                (if (text.isNullOrEmpty()) "" else "_t" + text),
+            null,
         )
     }
 
@@ -975,26 +1008,23 @@ internal class StatusIconHider(
         }
     }
 
-    /** 按资源 id 隐藏一个独立视图（时钟、电池、实时网速这类不在 slot 名单里的）。 */
+    /** 按资源 id 登记一个独立视图；隐藏同样只走绘制层，不改宿主可见性。 */
     private fun hideById(root: View, idName: String, key: String, collapsed: Boolean) {
         val id =
             runCatching {
                 root.rootView.resources.getIdentifier(idName, "id", "com.android.systemui")
             }.getOrDefault(0)
         if (id == 0) return
-        val view = runCatching { root.rootView.findViewById<View>(id) }.getOrNull() ?: return
-        registerDrawKey(view, key)
-        val hide = collapsed && selected(key) && !isKeyguardLocked()
-        setHidden(view, hide, true)
-    }
-
-    private fun setHidden(view: View, hide: Boolean, clearOnRestore: Boolean) {
-        if (hide) {
-            hiddenViews[view] = true
-            view.visibility = View.GONE
-        } else if (hiddenViews.remove(view) != null && clearOnRestore) {
-            view.visibility = View.VISIBLE
+        val view = runCatching { root.rootView.findViewById<View>(id) }.getOrNull()
+        if (byIdReported.add(idName)) {
+            ModuleLog.raw(
+                android.util.Log.INFO,
+                "HIDE_ICON_BYID_" + idName + "_" + (view != null),
+                null,
+            )
         }
+        if (view == null) return
+        registerDrawKey(view, key)
     }
 
     /**
@@ -1048,6 +1078,14 @@ internal class StatusIconHider(
     }
 
     private companion object {
+        /** Compose 图标包装类（含系统基类与 Oplus 子类）。 */
+        val COMPOSE_WRAPPER_CLASSES =
+            listOf(
+                "com.android.systemui.statusbar.pipeline.shared.ui.view" +
+                    ".SingleBindableStatusBarComposeIconView",
+                "com.oplus.systemui.statusbar.pipeline.shared.ui.view" +
+                    ".OplusSingleBindableStatusBarComposeIconView",
+            )
 
         /** 「信号」一次覆盖的整套网络图标。 */
         val SIGNAL_GROUP_KEYS =

@@ -5,6 +5,7 @@ import android.graphics.RectF
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewParent
 import io.github.hoerire.free.log.ModuleLog
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
@@ -18,7 +19,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 隐藏图标：绘制层。
  *
  * 逻辑只有一句话：**收起态不画选中的图标；下拉、面板展开、锁屏时完全不接管。**
- * （收起/展开的判定在 [StatusIconHider.hideForDraw]，这里只查结果。）
+ * （收起/展开的判定在 [StatusIconHider.drawReveal]，这里只查结果。）
  *
  * 为什么不在视图上 GONE：ColorOS 17 的无缝镜像复用原视图的 display list，
  * 原视图 GONE 不影响镜像层，所以改成绘制时不画。
@@ -56,6 +57,10 @@ internal class StatusIconVisibility(
     /** 每个容器打一次子视图几何（排查补位为什么没算到）。 */
     private val offsetDumped = Collections.synchronizedMap(WeakHashMap<ViewGroup, Boolean>())
 
+    /** 每个已布局状态栏容器各抓一次子视图清单（含 slot），定位制式文字/指示器挂在哪。 */
+    private val visibleContainerDumped =
+        Collections.synchronizedMap(WeakHashMap<ViewGroup, Boolean>())
+
     private class Frame(val time: Long, val dx: IdentityHashMap<View, Float>)
 
     fun install(classLoader: ClassLoader) {
@@ -89,9 +94,17 @@ internal class StatusIconVisibility(
                 if (Looper.myLooper() !== mainLooper) return@intercept chain.proceed()
                 val child = chain.args?.getOrNull(1) as? View
                 val key = child?.let { state.drawKeyOf(it) }
-                if (child != null && key != null) state.rememberGeometry(child)
-                if (key == null || !state.hideForDraw(key)) {
-                    // 需要藏的不是它：按「隐藏图标留下的空档」把邻居补位。
+                val drawParent = chain.thisObject as? ViewGroup
+                if (child != null && key != null && drawParent != null &&
+                    drawParent.width > 0 &&
+                    drawParent.javaClass.name.contains("StatusIconContainer") &&
+                    visibleContainerDumped.put(drawParent, true) == null
+                ) {
+                    dumpContainer(drawParent)
+                }
+                val reveal = key?.let { state.drawReveal(it) } ?: 1f
+                if (key == null || reveal >= 0.999f) {
+                    // 需要藏的不是它：按「隐藏图标留下的空档」把邻居补位（随 reveal 收放）。
                     val parent = chain.thisObject as? ViewGroup
                     val dx = if (parent != null && child != null) offsetFor(parent, child) else 0f
                     if (dx == 0f) return@intercept chain.proceed()
@@ -110,7 +123,7 @@ internal class StatusIconVisibility(
                 val canvas = chain.args?.getOrNull(0) as? Canvas
                     ?: return@intercept chain.proceed()
                 val save = canvas.save()
-                canvas.saveLayerAlpha(null as RectF?, 0)
+                canvas.saveLayerAlpha(null as RectF?, Math.round(255f * reveal))
                 try {
                     chain.proceed()
                 } finally {
@@ -153,13 +166,14 @@ internal class StatusIconVisibility(
                                 (source?.javaClass?.simpleName ?: "null") + "_" + (key ?: "none"),
                         )
                     }
-                    if (key == null || !state.hideForDraw(key)) {
+                    val reveal = key?.let { state.drawReveal(it) } ?: 1f
+                    if (key == null || reveal >= 0.999f) {
                         return@intercept chain.proceed()
                     }
                     val canvas = chain.args?.getOrNull(0) as? Canvas
                         ?: return@intercept chain.proceed()
                     val save = canvas.save()
-                    canvas.saveLayerAlpha(null as RectF?, 0)
+                    canvas.saveLayerAlpha(null as RectF?, Math.round(255f * reveal))
                     try {
                         chain.proceed()
                     } finally {
@@ -228,24 +242,29 @@ internal class StatusIconVisibility(
         if (cached != null && cached.time == time) return cached.dx[child] ?: 0f
         val map = IdentityHashMap<View, Float>()
         val hidden = ArrayList<FloatArray>()
+        // 补位随显现程度一起收放：完全收起时合上，下拉过程中逐步让回空间。
+        val factor = 1f - state.revealProgress()
         for (index in 0 until parent.childCount) {
             val candidate = parent.getChildAt(index)
+            // 只统计真正占着空间的图标：宿主自己收起的（GONE / 宽 0）槽位已经不占位，
+            // 再补一次就会重叠——这是「部分图标堆在一起」的来源。
+            if (candidate.visibility == View.GONE || candidate.width <= 0) continue
             val key = state.drawKeyOf(candidate) ?: continue
-            if (!state.hideForDraw(key)) continue
-            hidden.add(geometry(candidate))
+            if (!state.selectedForHide(key)) continue
+            hidden.add(floatArrayOf(candidate.x, candidate.width.toFloat()))
         }
-        if (hidden.isNotEmpty()) {
+        if (hidden.isNotEmpty() && factor > 0.001f) {
             for (index in 0 until parent.childCount) {
                 val candidate = parent.getChildAt(index)
+                if (candidate.visibility == View.GONE || candidate.width <= 0) continue
                 val key = state.drawKeyOf(candidate)
-                if (key != null && state.hideForDraw(key)) continue
-                val cell = geometry(candidate)
+                if (key != null && state.selectedForHide(key)) continue
                 var shift = 0f
                 // 右对齐容器：当前位置右侧被隐藏的宽度，就是自己该往右补的位移。
                 for (hole in hidden) {
-                    if (hole[0] > cell[0]) shift += hole[1]
+                    if (hole[0] > candidate.x) shift += hole[1]
                 }
-                if (shift != 0f) map[candidate] = shift
+                if (shift != 0f) map[candidate] = shift * factor
             }
         }
         if (hidden.isNotEmpty() && offsetDumped.put(parent, true) == null) {
@@ -256,29 +275,18 @@ internal class StatusIconVisibility(
             for (index in 0 until parent.childCount) {
                 val candidate = parent.getChildAt(index)
                 val key = state.drawKeyOf(candidate)
-                val cell = geometry(candidate)
                 ModuleLog.info(
                     "HIDE_ICON_OFFSET_" + index + "_" + candidate.javaClass.simpleName +
-                        "_x" + cell[0].toInt() + "_w" + cell[1].toInt() +
+                        "_x" + candidate.x.toInt() + "_w" + candidate.width +
+                        "_v" + candidate.visibility +
                         "_k" + (key ?: "-") +
-                        (if (key != null && state.hideForDraw(key)) "_h" else "_v") +
+                        (if (key != null && state.selectedForHide(key)) "_h" else "_v") +
                         "_dx" + (map[candidate] ?: 0f).toInt(),
                 )
             }
         }
         frames[parent] = Frame(time, map)
         return map[child] ?: 0f
-    }
-
-    /** GONE 之后 getWidth() 为 0，用最后一次正常绘制时的几何兜底。 */
-    private fun geometry(view: View): FloatArray {
-        if (view.visibility != View.GONE && view.width > 0) {
-            return floatArrayOf(view.x, view.width.toFloat())
-        }
-        val cached = state.cachedGeometry(view)
-        val x = cached?.get(0) ?: view.x
-        val width = cached?.get(1) ?: view.width.toFloat()
-        return floatArrayOf(x, width)
     }
 
     private fun isCompactParent(parent: ViewGroup): Boolean =
@@ -295,6 +303,55 @@ internal class StatusIconVisibility(
             runCatching { mirror.invalidate() }
         }
         report("HIDE_ICON_DRAW_INVALIDATE")
+    }
+
+    private fun dumpContainer(container: ViewGroup) {
+        val chain = StringBuilder()
+        var parent: ViewParent? = container.parent
+        var depth = 0
+        while (parent is View && depth < 3) {
+            chain.append('/').append(parent.javaClass.simpleName)
+            parent = parent.parent
+            depth++
+        }
+        ModuleLog.raw(
+            android.util.Log.INFO,
+            "HIDE_ICON_VISIBLE_" + container.javaClass.simpleName + "_w" + container.width +
+                "_n" + container.childCount +
+                "_root" + container.rootView.javaClass.simpleName +
+                "_up" + chain,
+            null,
+        )
+        for (index in 0 until container.childCount) {
+            val child = container.getChildAt(index)
+            logVisibleView(child, index.toString() + "_")
+            if (child is ViewGroup) {
+                for (nested in 0 until child.childCount) {
+                    logVisibleView(child.getChildAt(nested), index.toString() + "." + nested + "_")
+                }
+            }
+        }
+    }
+
+    private fun logVisibleView(view: View, prefix: String) {
+        val id =
+            if (view.id != View.NO_ID) {
+                runCatching { view.resources.getResourceEntryName(view.id) }.getOrNull()
+            } else {
+                null
+            }
+        val slot =
+            runCatching { view.javaClass.getMethod("getSlot").invoke(view) as? String }
+                .getOrNull()
+        val text = (view as? android.widget.TextView)?.text?.toString()?.take(12)
+        ModuleLog.raw(
+            android.util.Log.INFO,
+            "HIDE_ICON_VISIBLE_" + prefix + view.javaClass.simpleName + "_" + (id ?: "-") +
+                "_s" + (slot ?: "-") + "_v" + view.visibility +
+                "_x" + view.x.toInt() + "_w" + view.width +
+                (if (text.isNullOrEmpty()) "" else "_t" + text),
+            null,
+        )
     }
 
     private fun report(code: String) {
