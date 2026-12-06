@@ -8,6 +8,7 @@ import androidx.compose.material.icons.rounded.ElectricalServices
 import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PictureInPicture
+import androidx.compose.material.icons.rounded.SignalCellularAlt
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.SwipeDown
@@ -22,6 +23,7 @@ import androidx.compose.ui.res.stringResource
 import io.github.hoerire.free.R
 import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.config.PredictiveBackMode
+import io.github.hoerire.free.config.StatusIconOption
 import io.github.hoerire.free.framework.FrameworkConnectionState
 import io.github.hoerire.free.ui.component.ArrowPreference
 import io.github.hoerire.free.ui.component.ListChoicePreference
@@ -33,6 +35,8 @@ import io.github.hoerire.free.ui.component.SwitchPreference
  * 系统增强。
  *
  * 总览页**只有一张卡片**：一功能一行，参数一律进二级页，否则页面很快长到没人愿意翻。
+ * 状态图标二级页 `SystemEnhancePage.StatusIcons`：网速刷新从总览页搬来，总览只留一行入口。
+ * （网络制式那组功能因「风格难统一」已整体移除，不再保留开关。）
  * 贴边浮标那一组（4.1.10 从「灵动小窗」搬来）同样收成一个入口，点进去是二级页
  * `SystemEnhancePage.FloatHandle`，**行序是用户定稿的**：自动贴边 → 贴边挂机 →
  * 贴边白条 → 透明程度 → 贴边数量（自动贴边在最上面）。
@@ -43,6 +47,8 @@ import io.github.hoerire.free.ui.component.SwitchPreference
  */
 private enum class SystemEnhancePage {
     Overview,
+    StatusIcons,
+    HiddenIcons,
     PredictiveBack,
     FloatHandle,
 }
@@ -68,6 +74,8 @@ internal fun SystemEnhanceScreen(
     onFloatHandleMaxCountChange: (Int) -> Unit,
     onNavigateToAutoDock: () -> Unit,
     onNetSpeedRefreshChange: (Boolean) -> Unit,
+    // 隐藏图标：收起时隐藏选中的状态图标，下拉面板展开后恢复。
+    onHiddenStatusIconsChange: (List<String>) -> Unit,
 ) {
     val pageStack = remember { mutableStateListOf(SystemEnhancePage.Overview) }
     val transition = remember { RouteTransitionState(SystemEnhancePage.Overview) }
@@ -127,16 +135,17 @@ internal fun SystemEnhanceScreen(
                                 startAction = { PreferenceIcon(Icons.Rounded.UnfoldMore, enabled) },
                             )
 
-                            // 网速刷新：紧跟「横条沉浸」（用户定稿的顺序）。
-                            // 每秒自己采样（只算物理网卡），只改数值与刷新频率，
-                            // 不负责创建图标——原厂网速显示仍要用户自己打开。
-                            SwitchPreference(
-                                checked = state.settings.netSpeedRefresh,
-                                onCheckedChange = onNetSpeedRefreshChange,
-                                title = stringResource(R.string.net_speed_refresh_title),
-                                summary = stringResource(R.string.net_speed_refresh_summary),
+                            // 状态图标：紧跟「横条沉浸」（用户定稿的顺序）。
+                            // 网速刷新与网络制式都收进这个二级页：总览页只保留一行入口，
+                            // 参数与开关留在页内，避免总览继续变长。
+                            ArrowPreference(
+                                title = stringResource(R.string.status_icons_title),
+                                summary = stringResource(R.string.status_icons_entry_summary),
+                                onClick = { navigateTo(SystemEnhancePage.StatusIcons) },
                                 enabled = enabled,
-                                startAction = { PreferenceIcon(Icons.Rounded.Speed, enabled) },
+                                startAction = {
+                                    PreferenceIcon(Icons.Rounded.SignalCellularAlt, enabled)
+                                },
                             )
 
                             // 内容拖拽：按应用开启，默认关闭。全局补配置会让部分机型/应用
@@ -179,6 +188,95 @@ internal fun SystemEnhanceScreen(
                                     PreferenceIcon(Icons.Rounded.PictureInPicture, floatEnabled)
                                 },
                             )
+                        }
+                    }
+                }
+            SystemEnhancePage.StatusIcons ->
+                SettingsPage(title = stringResource(R.string.status_icons_title), onBack = goBack) {
+                    item(key = "statusIcons") {
+                        SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+                            // 网速刷新（从总览页搬来）：每秒自己采样（只算物理网卡），
+                            // 只改数值与刷新频率，不负责创建图标——原厂网速显示仍要用户自己打开。
+                            SwitchPreference(
+                                checked = state.settings.netSpeedRefresh,
+                                onCheckedChange = onNetSpeedRefreshChange,
+                                title = stringResource(R.string.net_speed_refresh_title),
+                                summary = stringResource(R.string.net_speed_refresh_summary),
+                                enabled = enabled,
+                                startAction = { PreferenceIcon(Icons.Rounded.Speed, enabled) },
+                            )
+                            // 隐藏图标：收起时隐藏选中图标，下拉面板展开后恢复。
+                            ArrowPreference(
+                                title = stringResource(R.string.hidden_icons_title),
+                                summary = hiddenIconsSummary(state),
+                                onClick = { navigateTo(SystemEnhancePage.HiddenIcons) },
+                                enabled = enabled,
+                                startAction = {
+                                    PreferenceIcon(Icons.Rounded.VisibilityOff, enabled)
+                                },
+                            )
+                        }
+                    }
+                }
+            SystemEnhancePage.HiddenIcons ->
+                SettingsPage(title = stringResource(R.string.hidden_icons_title), onBack = goBack) {
+                    item(key = "hiddenIcons") {
+                        SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+                            // 全部隐藏：一次勾选/清空所有项。
+                            SwitchPreference(
+                                checked =
+                                    state.settings.hiddenStatusIcons.size ==
+                                        StatusIconOption.entries.size,
+                                onCheckedChange = { all ->
+                                    onHiddenStatusIconsChange(
+                                        if (all) {
+                                            StatusIconOption.entries.map { it.key }
+                                        } else {
+                                            emptyList()
+                                        },
+                                    )
+                                },
+                                title = stringResource(R.string.hidden_icons_all_title),
+                                summary = stringResource(R.string.hidden_icons_all_summary),
+                                enabled = enabled,
+                            )
+                            // 「信号」打开时，WiFi / 制式 / 网络指示由它统一接管：
+                            // 行变灰、显示为已隐藏，单独勾选不受影响（未开信号时照常可用）。
+                            val signalOn =
+                                state.settings.hiddenStatusIcons.contains(
+                                    StatusIconOption.Signal.key,
+                                )
+                            StatusIconOption.entries.forEach { option ->
+                                val implied =
+                                    signalOn &&
+                                        option != StatusIconOption.Signal &&
+                                        option in StatusIconOption.SIGNAL_GROUP
+                                SwitchPreference(
+                                    checked =
+                                        state.settings.hiddenStatusIcons.contains(option.key) ||
+                                            implied,
+                                    onCheckedChange = { hide ->
+                                        val next =
+                                            state.settings.hiddenStatusIcons.toMutableList()
+                                        if (hide) {
+                                            if (!next.contains(option.key)) next.add(option.key)
+                                        } else {
+                                            next.remove(option.key)
+                                        }
+                                        onHiddenStatusIconsChange(next)
+                                    },
+                                    title = stringResource(option.titleRes()),
+                                    summary =
+                                        when {
+                                            option == StatusIconOption.Signal ->
+                                                stringResource(R.string.hidden_icon_signal_summary)
+                                            implied ->
+                                                stringResource(R.string.hidden_icon_follows_signal)
+                                            else -> null
+                                        },
+                                    enabled = enabled && !implied,
+                                )
+                            }
                         }
                     }
                 }
@@ -353,6 +451,40 @@ private fun panelHiddenSummary(state: FrameworkConnectionState): String {
     val count = state.settings.panelHiddenPackages.size
     return if (count == 0) stringResource(R.string.entry_off) else "$count 个应用"
 }
+
+/** 隐藏图标入口：报已隐藏的个数。 */
+@Composable
+private fun hiddenIconsSummary(state: FrameworkConnectionState): String {
+    val count = state.settings.hiddenStatusIcons.size
+    return if (count == 0) {
+        stringResource(R.string.hidden_icons_summary_off)
+    } else {
+        stringResource(R.string.hidden_icons_summary_on, count)
+    }
+}
+
+/** 图标项 → 文案。枚举顺序与 ColorOS 自带「状态栏图标」页一致。 */
+private fun StatusIconOption.titleRes(): Int =
+    when (this) {
+        StatusIconOption.StatusBar -> R.string.hidden_icon_statusbar
+        StatusIconOption.Signal -> R.string.hidden_icon_signal
+        StatusIconOption.NetworkActivity -> R.string.hidden_icon_activity
+        StatusIconOption.NetworkType -> R.string.hidden_icon_type
+        StatusIconOption.NetSpeed -> R.string.hidden_icon_netspeed
+        StatusIconOption.Battery -> R.string.hidden_icon_battery
+        StatusIconOption.Clock -> R.string.hidden_icon_clock
+        StatusIconOption.Bluetooth -> R.string.hidden_icon_bluetooth
+        StatusIconOption.Hd -> R.string.hidden_icon_hd
+        StatusIconOption.Volume -> R.string.hidden_icon_volume
+        StatusIconOption.Nfc -> R.string.hidden_icon_nfc
+        StatusIconOption.Headset -> R.string.hidden_icon_headset
+        StatusIconOption.Alarm -> R.string.hidden_icon_alarm
+        StatusIconOption.Saver -> R.string.hidden_icon_saver
+        StatusIconOption.Performance -> R.string.hidden_icon_performance
+        StatusIconOption.Zen -> R.string.hidden_icon_zen
+        StatusIconOption.Vpn -> R.string.hidden_icon_vpn
+        StatusIconOption.Location -> R.string.hidden_icon_location
+    }
 
 /** 手势增强入口：侧滑与桌面手势各报一个状态，不在这里重复二级页的说明。 */
 @Composable

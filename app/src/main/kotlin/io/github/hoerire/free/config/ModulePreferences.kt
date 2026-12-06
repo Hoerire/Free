@@ -87,6 +87,13 @@ internal object ModulePreferences {
      * 默认关闭，关闭时 getSpeedText 原样放行。
      */
     const val KEY_NET_SPEED_REFRESH = "net_speed_refresh_v1"
+
+    /**
+     * 隐藏状态栏图标：逗号分隔的图标键（见 [StatusIconOption]）。
+     *
+     * 状态栏收起时隐藏选中的图标，下拉面板一展开就全部恢复；空串 = 全部显示。
+     */
+    const val KEY_HIDDEN_STATUS_ICONS = "hidden_status_icons_v1"
     const val KEY_PAUSE_IN_LANDSCAPE = "pause_in_landscape"
     const val KEY_PAUSE_IN_GAME_MODE = "pause_in_game_mode"
 
@@ -417,6 +424,7 @@ internal object ModulePreferences {
      * 否则拦掉全屏后只剩响铃、没有任何提示。锁屏时不拦，保持系统原样。
      */
     const val KEY_TAKEOVER_FULLSCREEN = "takeover_fullscreen_v1"
+
     // ---- 即时建议 ----------------------------------------------------------
     const val KEY_SUGGESTIONS_ENABLED = "suggestions_enabled_v1"
     const val KEY_SUGGESTION_FLASHLIGHT = "suggestion_flashlight_v1"
@@ -523,6 +531,20 @@ internal object ModulePreferences {
 
     fun coerceStatusScrollSpeed(value: Int): Int =
         value.coerceIn(MIN_STATUS_SCROLL_SPEED, MAX_STATUS_SCROLL_SPEED)
+
+    /** 隐藏图标名单：逗号分隔、去重、忽略未知键。 */
+    fun decodeStatusIcons(raw: String?): List<String> =
+        raw.orEmpty()
+            .split(',')
+            .map { it.trim() }
+            .filter { StatusIconOption.ofKey(it) != null }
+            .distinct()
+
+    fun encodeStatusIcons(keys: List<String>): String =
+        keys.map { it.trim() }
+            .filter { StatusIconOption.ofKey(it) != null }
+            .distinct()
+            .joinToString(",")
 
     /**
      * 气泡白名单键：包名，或 `包名#userId`。

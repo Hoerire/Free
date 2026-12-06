@@ -141,6 +141,8 @@ internal fun FreeNavHost(
     onFloatHandleWhiteBarAlphaChange: (Int) -> Unit,
     onFloatHandleMaxCountChange: (Int) -> Unit,
     onNetSpeedRefreshChange: (Boolean) -> Unit,
+    // 隐藏图标（系统增强 → 状态图标 → 隐藏图标）。
+    onHiddenStatusIconsChange: (List<String>) -> Unit,
     onLongPressMuteChange: (Boolean) -> Unit,
     onPredictiveBackEnabledChange: (Boolean) -> Unit,
     onPredictiveBackModeChange: (PredictiveBackMode) -> Unit,
@@ -358,6 +360,7 @@ internal fun FreeNavHost(
                     onFloatHandleMaxCountChange = onFloatHandleMaxCountChange,
                     onNavigateToAutoDock = navigateToAutoDock,
                     onNetSpeedRefreshChange = onNetSpeedRefreshChange,
+                    onHiddenStatusIconsChange = onHiddenStatusIconsChange,
                 )
             AppRoute.RadialEffect ->
                 RadialEffectScreen(

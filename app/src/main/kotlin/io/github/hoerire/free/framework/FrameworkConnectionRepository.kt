@@ -118,6 +118,12 @@ internal class FrameworkConnectionRepository(private val context: Context) {
     fun setNetSpeedRefresh(enabled: Boolean) =
         updateSettings { it.copy(netSpeedRefresh = enabled) }
 
+    /** 隐藏图标：状态栏收起时隐藏这些图标，面板展开后恢复显示。 */
+    fun setHiddenStatusIcons(keys: List<String>) =
+        updateSettings {
+            it.copy(hiddenStatusIcons = keys.map { key -> key.trim() }.distinct())
+        }
+
     fun setPauseInLandscape(enabled: Boolean) =
         updateSettings { it.copy(pauseInLandscape = enabled) }
 

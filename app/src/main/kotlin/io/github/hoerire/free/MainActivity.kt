@@ -97,6 +97,7 @@ class MainActivity : ComponentActivity() {
                     onFloatHandleWhiteBarAlphaChange = repository::setFloatHandleWhiteBarAlpha,
                     onFloatHandleMaxCountChange = repository::setFloatHandleMaxCount,
                     onNetSpeedRefreshChange = repository::setNetSpeedRefresh,
+                    onHiddenStatusIconsChange = repository::setHiddenStatusIcons,
                     onLongPressMuteChange = repository::setLongPressMute,
                     onPredictiveBackEnabledChange = repository::setPredictiveBackEnabled,
                     onPredictiveBackModeChange = repository::setPredictiveBackMode,

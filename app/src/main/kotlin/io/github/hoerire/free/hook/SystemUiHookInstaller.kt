@@ -29,6 +29,18 @@ internal class SystemUiHookInstaller(
                     classLoader.loadClass(className)
                 } ?: throw NoSuchMethodException("SystemUI application onCreate")
             val onCreate = target.onCreate
+            // 隐藏图标：必须早于 SystemUIApplication.onCreate。
+            // ColorOS 的下拉进度对象（OplusPanelAnimationExImpl$PanelExpandedFraction 等）
+            // 是在启动阶段构造的，晚装就收不到通知中心的下拉比例（r28 控制中心正常、通知中心不恢复）。
+            runCatching {
+                val hider = StatusIconHider(module, configuration)
+                hider.install(classLoader)
+                // 绘制层（方案 B）：视图 GONE 藏不掉无缝镜像，必须在 drawChild / 镜像帧里绘制时隐藏。
+                // 与 hider 同阶段安装，保证早期创建的容器也走新绘制路径。
+                StatusIconVisibility(module, hider).install(classLoader)
+            }.onFailure {
+                ModuleLog.warn("SYSTEMUI_HIDE_ICONS_INSTALL_FAILED", it)
+            }
             module
                 .hook(onCreate)
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)

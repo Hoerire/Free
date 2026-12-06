@@ -44,3 +44,15 @@ COUI 是 ColorOS 17 风格的 Compose Multiplatform 组件库，构建在 [Miuix
 本项目保留原始透明 PNG 的图案与配色，增加白色自适应背景、比例留白与单色着色配置。图案的相关权利归原权利人所有，不属于本项目原创资源。固件内未发现该图标的独立再分发许可；公开分发前仍需确认相应授权，本声明不构成授权。
 
 ColorOS 小窗（Free）是面向 ColorOS 的非官方独立实现，与魅族、Flyme、OPPO、ColorOS 及其关联方无关。使用该图案不代表上述主体对本项目的授权、背书或支持。
+
+## ColorOS-Enhance（下拉进度接口参考，MIT）
+
+「隐藏图标」接入 ColorOS 下拉/展开进度的接口（`OplusPanelAnimationExImpl$PanelExpandedFraction` 的
+`PanelExpandedFractionChangeListener`、`OplusSeparateNotificationAndQSExImpl.updateQSExpandFraction`、
+`OplusLockscreenShadeTransitionControllerExImpl.setRawFraction`）参考了
+Howard-Tse 的 [ColorOS-Enhance](https://github.com/Howard-Tse/ColorOS-Enhance)（MIT License,
+Copyright (c) 2026 Howard）。
+
+本项目用 Kotlin 重写了对应逻辑，未直接复制其 Java 源码；接口名、回调顺序与设计思路来自其实现。
+MIT 许可文本见 <https://github.com/Howard-Tse/ColorOS-Enhance/blob/main/LICENSE>。
+

@@ -171,6 +171,8 @@ internal data class ModuleSettingsSnapshot(
     val takeoverFullscreen: Boolean = ModulePreferences.DEFAULT_TAKEOVER_FULLSCREEN,
     /** 装饰动效是否常驻（贴边呼吸、色散边）；关闭后只在交互时重绘。 */
     val bubbleMotionContinuous: Boolean = ModulePreferences.DEFAULT_BUBBLE_MOTION_CONTINUOUS,
+    /** 隐藏图标：状态栏收起时隐藏的图标键（下拉展开后恢复显示）。 */
+    val hiddenStatusIcons: List<String> = emptyList(),
     /** 状态栏滚动：最新通知在时钟位置滚动显示。独立开关，只受模块总开关约束。 */
     val statusScrollEnabled: Boolean = ModulePreferences.DEFAULT_STATUS_SCROLL_ENABLED,
     val statusScrollRounds: Int = ModulePreferences.DEFAULT_STATUS_SCROLL_ROUNDS,
@@ -492,6 +494,10 @@ internal data class ModuleSettingsSnapshot(
             .putBoolean(ModulePreferences.KEY_BUBBLE_SKIP_GAME, bubbleSkipGame)
             .putBoolean(ModulePreferences.KEY_BUBBLE_SKIP_LOCKED, bubbleSkipLocked)
             .putBoolean(ModulePreferences.KEY_TAKEOVER_FULLSCREEN, takeoverFullscreen)
+            .putString(
+                ModulePreferences.KEY_HIDDEN_STATUS_ICONS,
+                ModulePreferences.encodeStatusIcons(hiddenStatusIcons),
+            )
             .putBoolean(ModulePreferences.KEY_STATUS_SCROLL_ENABLED, statusScrollEnabled)
             .putInt(
                 ModulePreferences.KEY_STATUS_SCROLL_ROUNDS,
@@ -965,6 +971,13 @@ internal data class ModuleSettingsSnapshot(
                     ModulePreferences.KEY_BUBBLE_MOTION_CONTINUOUS,
                     ModulePreferences.DEFAULT_BUBBLE_MOTION_CONTINUOUS,
                 ),
+                hiddenStatusIcons =
+                    ModulePreferences.decodeStatusIcons(
+                        preferences.getString(
+                            ModulePreferences.KEY_HIDDEN_STATUS_ICONS,
+                            null,
+                        ),
+                    ),
                 statusScrollEnabled =
                     preferences.getBoolean(
                         ModulePreferences.KEY_STATUS_SCROLL_ENABLED,

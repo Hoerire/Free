@@ -92,6 +92,8 @@ class ModuleMain : XposedModule() {
                     "_exth" + settings.externalHandleEnabled +
                     // 网速刷新：接管状态栏网速的数值来源与刷新频率（SystemUI 侧每秒 ticker）。
                     "_netSpeed" + settings.netSpeedRefreshEffective +
+                    // 隐藏图标：收起状态栏时隐藏的图标个数（0 = 不隐藏）。
+                    "_hideIcons" + settings.hiddenStatusIcons.size +
                     // 底角手势总闸：关掉后抢流/防穿透/桌面接管都不参与，排查时先看这一位。
                     "_radial" + settings.cornerInteractionActive +
                     // 灵动小窗总闸：关掉时整组小窗改写不参与，排查冲突先看这一位。

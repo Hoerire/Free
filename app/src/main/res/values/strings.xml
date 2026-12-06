@@ -227,6 +227,35 @@
     <string name="external_handle_summary">沉浸式隐藏全面屏手势和小窗指示条，触摸恢复显示</string>
     <string name="net_speed_refresh_title">网速刷新</string>
     <string name="net_speed_refresh_summary">按真实速率刷新状态栏网速；需先在系统设置里打开网速显示</string>
+    <!-- 系统增强 → 状态图标：网速刷新从总览页搬进来。 -->
+    <string name="status_icons_title">状态图标</string>
+    <string name="status_icons_entry_summary">网速刷新 · 状态栏图标</string>
+    <!-- 隐藏图标：列表与 ColorOS 自带「状态栏图标」页对齐；收起隐藏、下拉恢复。 -->
+    <string name="hidden_icons_title">隐藏图标</string>
+    <string name="hidden_icons_summary_off">收起状态栏时不隐藏图标</string>
+    <string name="hidden_icons_summary_on">已隐藏 %1$d 个图标</string>
+    <string name="hidden_icons_all_title">全部隐藏</string>
+    <string name="hidden_icons_all_summary">一次勾选下面所有图标</string>
+    <string name="hidden_icon_statusbar">状态栏（整条）</string>
+    <string name="hidden_icon_signal">信号</string>
+    <string name="hidden_icon_signal_summary">同时隐藏 WiFi、数据网络、网络制式与上下行指示</string>
+    <string name="hidden_icon_follows_signal">由「信号」统一控制</string>
+    <string name="hidden_icon_activity">网络指示</string>
+    <string name="hidden_icon_type">网络制式</string>
+    <string name="hidden_icon_netspeed">实时网速</string>
+    <string name="hidden_icon_battery">电池</string>
+    <string name="hidden_icon_clock">时钟</string>
+    <string name="hidden_icon_bluetooth">蓝牙</string>
+    <string name="hidden_icon_hd">高清通话</string>
+    <string name="hidden_icon_volume">静音</string>
+    <string name="hidden_icon_nfc">NFC</string>
+    <string name="hidden_icon_headset">耳机</string>
+    <string name="hidden_icon_alarm">闹钟</string>
+    <string name="hidden_icon_saver">流量节省</string>
+    <string name="hidden_icon_performance">高性能模式</string>
+    <string name="hidden_icon_zen">免打扰</string>
+    <string name="hidden_icon_vpn">VPN</string>
+    <string name="hidden_icon_location">定位</string>
 
 
     <string name="radial_apps_screen_title">底角应用</string>
