@@ -45,14 +45,19 @@ COUI 是 ColorOS 17 风格的 Compose Multiplatform 组件库，构建在 [Miuix
 
 ColorOS 小窗（Free）是面向 ColorOS 的非官方独立实现，与魅族、Flyme、OPPO、ColorOS 及其关联方无关。使用该图案不代表上述主体对本项目的授权、背书或支持。
 
-## ColorOS-Enhance（下拉进度接口参考，MIT）
+## ColorOS-Enhance（状态栏图标方案参考，MIT）
 
-「隐藏图标」接入 ColorOS 下拉/展开进度的接口（`OplusPanelAnimationExImpl$PanelExpandedFraction` 的
-`PanelExpandedFractionChangeListener`、`OplusSeparateNotificationAndQSExImpl.updateQSExpandFraction`、
-`OplusLockscreenShadeTransitionControllerExImpl.setRawFraction`）参考了
-Howard-Tse 的 [ColorOS-Enhance](https://github.com/Howard-Tse/ColorOS-Enhance)（MIT License,
-Copyright (c) 2026 Howard）。
+「隐藏图标」的两部分实现参考了 Howard-Tse 的
+[ColorOS-Enhance](https://github.com/Howard-Tse/ColorOS-Enhance)
+（MIT License, Copyright (c) 2026 Howard）：
 
-本项目用 Kotlin 重写了对应逻辑，未直接复制其 Java 源码；接口名、回调顺序与设计思路来自其实现。
-MIT 许可文本见 <https://github.com/Howard-Tse/ColorOS-Enhance/blob/main/LICENSE>。
+- **下拉/展开进度**：`OplusPanelAnimationExImpl$PanelExpandedFraction` 的
+  `PanelExpandedFractionChangeListener`、`OplusSeparateNotificationAndQSExImpl.updateQSExpandFraction`、
+  `OplusLockscreenShadeTransitionControllerExImpl.setRawFraction`；
+- **绘制层**：`ViewGroup.drawChild` 的 alpha 隐藏、`StatusBarFakeFrame` / `NotificationFakeFrame` /
+  `SystemIconFakeFrame` 的 `dispatchDraw` 与 `getMView` 镜像源、fraction 变化时对缓存绘制
+  标脏重录，以及「按被隐藏图标的宽度补偿邻居」的空档回收思路。
+
+本项目用 Kotlin 独立实现，未复制其 Java 源码文件；接口名、hook 点与设计思路来自其实现。
+MIT 许可文本随 APK 附带于 `assets/licenses/coloros-enhance-MIT.txt`。
 
