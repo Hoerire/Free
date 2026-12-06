@@ -4,6 +4,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import io.github.hoerire.free.config.StatusIconOption
 import io.github.hoerire.free.log.ModuleLog
 import io.github.libxposed.api.XposedInterface
@@ -110,11 +111,28 @@ internal class StatusIconHider(
     /** 视图 → 宿主布局基准 translationX（onLayout 时刷新）。 */
     private val baseTranslations = Collections.synchronizedMap(WeakHashMap<View, Float>())
 
+    /** 视图 → 上一轮我们写入的 translationX（用于识别宿主是否重置了位移）。 */
+    private val appliedTargets = Collections.synchronizedMap(WeakHashMap<View, Float>())
+
+    /** 每个容器打一次补位几何（核对基准有没有被自己的位移污染）。 */
+    private val shiftDumped = Collections.synchronizedMap(WeakHashMap<ViewGroup, Boolean>())
+
     @Volatile
     private var shiftActive = false
 
     @Volatile
     private var lastConfigReload = 0L
+
+    /** 上一次 HIDE_ICON_APPLY 日志的状态；避免每 200ms 刷一行。 */
+    private var lastApplyHiddenCount = -1
+    private var lastApplyCollapsed = false
+
+    /** 非主状态栏窗口的扫描节流（每 10 拍一次）。 */
+    private var applySerial = 0
+
+    /** 设置/窗口变化时强制下一拍扫描全部窗口。 */
+    @Volatile
+    private var forceSweep = true
 
     /** 所有出现过图标的窗口根（主状态栏 / 下拉 / 控制中心 / 锁屏），逐个按窗口类型处理。 */
     private val roots = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
@@ -157,6 +175,7 @@ internal class StatusIconHider(
             hidden = next
             // 勾选/取消立刻生效：让绘制层把旧 display list 标脏，下一次绘制按新名单来。
             if (changed) requestPresentationInvalidate()
+            forceSweep = true
             postApply()
         }
         runCatching { hookShade(classLoader) }
@@ -677,6 +696,19 @@ internal class StatusIconHider(
             val type = runCatching { classLoader.loadClass(className) }.getOrNull() ?: continue
             for (methodName in ACTIVITY_VISIBLE_METHODS) {
                 val method = runCatching { type.getMethod(methodName) }.getOrNull() ?: continue
+                // 只接管返回布尔的方法。CellularIconViewModel 的同名 getter 返回
+                // kotlinx.coroutines.flow.Flow（已用反编译核对），把返回值强改成 false
+                // 会在 LSPosed 桥接层抛 ClassCastException（Return value's type ...
+                // does not match the hooked method），直接把 SystemUI 打死。
+                // 2026-12-06 的「重启框架后首次解锁二次锁屏」就是这条崩溃：SystemUI
+                // 死亡 → KeyguardService 重启 → keyguard 重新显示。
+                if (!isBooleanReturn(method)) {
+                    ModuleLog.info(
+                        "HIDE_ICON_STACKED_ACTIVITY_SKIP_" + type.simpleName + "_" +
+                            methodName + "_" + method.returnType.simpleName,
+                    )
+                    continue
+                }
                 method.isAccessible = true
                 runCatching {
                     module
@@ -726,6 +758,13 @@ internal class StatusIconHider(
             }
         }
         if (installed > 0) ModuleLog.info("HIDE_ICON_STACKED_ACTIVITY_HOOKED_" + installed)
+    }
+
+    /** 方法返回值是 boolean / Boolean 才允许接管（强塞其它类型会让宿主崩溃）。 */
+    private fun isBooleanReturn(method: java.lang.reflect.Method): Boolean {
+        val returnType = method.returnType
+        return returnType == Boolean::class.javaPrimitiveType ||
+            returnType == java.lang.Boolean::class.java
     }
 
     /**
@@ -1083,9 +1122,13 @@ internal class StatusIconHider(
             .intercept { chain ->
                 val result = chain.proceed()
                 (chain.thisObject as? android.view.ViewGroup)?.let { container ->
-                    runCatching {
-                        captureBaseTranslations(container)
-                        applyShiftsTo(container)
+                    // 只给主状态栏补位。面板/控制中心的图标顺序不是简单的右对齐行，
+                    // 在那边补位会把「高清通话」推到「实时网速」上（用户实测）。
+                    if (container.rootView.javaClass.name.contains("StatusBarWindowView")) {
+                        runCatching {
+                            captureBaseTranslations(container)
+                            applyShiftsTo(container)
+                        }
                     }
                 }
                 result
@@ -1093,12 +1136,24 @@ internal class StatusIconHider(
         layoutShiftHooked = true
     }
 
-    /** 记录宿主布局给的基准 translationX（每次 onLayout 都刷新）。 */
+    /**
+     * 记录宿主布局给的基准 translationX（每次 onLayout 都刷新）。
+     *
+     * 不能直接存 child.translationX：它可能已经含了上一轮补位（宿主 layout 不重置
+     * translationX），再拿来当基准会一轮一轮翻倍。用 IconShiftBase 区分
+     * 「我们写的值」和「宿主自己写的值」。
+     */
     private fun captureBaseTranslations(group: android.view.ViewGroup) {
         for (index in 0 until group.childCount) {
             val child = group.getChildAt(index)
             if (child.visibility == View.GONE) continue
-            baseTranslations[child] = child.translationX
+            val current = child.translationX
+            baseTranslations[child] =
+                io.github.hoerire.free.logic.IconShiftBase.resolve(
+                    current = current,
+                    lastWritten = appliedTargets[child],
+                    storedBase = baseTranslations[child],
+                )
         }
     }
 
@@ -1106,6 +1161,11 @@ internal class StatusIconHider(
     private fun applyShiftsTo(group: android.view.ViewGroup): Boolean {
         val factor = if (isHidingAnything()) 1f - revealProgress() else 0f
         var anyShift = false
+        if (group.width > 0 && group.childCount > 0 &&
+            shiftDumped.put(group, true) == null
+        ) {
+            runCatching { dumpShift(group) }
+        }
         val holes = ArrayList<FloatArray>()
         if (factor > 0.01f) {
             for (index in 0 until group.childCount) {
@@ -1135,8 +1195,43 @@ internal class StatusIconHider(
             if (kotlin.math.abs(child.translationX - target) > 0.5f) {
                 child.translationX = target
             }
+            // 记录「这一轮我们写了多少」：下一次 onLayout 靠它把宿主基准和自己的补位分开。
+            appliedTargets[child] = target
         }
         return anyShift
+    }
+
+    /** 一次性输出容器与子视图几何，用来核对补位基准（l=宿主 left，x=含 translationX）。 */
+    private fun dumpShift(group: android.view.ViewGroup) {
+        val loc = IntArray(2)
+        runCatching { group.getLocationOnScreen(loc) }
+        ModuleLog.info(
+            "HIDE_ICON_SHIFT_PARENT_" + group.javaClass.simpleName + "_l" + group.left +
+                "_x" + group.x.toInt() + "_w" + group.width + "_n" + group.childCount +
+                "_scr" + loc[0] + "," + loc[1],
+        )
+        for (index in 0 until group.childCount) {
+            val child = group.getChildAt(index)
+            ModuleLog.info(
+                "HIDE_ICON_SHIFT_CHILD_" + index + "_" + child.javaClass.simpleName +
+                    "_l" + child.left + "_x" + child.x.toInt() + "_w" + child.width +
+                    "_tx" + child.translationX.toInt() +
+                    "_b" + (baseTranslations[child] ?: -1f).toInt() +
+                    "_v" + child.visibility + "_k" + (drawKeys[child] ?: "-"),
+            )
+        }
+        val id = group.rootView.resources.getIdentifier("battery", "id", "com.android.systemui")
+        if (id != 0) {
+            val battery = runCatching { group.rootView.findViewById<View>(id) }.getOrNull()
+            if (battery != null) {
+                val batteryLoc = IntArray(2)
+                runCatching { battery.getLocationOnScreen(batteryLoc) }
+                ModuleLog.info(
+                    "HIDE_ICON_SHIFT_BATTERY_l" + battery.left + "_x" + battery.x.toInt() +
+                        "_w" + battery.width + "_scr" + batteryLoc[0] + "," + batteryLoc[1],
+                )
+            }
+        }
     }
 
     private fun applyShifts() {
@@ -1166,7 +1261,13 @@ internal class StatusIconHider(
         // 主状态栏又置回 false，200ms 一轮来回翻，所有被隐藏的图标就一起闪烁。
         val all = synchronized(roots) { ArrayList(roots.keys) }
         val mainRoot = all.firstOrNull { it.rootView.javaClass.name.contains("StatusBarWindowView") }
+        applySerial++
+        // 主状态栏每拍都扫；面板/控制中心/锁屏等二十来个窗口每 2 秒扫一次即可。
+        // 原来每 200ms 把所有窗口全树扫一遍（实测 60+ 次/秒），下拉动画期间会明显掉帧。
+        val sweepOthers = forceSweep || applySerial % 10 == 0
+        if (sweepOthers) forceSweep = false
         if (mainRoot != null) runCatching { applyTo(mainRoot, true) }
+        if (!sweepOthers) return
         for (root in all) {
             if (root === mainRoot) continue
             runCatching { applyTo(root, false) }
@@ -1243,7 +1344,13 @@ internal class StatusIconHider(
         sweepWindow(root)
         applyComposeAlpha()
         if (mainBar) applyTypeText(root, collapsed)
-        if (reportedSlots.isNotEmpty()) {
+        // 每 200ms 每个窗口都打一行会把日志刷到 60+ 行/秒（实测 5 分钟 1.9 万行），
+        // 详细日志打开时本身就会掉帧；只在状态变化时打。
+        if (mainBar && reportedSlots.isNotEmpty() &&
+            (hidden.size != lastApplyHiddenCount || collapsed != lastApplyCollapsed)
+        ) {
+            lastApplyHiddenCount = hidden.size
+            lastApplyCollapsed = collapsed
             ModuleLog.debug("Free") { "HIDE_ICON_APPLY_n" + hidden.size + "_c" + collapsed }
         }
     }

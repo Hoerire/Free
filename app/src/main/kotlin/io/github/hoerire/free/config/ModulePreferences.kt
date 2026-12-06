@@ -330,6 +330,9 @@ internal object ModulePreferences {
 
     const val KEY_RADIAL_KEEP_OPEN = "radial_keep_open"
 
+    /** 底角圆盘：隐藏最后一格「更多」入口，只保留应用格（最多 7 格）。 */
+    const val KEY_RADIAL_HIDE_MORE = "radial_hide_more_v1"
+
     /**
      * 底角手势总开关（默认开）。
      *
@@ -612,6 +615,7 @@ internal object ModulePreferences {
     /** 左右拖动默认关闭：属于增强交互，用户主动打开才接管。 */
     const val DEFAULT_EDGE_DRAG_FULLSCREEN = false
     const val DEFAULT_RADIAL_KEEP_OPEN = false
+    const val DEFAULT_RADIAL_HIDE_MORE = false
     /** 底角手势默认开启：不想要菜单的用户在设置里关掉即可。 */
     const val DEFAULT_RADIAL_INTERACTION_ENABLED = true
     /** 灵动小窗默认开启：与其它同类模块冲突时由用户主动关掉。 */

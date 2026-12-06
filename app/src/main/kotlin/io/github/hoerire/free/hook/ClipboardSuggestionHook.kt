@@ -1,6 +1,7 @@
 package io.github.hoerire.free.hook
 
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
@@ -132,6 +133,12 @@ internal class ClipboardSuggestionHook(
     private fun onClipboardChanged(clip: ClipData, service: Any?) {
         if (!enabled()) return
         if (clip.itemCount == 0) return
+        // 密码管理器等会标记敏感剪贴板；这类内容连搜索建议也不该出现。
+        if (clip.description?.extras
+                ?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false) == true
+        ) {
+            return
+        }
         val context = contextOf(service) ?: return
         val text =
             runCatching { clip.getItemAt(0).coerceToText(context)?.toString() }

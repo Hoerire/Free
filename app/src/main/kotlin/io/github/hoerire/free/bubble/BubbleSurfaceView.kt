@@ -1346,6 +1346,13 @@ internal class BubbleSurfaceView(
                 dispatchSwipe(distanceX, distanceY)
                 return
             }
+            // 下滑关闭：慢速下拉超过阈值也直接收起，不再只是把气泡往下拖。
+            if (distanceY >= dp(SWIPE_DOWN_DISMISS_DP) &&
+                distanceY > Math.abs(distanceX) * 1.2f
+            ) {
+                dismissToBottom()
+                return
+            }
         }
         params.y = Math.round(
             clamp(params.y.toFloat(), safeTop.toFloat(), safeBottom.toFloat()),
@@ -1758,6 +1765,9 @@ internal class BubbleSurfaceView(
 
         /** 长按后转为「展开队列」的上滑位移。 */
         private const val EXPAND_SWIPE_DP = 22f
+
+    /** 普通下滑关闭的阈值（dp）；超过它且以纵向为主就收起气泡。 */
+    private const val SWIPE_DOWN_DISMISS_DP = 48f
 
         /** 快速甩动判定：从按下到抬手的最大时长（毫秒）。 */
         private const val FLICK_MAX_MS = 220L

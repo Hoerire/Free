@@ -158,6 +158,12 @@ internal class CornerRadialOverlayView(
         backdropAlphaState.value = alpha.coerceIn(0f, 1f)
     }
 
+    fun setHideMore(value: Boolean) {
+        if (hideMore == value) return
+        hideMore = value
+        if (isAttachedToWindow) updateLayout()
+    }
+
 
     private val backdropAlpha = mutableFloatStateOf(1f)
     private var backdropAnimator: ValueAnimator? = null
@@ -212,6 +218,9 @@ internal class CornerRadialOverlayView(
     private var shownAtUptime = 0L
     /** 「永久保持」：松手未选中时保留浮层，并允许直接点选条目。 */
     private var keepOpen = false
+
+    /** 隐藏「更多」入口：圆盘只保留应用格（最多 7 格）。 */
+    private var hideMore = false
     private var latestX = 0f
     private var latestY = 0f
 
@@ -282,12 +291,14 @@ internal class CornerRadialOverlayView(
         expandDurationMs: Int = ModulePreferences.DEFAULT_RADIAL_EXPAND_DURATION_MS,
         retractDurationMs: Int = ModulePreferences.DEFAULT_RADIAL_RETRACT_DURATION_MS,
         keepOpen: Boolean = false,
+        hideMore: Boolean = ModulePreferences.DEFAULT_RADIAL_HIDE_MORE,
         shimmerEnabled: Boolean = ModulePreferences.DEFAULT_RADIAL_SHIMMER_ENABLED,
         breathingEnabled: Boolean = ModulePreferences.DEFAULT_RADIAL_BREATHING_ENABLED,
         shimmer: RadialShimmer = RadialShimmer(),
     ) {
         check(!isAttachedToWindow) { "Overlay must be initialized before it is attached" }
         this.keepOpen = keepOpen
+        this.hideMore = hideMore
         this.shimmerEnabled = shimmerEnabled
         this.breathingEnabled = breathingEnabled
         this.shimmer = shimmer
@@ -1415,6 +1426,7 @@ internal class CornerRadialOverlayView(
         val safeWidth = (requestedWidth - radialInsets.left - radialInsets.right).coerceAtLeast(1f)
         val safeHeight = (requestedHeight - radialInsets.top - radialInsets.bottom).coerceAtLeast(1f)
         val systemIconDiameter = systemIconSize()
+        val radialSlots = catalog.radialApps.size + if (hideMore) 0 else 1
         val metrics =
             AdaptiveOverlayGeometry.calculate(
                 width = requestedWidth.toFloat(),
@@ -1422,7 +1434,7 @@ internal class CornerRadialOverlayView(
                 safeInsets = safeInsets,
                 systemIconSize = systemIconDiameter,
                 density = resources.displayMetrics.density,
-                radialItemCount = catalog.radialApps.size + 1,
+                radialItemCount = radialSlots,
                 radialHitRangeDp = radialHitRangeDp.toFloat(),
                 radialIconSizeDp = radialIconSizeDp.toFloat(),
                 radialRadiusPercent = radialRadiusPercent,
@@ -1440,7 +1452,7 @@ internal class CornerRadialOverlayView(
                 offsetX = radialInsets.left,
                 offsetY = radialInsets.top,
                 radius = metrics.radial.radius,
-                itemCount = catalog.radialApps.size + 1,
+                itemCount = radialSlots,
             )
         if (!panelModeState.value && !dismissing) updateGestureFromLatestPoint()
     }

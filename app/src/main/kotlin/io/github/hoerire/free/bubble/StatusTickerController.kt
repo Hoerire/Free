@@ -196,7 +196,7 @@ internal class StatusTickerController(
         val content = contentId.takeIf { it != 0 }?.let { candidate.findViewById<View>(it) }
         // 左侧 start-side 会随时钟/通知图标显隐改变宽度，不能因为某一帧
         // 超过 120dp 就把滚动条长期挂在它上面。Overlay 同样受宿主边界裁剪。
-        // 优先用完整状态栏内容区，右界仍由挖孔/系统图标/流体云避让计算。
+        // 优先用完整状态栏内容区；右界固定为屏幕顶部正中间，不避让胶囊/挖孔/图标。
         // 首次 inflate 尚未测量时也保留这一选择，后续布局会补齐尺寸。
         val contentGroup = content as? ViewGroup
             ?: contentId.takeIf { it != 0 }

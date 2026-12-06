@@ -19,6 +19,7 @@ internal object ClipboardClassifier {
     const val KIND_APP_LINK = 5
     const val KIND_ADDRESS = 6
     const val KIND_COORDINATES = 7
+    const val KIND_SEARCH = 8
 
     /** 一次复制最多给出这么多条建议气泡。 */
     const val MAX_RESULTS = 4
@@ -33,6 +34,7 @@ internal object ClipboardClassifier {
             KIND_APP_LINK -> "app_link"
             KIND_ADDRESS -> "address"
             KIND_COORDINATES -> "coordinates"
+            KIND_SEARCH -> "search"
             else -> kind.toString()
         }
 
@@ -351,6 +353,15 @@ internal object ClipboardClassifier {
         val addr = address(plain)
         if (addr != null) results.add(Result(KIND_ADDRESS, addr, display, null))
 
+        // 普通文字（一个词或一小段话）没有电话/链接/地址/快递等可执行内容时，
+        // 退化为「用浏览器搜索」；有可执行结果时不额外加搜索，避免一次复制弹太多条。
+        if (results.isEmpty()) {
+            val query = searchQuery(value)
+            if (query != null) {
+                results.add(Result(KIND_SEARCH, query, shorten(query, 140), null))
+            }
+        }
+
         // 只保留优先级最高的若干条，且同一个值不重复。
         val unique = mutableListOf<Result>()
         for (candidate in results) {
@@ -616,6 +627,31 @@ internal object ClipboardClassifier {
             if (normalized != null) return normalized
         }
         return null
+    }
+
+    // --- 普通文字搜索 ---------------------------------------------------------------
+
+    /** 普通文字搜索的最大长度：再长就不像「一个词/一小段话」了。 */
+    private const val SEARCH_MAX_CHARS = 120
+
+    /** 至少有一个字母或汉字才值得搜（纯数字/标点/emoji 不弹）。 */
+    private val SEARCHABLE = Regex("[A-Za-z\\u4e00-\\u9fa5]")
+
+    /** 折叠连续空白（含全角空格），多行文本压成一行再搜。 */
+    private val SEARCH_WHITESPACE = Regex("[\\s\\u3000]+")
+
+    private fun searchQuery(text: String?): String? {
+        if (text == null) return null
+        val normalized = SEARCH_WHITESPACE.replace(text, " ").trim()
+        if (normalized.length < 2 || normalized.length > SEARCH_MAX_CHARS) return null
+        if (!SEARCHABLE.containsMatchIn(normalized)) return null
+        // 超长、无空格、非中文的单个 token 更像密码/密钥/哈希，不做搜索建议。
+        if (normalized.length > 40 && !normalized.contains(' ') &&
+            !HAS_CJK.containsMatchIn(normalized)
+        ) {
+            return null
+        }
+        return normalized
     }
 
     private fun containsAny(value: String, words: Array<String>): Boolean {

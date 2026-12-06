@@ -25,6 +25,7 @@ internal class MaterialSuggestionIcon(val kind: Int) : Drawable() {
         const val LOCATION = 6
         const val KEEP_AWAKE = 7
         const val PHONE = 8
+        const val SEARCH = 9
 
         /** 字形设计坐标系的边长。 */
         private const val GLYPH_SIZE = 24f
@@ -49,6 +50,7 @@ internal class MaterialSuggestionIcon(val kind: Int) : Drawable() {
             LOCATION -> Color.rgb(229, 57, 53)
             KEEP_AWAKE -> Color.rgb(255, 179, 0)
             PHONE -> Color.rgb(67, 160, 71)
+            SEARCH -> Color.rgb(94, 53, 177)
             LINK -> Color.rgb(25, 118, 210)
             else -> Color.rgb(25, 118, 210)
         }
@@ -97,6 +99,7 @@ internal class MaterialSuggestionIcon(val kind: Int) : Drawable() {
             LOCATION -> drawLocation(canvas)
             KEEP_AWAKE -> drawKeepAwake(canvas)
             PHONE -> drawPhone(canvas)
+            SEARCH -> drawSearch(canvas)
             LINK -> drawLink(canvas)
             else -> drawLink(canvas)
         }
@@ -213,6 +216,12 @@ internal class MaterialSuggestionIcon(val kind: Int) : Drawable() {
         path.cubicTo(9.18f, 7.92f, 9.1f, 8.31f, 8.82f, 8.59f)
         path.close()
         canvas.drawPath(path, fillPaint)
+    }
+
+    /** Material「search」放大镜。 */
+    private fun drawSearch(canvas: Canvas) {
+        canvas.drawCircle(10.5f, 10.5f, 5.2f, strokePaint)
+        canvas.drawLine(14.4f, 14.4f, 19.2f, 19.2f, strokePaint)
     }
 
     override fun setAlpha(alpha: Int) {

@@ -14,6 +14,7 @@ import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Straighten
 import androidx.compose.material.icons.rounded.SwipeRight
 import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +49,7 @@ internal fun RadialSettingsScreen(
 
     onRadialInteractionEnabledChange: (Boolean) -> Unit,
     onRadialKeepOpenChange: (Boolean) -> Unit,
+    onRadialHideMoreChange: (Boolean) -> Unit,
     onPauseInLandscapeChange: (Boolean) -> Unit,
     onPauseInGameModeChange: (Boolean) -> Unit,
     onPauseInKeyboardChange: (Boolean) -> Unit,
@@ -112,6 +114,14 @@ internal fun RadialSettingsScreen(
                     onClick = onNavigateToPinnedApps,
                     enabled = rowEnabled,
                     startAction = { PreferenceIcon(Icons.Rounded.Apps, rowEnabled) },
+                )
+                SwitchPreference(
+                    checked = state.settings.radialHideMore,
+                    onCheckedChange = onRadialHideMoreChange,
+                    title = stringResource(R.string.radial_hide_more_title),
+                    summary = stringResource(R.string.radial_hide_more_summary),
+                    enabled = rowEnabled,
+                    startAction = { PreferenceIcon(Icons.Rounded.VisibilityOff, rowEnabled) },
                 )
                 ListChoicePreference(
                     title = stringResource(R.string.corner_trigger_side_title),

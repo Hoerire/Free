@@ -400,6 +400,31 @@ internal class ImmediateSuggestionController(
                 return
             }
 
+            ClipboardClassifier.KIND_SEARCH -> {
+                val query = result.value
+                val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8)
+                // 固定用 Bing：ACTION_WEB_SEARCH 会跟随浏览器的默认搜索引擎，
+                // 在 ColorOS 上会落到 Google（用户实测反馈），这里直接给 Bing 的搜索 URL。
+                val uri = Uri.parse("https://www.bing.com/search?q=" + encoded)
+                val browser = browserTargetFor(uri)
+                val intent = if (browser?.activityInfo != null) {
+                    Intent(Intent.ACTION_VIEW, uri).setClassName(
+                        browser.activityInfo.packageName,
+                        browser.activityInfo.name,
+                    )
+                } else {
+                    Intent(Intent.ACTION_VIEW, uri)
+                }
+                if (packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY) == null) {
+                    return
+                }
+                val body = if (query.length <= 40) query else query.substring(0, 40) + "…"
+                showClipboardIntentSuggestion(
+                    id, intent, "用 Bing 搜索", body, MaterialSuggestionIcon.SEARCH,
+                )
+                return
+            }
+
             ClipboardClassifier.KIND_SHOPPING,
             ClipboardClassifier.KIND_LINK -> {
                 val shopping = result.kind == ClipboardClassifier.KIND_SHOPPING

@@ -1,7 +1,9 @@
 package io.github.hoerire.free.bubble
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** 分享链接要能认到具体应用，而不是一律落到浏览器。 */
@@ -67,6 +69,44 @@ class ClipboardClassifierTest {
     @Test
     fun unknownHostStaysGeneric() {
         assertNull(link("https://example.invalid/abc").appPackage)
+    }
+
+    @Test
+    fun plainWordBecomesBrowserSearch() {
+        val result = ClipboardClassifier.classifyAll("无线耳机").single()
+        assertEquals(ClipboardClassifier.KIND_SEARCH, result.kind)
+        assertEquals("无线耳机", result.value)
+    }
+
+    @Test
+    fun shortPassageIsCollapsedForSearch() {
+        val result = ClipboardClassifier.classifyAll("  明天   下午三点 开会\n记得带电脑 ").single()
+        assertEquals(ClipboardClassifier.KIND_SEARCH, result.kind)
+        assertEquals("明天 下午三点 开会 记得带电脑", result.value)
+    }
+
+    @Test
+    fun actionableContentDoesNotAddSearch() {
+        assertFalse(
+            ClipboardClassifier.classifyAll("https://example.com/a")
+                .any { it.kind == ClipboardClassifier.KIND_SEARCH },
+        )
+        assertFalse(
+            ClipboardClassifier.classifyAll("13800138000")
+                .any { it.kind == ClipboardClassifier.KIND_SEARCH },
+        )
+    }
+
+    @Test
+    fun meaninglessTextDoesNotBecomeSearch() {
+        assertTrue(ClipboardClassifier.classifyAll("！！！").isEmpty())
+        assertTrue(ClipboardClassifier.classifyAll("123456").isEmpty())
+        assertTrue(ClipboardClassifier.classifyAll("😀😀").isEmpty())
+    }
+
+    @Test
+    fun overlongTextIsNotSearch() {
+        assertTrue(ClipboardClassifier.classifyAll("测".repeat(121)).isEmpty())
     }
 
     @Test

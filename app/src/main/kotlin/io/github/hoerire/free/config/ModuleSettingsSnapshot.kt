@@ -121,6 +121,8 @@ internal data class ModuleSettingsSnapshot(
     val autoDockPackages: List<String> = emptyList(),
     /** 菜单呼出后未选择任何条目时保持显示，不自动收起。 */
     val radialKeepOpen: Boolean = ModulePreferences.DEFAULT_RADIAL_KEEP_OPEN,
+    /** 底角圆盘不再显示「更多」入口，只保留应用格。 */
+    val radialHideMore: Boolean = ModulePreferences.DEFAULT_RADIAL_HIDE_MORE,
     /** 底角手势总开关：关闭后底角不再呼出菜单，其余配置保留。 */
     val radialInteractionEnabled: Boolean = ModulePreferences.DEFAULT_RADIAL_INTERACTION_ENABLED,
     /** 灵动小窗总开关：关闭后所有小窗改写一并退出，其余配置保留。 */
@@ -438,6 +440,7 @@ internal data class ModuleSettingsSnapshot(
             // 旧的总开关：不再写，升级后清掉。
             .remove(ModulePreferences.KEY_DRAG_UNLOCK)
             .putBoolean(ModulePreferences.KEY_RADIAL_KEEP_OPEN, radialKeepOpen)
+            .putBoolean(ModulePreferences.KEY_RADIAL_HIDE_MORE, radialHideMore)
             .putBoolean(ModulePreferences.KEY_RADIAL_SHIMMER_ENABLED, radialShimmerEnabled)
             .putString(ModulePreferences.KEY_RADIAL_SHIMMER, radialShimmer.encode())
             .putBoolean(ModulePreferences.KEY_RADIAL_BREATHING_ENABLED, radialBreathingEnabled)
@@ -877,6 +880,10 @@ internal data class ModuleSettingsSnapshot(
                 radialKeepOpen = preferences.getBoolean(
                     ModulePreferences.KEY_RADIAL_KEEP_OPEN,
                     ModulePreferences.DEFAULT_RADIAL_KEEP_OPEN,
+                ),
+                radialHideMore = preferences.getBoolean(
+                    ModulePreferences.KEY_RADIAL_HIDE_MORE,
+                    ModulePreferences.DEFAULT_RADIAL_HIDE_MORE,
                 ),
                 radialInteractionEnabled = preferences.getBoolean(
                     ModulePreferences.KEY_RADIAL_INTERACTION_ENABLED,

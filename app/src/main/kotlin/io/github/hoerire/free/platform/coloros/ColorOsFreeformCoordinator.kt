@@ -371,6 +371,7 @@ internal class ColorOsFreeformCoordinator(
                 expandDurationMs = lastSettings.radialExpandDurationMs,
                 retractDurationMs = lastSettings.radialRetractDurationMs,
                 keepOpen = false,
+                hideMore = lastSettings.radialHideMore,
                 shimmerEnabled = lastSettings.radialShimmerEnabled,
                 shimmer = lastSettings.radialShimmer,
                 breathingEnabled = lastSettings.radialBreathingEnabled,
@@ -442,6 +443,7 @@ internal class ColorOsFreeformCoordinator(
         // 长按静音被关掉（或模块整体停用）时把还静着的应用恢复回去，否则会永久没声音。
         if (!settings.longPressMuteEffective) windowGestures.releaseAll()
         overlay?.setBackdropAlpha(ModulePreferences.backdropShadeAlpha(settings.backdropLevel))
+        overlay?.setHideMore(settings.radialHideMore)
         // monitor 只看"模块是否启用 + 底角手势是否开启 + 角落是否开启"，不再看环境：
         // 环境判定本来就分两层（isInCornerZone 与 handlePointerEvent 都会拒），
         // 若这里还按环境决定是否注销，改设置时一旦环境判定暂时为 false，
@@ -1205,6 +1207,7 @@ internal class ColorOsFreeformCoordinator(
                 expandDurationMs = lastSettings.radialExpandDurationMs,
                 retractDurationMs = lastSettings.radialRetractDurationMs,
                 keepOpen = keepOpen,
+                hideMore = lastSettings.radialHideMore,
                 shimmerEnabled = lastSettings.radialShimmerEnabled,
                 shimmer = lastSettings.radialShimmer,
                 breathingEnabled = lastSettings.radialBreathingEnabled,

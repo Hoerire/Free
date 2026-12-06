@@ -7,7 +7,6 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
-import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -27,6 +26,9 @@ import java.util.Locale
 /** 滚动条左右两端渐隐的宽度（dp）：窄屏上按可视宽度的 1/2 再收。 */
 private const val STATUS_TICKER_EDGE_FADE_DP = 10f
 
+/** 旋转/宿主尺寸变化后，等布局动画落定再重开滚动条。 */
+private const val HOST_RELAYOUT_RESTART_MS = 320L
+
 /**
  * 融入状态栏的滚动通知组件（类似 lyricon 的状态栏歌词）。
  * 不创建独立浮层，而是直接以子视图插入状态栏通知区，并替换时钟位置：
@@ -37,6 +39,16 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
     private val ticker: TickerView = TickerView(context)
     private var hasText = false
     private var host: ViewGroup? = null
+
+    /** 时钟最后一次可见时的纵向几何（显示滚动条时时钟会被藏起来，必须提前记住）。 */
+    private var clockTopPx = -1
+    private var clockHeightPx = 0
+
+    /** 宿主尺寸监听：旋转/分辨率变化时重排（滚动中旋转会沿用旧宽度，右半截被裁）。 */
+    private var hostLayoutOwner: View? = null
+    private var hostLayoutListener: View.OnLayoutChangeListener? = null
+    private var lastHostWidth = 0
+    private var lastHostHeight = 0
     private var overlayAttached = false
     private var clockView: TextView? = null
     private var pendingText: String? = null
@@ -59,7 +71,6 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
     private var displayRounds = 1
     private var completedRounds = 0
     private var finishedAction: (() -> Unit)? = null
-    private val fluidCloudBounds = Rect()
 
     init {
         orientation = LinearLayout.HORIZONTAL
@@ -216,19 +227,27 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         if (host === parent && overlayAttached) return
         detachOverlay()
         host = parent
+        captureClockGeometry()
+        installHostLayoutListener(parent)
         attachClockStyle(parent)
         // 画在时钟与图标子视图之上，但不参与 ColorOS 容器的
         // 测量与子视图顺序规则。
         parent.overlay.add(this)
         overlayAttached = true
-        var left = clockOffsetInHost(false)
+        val left = clockOffsetInHost(false)
         val height = tickerRowHeight()
         val top = centeredTopInHost(height)
-        var right = tickerRightBoundary(parent)
-        val tickerBounds = resolveFluidCloudAvoidance(parent, left, right, top, height)
-        left = tickerBounds[0]
-        right = tickerBounds[1]
+        val right = tickerRightBoundary(parent)
         val width = Math.max(1, right - left)
+        ModuleLog.debug("BubbleNotify") {
+            "STATUS_TICKER_ATTACH host=" + parent.javaClass.simpleName +
+                " h=" + parent.height + " mh=" + parent.measuredHeight +
+                " sbh=" + statusBarHeight() +
+                " clockH=" + (clock?.height ?: -1) +
+                " clockTop=" + clockOffsetInHost(true) +
+                " tickerH=" + height + " top=" + top +
+                " l=" + left + " r=" + right
+        }
         val textWidth = Math.max(1, width - paddingLeft - paddingRight)
         contentWidth = Math.max(1, textWidth - ticker.paddingLeft - ticker.paddingRight)
         ticker.visibility = View.VISIBLE
@@ -276,6 +295,32 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         scheduleOverlayKeepAlive()
     }
 
+    /** 按当前时钟与宿主几何重排滚动条；返回 false 表示宿主还没量好。 */
+    private fun applyTickerBounds(): Boolean {
+        if (!overlayAttached) return false
+        val currentHost = host ?: return false
+        val clock = clockView
+        if (clock == null || clock.parent == null) {
+            val found = findClockView(currentHost)
+            if (found is TextView) attachClockStyle(currentHost)
+        }
+        if (currentHost.measuredWidth <= 0) return false
+        captureClockGeometry()
+        val left = clockOffsetInHost(false)
+        val height = tickerRowHeight()
+        val top = centeredTopInHost(height)
+        val right = tickerRightBoundary(currentHost)
+        val width = Math.max(1, right - left)
+        val textWidth = Math.max(1, width - paddingLeft - paddingRight)
+        contentWidth = Math.max(1, textWidth - ticker.paddingLeft - ticker.paddingRight)
+        ModuleLog.debug("BubbleNotify") {
+            "STATUS_TICKER_BOUNDS l=" + left + " r=" + right + " w=" + width +
+                " t=" + top + " h=" + height + " cw=" + contentWidth
+        }
+        applyLayout(left, top, width, height)
+        return true
+    }
+
     private fun relayoutOverlay() {
         if (!overlayAttached) return
         val currentHost = host ?: return
@@ -287,18 +332,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             val found = findClockView(currentHost)
             if (found is TextView) attachClockStyle(currentHost)
         }
-        if (currentHost.measuredWidth <= 0) return
-        var left = clockOffsetInHost(false)
-        val height = tickerRowHeight()
-        val top = centeredTopInHost(height)
-        var right = tickerRightBoundary(currentHost)
-        val tickerBounds = resolveFluidCloudAvoidance(currentHost, left, right, top, height)
-        left = tickerBounds[0]
-        right = tickerBounds[1]
-        val width = Math.max(1, right - left)
-        val textWidth = Math.max(1, width - paddingLeft - paddingRight)
-        contentWidth = Math.max(1, textWidth - ticker.paddingLeft - ticker.paddingRight)
-        applyLayout(left, top, width, height)
+        if (!applyTickerBounds()) return
         if (hasText) {
             hideStatusBarPeers(currentHost)
             copyClockStyle()
@@ -442,7 +476,76 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         }
     }
 
+    private fun installHostLayoutListener(view: View) {
+        if (hostLayoutOwner === view) return
+        removeHostLayoutListener()
+        lastHostWidth = view.width
+        lastHostHeight = view.height
+        val listener =
+            View.OnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
+                val w = r - l
+                val h = b - t
+                val changed =
+                    kotlin.math.abs(w - lastHostWidth) >= dp(24f) ||
+                        kotlin.math.abs(h - lastHostHeight) >= dp(8f)
+                lastHostWidth = w
+                lastHostHeight = h
+                if (changed) onHostGeometryChanged()
+            }
+        hostLayoutOwner = view
+        hostLayoutListener = listener
+        view.addOnLayoutChangeListener(listener)
+    }
+
+    private fun removeHostLayoutListener() {
+        val owner = hostLayoutOwner
+        val listener = hostLayoutListener
+        if (owner != null && listener != null) {
+            runCatching { owner.removeOnLayoutChangeListener(listener) }
+        }
+        hostLayoutOwner = null
+        hostLayoutListener = null
+    }
+
+    /**
+     * 宿主宽高变了（旋转/分辨率）：滚动条还按旧方向的宽度画，右侧会被屏幕边缘裁掉。
+     * 时钟此刻被我们藏着、量不到新位置，所以先收起、等宿主完成布局，再按新几何重开这一条。
+     */
+    private fun onHostGeometryChanged() {
+        if (!hasText) return
+        val text = fullText
+        val rounds = displayRounds
+        val speed = scrollPxPerSecond.toInt()
+        val callback = finishedAction
+        finishedAction = null
+        runCatching { removeImmediately(force = true) }
+        finishedAction = callback
+        handler.postDelayed(
+            {
+                if (!hasText) runCatching { show(text, rounds, speed) }
+            },
+            HOST_RELAYOUT_RESTART_MS,
+        )
+    }
+
+    /** 记住时钟的纵向位置与高度；必须在 hideStatusBarPeers 之前调用。 */
+    private fun captureClockGeometry() {
+        val clock = clockView ?: return
+        // 上一条滚动结束时时钟还在 160ms 回位动画里（translationY 为负、alpha 未满），
+        // 这时读到的位置是屏幕外，不能当基准；保留上一次可见时的几何。
+        if (clock.visibility != View.VISIBLE) return
+        if (clock.translationY != 0f || clock.alpha < 0.99f) return
+        val h = clock.height
+        if (h <= 0) return
+        clockTopPx = clockOffsetInHost(true)
+        clockHeightPx = h
+    }
+
     private fun tickerRowHeight(): Int {
+        // 优先用时钟高度：滚动条要和时钟同高同中心，而不是和宿主容器中心对齐。
+        if (clockHeightPx > 0) {
+            return Math.max(dp(18f), Math.min(statusBarHeight(), clockHeightPx))
+        }
         val currentHost = host
         var hostHeight = currentHost?.height ?: 0
         if (hostHeight <= 0 && currentHost != null) hostHeight = currentHost.measuredHeight
@@ -456,10 +559,27 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
     }
 
     private fun centeredTopInHost(height: Int): Int {
+        // 与时钟中心对齐：top + height/2 == clockTop + clockHeight/2。
+        if (clockTopPx >= 0 && clockHeightPx > 0) {
+            val aligned = clockTopPx + (clockHeightPx - height) / 2
+            if (aligned >= 0) {
+                ModuleLog.debug("BubbleNotify") {
+                    "STATUS_TICKER_ALIGN clockTop=" + clockTopPx + " clockH=" + clockHeightPx +
+                        " tickerH=" + height + " top=" + aligned
+                }
+                return aligned
+            }
+        }
         val currentHost = host
         var hostHeight = currentHost?.height ?: 0
         if (hostHeight <= 0 && currentHost != null) hostHeight = currentHost.measuredHeight
-        if (hostHeight > 0) return Math.max(0, (hostHeight - height) / 2 + dp(4f))
+        if (hostHeight > 0) {
+            val top = Math.max(0, (hostHeight - height) / 2 + dp(4f))
+            ModuleLog.debug("BubbleNotify") {
+                "STATUS_TICKER_TOP hostH=" + hostHeight + " tickerH=" + height + " top=" + top
+            }
+            return top
+        }
         // 首次布局前先把这一行放在状态栏原点，
         // 等宿主有了高度，再由延后的一次布局把它居中。
         return dp(4f)
@@ -483,125 +603,6 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
                 " left=" + clockOffsetInHost(false) + " right=" + right
         }
         return right
-    }
-
-    /**
-     * 让滚动条落在状态栏里没有被可见流体云胶囊占据的那一段。
-     * 某些版本里胶囊是独立的 SystemUI 窗口，所以先在屏幕坐标里算出来，
-     * 再换回浮层宿主的本地坐标系。
-     */
-    private fun resolveFluidCloudAvoidance(
-        parent: ViewGroup?,
-        left: Int,
-        right: Int,
-        top: Int,
-        height: Int,
-    ): IntArray {
-        if (parent == null || right <= left) return intArrayOf(left, right)
-        val cloud = findFluidCloudBounds() ?: return intArrayOf(left, right)
-        try {
-            val hostLocation = IntArray(2)
-            parent.getLocationOnScreen(hostLocation)
-            val row = Rect(
-                hostLocation[0] + left,
-                hostLocation[1] + top,
-                hostLocation[0] + right,
-                hostLocation[1] + top + height,
-            )
-            if (!Rect.intersects(row, cloud)) return intArrayOf(left, right)
-            val gap = dp(6f)
-            val cloudLeft = cloud.left - hostLocation[0]
-            val cloudRight = cloud.right - hostLocation[0]
-            val leftWidth = Math.max(0, Math.min(right, cloudLeft - gap) - left)
-            val rightWidth = Math.max(0, right - Math.max(left, cloudRight + gap))
-            // 优先用更宽的无遮挡区间；两段都窄时
-            // 保留较宽的一段，交给现有的分页逻辑处理。
-            if (rightWidth > leftWidth) {
-                val newLeft = Math.min(right, cloudRight + gap)
-                return intArrayOf(newLeft, right)
-            }
-            val newRight = Math.max(left, cloudLeft - gap)
-            return intArrayOf(left, newRight)
-        } catch (ignored: Throwable) {
-            return intArrayOf(left, right)
-        }
-    }
-
-    private fun findFluidCloudBounds(): Rect? {
-        fluidCloudBounds.setEmpty()
-        try {
-            val globalClass = Class.forName("android.view.WindowManagerGlobal")
-            val getInstance = globalClass.getMethod("getInstance")
-            val getWindowViews = globalClass.getMethod("getWindowViews")
-            val global = getInstance.invoke(null)
-            val roots = if (global == null) null else getWindowViews.invoke(global)
-            if (roots !is List<*>) return null
-            for (root in roots) {
-                if (root !is View) continue
-                val found = findFluidCloudInView(root) ?: continue
-                if (fluidCloudBounds.isEmpty() ||
-                    found.width() * found.height() >
-                    fluidCloudBounds.width() * fluidCloudBounds.height()
-                ) {
-                    fluidCloudBounds.set(found)
-                }
-            }
-        } catch (ignored: Throwable) {
-        }
-        return if (fluidCloudBounds.isEmpty()) null else Rect(fluidCloudBounds)
-    }
-
-    private fun findFluidCloudInView(view: View?): Rect? {
-        if (view == null) return null
-        if (view === this || view.visibility != View.VISIBLE ||
-            view.alpha < 0.05f || view.width <= 0 || view.height <= 0
-        ) {
-            return null
-        }
-        var identity = view.javaClass.name.lowercase(Locale.ROOT)
-        try {
-            val id = view.id
-            if (id != View.NO_ID && id != 0) {
-                val entry = view.resources.getResourceEntryName(id)
-                if (entry != null) identity += " " + entry.lowercase(Locale.ROOT)
-            }
-        } catch (ignored: Throwable) {
-        }
-        val tag = view.tag
-        if (tag != null) identity += " " + tag.toString().lowercase(Locale.ROOT)
-        val capsule = identity.contains("fluid") || identity.contains("capsule") ||
-            identity.contains("seedling") || identity.contains("mini_capsule") ||
-            identity.contains("smartcapsule") || identity.contains("smart_capsule") ||
-            identity.contains("fluid_cloud") || identity.contains("fluidcloud") ||
-            identity.contains("floating_cloud") || identity.contains("notificationcapsule") ||
-            identity.contains("statusbarcapsule") || identity.contains("dynamicisland")
-        var own: Rect? = null
-        if (capsule && view.height <= dp(180f) &&
-            view.width >= dp(24f) &&
-            view.width <= Math.round(resources.displayMetrics.widthPixels * 0.82f) &&
-            view.height >= dp(18f)
-        ) {
-            val location = IntArray(2)
-            view.getLocationOnScreen(location)
-            own = Rect(
-                location[0],
-                location[1],
-                location[0] + view.width,
-                location[1] + view.height,
-            )
-        }
-        if (view is ViewGroup) {
-            for (i in 0 until view.childCount) {
-                val child = findFluidCloudInView(view.getChildAt(i))
-                val current = own
-                if (child != null && (current == null ||
-                        child.width() * child.height() > current.width() * current.height())
-                ) {
-                    own = child
-                }
-            }
-        }
-        return own
     }
 
     /** 从状态栏时钟复制字体与颜色；找不到时钟时退回到状态栏前景色。 */
@@ -646,6 +647,9 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             return
         }
         if (!overlayAttached) attachTo(currentHost)
+        // 分辨率/密度/宿主尺寸可能在两条滚动之间变过：每次显示都按当前几何重排一次，
+        // 不能沿用上一条留下的 top/height（改分辨率后时钟位置和状态栏高度都会变）。
+        applyTickerBounds()
         visibility = View.VISIBLE
         animate().cancel()
         alpha = 1f
@@ -654,6 +658,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         scrollPxPerSecond =
             ModulePreferences.coerceStatusScrollSpeed(speedPxPerSecond).toFloat()
         completedRounds = 0
+        captureClockGeometry()
         hideStatusBarPeers(currentHost)
         copyClockStyle()
         fullText = text
@@ -826,6 +831,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
 
     private fun detachOverlay() {
         handler.removeCallbacks(overlayKeepAliveAction)
+        removeHostLayoutListener()
         restorePeers()
         val currentHost = host
         if (currentHost != null && overlayAttached) {

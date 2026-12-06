@@ -108,6 +108,7 @@ class MainActivity : ComponentActivity() {
                     onRadialInteractionEnabledChange = repository::setRadialInteractionEnabled,
                     onZoomInteractionEnabledChange = repository::setZoomInteractionEnabled,
                     onRadialKeepOpenChange = repository::setRadialKeepOpen,
+                onRadialHideMoreChange = repository::setRadialHideMore,
                     onSecondaryGroupSideChange = repository::setSecondaryGroupSide,
                     onRadialShimmerEnabledChange = repository::setRadialShimmerEnabled,
                     onRadialShimmerChange = repository::setRadialShimmer,

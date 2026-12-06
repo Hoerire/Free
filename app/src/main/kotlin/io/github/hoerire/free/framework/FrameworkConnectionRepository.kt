@@ -140,6 +140,9 @@ internal class FrameworkConnectionRepository(private val context: Context) {
     fun setRadialKeepOpen(enabled: Boolean) =
         updateSettings { it.copy(radialKeepOpen = enabled) }
 
+    fun setRadialHideMore(enabled: Boolean) =
+        updateSettings { it.copy(radialHideMore = enabled) }
+
     /** 底角手势总开关：关闭后底角不再呼出菜单。 */
     fun setRadialInteractionEnabled(enabled: Boolean) =
         updateSettings { it.copy(radialInteractionEnabled = enabled) }

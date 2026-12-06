@@ -50,6 +50,8 @@
     <string name="radial_settings_title">底角手势</string>
     <string name="radial_settings_summary">呼出位置与命中判定</string>
     <string name="radial_apps_title">底角应用</string>
+    <string name="radial_hide_more_title">隐藏更多</string>
+    <string name="radial_hide_more_summary">圆盘里不再显示「更多」入口，最多只保留 7 个应用格</string>
     <string name="radial_apps_empty_summary">未固定快捷项，菜单中仅显示“更多”</string>
     <string name="radial_apps_count_summary">已固定 %1$d 项</string>
     <string name="radial_group_default">默认组</string>
@@ -400,7 +402,7 @@
     <string name="bubble_suggestion_app_install_title">应用安装</string>
     <string name="bubble_suggestion_app_install_summary">新安装应用后建议打开</string>
     <string name="bubble_suggestion_clipboard_title">复制内容</string>
-    <string name="bubble_suggestion_clipboard_summary">识别复制内容（电话/链接/地址/快递）；默认关闭</string>
+    <string name="bubble_suggestion_clipboard_summary">识别复制内容（电话/链接/地址/快递/普通文字搜索）；默认关闭</string>
     <string name="bubble_suggestion_keep_awake_title">保持常亮</string>
     <string name="bubble_suggestion_keep_awake_summary">屏幕将要变暗时点一下，弹出气泡把屏幕钉住</string>
     <string name="bubble_skip_title">免打扰</string>
