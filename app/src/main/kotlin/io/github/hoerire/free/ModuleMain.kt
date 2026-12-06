@@ -118,6 +118,8 @@ class ModuleMain : XposedModule() {
                     "_pbMode" + settings.predictiveBackMode.storedValue +
                     // 气泡「只通知模式」：开启后气泡不接收触摸、到点直接消失。
                     "_noti" + settings.bubbleNoticeOnly +
+                    // 接管全屏：SystemUI 侧拦截解锁时的全屏拉起，改用气泡呈现。
+                    "_fsi" + settings.takeoverFullscreenActive +
                     // 滚动通知的过滤列表条数：为 0 时表内应用照常滚，排查过滤不生效先看这一位。
                     "_ssf" + settings.statusScrollExcluded.size +
                     // 自动贴边：开关（名单非空即开）与名单条数。

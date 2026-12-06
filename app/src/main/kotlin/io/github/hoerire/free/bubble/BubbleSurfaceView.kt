@@ -154,6 +154,7 @@ internal class BubbleSurfaceView(
     private var imeRestoreY = 0
     private var outgoingIcon: Drawable? = null
     private var incomingIcon: Drawable? = null
+
     private var downWindowX = 0
     private var downWindowY = 0
 
@@ -875,8 +876,8 @@ internal class BubbleSurfaceView(
         val y = cy + rim * dirY
         canvas.save()
         canvas.scale(appBadgeScale, appBadgeScale, x, y)
-        // 应用自身的桌面图标原样绘制：不加圆形遮罩、不加背景圆盘，
-        // 让角标与桌面、最近任务里的图标一致。
+        // 角标原样绘制：这张图是「应用图标 + 分身/主应用角标」的合成位图，
+        // 裁圆会把分身角标切掉，也会影响主应用/分身的区分。
         setBadgeBounds(badge, x - half, y - half, x + half, y + half)
         badge.alpha = 255
         badge.draw(canvas)
@@ -1033,7 +1034,9 @@ internal class BubbleSurfaceView(
         val radius = dp(ICON_RADIUS_DP) * iconScale
         if (incomingIcon == null || outgoingIcon == null) {
             val icon = notificationIcon
-            if (icon != null) BubbleIconRenderer.draw(canvas, icon, cx, cy, radius, iconClip)
+            if (icon != null) {
+                BubbleIconRenderer.draw(canvas, icon, cx, cy, radius, iconClip)
+            }
             return
         }
         val progress = smooth(iconTransition)
@@ -1751,6 +1754,7 @@ internal class BubbleSurfaceView(
         private const val VIEW_DP = 92f
         private const val CORE_RADIUS_DP = 29f
         private const val ICON_RADIUS_DP = 20f
+
 
         /** 长按后转为「展开队列」的上滑位移。 */
         private const val EXPAND_SWIPE_DP = 22f

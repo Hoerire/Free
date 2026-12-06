@@ -10,6 +10,20 @@ internal data class BubblePayload(
     val appName: String,
     val title: String,
     val body: String,
+    /**
+     * 是否显示右下角的应用角标。
+     *
+     * 取到大图头像时才显示（头像 + 应用角标是消息类气泡的常规样子）；
+     * 取不到头像时中心图标本身就是应用图标，再叠一个同样的角标属于重复，且会显得杂乱。
+     */
+    val showAppBadge: Boolean = true,
+    /**
+     * 中心图标是否就是「应用图标」（没取到头像）。
+     *
+     * 应用图标位图通常自带一圈留白/白底，直接画会显得又小又方；
+     * 这类图标绘制时需要放大铺满圆形，边角由圆形裁剪切掉。
+     */
+    val iconIsApp: Boolean = false,
 ) {
     val hasContent: Boolean get() = title.isNotEmpty() || body.isNotEmpty()
 }
@@ -25,6 +39,13 @@ internal data class BubbleItem(
     val timeoutOverride: Int? = null,
     /** 建议 id（如 flashlight / clipboard:phone）；普通通知为 null。 */
     val suggestionId: String? = null,
+    /**
+     * 通话类通知（category=call / voip 通道）。
+     *
+     * 通话是特殊状态：用户没接听、或对方没挂断时，气泡与内容卡都不能自动收起/变暗，
+     * 否则来电提示会在响铃中途消失。等通知被移除（接听/挂断/用户划掉）再收。
+     */
+    val isCall: Boolean = false,
 ) {
     val notificationKey: String? get() = identity.notificationKey
     val packageName: String get() = identity.packageName

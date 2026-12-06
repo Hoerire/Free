@@ -50,12 +50,28 @@ internal class BubblePayloadFactory(private val context: Context) {
                     context.packageManager.getApplicationInfo(packageName, 0)
                         .loadIcon(context.packageManager)
                 }.getOrNull()
-        val icon =
+        // 气泡中心的图标优先用「无角标」的应用图标：
+        // 带角标的那张是「图标 + 小角标」合成的位图，图标本体在画布里是缩进过的，
+        // 直接画进圆形气泡时圆形裁剪切不到它，看起来就是方的。角标另有 appBadge 单独绘制。
+        val plainAppIcon =
+            runCatching {
+                userContext.packageManager.getApplicationInfo(packageName, 0)
+                    .loadIcon(userContext.packageManager)
+            }.getOrNull()
+        // 头像（大图）优先：取到时中心显示头像，右下角显示应用角标。
+        val avatarIcon =
             runCatching { notification.getLargeIcon()?.loadDrawable(packageContext) }.getOrNull()
                 ?: personIcon(notification, packageContext)
                 ?: shortcutIcon(sbn)
+        // 没有头像时用「通知里的图标」（通知中心展示的那一张），
+        // 不要拿桌面启动器的合成图标——那张为了放角标整体缩小过，画进气泡会显得又小又方。
+        val notificationIcon =
+            runCatching { notification.getSmallIcon()?.loadDrawable(packageContext) }.getOrNull()
+        val icon =
+            avatarIcon
+                ?: notificationIcon
+                ?: plainAppIcon
                 ?: appIcon
-                ?: runCatching { notification.getSmallIcon()?.loadDrawable(packageContext) }.getOrNull()
                 ?: runCatching { context.getDrawable(android.R.drawable.sym_def_app_icon) }.getOrNull()
         val extras = notification.extras
         val title: String
@@ -92,7 +108,16 @@ internal class BubblePayloadFactory(private val context: Context) {
             title = resolvedTitle?.toString().orEmpty()
             body = resolvedBody?.toString().orEmpty()
         }
-        return BubblePayload(icon, appIcon, label, title, body)
+        // 取不到头像时中心图标就是应用图标，不再叠加右下角角标。
+        return BubblePayload(
+            icon,
+            appIcon,
+            label,
+            title,
+            body,
+            showAppBadge = avatarIcon != null,
+            iconIsApp = avatarIcon == null,
+        )
     }
 
     /** 同一张 Drawable 被多个气泡共享时，动画会互相改 bounds；取一份可变的副本。 */

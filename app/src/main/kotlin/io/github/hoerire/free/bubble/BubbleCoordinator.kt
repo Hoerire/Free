@@ -63,6 +63,18 @@ internal class BubbleCoordinator(
     private var pipelineAttempts = 0
     private var headsUpAttempts = 0
 
+    // ---- 通话结束检测 ---------------------------------------------------------
+    // 微信挂断后不会撤销 voip 通知（实测 id 一直 ONGOING|INSISTENT、category=call），
+    // 只靠通知移除会让气泡永远留着。通话期间 AudioManager.mode 是 IN_COMMUNICATION，
+    // 挂断回到 NORMAL；连续两次采样都是 NORMAL 就收掉来电气泡。
+    private val audioManager by lazy {
+        context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+    }
+    private var callPollScheduled = false
+    private var callAudioActive = false
+    private var callAudioIdleTicks = 0
+    private val callPollAction = Runnable { pollCallAudio() }
+
     /** 最近一次气泡落点：方向切换时复用同方向的运行位置。 */
     private var runtimeX = 0
     private var runtimeY = 0
@@ -158,27 +170,54 @@ internal class BubbleCoordinator(
 
     override fun onPosted(sbn: StatusBarNotification) {
         runCatching {
-            // 气泡关掉、只剩状态栏滚动时也要继续收通知。
-            if (!settings.active && !settings.statusScrollActive) return
             val packageName = sbn.packageName ?: return
             if (isIgnoredPackage(packageName)) return
             val notification = sbn.notification ?: return
+            // 「来电通知」是独立选项：气泡/滚动都关掉时仍然要接管来电。
+            val callTakeover =
+                settings.takeoverFullscreen &&
+                    CallNotificationGuard.isCallNotification(notification)
+            // 气泡关掉、只剩状态栏滚动（或只接管来电）时也要继续收通知。
+            if (!settings.active && !settings.statusScrollActive && !callTakeover) return
             if (!isBubbleEligible(notification)) return
             val identity = BubbleIdentity(packageName, sbn.userId, sbn.key)
-            val wantsBubble = settings.active && settings.accepts(identity)
+            // 「接管全屏」不受应用范围约束：被拦下的全屏通知（来电/邀请等）一律用气泡呈现，
+            // 否则没进白名单的应用会只剩响铃、屏幕上没有任何提示。
+            val fullscreenTakeover =
+                callTakeover && CallNotificationGuard.shouldTakeOver(context, packageName)
+            val wantsBubble =
+                (settings.active && settings.accepts(identity)) || fullscreenTakeover
             // 状态栏滚动是独立开关：所有应用都滚，不再受「应用范围」名单限制。
             val wantsTicker = settings.statusScrollActive
             if (!wantsBubble && !wantsTicker) return
-            environment.suppressionReason(packageName, sbn.userId, settings)?.let { reason ->
-                log("BUBBLE_SKIP_" + reason + "_" + packageName, null)
-                return
+            // 来电接管是独立选项：前台风控/游戏/免打扰都不能把它压掉，否则拦了全屏只剩响铃。
+            if (!callTakeover) {
+                environment.suppressionReason(packageName, sbn.userId, settings)?.let { reason ->
+                    log("BUBBLE_SKIP_" + reason + "_" + packageName, null)
+                    return
+                }
             }
             if (wantsBubble && isDuplicate(sbn.key)) return
             val payload = payloads.build(sbn)
             if (wantsTicker) statusTicker?.onPosted(sbn, payload)
             if (!wantsBubble) return
-            val item = BubbleItem(identity, payload, notification.contentIntent)
+            val item =
+                BubbleItem(
+                    identity = identity,
+                    payload = payload,
+                    contentIntent = notification.contentIntent,
+                    isCall = CallNotificationGuard.isCallNotification(notification),
+                )
             queue.add(item)
+            if (item.isCall) {
+                // 诊断：来电气泡用的是头像还是应用图标（决定图标怎么画）。
+                log(
+                    "BUBBLE_CALL_ICON_" + (if (item.payload.iconIsApp) "app" else "avatar") +
+                        "_" + packageName,
+                    null,
+                )
+                scheduleCallPoll()
+            }
             syncForegroundPolling()
             if (windows.bubble == null && transitioning == null) {
                 showHead()
@@ -195,7 +234,9 @@ internal class BubbleCoordinator(
             // 停止必须发生在队列判断之前：气泡关闭、只开滚动时这条通知从没进过气泡队列，
             // 原先「queue.remove 拿不到就 return」会让滚动一直转下去。
             statusTicker?.stopFor(key)
-            if (!BubbleRemovalPolicy.shouldDrop(reason)) return
+            // 通话气泡：任何移除原因都收（微信的通话通知生命周期不按常规走）。
+            val existing = queue.snapshot().firstOrNull { it.notificationKey == key }
+            if (existing?.isCall != true && !BubbleRemovalPolicy.shouldDrop(reason)) return
             val headBefore = queue.head
             val removed = queue.remove(key) ?: return
             if (headBefore?.notificationKey != key) {
@@ -246,7 +287,7 @@ internal class BubbleCoordinator(
             )
         }
         bubble.setIcon(item.payload.icon)
-        bubble.setAppBadge(item.payload.appIcon)
+        bubble.setAppBadge(payloadBadge(item))
         bubble.setDockingEnabled(
             !noticeOnly && !(item.suggestionId != null && settings.suggestionNoEdge),
         )
@@ -368,7 +409,7 @@ internal class BubbleCoordinator(
         val timeout = timeoutFor(item)
         bubble.updateTimeout(timeout.seconds, timeout.dim, timeout.dismiss, timeout.notice)
         bubble.setIconAnimated(item.payload.icon)
-        bubble.setAppBadge(item.payload.appIcon)
+        bubble.setAppBadge(payloadBadge(item))
         updateChildren()
         dismissPreview(animated = false)
         showPreview()
@@ -378,7 +419,7 @@ internal class BubbleCoordinator(
         bubble.popOut()
         shownItem = next
         bubble.setIconAnimated(next.payload.icon)
-        bubble.setAppBadge(next.payload.appIcon)
+        bubble.setAppBadge(payloadBadge(next))
         val timeout = timeoutFor(next)
         bubble.updateTimeout(timeout.seconds, timeout.dim, timeout.dismiss, timeout.notice)
         updateChildren()
@@ -550,12 +591,82 @@ internal class BubbleCoordinator(
 
     // ---- 内容卡 ---------------------------------------------------------------
 
+    /** 有通话气泡时每秒采样一次音频模式，挂断后收回。 */
+    private fun scheduleCallPoll() {
+        if (callPollScheduled) return
+        callPollScheduled = true
+        handler.postDelayed(callPollAction, 1_000L)
+    }
+
+    private fun pollCallAudio() {
+        callPollScheduled = false
+        if (queue.snapshot().none { it.isCall }) {
+            callAudioActive = false
+            callAudioIdleTicks = 0
+            return
+        }
+        val mode = runCatching { audioManager?.mode }.getOrNull()
+        val inCall =
+            mode == android.media.AudioManager.MODE_IN_COMMUNICATION ||
+                mode == android.media.AudioManager.MODE_IN_CALL
+        if (inCall) {
+            callAudioActive = true
+            callAudioIdleTicks = 0
+        } else if (callAudioActive) {
+            callAudioIdleTicks++
+            if (callAudioIdleTicks >= 2) {
+                callAudioActive = false
+                callAudioIdleTicks = 0
+                endCallBubbles("audio_idle")
+                return
+            }
+        }
+        callPollScheduled = true
+        handler.postDelayed(callPollAction, 1_000L)
+    }
+
+    /** 挂断：把队列里的通话条目全部摘掉，并按队首变化同步窗口。 */
+    private fun endCallBubbles(reason: String) {
+        val headBefore = queue.head
+        val callItems = queue.snapshot().filter { it.isCall }
+        if (callItems.isEmpty()) return
+        callItems.forEach { queue.remove(it.notificationKey) }
+        if (headBefore?.isCall != true) {
+            updateChildren()
+            return
+        }
+        dismissPreview(animated = false)
+        val next = queue.head
+        previewSuppressedFor = next?.identity
+        val current = windows.bubble
+        when {
+            current != null && next != null -> promoteInPlace(current, next)
+            current != null -> {
+                transitioning = current
+                rememberPosition(current)
+                current.dismiss()
+                handler.postDelayed({
+                    if (transitioning === current) transitioning = null
+                    windows.forgetBubble(current)
+                    showHead()
+                }, TRANSITION_DELAY_MS)
+            }
+            else -> showHead()
+        }
+        log("BUBBLE_CALL_ENDED_" + reason, null)
+    }
+
+    /** 角标只在中心显示头像时出现；中心已是应用图标就不再重复。 */
+    private fun payloadBadge(item: BubbleItem): android.graphics.drawable.Drawable? =
+        if (item.payload.showAppBadge) item.payload.appIcon else null
+
     private fun showPreview() {
-        if (!settings.previewActive) {
+        val item = queue.head ?: return
+        // 通话类内容卡不受「内容卡」开关与气泡总闸约束：来电必须有可见入口。
+        if (!settings.previewActive && !item.isCall) {
             log("BUBBLE_PREVIEW_SKIP_OFF", null)
             return
         }
-        val item = queue.head ?: return
         if (noticeOnlyFor(item)) {
             // 只通知：气泡本身已经不接收触摸，再挂一张可点的内容卡自相矛盾。
             // 即时建议不走这一条（见 noticeOnlyFor），它的内容卡仍可点。
@@ -620,13 +731,14 @@ internal class BubbleCoordinator(
                 val head = queue.head
                 if (head != null && head.identity != item.identity) {
                     bubble.setIconAnimated(head.payload.icon)
-                    bubble.setAppBadge(head.payload.appIcon)
+                    bubble.setAppBadge(payloadBadge(head))
                 }
             }
         }
         // 内容卡展开期间气泡不计时；短正文确认后或长正文滚完后由 settled 回调恢复。
         bubble.suspendTimeout()
         preview.setOnContentSettledListener { bubble.resumeTimeout() }
+        preview.setKeepAlive(item.isCall)
         bubble.setLandingAnimationSuppressed(true)
         if (!windows.showPreview(preview, bubble.previewAnchorBounds(), settings.previewPosition)) {
             windows.forgetPreview(preview)
@@ -638,7 +750,10 @@ internal class BubbleCoordinator(
         statusTicker?.beginPreview(preview, item.identity)
         handler.removeCallbacks(anchorTick)
         handler.post(anchorTick)
-        log("BUBBLE_PREVIEW_SHOWN_" + item.packageName + "_dwell3s", null)
+        log(
+            "BUBBLE_PREVIEW_SHOWN_" + item.packageName + (if (item.isCall) "_call" else "_dwell3s"),
+            null,
+        )
     }
 
     private fun dismissPreview(animated: Boolean) {
@@ -966,10 +1081,15 @@ internal class BubbleCoordinator(
         // 常亮建议的轮询跟随开关，关掉就立刻停手并释放已经拿到的常亮。
         suggestions?.onSettingsChanged()
         if (!updated.active) {
-            if (previous.active) dismissAll()
-            return
+            // 气泡总闸关闭时，「来电通知」接管的通话气泡仍然保留。
+            queue.prune { it.isCall && updated.takeoverFullscreen }
+            if (queue.head == null) {
+                if (previous.active) dismissAll()
+                return
+            }
+        } else {
+            queue.prune { updated.accepts(it.identity) }
         }
-        queue.prune { updated.accepts(it.identity) }
         val head = queue.head
         val bubble = windows.bubble
         if (bubble != null && (head == null || head.identity != shownItem?.identity)) {
@@ -993,6 +1113,9 @@ internal class BubbleCoordinator(
     }
 
     private fun timeoutFor(item: BubbleItem?): BubbleTimeout {
+        // 通话类通知是特殊状态：没接听/对方没挂断时不能自动收起，也不能变暗关内容卡。
+        // 通知被移除（接听、挂断、用户划掉）时由 onRemoved 收走气泡。
+        if (item?.isCall == true) return BubbleTimeout(0, false)
         // 即时建议自带停留时间：>0 为秒数，-1 表示不自动消失。
         item?.timeoutOverride?.let { override ->
             return if (override > 0) BubbleTimeout(override, false) else BubbleTimeout(0, false)
@@ -1019,7 +1142,8 @@ internal class BubbleCoordinator(
      * 等于把它废掉；而且它自带 timeoutOverride，不参与气泡的停留策略。
      */
     private fun noticeOnlyFor(item: BubbleItem?): Boolean =
-        settings.noticeOnly && item?.suggestionId == null
+        // 通话气泡不参与「只通知」：来电必须可点、可接。
+        settings.noticeOnly && item?.suggestionId == null && item?.isCall != true
 
     private fun rememberPosition(bubble: BubbleSurfaceView) {
         // 贴边状态不参与“下一条气泡出现在哪”，保留上一次的浮动坐标。
@@ -1033,10 +1157,18 @@ internal class BubbleCoordinator(
     }
 
     private fun isBubbleEligible(notification: android.app.Notification): Boolean {
-        // 通话通知保持系统默认外观（系统自己的接听界面），不生成气泡、也不参与状态栏滚动。
-        if (CallNotificationGuard.isCallNotification(notification)) return false
+        val call = CallNotificationGuard.isCallNotification(notification)
+        // 默认：通话通知保持系统默认外观（系统自己的接听界面），不生成气泡、也不参与状态栏滚动。
+        // 打开「来电」后放行：全屏通知权限已被 system_server 侧置为忽略，不再弹全屏通话页，
+        // 气泡作为唯一入口；点气泡走通知自己的 contentIntent 进入通话界面。
+        if (call && !settings.takeoverFullscreen) return false
         if ((notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY) != 0) return false
-        if ((notification.flags and android.app.Notification.FLAG_ONGOING_EVENT) != 0) return false
+        // 通话通知通常是 ONGOING，来电放行时不按这条排除。
+        if (!call &&
+            (notification.flags and android.app.Notification.FLAG_ONGOING_EVENT) != 0
+        ) {
+            return false
+        }
         return true
     }
 

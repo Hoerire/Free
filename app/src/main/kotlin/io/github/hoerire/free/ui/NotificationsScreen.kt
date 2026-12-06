@@ -248,6 +248,29 @@ internal fun NotificationsScreen(
                             )
                         }
                     }
+                    // 来电通知：独立卡片，放在「滚动通知」下面（用户定稿）。
+                    // 独立选项：不受「气泡通知 / 滚动通知 / 应用范围」影响，只看模块总开关。
+                    item(key = "fullscreen_title") {
+                        SectionTitle(text = stringResource(R.string.takeover_fullscreen_title))
+                    }
+                    item(key = "fullscreen") {
+                        SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+                            SwitchPreference(
+                                checked = state.settings.takeoverFullscreen,
+                                onCheckedChange = { value ->
+                                    onBubbleSettingsChange {
+                                        it.copy(takeoverFullscreen = value)
+                                    }
+                                },
+                                title = stringResource(R.string.takeover_fullscreen_title),
+                                summary = stringResource(R.string.takeover_fullscreen_summary),
+                                enabled = masterEditable,
+                                startAction = {
+                                    PreferenceIcon(Icons.Rounded.Block, masterEditable)
+                                },
+                            )
+                        }
+                    }
                 }
             NotificationsPage.BubbleApps ->
                 BubbleAppsPage(

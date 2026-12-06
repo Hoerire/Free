@@ -213,6 +213,7 @@ internal class ActivityStarterZoomInjector(
             ModuleLog.debug(TAG) { "ZOOM_SKIP_PREEMPT_NO_TARGET_" + stage }
             return false
         }
+
         val hasResultToValue = request?.let { OemReflection.readField(it, "resultTo") } != null
         // 分享流程（SEND / SEND_MULTIPLE / SENDTO / CHOOSER）一律不抢占：官方自己会把
         // 分享页放进浮窗，模块另起一次系统级启动会丢掉 content:// 的读授权，
@@ -468,6 +469,12 @@ internal class ActivityStarterZoomInjector(
                     ModuleLog.debug(TAG) { "ZOOM_SKIP_NO_INTENT" }
                     return
                 }
+        // 模块自己标记过「保持全屏」的启动（分身气泡/来电气泡）不再补小窗参数。
+        // 之前只在 preempt 分支检查，通知场景的 inject 仍会把它改成小窗。
+        if (intent.getBooleanExtra(ModulePreferences.EXTRA_SKIP_ZOOM, false)) {
+            ModuleLog.debug(TAG) { "ZOOM_SKIP_MARKED_FULLSCREEN_INJECT" }
+            return
+        }
         // 通话界面不补小窗参数：来电/去电都保持系统默认的全屏通话界面。
         if (CallNotificationGuard.isCallActivity(intent)) {
             ModuleLog.debug(TAG) { "ZOOM_SKIP_CALL_ACTIVITY_INJECT" }

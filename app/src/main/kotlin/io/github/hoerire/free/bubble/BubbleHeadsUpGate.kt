@@ -112,11 +112,17 @@ internal class BubbleHeadsUpGate(
             if (!config.active || !config.previewSuppressBanner) return false
             val sbn = sbnOf(entry) ?: return false
             val notification = sbn.notification ?: return false
-            // 通话通知不进气泡，因此也不该被模块压掉横幅。
-            if (CallNotificationGuard.isCallNotification(notification)) return false
-            if (isGroupSummaryOrOngoing(notification)) return false
+            val call = CallNotificationGuard.isCallNotification(notification)
+            // 接管全屏：被拦下的全屏通知由气泡接管，不受应用范围约束。
+            val takeover =
+                config.takeoverFullscreen &&
+                    call &&
+                    CallNotificationGuard.shouldTakeOver(context, sbn.packageName)
+            // 没开接管全屏时，通话通知保留系统横幅（通话通知不进气泡）。
+            if (call && !config.takeoverFullscreen) return false
+            if (!call && isGroupSummaryOrOngoing(notification)) return false
             val identity = BubbleIdentity(sbn.packageName, sbn.userId, sbn.key)
-            if (!config.accepts(identity)) return false
+            if (!config.accepts(identity) && !takeover) return false
             // 锁屏时气泡在锁屏后面，保留系统横幅作为唯一可见入口。
             if (isDeviceLocked()) return false
             // 免打扰场景下不出气泡，横幅必须继续走系统：否则这条通知会彻底没有提示。

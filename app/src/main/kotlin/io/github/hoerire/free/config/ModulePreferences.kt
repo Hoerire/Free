@@ -148,6 +148,7 @@ internal object ModulePreferences {
      */
     const val KEY_BUBBLE_OPEN_AT = "free_bubble_open_at"
 
+
     /** 最近任务：把当前处于小窗状态的任务从最近任务卡片里隐藏。 */
     const val KEY_HIDE_ZOOM_IN_RECENTS = "hide_zoom_in_recents_v1"
     const val DEFAULT_HIDE_ZOOM_IN_RECENTS = false
@@ -408,6 +409,14 @@ internal object ModulePreferences {
     const val KEY_BUBBLE_SKIP_FOREGROUND = "bubble_skip_foreground_v1"
     const val KEY_BUBBLE_SKIP_GAME = "bubble_skip_game_v1"
     const val KEY_BUBBLE_SKIP_LOCKED = "bubble_skip_locked_v1"
+
+    /**
+     * 来电通知：解锁时拦下**所有应用**的全屏来电通知，改用气泡呈现。
+     *
+     * **不受「气泡通知 → 应用范围」约束**：没加进白名单的应用（例如微信）也会出气泡，
+     * 否则拦掉全屏后只剩响铃、没有任何提示。锁屏时不拦，保持系统原样。
+     */
+    const val KEY_TAKEOVER_FULLSCREEN = "takeover_fullscreen_v1"
     // ---- 即时建议 ----------------------------------------------------------
     const val KEY_SUGGESTIONS_ENABLED = "suggestions_enabled_v1"
     const val KEY_SUGGESTION_FLASHLIGHT = "suggestion_flashlight_v1"
@@ -482,6 +491,7 @@ internal object ModulePreferences {
     const val DEFAULT_BUBBLE_SKIP_FOREGROUND = true
     const val DEFAULT_BUBBLE_SKIP_GAME = true
     const val DEFAULT_BUBBLE_SKIP_LOCKED = true
+    const val DEFAULT_TAKEOVER_FULLSCREEN = false
     const val MIN_STATUS_SCROLL_ROUNDS = 1
     const val MAX_STATUS_SCROLL_ROUNDS = 5
     /**

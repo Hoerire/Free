@@ -167,6 +167,8 @@ internal data class ModuleSettingsSnapshot(
     val bubbleDismissOnTimeout: Boolean = ModulePreferences.DEFAULT_BUBBLE_DISMISS_ON_TIMEOUT,
     /** 只通知：气泡不接收触摸，点按与拖动直接穿透到下层应用。 */
     val bubbleNoticeOnly: Boolean = ModulePreferences.DEFAULT_BUBBLE_NOTICE_ONLY,
+    /** 来电通知：解锁时拦下所有应用的全屏来电通知，改用气泡呈现（不受应用范围约束）。 */
+    val takeoverFullscreen: Boolean = ModulePreferences.DEFAULT_TAKEOVER_FULLSCREEN,
     /** 装饰动效是否常驻（贴边呼吸、色散边）；关闭后只在交互时重绘。 */
     val bubbleMotionContinuous: Boolean = ModulePreferences.DEFAULT_BUBBLE_MOTION_CONTINUOUS,
     /** 状态栏滚动：最新通知在时钟位置滚动显示。独立开关，只受模块总开关约束。 */
@@ -287,6 +289,9 @@ internal data class ModuleSettingsSnapshot(
 
     /** 气泡通知是否生效：模块总开关 ×「气泡通知」。 */
     val bubbleActive: Boolean get() = enabled && bubbleEnabled
+
+    /** 接管全屏：只跟模块总开关走，不依赖气泡总闸（气泡仅作为呈现方式）。 */
+    val takeoverFullscreenActive: Boolean get() = enabled && takeoverFullscreen
 
     /** 状态栏滚动：独立开关，不看气泡通知与「应用范围」名单；只跟模块总开关走。 */
     val statusScrollActive: Boolean get() = enabled && statusScrollEnabled
@@ -486,6 +491,7 @@ internal data class ModuleSettingsSnapshot(
             .putBoolean(ModulePreferences.KEY_BUBBLE_SKIP_FOREGROUND, bubbleSkipForeground)
             .putBoolean(ModulePreferences.KEY_BUBBLE_SKIP_GAME, bubbleSkipGame)
             .putBoolean(ModulePreferences.KEY_BUBBLE_SKIP_LOCKED, bubbleSkipLocked)
+            .putBoolean(ModulePreferences.KEY_TAKEOVER_FULLSCREEN, takeoverFullscreen)
             .putBoolean(ModulePreferences.KEY_STATUS_SCROLL_ENABLED, statusScrollEnabled)
             .putInt(
                 ModulePreferences.KEY_STATUS_SCROLL_ROUNDS,
@@ -1018,6 +1024,10 @@ internal data class ModuleSettingsSnapshot(
                 bubbleSkipLocked = preferences.getBoolean(
                     ModulePreferences.KEY_BUBBLE_SKIP_LOCKED,
                     ModulePreferences.DEFAULT_BUBBLE_SKIP_LOCKED,
+                ),
+                takeoverFullscreen = preferences.getBoolean(
+                    ModulePreferences.KEY_TAKEOVER_FULLSCREEN,
+                    ModulePreferences.DEFAULT_TAKEOVER_FULLSCREEN,
                 ),
                 bubbleAutoDismiss = preferences.getBoolean(
                     ModulePreferences.KEY_BUBBLE_AUTO_DISMISS,

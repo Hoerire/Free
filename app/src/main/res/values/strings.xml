@@ -380,6 +380,8 @@
     <string name="bubble_skip_game_title">游戏免扰</string>
     <string name="bubble_skip_game_summary">全屏游戏与游戏空间内不弹气泡、不滚状态栏</string>
     <string name="bubble_skip_locked_title">锁屏息屏</string>
+    <string name="takeover_fullscreen_title">来电通知</string>
+    <string name="takeover_fullscreen_summary">解锁状态下拦截第三方应用的全屏来电通知，使用气泡接管</string>
     <string name="bubble_skip_locked_summary">锁屏或息屏时不显示气泡，通知仍留在通知栏</string>
     <string name="bubble_suggestion_no_edge_title">悬浮建议</string>
     <string name="bubble_suggestion_no_edge_summary">建议气泡保持自由位置，不吸附屏幕边缘</string>

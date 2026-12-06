@@ -91,6 +91,9 @@ internal class NotificationPreviewView(
 
     /** 展开完成后：短正文停 3 秒；超宽正文滚完一遍后再停 3 秒。 */
     private val dwellAction = Runnable { dismiss() }
+
+    /** 通话内容卡常驻：见 [setKeepAlive]。 */
+    private var keepAlive = false
     private var dwellScheduled = false
     private var contentSettledAction: (() -> Unit)? = null
 
@@ -371,12 +374,24 @@ internal class NotificationPreviewView(
         Choreographer.getInstance().postFrameCallback(contentScrollFrame)
     }
 
+    /**
+     * 常驻内容卡：通话类通知不自动收回。
+     *
+     * 用户没接听、或对方没挂断时，内容卡必须一直在；等通知被移除（接听/挂断/划掉）再收。
+     */
+    fun setKeepAlive(value: Boolean) {
+        keepAlive = value
+        if (value) handler.removeCallbacks(dwellAction)
+    }
+
     private fun scheduleDwell() {
         if (dwellScheduled || !attached || dismissing) return
         dwellScheduled = true
         val settled = contentSettledAction
         contentSettledAction = null
         settled?.invoke()
+        // 通话类：正文滚完也不收起，等通知自己消失。
+        if (keepAlive) return
         handler.removeCallbacks(dwellAction)
         handler.postDelayed(dwellAction, PREVIEW_DWELL_MS)
     }

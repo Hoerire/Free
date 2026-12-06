@@ -51,6 +51,8 @@ internal data class BubbleSettings(
     val skipForeground: Boolean = ModulePreferences.DEFAULT_BUBBLE_SKIP_FOREGROUND,
     val skipGame: Boolean = ModulePreferences.DEFAULT_BUBBLE_SKIP_GAME,
     val skipLocked: Boolean = ModulePreferences.DEFAULT_BUBBLE_SKIP_LOCKED,
+    /** 接管全屏：解锁时全屏通知改用气泡呈现，**不受 [whitelist] 约束**。 */
+    val takeoverFullscreen: Boolean = ModulePreferences.DEFAULT_TAKEOVER_FULLSCREEN,
     val suggestionsActive: Boolean = false,
     val suggestionFlashlight: Boolean = true,
     val suggestionMusic: Boolean = true,
@@ -143,6 +145,7 @@ internal data class BubbleSettings(
                 skipForeground = snapshot.bubbleSkipForeground,
                 skipGame = snapshot.bubbleSkipGame,
                 skipLocked = snapshot.bubbleSkipLocked,
+                takeoverFullscreen = snapshot.takeoverFullscreen,
                 suggestionsActive = snapshot.suggestionsActive,
                 suggestionFlashlight = snapshot.suggestionFlashlight,
                 suggestionMusic = snapshot.suggestionMusic,

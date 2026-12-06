@@ -34,7 +34,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,7 +50,6 @@ import io.github.hoerire.free.bubble.CloneApp
 import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.config.ModuleSettingsSnapshot
 import io.github.hoerire.free.framework.FrameworkConnectionState
-import io.github.hoerire.free.ui.component.ArrowPreference
 import io.github.hoerire.free.ui.component.BasicComponent
 import io.github.hoerire.free.ui.component.PreferenceIcon
 import io.github.hoerire.free.ui.component.SettingsGroup
@@ -158,6 +156,19 @@ internal fun BubbleAppsPage(
         }
         item(key = "apps") {
             SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+                // 「添加应用」固定排在最上面：名单再长也不用滚到底部去找。
+                BasicComponent(
+                    title = stringResource(R.string.bubble_add_app),
+                    summary =
+                        if (clones.isEmpty()) {
+                            null
+                        } else {
+                            stringResource(R.string.bubble_clones_available, clones.size)
+                        },
+                    startAction = { PreferenceIcon(Icons.Rounded.Add, bubbleEditable) },
+                    onClick = onAdd,
+                    enabled = bubbleEditable,
+                )
                 settings.bubbleWhitelist.forEach { packageName ->
                     val app = appByPackage[packageName]
                     BubbleAddedRow(
@@ -204,18 +215,6 @@ internal fun BubbleAppsPage(
                         enabled = false,
                     )
                 }
-                BasicComponent(
-                    title = stringResource(R.string.bubble_add_app),
-                    summary =
-                        if (clones.isEmpty()) {
-                            null
-                        } else {
-                            stringResource(R.string.bubble_clones_available, clones.size)
-                        },
-                    startAction = { PreferenceIcon(Icons.Rounded.Add, bubbleEditable) },
-                    onClick = onAdd,
-                    enabled = bubbleEditable,
-                )
             }
         }
     }

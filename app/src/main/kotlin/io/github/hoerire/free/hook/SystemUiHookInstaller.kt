@@ -39,6 +39,13 @@ internal class SystemUiHookInstaller(
                     if (context != null && bound.compareAndSet(false, true)) {
                         // 通知点击小窗：改 Bundle（含剥离 remote 转场），让窗口不被横幅压住。
                         NotifBundleHook(module, configuration, context).install(classLoader)
+                        // 全屏通知：解锁时拦截第三方应用的全屏拉起，锁屏保持原样；只拦拉起、不改通知。
+                        runCatching {
+                            FullScreenNotificationHook(module, configuration, context)
+                                .install(classLoader)
+                        }.onFailure {
+                            ModuleLog.warn("SYSTEMUI_FULLSCREEN_HOOK_FAILED", it)
+                        }
                         // 气泡通知：独立子系统，任何失败都不影响 SystemUI 自身启动。
                         runCatching {
                             io.github.hoerire.free.bubble.BubbleCoordinator(
