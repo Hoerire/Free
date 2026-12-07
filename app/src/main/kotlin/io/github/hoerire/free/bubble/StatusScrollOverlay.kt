@@ -53,8 +53,8 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
     private var clockView: TextView? = null
     private var pendingText: String? = null
     private var hasPending = false
-    private val hiddenPeers = ArrayList<View>()
-    private val hiddenPeerVisibility = ArrayList<Int>()
+    /** 滚动期间被临时隐藏的邻居（时钟 / 通知图标组）及其原始状态。 */
+    private val hiddenPeers = ArrayList<HiddenPeer>()
     private val removeAction = Runnable { removeImmediately() }
     private val scrollFrame = Choreographer.FrameCallback { stepScroll() }
     private val overlayKeepAliveAction = Runnable { keepOverlayAlive() }
@@ -390,48 +390,53 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         }
     }
 
+    /**
+     * 顶栏邻居（时钟、通知图标组）在滚动期间直接原地隐藏，不做上移/回位动画。
+     *
+     * 旧实现把时钟 translationY 顶到屏幕外再淡出，回位要靠 160ms 属性动画；
+     * 回位动画被 SystemUI 重建、属性动画取消或宿主重排打断时，translationY 会停在负值，
+     * 表现就是「时间卡在上面，下一次滚动才掉下来」。这里改成只改可见性：
+     * 布局位置不动、没有动画、恢复是同步的，不存在动画中途被打断的中间态。
+     * 用 INVISIBLE 而不是 GONE：保留时钟/通知区占位，避免状态栏重排后滚动条锚点漂移。
+     */
     private fun hideStatusBarPeers(parent: ViewGroup) {
         val clock = clockView
-        if (clock != null && clock.visibility != View.GONE) {
-            hiddenPeers.add(clock)
-            hiddenPeerVisibility.add(clock.visibility)
-            animatePeerOut(clock)
-        }
+        if (clock != null && isPeerVisible(clock)) hidePeerInPlace(clock)
         val icons = findNotificationIcons(parent)
-        if (icons != null && icons !== this && icons !== clockView &&
-            icons.visibility != View.GONE
-        ) {
-            hiddenPeers.add(icons)
-            hiddenPeerVisibility.add(icons.visibility)
-            animatePeerOut(icons)
+        if (icons != null && icons !== this && icons !== clockView && isPeerVisible(icons)) {
+            hidePeerInPlace(icons)
         }
     }
 
-    private fun animatePeerOut(view: View) {
-        val distance = Math.max(statusBarHeight(), height).toFloat()
+    private fun isPeerVisible(view: View): Boolean =
+        view.visibility == View.VISIBLE && view.alpha > 0.01f && !isPeerHidden(view)
+
+    private fun isPeerHidden(view: View): Boolean = hiddenPeers.any { it.view === view }
+
+    private fun hidePeerInPlace(view: View) {
+        hiddenPeers.add(HiddenPeer(view, view.visibility))
         view.animate().cancel()
-        view.translationY = -distance
-        view.animate().alpha(0f).setDuration(150L)
-            .withEndAction { view.visibility = View.GONE }.start()
+        // 清掉历史版本可能残留的上移，避免旧状态继续显示成「卡在上面」。
+        view.translationY = 0f
+        view.alpha = 0f
+        view.visibility = View.INVISIBLE
     }
 
     private fun restorePeers() {
-        for (i in 0 until hiddenPeers.size) {
-            val view = hiddenPeers[i]
-            val visibility = hiddenPeerVisibility[i]
+        if (hiddenPeers.isEmpty()) return
+        for (peer in hiddenPeers) {
+            val view = peer.view
             view.animate().cancel()
-            view.visibility = when (visibility) {
-                View.INVISIBLE -> View.INVISIBLE
-                View.GONE -> View.GONE
-                else -> View.VISIBLE
-            }
-            view.translationY = -Math.max(statusBarHeight(), height).toFloat()
-            view.alpha = 0f
-            view.animate().translationY(0f).alpha(1f).setDuration(160L).start()
+            view.translationY = 0f
+            // 隐藏期间可能有 SystemUI 自己的淡入淡出；恢复时直接给满 alpha，
+            // 保证时钟/通知区回来就是完整可见，不依赖被打断的动画继续跑。
+            view.alpha = 1f
+            view.visibility = peer.visibility
         }
         hiddenPeers.clear()
-        hiddenPeerVisibility.clear()
     }
+
+    private class HiddenPeer(val view: View, val visibility: Int)
 
     private fun findNotificationIcons(view: View?): View? {
         if (view == null || view === this || view === clockView) return null
@@ -531,8 +536,8 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
     /** 记住时钟的纵向位置与高度；必须在 hideStatusBarPeers 之前调用。 */
     private fun captureClockGeometry() {
         val clock = clockView ?: return
-        // 上一条滚动结束时时钟还在 160ms 回位动画里（translationY 为负、alpha 未满），
-        // 这时读到的位置是屏幕外，不能当基准；保留上一次可见时的几何。
+        // 旧版本用上移+淡出隐藏时钟，回位动画期间 translationY 为负、alpha 未满，
+        // 读到的是屏幕外位置。现在恢复是同步的，这里仍保留防护：只采信完全可见的时钟。
         if (clock.visibility != View.VISIBLE) return
         if (clock.translationY != 0f || clock.alpha < 0.99f) return
         val h = clock.height

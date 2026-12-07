@@ -89,6 +89,14 @@ internal object ModulePreferences {
     const val KEY_NET_SPEED_REFRESH = "net_speed_refresh_v1"
 
     /**
+     * 通知图标单色：把应用自带的彩色小图标压成系统当前的通知图标颜色。
+     *
+     * 不自己判壁纸：颜色直接用系统已经为通知图标算好的 tint（亮页黑 / 暗页亮），
+     * 系统变化时重新上色。默认关闭，用户可在「系统增强 → 状态图标」打开。
+     */
+    const val KEY_MONO_NOTIFICATION_ICONS = "mono_notification_icons_v1"
+
+    /**
      * 隐藏状态栏图标：逗号分隔的图标键（见 [StatusIconOption]）。
      *
      * 状态栏收起时隐藏选中的图标，下拉面板一展开就全部恢复；空串 = 全部显示。
@@ -165,7 +173,7 @@ internal object ModulePreferences {
     const val DEFAULT_LONG_PRESS_MUTE = false
 
     /**
-     * 手势增强·侧滑：边缘内滑开始返回手势后，手指**上滑或下拉**超过设定距离执行对应动作。
+     * 返回手势·侧滑：边缘内滑开始返回手势后，手指**上滑或下拉**超过设定距离执行对应动作。
      *
      * 方向即动作，具体由 [KEY_PREDICTIVE_BACK_MODE] 决定：
      * 上滑切窗 + 下滑更多、上滑更多 + 下滑切窗，或「关闭」（只停侧滑这一条链路）。
@@ -589,6 +597,7 @@ internal object ModulePreferences {
     const val DEFAULT_HANDLE_SWIPE_UP_TO_MINI_ENABLED = false
     const val DEFAULT_EXTERNAL_HANDLE_ENABLED = false
     const val DEFAULT_NET_SPEED_REFRESH = false
+    const val DEFAULT_MONO_NOTIFICATION_ICONS = false
     const val DEFAULT_PAUSE_IN_LANDSCAPE = true
     const val DEFAULT_PAUSE_IN_GAME_MODE = true
     const val DEFAULT_PAUSE_IN_KEYBOARD = false

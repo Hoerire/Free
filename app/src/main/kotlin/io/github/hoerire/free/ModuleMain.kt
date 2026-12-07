@@ -92,6 +92,8 @@ class ModuleMain : XposedModule() {
                     "_exth" + settings.externalHandleEnabled +
                     // 网速刷新：接管状态栏网速的数值来源与刷新频率（SystemUI 侧每秒 ticker）。
                     "_netSpeed" + settings.netSpeedRefreshEffective +
+                    // 通知图标单色：跟随系统通知图标颜色，压掉应用彩色小图标。
+                    "_mono" + settings.monoNotificationIconsEffective +
                     // 隐藏图标：收起状态栏时隐藏的图标个数（0 = 不隐藏）。
                     "_hideIcons" + settings.hiddenStatusIcons.size +
                     // 底角手势总闸：关掉后抢流/防穿透/桌面接管都不参与，排查时先看这一位。
@@ -112,7 +114,7 @@ class ModuleMain : XposedModule() {
                     "_zx" + settings.zoomExcludedPackages.size +
                     // 按场景排除的条目总数（各场景相加）；为 0 即默认不排除。
                     "_sx" + settings.zoomSceneExcluded.values.sumOf { it.size } +
-                    // 手势增强·侧滑：页面总开关、侧滑链路开关与滑动距离（dp）。
+                    // 返回手势·侧滑：页面总开关、侧滑链路开关与滑动距离（dp）。
                     "_pb" + settings.predictiveBackEffective +
                     "_pbSwipe" + settings.predictiveBackSwipeActive +
                     "_pbDp" + settings.predictiveBackSwipeDistanceDpEffective +

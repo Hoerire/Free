@@ -15,7 +15,7 @@ import io.github.hoerire.free.logic.PredictiveBackAngle
 import java.lang.reflect.Method
 
 /**
- * 手势增强·侧滑：边缘内滑开始返回手势后，手指**上滑或下拉**超过设定距离执行对应动作。
+ * 返回手势·侧滑：边缘内滑开始返回手势后，手指**上滑或下拉**超过设定距离执行对应动作。
  *
  * 方向即动作，具体由 [io.github.hoerire.free.config.PredictiveBackMode] 决定：
  * 默认「上滑切窗 · 下拉更多」，也可以选「上滑更多 · 下拉切窗」或「关闭」（不接管）。

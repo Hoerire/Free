@@ -3,6 +3,7 @@ package io.github.hoerire.free.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.CropPortrait
 import androidx.compose.material.icons.rounded.ElectricalServices
 import androidx.compose.material.icons.rounded.Gesture
@@ -74,6 +75,8 @@ internal fun SystemEnhanceScreen(
     onFloatHandleMaxCountChange: (Int) -> Unit,
     onNavigateToAutoDock: () -> Unit,
     onNetSpeedRefreshChange: (Boolean) -> Unit,
+    // 通知图标单色：跟随系统当前通知图标颜色，压掉应用自带的彩色。
+    onMonoNotificationIconsChange: (Boolean) -> Unit,
     // 隐藏图标：收起时隐藏选中的状态图标，下拉面板展开后恢复。
     onHiddenStatusIconsChange: (List<String>) -> Unit,
 ) {
@@ -98,7 +101,7 @@ internal fun SystemEnhanceScreen(
     }
     val goBack: () -> Unit = { if (page == SystemEnhancePage.Overview) onBack() else backOne() }
     val enabled = state.settingsEditable && state.settings.enabled
-    // 手势增强页：所有功能（含以后新增的）都跟最上面的「启用扩展」总开关走，界面与行为一起停。
+    // 返回手势页：所有功能（含以后新增的）都跟最上面的「启用扩展」总开关走，界面与行为一起停。
     val gestureSub = enabled && state.settings.predictiveBackEnabled
     // 「侧滑手势」选关闭时只停侧滑这一条链路：方向提示、滑动距离跟着灰，其余功能不受影响。
     val swipeSub = gestureSub && state.settings.predictiveBackMode != PredictiveBackMode.Disabled
@@ -204,6 +207,15 @@ internal fun SystemEnhanceScreen(
                                 summary = stringResource(R.string.net_speed_refresh_summary),
                                 enabled = enabled,
                                 startAction = { PreferenceIcon(Icons.Rounded.Speed, enabled) },
+                            )
+                            // 通知图标单色：颜色直接复用系统当前通知图标 tint，不自己判壁纸。
+                            SwitchPreference(
+                                checked = state.settings.monoNotificationIcons,
+                                onCheckedChange = onMonoNotificationIconsChange,
+                                title = stringResource(R.string.mono_notification_icons_title),
+                                summary = stringResource(R.string.mono_notification_icons_summary),
+                                enabled = enabled,
+                                startAction = { PreferenceIcon(Icons.Rounded.Contrast, enabled) },
                             )
                             // 隐藏图标：收起时隐藏选中图标，下拉面板展开后恢复。
                             ArrowPreference(
@@ -468,7 +480,7 @@ private fun StatusIconOption.titleRes(): Int =
         StatusIconOption.Location -> R.string.hidden_icon_location
     }
 
-/** 手势增强入口：侧滑与桌面手势各报一个状态，不在这里重复二级页的说明。 */
+/** 返回手势入口：侧滑与桌面手势各报一个状态，不在这里重复二级页的说明。 */
 @Composable
 private fun gestureEnhanceSummary(state: FrameworkConnectionState): String =
     stringResource(

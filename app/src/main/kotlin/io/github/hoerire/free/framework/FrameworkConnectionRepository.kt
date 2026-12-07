@@ -118,6 +118,10 @@ internal class FrameworkConnectionRepository(private val context: Context) {
     fun setNetSpeedRefresh(enabled: Boolean) =
         updateSettings { it.copy(netSpeedRefresh = enabled) }
 
+    /** 通知图标单色：把应用彩色小图标压成系统当前的通知图标颜色。 */
+    fun setMonoNotificationIcons(enabled: Boolean) =
+        updateSettings { it.copy(monoNotificationIcons = enabled) }
+
     /** 隐藏图标：状态栏收起时隐藏这些图标，面板展开后恢复显示。 */
     fun setHiddenStatusIcons(keys: List<String>) =
         updateSettings {
@@ -279,7 +283,7 @@ internal class FrameworkConnectionRepository(private val context: Context) {
     fun setLongPressMute(enabled: Boolean) =
         updateSettings { it.copy(longPressMuteEnabled = enabled) }
 
-    /** 手势增强·侧滑：边缘内滑后上滑切小窗、下拉打开更多。 */
+    /** 返回手势·侧滑：边缘内滑后上滑切小窗、下拉打开更多。 */
     fun setPredictiveBackEnabled(enabled: Boolean) =
         updateSettings { it.copy(predictiveBackEnabled = enabled) }
 

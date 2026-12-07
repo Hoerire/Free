@@ -165,7 +165,7 @@ internal class ColorOsFreeformCoordinator(
         }
 
     /**
-     * 手势增强·侧滑：SystemUI 在边缘内滑后按滑动方向触发对应动作。
+     * 返回手势·侧滑：SystemUI 在边缘内滑后按滑动方向触发对应动作。
      *
      * - 上滑 → [ModulePreferences.ACTION_PREDICTIVE_BACK_ZOOM]：焦点应用在「全屏 ↔ 小窗」之间切换；
      * - 下拉 → [ModulePreferences.ACTION_PREDICTIVE_BACK_MORE_PANEL]：打开「更多」面板。

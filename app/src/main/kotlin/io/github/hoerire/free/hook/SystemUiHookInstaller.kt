@@ -77,7 +77,7 @@ internal class SystemUiHookInstaller(
                         }.onFailure {
                             ModuleLog.warn("SYSTEMUI_NAV_HANDLE_IMMERSIVE_FAILED", it)
                         }
-                        // 手势增强·侧滑：边缘内滑后按方向执行动作。
+                        // 返回手势·侧滑：边缘内滑后按方向执行动作。
                         // 只在 ColorOS 17+ 接线（侧滑手势与本地小窗切换都是这一代才有）。
                         if (RomFlavor.isColorOs17OrNewer) {
                             runCatching {
@@ -93,6 +93,14 @@ internal class SystemUiHookInstaller(
                                     .install(classLoader)
                             }.onFailure {
                                 ModuleLog.warn("SYSTEMUI_NET_SPEED_INSTALL_FAILED", it)
+                            }
+                            // 通知图标单色：只 hook StatusBarIconView.setDecorColor，
+                            // 复用系统算好的通知图标 tint，不自己判壁纸亮度。
+                            runCatching {
+                                NotificationIconMonoHook(module, configuration)
+                                    .install(classLoader)
+                            }.onFailure {
+                                ModuleLog.warn("SYSTEMUI_MONO_ICON_INSTALL_FAILED", it)
                             }
                             // 不要在这里 hook SideGestureDetector 的竖向取消分支。
                             // 当前手势路径的诊断未命中该分支，

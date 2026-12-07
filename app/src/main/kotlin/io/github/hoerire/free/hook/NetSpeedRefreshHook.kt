@@ -61,6 +61,15 @@ internal class NetSpeedRefreshHook(
     /** 见过的网速格最大宽度（px）：宽度被算成 0 时用它钉回去。 */
     private var maxCellWidth = 0
 
+    /**
+     * 被我们钉过宽度（LayoutParams.width）的视图 → 原始宽度。
+     *
+     * 钉宽度是为了修「重新挂载后宽度算成 0」；但原厂把网速设成隐藏时宽度本来就是 0，
+     * 这时再钉回最大值会让状态栏**永远收不回这一格**（右侧留一段空白）。隐藏态必须
+     * 撤销钉宽，让宿主重新布局把空档收掉。
+     */
+    private val pinnedWidths = WeakHashMap<View, Int>()
+
     /** mState 字段与 applyNetworkState 方法的反射缓存（按类缓存，一次查找反复使用）。 */
     private val stateFields = HashMap<Class<*>, Cached<Field>>()
     /** 键是**视图类**，值是该视图上的 applyNetworkState。 */
@@ -225,9 +234,10 @@ internal class NetSpeedRefreshHook(
         enabled = next
         handler.removeCallbacks(tick)
         if (!next) {
-            // 关闭：立刻停止覆盖，速度清零，让原厂 4 秒刷新重新接管。
+            // 关闭：立刻停止覆盖，速度清零，把钉过的宽度还原，让原厂 4 秒刷新重新接管。
             speedBps = 0L
             lastSampleMs = 0L
+            restorePinnedWidths()
             return
         }
         // 开启：先建立基线（第一拍只记累计值），下一秒开始才有速率。
@@ -375,7 +385,7 @@ internal class NetSpeedRefreshHook(
                 val apply = applyMethodOf(view.javaClass, state.javaClass) ?: continue
                 apply.invoke(view, state)
                 applied++
-                pinWidth(view)
+                pinWidth(view, state)
             } catch (throwable: Throwable) {
                 if (!applyFailureLogged) {
                     applyFailureLogged = true
@@ -450,17 +460,68 @@ internal class NetSpeedRefreshHook(
     /**
      * 宽度归零的兜底：某些重新挂载路径不会重走 measure，sticky 在 0 上。
      * 只改 LayoutParams.width（不改 gravity/padding），钉回见过的最大宽度。
+     *
+     * 只在原厂要显示网速时钉；原厂隐藏（visible=false / speedText<0）时把宽度还原，
+     * 否则隐藏后这一格会一直占着宽度，状态栏收不回去。
      */
-    private fun pinWidth(view: View) {
+    private fun pinWidth(view: View, state: Any) {
+        if (!stateVisible(state) || stateSpeed(state) < 0L) {
+            val original = pinnedWidths.remove(view) ?: return
+            val params = view.layoutParams ?: return
+            if (params.width == maxCellWidth) {
+                params.width = original
+                view.layoutParams = params
+                ModuleLog.debug("Free") { "NET_SPEED_UNPIN_WIDTH_$original" }
+            }
+            return
+        }
         val width = view.width
         if (width > maxCellWidth) maxCellWidth = width
         if (width != 0 || maxCellWidth <= 0) return
         val params = view.layoutParams ?: return
         if (params.width == maxCellWidth) return
+        if (!pinnedWidths.containsKey(view)) pinnedWidths[view] = params.width
         params.width = maxCellWidth
         view.layoutParams = params
         ModuleLog.debug("Free") { "NET_SPEED_PIN_WIDTH_$maxCellWidth" }
     }
+
+    /** 关闭网速刷新时把所有钉过的宽度还原（原厂会按自己的布局重新量）。 */
+    private fun restorePinnedWidths() {
+        if (pinnedWidths.isEmpty()) return
+        for ((view, original) in pinnedWidths) {
+            val params = view.layoutParams ?: continue
+            if (params.width == maxCellWidth) {
+                params.width = original
+                view.layoutParams = params
+            }
+        }
+        pinnedWidths.clear()
+    }
+
+    private fun stateVisible(state: Any): Boolean =
+        try {
+            val field =
+                visibleFields.getOrPut(state.javaClass) {
+                    Cached(findField(state.javaClass, VISIBLE_FIELD))
+                }.value ?: return true
+            field.isAccessible = true
+            field.getBoolean(state)
+        } catch (_: Throwable) {
+            true
+        }
+
+    private fun stateSpeed(state: Any): Long =
+        try {
+            val field =
+                speedFields.getOrPut(state.javaClass) {
+                    Cached(findField(state.javaClass, SPEED_FIELD))
+                }.value ?: return Long.MAX_VALUE
+            field.isAccessible = true
+            field.getLong(state)
+        } catch (_: Throwable) {
+            Long.MAX_VALUE
+        }
 
     /** 反射缓存的空值标记：[HashMap] 里 null 值无法区分「没查过」与「查过没有」。 */
     private class Cached<T>(val value: T?)

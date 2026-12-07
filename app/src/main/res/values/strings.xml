@@ -190,7 +190,7 @@
     <string name="auto_close_window_summary">超过数量限制时直接关闭旧窗口，不收成浮标</string>
     <string name="mini_long_press_title">长按静音</string>
     <string name="mini_long_press_summary">长按迷你窗静音，再长按恢复</string>
-    <string name="predictive_back_title">手势增强</string>
+    <string name="predictive_back_title">返回手势</string>
     <string name="predictive_back_enable_title">启用扩展</string>
     <string name="predictive_back_summary">关闭后本页所有功能停用</string>
     <string name="predictive_back_mode_title">侧滑手势</string>
@@ -229,6 +229,8 @@
     <string name="external_handle_summary">沉浸式隐藏全面屏手势和小窗指示条，触摸恢复显示</string>
     <string name="net_speed_refresh_title">网速刷新</string>
     <string name="net_speed_refresh_summary">按真实速率刷新状态栏网速；需先在系统设置里打开网速显示</string>
+    <string name="mono_notification_icons_title">单色图标</string>
+    <string name="mono_notification_icons_summary">通知小图标统一为单色，跟随系统明暗变化</string>
     <!-- 系统增强 → 状态图标：网速刷新从总览页搬进来。 -->
     <string name="status_icons_title">状态图标</string>
     <string name="status_icons_entry_summary">网速刷新 · 状态栏图标</string>

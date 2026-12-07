@@ -37,6 +37,8 @@ internal data class ModuleSettingsSnapshot(
         ModulePreferences.DEFAULT_EXTERNAL_HANDLE_ENABLED,
     /** 网速刷新：每秒自己采样并接管状态栏网速的数值来源与刷新频率。 */
     val netSpeedRefresh: Boolean = ModulePreferences.DEFAULT_NET_SPEED_REFRESH,
+    /** 通知图标单色：把应用彩色小图标压成系统当前的通知图标颜色。 */
+    val monoNotificationIcons: Boolean = ModulePreferences.DEFAULT_MONO_NOTIFICATION_ICONS,
     val pauseInLandscape: Boolean = ModulePreferences.DEFAULT_PAUSE_IN_LANDSCAPE,
     val pauseInGameMode: Boolean = ModulePreferences.DEFAULT_PAUSE_IN_GAME_MODE,
     /** 屏蔽键盘：输入法弹出时暂停菜单手势（默认关闭）。 */
@@ -89,7 +91,7 @@ internal data class ModuleSettingsSnapshot(
     val hideZoomInRecents: Boolean = ModulePreferences.DEFAULT_HIDE_ZOOM_IN_RECENTS,
     /** 长按迷你窗静音，再次长按恢复；普通小窗不响应。 */
     val longPressMuteEnabled: Boolean = ModulePreferences.DEFAULT_LONG_PRESS_MUTE,
-    /** 手势增强·侧滑：边缘内滑后上滑切小窗、下拉打开更多。 */
+    /** 返回手势·侧滑：边缘内滑后上滑切小窗、下拉打开更多。 */
     val predictiveBackEnabled: Boolean = ModulePreferences.DEFAULT_PREDICTIVE_BACK_ENABLED,
     /** 侧滑的触发距离（dp）：内滑后上滑或下拉超过该距离才接管。 */
     val predictiveBackSwipeDistanceDp: Int =
@@ -255,7 +257,7 @@ internal data class ModuleSettingsSnapshot(
         get() = zoomInteractionActive && zoomLandscapeSide != LandscapeZoomSide.FollowSystem
     /** 长按迷你窗跟灵动小窗总闸走（属于「手势交互」页）。 */
     val longPressMuteEffective: Boolean get() = zoomInteractionActive && longPressMuteEnabled
-    /** 手势增强页总开关（「启用扩展」）：模块停用时等同关闭。 */
+    /** 返回手势页总开关（「启用扩展」）：模块停用时等同关闭。 */
     val predictiveBackEffective: Boolean get() = enabled && predictiveBackEnabled
 
     /** 侧滑这一条链路是否生效：总开关成立且「侧滑手势」没有选关闭。 */
@@ -265,7 +267,7 @@ internal data class ModuleSettingsSnapshot(
     /** 方向提示：侧滑生效且提示开关打开。 */
     val predictiveBackTiltEffective: Boolean get() = predictiveBackSwipeActive && predictiveBackTilt
 
-    /** 桌面手势：与「手势增强」页其它功能一致，跟最上面的「启用扩展」总开关走。 */
+    /** 桌面手势：与「返回手势」页其它功能一致，跟最上面的「启用扩展」总开关走。 */
     val desktopSwipePanelEffective: Boolean get() = predictiveBackEffective && desktopSwipePanel
 
 
@@ -283,6 +285,9 @@ internal data class ModuleSettingsSnapshot(
 
     /** 网速刷新属于「系统增强」，只跟模块总开关走。 */
     val netSpeedRefreshEffective: Boolean get() = enabled && netSpeedRefresh
+
+    /** 通知图标单色属于「系统增强」，只跟模块总开关走。 */
+    val monoNotificationIconsEffective: Boolean get() = enabled && monoNotificationIcons
 
     /** 内容拖拽属于「系统增强」，只跟模块总开关走；名单为空即关。 */
     val dragUnlockActive: Boolean get() = enabled && dragUnlockPackages.isNotEmpty()
@@ -576,6 +581,10 @@ internal data class ModuleSettingsSnapshot(
                 ModulePreferences.KEY_NET_SPEED_REFRESH,
                 netSpeedRefresh,
             )
+            .putBoolean(
+                ModulePreferences.KEY_MONO_NOTIFICATION_ICONS,
+                monoNotificationIcons,
+            )
         if (pinsSaved) {
             editor.putString(
                 ModulePreferences.KEY_PINNED_TARGETS,
@@ -661,6 +670,11 @@ internal data class ModuleSettingsSnapshot(
                 preferences.getBoolean(
                     ModulePreferences.KEY_NET_SPEED_REFRESH,
                     ModulePreferences.DEFAULT_NET_SPEED_REFRESH,
+                )
+            val monoNotificationIcons =
+                preferences.getBoolean(
+                    ModulePreferences.KEY_MONO_NOTIFICATION_ICONS,
+                    ModulePreferences.DEFAULT_MONO_NOTIFICATION_ICONS,
                 )
             val hasTargets = preferences.contains(ModulePreferences.KEY_PINNED_TARGETS)
             val pinsSaved = hasTargets || preferences.contains(ModulePreferences.KEY_CORNER_PINS)
@@ -749,6 +763,7 @@ internal data class ModuleSettingsSnapshot(
                 handleSwipeUpToMiniEnabled = handleSwipeUpToMiniEnabled,
                 externalHandleEnabled = externalHandleEnabled,
                 netSpeedRefresh = netSpeedRefresh,
+                monoNotificationIcons = monoNotificationIcons,
                 pauseInLandscape = preferences.getBoolean(
                     ModulePreferences.KEY_PAUSE_IN_LANDSCAPE,
                     ModulePreferences.DEFAULT_PAUSE_IN_LANDSCAPE,

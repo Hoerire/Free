@@ -120,6 +120,13 @@ internal class StatusIconHider(
     @Volatile
     private var shiftActive = false
 
+    /** SystemUI 的 translationX ObjectAnimator tag；用于取消宿主动画，防止它覆盖补位。 */
+    private var translationXTagResolved = false
+    private var translationXTagId = 0
+    private var shiftCancelLogged = false
+    private var shiftApplySignature = ""
+    private var shiftInvalidatePosted = false
+
     @Volatile
     private var lastConfigReload = 0L
 
@@ -1097,6 +1104,21 @@ internal class StatusIconHider(
         val type = group.javaClass
         iconContainers[group] = true
         if (!layoutHookedClasses.add(type.name)) return
+        installLayoutShiftHook(type)
+        // ColorOS 的 StatusIconContainer 在 onLayout 之外也会调 updateStates() 重算
+        // 图标槽位；只挂 onLayout 时，这条路径会把我们写进去的 translationX 重置回
+        // 槽位，表现就是「隐藏网速后概率性留出一格宽度」。两个入口都补一次，幂等。
+        installUpdateStatesShiftHook(type)
+        ModuleLog.info("HIDE_ICON_SHIFT_HOOKS_" + (if (layoutShiftHooked) 1 else 0))
+    }
+
+    /** 主状态栏才补位：面板/控制中心的图标顺序不是简单的右对齐行（会把 HD 推到网速上）。 */
+    private fun isMainStatusBar(container: android.view.ViewGroup): Boolean =
+        runCatching {
+            container.rootView.javaClass.name.contains("StatusBarWindowView")
+        }.getOrDefault(false)
+
+    private fun installLayoutShiftHook(type: Class<*>) {
         var search: Class<*>? = type
         var method: java.lang.reflect.Method? = null
         while (search != null && method == null) {
@@ -1113,27 +1135,70 @@ internal class StatusIconHider(
                 }.getOrNull()
             search = search.superclass
         }
-        val onLayout = method ?: return
+        val onLayout = method
+        if (onLayout == null) {
+            ModuleLog.warn("HIDE_ICON_SHIFT_LAYOUT_MISSING")
+            return
+        }
         onLayout.isAccessible = true
-        module
-            .hook(onLayout)
-            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-            .setId("free.hide_icons.container_layout")
-            .intercept { chain ->
-                val result = chain.proceed()
-                (chain.thisObject as? android.view.ViewGroup)?.let { container ->
-                    // 只给主状态栏补位。面板/控制中心的图标顺序不是简单的右对齐行，
-                    // 在那边补位会把「高清通话」推到「实时网速」上（用户实测）。
-                    if (container.rootView.javaClass.name.contains("StatusBarWindowView")) {
-                        runCatching {
-                            captureBaseTranslations(container)
-                            applyShiftsTo(container)
+        runCatching {
+            module
+                .hook(onLayout)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId("free.hide_icons.container_layout." + type.simpleName)
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    (chain.thisObject as? android.view.ViewGroup)?.let { container ->
+                        if (isMainStatusBar(container)) {
+                            runCatching {
+                                captureBaseTranslations(container)
+                                applyShiftsTo(container)
+                            }
                         }
                     }
+                    result
                 }
-                result
-            }
-        layoutShiftHooked = true
+        }.onSuccess {
+            layoutShiftHooked = true
+            ModuleLog.debug { "HIDE_ICON_SHIFT_LAYOUT_OK" }
+        }.onFailure { ModuleLog.warn("HIDE_ICON_SHIFT_LAYOUT_FAILED", it) }
+    }
+
+    /**
+     * 宿主重算槽位（onLayout 之外也会调用）之后补位。
+     *
+     * 只 hook 声明的 updateStates(): StatusIconContainer 上是 public final，沿继承链兜底。
+     */
+    private fun installUpdateStatesShiftHook(type: Class<*>) {
+        var search: Class<*>? = type
+        var method: java.lang.reflect.Method? = null
+        while (search != null && method == null) {
+            method = runCatching { search!!.getDeclaredMethod("updateStates") }.getOrNull()
+            search = search.superclass
+        }
+        val updateStates = method ?: return
+        updateStates.isAccessible = true
+        runCatching {
+            module
+                .hook(updateStates)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId("free.hide_icons.container_states." + type.simpleName)
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    (chain.thisObject as? android.view.ViewGroup)?.let { container ->
+                        if (isMainStatusBar(container)) {
+                            runCatching {
+                                captureBaseTranslations(container)
+                                applyShiftsTo(container)
+                            }
+                        }
+                    }
+                    result
+                }
+        }.onSuccess {
+            layoutShiftHooked = true
+            ModuleLog.debug { "HIDE_ICON_SHIFT_STATES_OK" }
+        }.onFailure { ModuleLog.warn("HIDE_ICON_SHIFT_STATES_FAILED", it) }
     }
 
     /**
@@ -1157,10 +1222,32 @@ internal class StatusIconHider(
         }
     }
 
+    /**
+     * 容器第一次进入补位路径（或宿主重建子视图）时补齐缺失的基准。
+     *
+     * 只填空值，不覆盖 onLayout / updateStates 采到的基准：宿主会动 translationX 做
+     * 入场动画，把动画中间值当成基准会让补位越算越偏。没有 hook 的设备则靠这里在
+     * 第一次 apply 时拿到槽位值，至少还能补一次。
+     */
+    private fun ensureBaseTranslations(group: android.view.ViewGroup) {
+        for (index in 0 until group.childCount) {
+            val child = group.getChildAt(index)
+            if (child.visibility == View.GONE) continue
+            if (baseTranslations.containsKey(child)) continue
+            baseTranslations[child] = child.translationX
+        }
+    }
+
     /** 补位：按基准位置 + 空档宽度重算，每次 apply 都跑，开关切换立刻生效/还原。 */
     private fun applyShiftsTo(group: android.view.ViewGroup): Boolean {
+        // 没有要隐藏的图标、上一轮也没有补位：完全不动 translationX，
+        // 避免和宿主自己的图标入场动画抢属性。
+        if (!isHidingAnything() && !shiftActive) return false
+        ensureBaseTranslations(group)
         val factor = if (isHidingAnything()) 1f - revealProgress() else 0f
         var anyShift = false
+        var changed = false
+        var cancelled = 0
         if (group.width > 0 && group.childCount > 0 &&
             shiftDumped.put(group, true) == null
         ) {
@@ -1193,31 +1280,106 @@ internal class StatusIconHider(
             val target = base + shift * factor
             if (kotlin.math.abs(target - base) > 0.5f) anyShift = true
             if (kotlin.math.abs(child.translationX - target) > 0.5f) {
+                // 宿主在 updateStates 里会对 translationX 起 200ms 的属性动画，
+                // 动画的下一帧会把刚写进去的补位覆盖回槽位，表现为「先空一格、
+                // 过一会儿才收回」。写补位前先取消这条 X 动画，让补位保持住。
+                if (cancelTranslationXAnimation(child, group)) cancelled++
                 child.translationX = target
+                changed = true
             }
             // 记录「这一轮我们写了多少」：下一次 onLayout 靠它把宿主基准和自己的补位分开。
             appliedTargets[child] = target
         }
+        if (changed) {
+            // translationX 变化只会让子视图自己脏；无缝镜像帧读的是父容器录制的
+            // display list，这里显式标脏一次，保证下一帧按补位后的位置重录。
+            group.invalidate()
+            // reveal 动画期间 notifyPresentation() 每帧已经会标脏镜像帧，别重复 post；
+            // 动画结束后的补位变化（宿主动画覆盖后重补）需要额外标脏一次。
+            if (revealAnimator?.isRunning != true) scheduleShiftInvalidate()
+        }
+        val signature = "h" + holes.size + "_s" + (if (anyShift) 1 else 0) +
+            "_c" + cancelled + "_f" + (if (factor >= 0.999f) 1 else 0)
+        if (signature != shiftApplySignature) {
+            shiftApplySignature = signature
+            ModuleLog.debug("Free") {
+                "HIDE_ICON_SHIFT_APPLY_" + signature + "_w" + group.width +
+                    "_n" + group.childCount
+            }
+        }
         return anyShift
+    }
+
+    /** 取 SystemUI 的 translation_x_animator_tag；取不到时不做任何事。 */
+    private fun translationXAnimatorTag(group: android.view.ViewGroup): Int {
+        if (!translationXTagResolved) {
+            translationXTagResolved = true
+            translationXTagId = runCatching {
+                group.resources.getIdentifier(
+                    "translation_x_animator_tag",
+                    "id",
+                    "com.android.systemui",
+                )
+            }.getOrDefault(0)
+        }
+        return translationXTagId
+    }
+
+    /** 取消宿主正在跑的 translationX 属性动画；返回是否真的取消了一条。 */
+    private fun cancelTranslationXAnimation(
+        view: View,
+        group: android.view.ViewGroup,
+    ): Boolean {
+        val tag = translationXAnimatorTag(group)
+        if (tag == 0) return false
+        val animator = runCatching {
+            view.getTag(tag) as? android.animation.Animator
+        }.getOrNull() ?: return false
+        val cancelled = runCatching {
+            animator.cancel()
+            true
+        }.getOrDefault(false)
+        if (cancelled && !shiftCancelLogged) {
+            shiftCancelLogged = true
+            ModuleLog.info("HIDE_ICON_SHIFT_CANCEL_X")
+        }
+        return cancelled
+    }
+
+    /** 补位变化后把镜像帧标脏一次；同一轮主线程循环内合并。 */
+    private fun scheduleShiftInvalidate() {
+        if (shiftInvalidatePosted) return
+        shiftInvalidatePosted = true
+        handler.post {
+            shiftInvalidatePosted = false
+            runCatching { requestPresentationInvalidate() }
+        }
     }
 
     /** 一次性输出容器与子视图几何，用来核对补位基准（l=宿主 left，x=含 translationX）。 */
     private fun dumpShift(group: android.view.ViewGroup) {
         val loc = IntArray(2)
         runCatching { group.getLocationOnScreen(loc) }
-        ModuleLog.info(
-            "HIDE_ICON_SHIFT_PARENT_" + group.javaClass.simpleName + "_l" + group.left +
-                "_x" + group.x.toInt() + "_w" + group.width + "_n" + group.childCount +
+        // raw：绕过 ModuleLog.info 的 stableKey 去重（"_l0" 会让多个容器撞 key），
+        // 每个容器只 dump 一次，不会刷屏。
+        ModuleLog.raw(
+            android.util.Log.INFO,
+            "HIDE_ICON_SHIFT_PARENT_w" + group.width + "_n" + group.childCount + "_" +
+                group.javaClass.simpleName + "_l" + group.left +
+                "_x" + group.x.toInt() +
                 "_scr" + loc[0] + "," + loc[1],
+            null,
         )
         for (index in 0 until group.childCount) {
             val child = group.getChildAt(index)
-            ModuleLog.info(
+            ModuleLog.raw(
+                android.util.Log.INFO,
                 "HIDE_ICON_SHIFT_CHILD_" + index + "_" + child.javaClass.simpleName +
                     "_l" + child.left + "_x" + child.x.toInt() + "_w" + child.width +
                     "_tx" + child.translationX.toInt() +
                     "_b" + (baseTranslations[child] ?: -1f).toInt() +
                     "_v" + child.visibility + "_k" + (drawKeys[child] ?: "-"),
+                null,
             )
         }
         val id = group.rootView.resources.getIdentifier("battery", "id", "com.android.systemui")
@@ -1226,9 +1388,11 @@ internal class StatusIconHider(
             if (battery != null) {
                 val batteryLoc = IntArray(2)
                 runCatching { battery.getLocationOnScreen(batteryLoc) }
-                ModuleLog.info(
+                ModuleLog.raw(
+                    android.util.Log.INFO,
                     "HIDE_ICON_SHIFT_BATTERY_l" + battery.left + "_x" + battery.x.toInt() +
                         "_w" + battery.width + "_scr" + batteryLoc[0] + "," + batteryLoc[1],
+                    null,
                 )
             }
         }
@@ -1282,7 +1446,9 @@ internal class StatusIconHider(
             lastConfigReload = nowMs
             runCatching { configuration.forceReload() }
         }
-        if (layoutShiftHooked && mainBar) applyShifts()
+        // 补位必须每拍跑：宿主在 onLayout 之外重算槽位、属性动画结束后都会把
+        // translationX 覆盖回槽位；只在 hook 成功时跑会让失败设备永远补不回去。
+        if (mainBar) applyShifts()
         scheduleTreeDump(root.rootView)
         // 只有主状态栏更新全局展开状态；下拉/控制中心/锁屏头部一律按「展开」处理，
         // 既不参与隐藏，也不会反过来改主状态栏的 reveal。

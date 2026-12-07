@@ -386,7 +386,7 @@ class ModuleSettingsSnapshotTest {
         assertTrue(on.predictiveBackTiltEffective)
         assertTrue(on.desktopSwipePanelEffective)
 
-        // 「手势增强」页里的所有功能（含桌面手势）都跟最上面的「启用扩展」走。
+        // 「返回手势」页里的所有功能（含桌面手势）都跟最上面的「启用扩展」走。
         val off = on.copy(predictiveBackEnabled = false)
         assertFalse(off.predictiveBackEffective)
         assertFalse(off.predictiveBackTiltEffective)
