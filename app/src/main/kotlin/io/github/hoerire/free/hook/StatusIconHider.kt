@@ -105,9 +105,6 @@ internal class StatusIconHider(
 
     private val iconContainers = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
 
-    @Volatile
-    private var lastShiftReveal = -1f
-
     /** 视图 → 宿主布局基准 translationX（onLayout 时刷新）。 */
     private val baseTranslations = Collections.synchronizedMap(WeakHashMap<View, Float>())
 
@@ -1687,6 +1684,30 @@ internal class StatusIconHider(
         }
     }
 
+    private fun inNotificationIconArea(view: View): Boolean {
+        var parent: android.view.ViewParent? = view.parent
+        var depth = 0
+        while (parent is View && depth < 12) {
+            val candidate = parent
+            if (candidate is android.view.ViewGroup &&
+                candidate.javaClass.name.contains("NotificationIconContainer")
+            ) {
+                return true
+            }
+            if (candidate.id != View.NO_ID) {
+                val name =
+                    runCatching { candidate.resources.getResourceEntryName(candidate.id) }
+                        .getOrNull()
+                if (name == "notificationIcons" || name == "notification_icon_area") {
+                    return true
+                }
+            }
+            parent = candidate.parent
+            depth++
+        }
+        return false
+    }
+
     /** 遍历窗口里的所有图标视图：StatusBarIconView / NetworkSpeedView / StatClock，按条件 GONE。 */
     private fun sweepWindow(root: View) {
         val window = root.rootView as? android.view.ViewGroup ?: return
@@ -1696,6 +1717,9 @@ internal class StatusIconHider(
         while (queue.isNotEmpty() && visited < 900) {
             val view = queue.removeFirst()
             visited++
+            // 通知小图标（NotificationIconContainer）归「单色图标」功能管；
+            // 隐藏图标的登记/补位不能碰它们，否则会把 DSH 这类通知图标藏掉并留下空槽位。
+            if (inNotificationIconArea(view)) continue
             val name = view.javaClass.name
             val key =
                 when {
@@ -1860,6 +1884,9 @@ internal class StatusIconHider(
 
     /** slot → 选项 key；ColorOS 的 slot 名不完全固定，用关键字匹配。 */
     private fun matchKey(slot: String): String? {
+        // 通知小图标的 slot 是「包名/0x…」。包名里可能带 mobile（app.dsh.mobile、
+        // com.tencent.mobileqq），会被误判成「信号」隐藏掉——这就是 DSH/QQ 图标消失的原因。
+        if (slot.contains("/0x")) return null
         val name = slot.lowercase()
         fun any(vararg parts: String) = parts.any { name.contains(it) }
         return when {

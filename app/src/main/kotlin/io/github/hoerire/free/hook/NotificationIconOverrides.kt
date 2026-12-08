@@ -1,0 +1,111 @@
+package io.github.hoerire.free.hook
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+
+/**
+ * 少数几个"看原图标认不出来"的通知，用手绘字形顶上（24×24 网格，纯几何图元 + 贝塞尔）。
+ *
+ * - 短信：ColorOS 给的图标是"绿底板 + 两个浅色气泡"，抠掉底板只剩前气泡，画个标准气泡更清楚；
+ * - 未接来电：这个通知的图标是**电话本应用的图标**（com.android.contacts），剪影出来是个"人像"，
+ *   跟电话没关系，所以按通知的 category/tag/channel 识别后换成听筒。
+ *
+ * 其余应用一律走 [NotificationIconMonoHook] 的多层取图，不在这里堆图标表。
+ */
+internal object NotificationIconOverrides {
+    private val SMS_PACKAGES: Set<String> =
+        setOf(
+            "com.android.mms",
+            "com.android.messaging",
+            "com.google.android.apps.messaging",
+        )
+
+    private var chatPath: Path? = null
+    private var phonePath: Path? = null
+
+    /**
+     * @param category 通知 category（未接来电 = missed_call）
+     * @param tag     通知 tag（ColorOS 是 MissedCallNotifierImplExt）
+     * @param channel 通知 channel id（ColorOS 是 contacts_missed_call_notification_channel_id）
+     */
+    fun pathFor(pkg: String?, category: String?, tag: String?, channel: String?): Path? {
+        if (isMissedCall(category, tag, channel)) return phone()
+        if (pkg != null && pkg in SMS_PACKAGES) return chat()
+        return null
+    }
+
+    private fun isMissedCall(category: String?, tag: String?, channel: String?): Boolean {
+        if (category == "missed_call") return true
+        val haystack =
+            ((tag ?: "") + " " + (channel ?: "")).lowercase()
+        return haystack.contains("missedcall") || haystack.contains("missed_call")
+    }
+
+    /**
+     * 把字形画进画布：按**图形自身包围盒**缩放到画布的 92%，和自动取图那条链路的
+     * 视觉尺寸对齐（否则手绘图形会明显偏小，见 r90 的实测）。
+     */
+    fun render(path: Path, color: Int, canvas: Int): Bitmap {
+        val bitmap = Bitmap.createBitmap(canvas, canvas, Bitmap.Config.ARGB_8888)
+        val bounds = RectF()
+        path.computeBounds(bounds, true)
+        if (bounds.width() <= 0f || bounds.height() <= 0f) return bitmap
+        val target = Canvas(bitmap)
+        val scale = canvas * 0.92f / maxOf(bounds.width(), bounds.height())
+        target.scale(scale, scale)
+        target.translate(
+            (canvas / scale - bounds.width()) / 2f - bounds.left,
+            (canvas / scale - bounds.height()) / 2f - bounds.top,
+        )
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.color = color
+        target.drawPath(path, paint)
+        return bitmap
+    }
+
+    private fun chat(): Path {
+        chatPath?.let { return it }
+        val path = Path()
+        path.addRoundRect(RectF(2f, 3f, 22f, 17f), 4.5f, 4.5f, Path.Direction.CW)
+        val tail = Path()
+        tail.moveTo(6.5f, 16.5f)
+        tail.lineTo(6.5f, 22f)
+        tail.lineTo(11.5f, 16.5f)
+        tail.close()
+        path.op(tail, Path.Op.UNION)
+        val dots = Path()
+        dots.addCircle(8.2f, 9.8f, 1.45f, Path.Direction.CW)
+        dots.addCircle(12f, 9.8f, 1.45f, Path.Direction.CW)
+        dots.addCircle(15.8f, 9.8f, 1.45f, Path.Direction.CW)
+        path.op(dots, Path.Op.DIFFERENCE)
+        chatPath = path
+        return path
+    }
+
+    /** 听筒（斜置）：上下两个圆角盖 + 中间弯柄，电话/未接来电通用。 */
+    private fun phone(): Path {
+        phonePath?.let { return it }
+        val path = Path()
+        path.moveTo(6.6f, 12.2f)
+        path.cubicTo(4.9f, 9.9f, 4.6f, 7.1f, 5.7f, 5.7f)
+        path.cubicTo(6.5f, 4.7f, 7.9f, 4.5f, 9.0f, 5.0f)
+        path.lineTo(10.7f, 5.8f)
+        path.cubicTo(11.7f, 6.2f, 12.1f, 7.4f, 11.7f, 8.4f)
+        path.lineTo(11.0f, 10.1f)
+        path.cubicTo(10.8f, 10.6f, 10.9f, 11.1f, 11.3f, 11.5f)
+        path.cubicTo(12.2f, 12.4f, 13.2f, 13.1f, 14.3f, 13.6f)
+        path.cubicTo(14.8f, 13.8f, 15.4f, 13.8f, 15.9f, 13.4f)
+        path.lineTo(17.6f, 12.2f)
+        path.cubicTo(18.5f, 11.6f, 19.7f, 11.8f, 20.4f, 12.6f)
+        path.lineTo(21.4f, 13.9f)
+        path.cubicTo(22.1f, 14.8f, 21.9f, 16.1f, 21.0f, 16.8f)
+        path.cubicTo(19.7f, 17.8f, 18.1f, 18.2f, 16.4f, 18.1f)
+        path.cubicTo(12.7f, 17.7f, 9.0f, 15.6f, 6.6f, 12.2f)
+        path.close()
+        phonePath = path
+        return path
+    }
+}

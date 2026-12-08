@@ -45,6 +45,16 @@ COUI 是 ColorOS 17 风格的 Compose Multiplatform 组件库，构建在 [Miuix
 
 ColorOS 小窗（Free）是面向 ColorOS 的非官方独立实现，与魅族、Flyme、OPPO、ColorOS 及其关联方无关。使用该图案不代表上述主体对本项目的授权、背书或支持。
 
+## 状态栏单色图标
+
+「单色图标」不包含任何第三方厂商的图标素材：每个图标都是运行时从该应用自己的通知图标里
+取图形（系统自适应图标的前景/单色层 → 线稿 alpha → 区域生长去底板 → 照片式亮度映射），
+取不出来时使用程序绘制的气泡占位。仓库里没有任何预制图片素材。
+
+仅有的两个手绘图形在 `hook/NotificationIconOverrides.kt` 里，由本项目作者在代码中直接画出：
+短信的聊天气泡（圆角矩形 + 三角尾巴 + 三个镂空圆点）和未接来电的听筒（三段贝塞尔曲线，
+24×24 网格）。它们只是通用几何形状，未从任何图标库或厂商固件复制路径数据。
+
 ## ColorOS-Enhance（状态栏图标方案参考，MIT）
 
 「隐藏图标」的两部分实现参考了 Howard-Tse 的
@@ -60,4 +70,3 @@ ColorOS 小窗（Free）是面向 ColorOS 的非官方独立实现，与魅族�
 
 本项目用 Kotlin 独立实现，未复制其 Java 源码文件；接口名、hook 点与设计思路来自其实现。
 MIT 许可文本随 APK 附带于 `assets/licenses/coloros-enhance-MIT.txt`。
-

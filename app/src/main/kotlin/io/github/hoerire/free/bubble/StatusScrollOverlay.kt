@@ -2,15 +2,18 @@ package io.github.hoerire.free.bubble
 
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Shader
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.graphics.drawable.Drawable
 import android.text.TextPaint
 import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.log.ModuleLog
@@ -28,6 +31,12 @@ private const val STATUS_TICKER_EDGE_FADE_DP = 10f
 
 /** 旋转/宿主尺寸变化后，等布局动画落定再重开滚动条。 */
 private const val HOST_RELAYOUT_RESTART_MS = 320L
+
+/** 滚动通知的默认停留时长：短文本整条显示这么久；长文本滚完后也至少停到这么久。 */
+private const val STATUS_TICKER_DWELL_MS = 5_000L
+
+/** 图标位图的栅格分辨率（绘制时会缩到行高，取大一点保证清晰）。 */
+private const val ICON_RASTER_PX = 72
 
 /**
  * 融入状态栏的滚动通知组件（类似 lyricon 的状态栏歌词）。
@@ -52,7 +61,11 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
     private var overlayAttached = false
     private var clockView: TextView? = null
     private var pendingText: String? = null
+    private var pendingIcon: Drawable? = null
     private var hasPending = false
+
+    /** 滚动条左侧固定显示的通知图标（不参与滚动）。 */
+    private var tickerIconDrawable: Drawable? = null
     /** 滚动期间被临时隐藏的邻居（时钟 / 通知图标组）及其原始状态。 */
     private val hiddenPeers = ArrayList<HiddenPeer>()
     private val removeAction = Runnable { removeImmediately() }
@@ -117,6 +130,21 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             }
         var textWidth: Float = 0f
             private set
+
+        /** 左侧固定图标（通知图标），不参与滚动。 */
+        var icon: Bitmap? = null
+            set(value) {
+                field = value
+                invalidate()
+            }
+
+        private val iconPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+
+        /** 图标占用的横向宽度（图标 + 与文字的间距）；没有图标时为 0。 */
+        fun iconSlot(): Int = if (icon == null) 0 else iconSize() + dp(4f)
+
+        /** 图标与时钟字号同高（paint.textSize 由时钟样式同步过来）。 */
+        private fun iconSize(): Int = paint.textSize.toInt().coerceAtLeast(1)
         var offsetX: Float = 0f
             set(value) {
                 if (field == value) return
@@ -136,12 +164,24 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         private var fadeShaderColor = 0
 
         override fun onDraw(canvas: Canvas) {
+            val slot = iconSlot()
+            icon?.let { bitmap ->
+                val size = iconSize()
+                val top = (height - size) / 2f
+                canvas.drawBitmap(
+                    bitmap,
+                    null,
+                    RectF(paddingLeft.toFloat(), top, paddingLeft + size.toFloat(), top + size),
+                    iconPaint,
+                )
+            }
             if (text.isEmpty()) return
+            val textLeft = paddingLeft + slot
             val metrics = paint.fontMetrics
             val baseline = height / 2f - (metrics.ascent + metrics.descent) / 2f
             canvas.save()
             canvas.clipRect(
-                paddingLeft.toFloat(),
+                textLeft.toFloat(),
                 0f,
                 (width - paddingRight).toFloat(),
                 height.toFloat(),
@@ -150,7 +190,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             // 到了边界不再被硬切一刀。
             val shader = edgeFadeShader()
             if (shader != null) paint.shader = shader
-            canvas.drawText(text, paddingLeft + offsetX, baseline, paint)
+            canvas.drawText(text, textLeft + offsetX, baseline, paint)
             if (shader != null) paint.shader = null
             canvas.restore()
         }
@@ -166,7 +206,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
          * 所以进场第一帧左端不淡、滚到最后一段右端也不淡。
          */
         private fun edgeFadeShader(): Shader? {
-            val left = paddingLeft.toFloat()
+            val left = (paddingLeft + iconSlot()).toFloat()
             val right = (width - paddingRight).toFloat()
             val clipWidth = right - left
             if (clipWidth <= 0f) return null
@@ -249,16 +289,21 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
                 " l=" + left + " r=" + right
         }
         val textWidth = Math.max(1, width - paddingLeft - paddingRight)
-        contentWidth = Math.max(1, textWidth - ticker.paddingLeft - ticker.paddingRight)
+        contentWidth = Math.max(
+            1,
+            textWidth - ticker.paddingLeft - ticker.paddingRight - ticker.iconSlot(),
+        )
         ticker.visibility = View.VISIBLE
         applyLayout(left, top, width, height)
         visibility = View.VISIBLE
         if (!hasText) alpha = 0f
         if (hasPending) {
             val text = pendingText ?: ""
+            val icon = pendingIcon
             hasPending = false
             pendingText = null
-            show(text)
+            pendingIcon = null
+            show(text, icon)
         }
         // SystemUI 可能晚一帧才量完状态栏宿主：
         // 那时再布局一次，让文本区用上真实宿主边界。
@@ -312,7 +357,10 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         val right = tickerRightBoundary(currentHost)
         val width = Math.max(1, right - left)
         val textWidth = Math.max(1, width - paddingLeft - paddingRight)
-        contentWidth = Math.max(1, textWidth - ticker.paddingLeft - ticker.paddingRight)
+        contentWidth = Math.max(
+            1,
+            textWidth - ticker.paddingLeft - ticker.paddingRight - ticker.iconSlot(),
+        )
         ModuleLog.debug("BubbleNotify") {
             "STATUS_TICKER_BOUNDS l=" + left + " r=" + right + " w=" + width +
                 " t=" + top + " h=" + height + " cw=" + contentWidth
@@ -356,7 +404,8 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         // 不在 onLayout 中调用 layout() 或修改 LayoutParams，以免触发宿主重排到 (0,0)。
         val newContentWidth = Math.max(
             1,
-            (r - l) - paddingLeft - paddingRight - ticker.paddingLeft - ticker.paddingRight,
+            (r - l) - paddingLeft - paddingRight - ticker.paddingLeft - ticker.paddingRight -
+                ticker.iconSlot(),
         )
         if (newContentWidth == contentWidth) return
         contentWidth = newContentWidth
@@ -527,7 +576,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         finishedAction = callback
         handler.postDelayed(
             {
-                if (!hasText) runCatching { show(text, rounds, speed) }
+                if (!hasText) runCatching { show(text, tickerIconDrawable, rounds, speed) }
             },
             HOST_RELAYOUT_RESTART_MS,
         )
@@ -642,16 +691,21 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
 
     fun show(
         text: String,
+        icon: Drawable? = null,
         rounds: Int = 1,
         speedPxPerSecond: Int = ModulePreferences.DEFAULT_STATUS_SCROLL_SPEED,
     ) {
         val currentHost = host
         if (currentHost == null) {
             pendingText = text
+            pendingIcon = icon
             hasPending = true
             return
         }
         if (!overlayAttached) attachTo(currentHost)
+        // 左侧图标（不滚）：先换好，后面的可视宽度计算要把它的槽位扣掉。
+        tickerIconDrawable = icon
+        ticker.icon = icon?.let { rasterizeIcon(it) }
         // 分辨率/密度/宿主尺寸可能在两条滚动之间变过：每次显示都按当前几何重排一次，
         // 不能沿用上一条留下的 top/height（改分辨率后时钟位置和状态栏高度都会变）。
         applyTickerBounds()
@@ -681,9 +735,30 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         handler.removeCallbacks(removeAction)
         if (!scrollActive) {
             // 短通知没有滚动结束回调，需要单独安排可见时长和移除。
-            handler.postDelayed(removeAction, 2_400L)
+            handler.postDelayed(removeAction, STATUS_TICKER_DWELL_MS)
         }
         scheduleOverlayKeepAlive()
+    }
+
+    /** 通知图标 → 小位图（按最长边等比铺满，绘制时再按行高缩放）。 */
+    private fun rasterizeIcon(drawable: Drawable): Bitmap {
+        val size = ICON_RASTER_PX
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val oldBounds = drawable.copyBounds()
+        val intrinsicWidth = drawable.intrinsicWidth.takeIf { it > 0 } ?: size
+        val intrinsicHeight = drawable.intrinsicHeight.takeIf { it > 0 } ?: size
+        val scale = size.toFloat() / maxOf(intrinsicWidth, intrinsicHeight)
+        val width = (intrinsicWidth * scale).toInt().coerceIn(1, size)
+        val height = (intrinsicHeight * scale).toInt().coerceIn(1, size)
+        val left = (size - width) / 2
+        val top = (size - height) / 2
+        runCatching {
+            drawable.setBounds(left, top, left + width, top + height)
+            drawable.draw(canvas)
+        }
+        drawable.bounds = oldBounds
+        return bitmap
     }
 
     fun setFinishedAction(action: (() -> Unit)?) {
@@ -825,6 +900,14 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             // 一整遍滚完：这里才是"完成一轮"。
             completedRounds++
             if (HorizontalTickerMotion.isFinished(completedRounds, displayRounds)) {
+                // 滚完再停够默认时长；本来就超过 5 秒的直接收。
+                val shownFor = SystemClock.uptimeMillis() - shownAt
+                if (shownFor in 0L until STATUS_TICKER_DWELL_MS) {
+                    handler.removeCallbacks(removeAction)
+                    handler.postDelayed(removeAction, STATUS_TICKER_DWELL_MS - shownFor)
+                    scheduleOverlayKeepAlive()
+                    return
+                }
                 removeImmediately()
                 return
             }

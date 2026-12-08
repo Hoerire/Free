@@ -4,9 +4,11 @@ import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
 import android.graphics.Paint
-import android.graphics.PorterDuff
+import android.graphics.Path
 import android.graphics.Rect
+import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.os.Handler
@@ -18,162 +20,163 @@ import android.widget.ImageView
 import io.github.hoerire.free.log.ModuleLog
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
-import java.lang.reflect.Field
 import java.util.Collections
 import java.util.WeakHashMap
 
 /**
- * 状态栏通知图标单色化（「系统增强 → 状态图标 → 单色图标」）。
+ * 单色通知图标（"系统增强 → 状态图标 → 单色图标"）。
  *
- * 目标：收起态主状态栏左侧的通知小图标统一成系统当前的通知图标颜色——亮色页面系统
- * 已经是黑色、暗色页面已经是亮色——不自己判壁纸。
+ * 只做一件事：把应用图标里的**图案**取出来，涂成状态栏自己的图标色。
  *
- * 颜色来源（ColorOS 17 / SystemUI 17.99 反编译确认）：
- * - 通知图标由 StatusBarIconViewBinder.bindIconColors / bindColor 驱动；
- * - 每条图标先 setStaticDrawableColor(...)，只有 pre-L 灰度图标会拿到颜色矩阵；
- * - 紧接着 setDecorColor(notificationIconColors.getTint())，参数就是系统算好的当前 tint，
- *   并且在亮/暗变化时重新 emit。
- *
- * 为什么不能直接对整张图 SRC_IN：很多应用（包括 DSH 自己）的通知小图标就是**不透明的
- * 启动器图标**（白底 + 彩色图案），alpha 是满的；单色滤镜只会得到一块实心方块，图案全丢。
- *
- * 因此这里分两步：
- * 1. 把 drawable 渲染成位图，取最外圈主色当背景色；若图标是透明底线稿或背景不统一，
- *    退回普通 imageTintList（原来的 SRC_IN 方案）；
- * 2. 背景统一且不透明时，按「与背景色的距离」生成 alpha 遮罩（背景透明、图案保留），
- *    用白色位图 + 系统 tint 上色。这样白底蓝鲸会得到鲸鱼轮廓，微信绿底白气泡会得到气泡，
- *    照片/复杂底色（Skip）保持原样，不强行压成色块。
- *
- * 只处理主 StatusBarWindowView 的通知图标区；系统图标不经过 StatusBarIconView，
- * 天然不会命中。会话头像（mShowsConversation）保持原样。
+ * 1. 透明底的线稿/剪影（覆盖率 < 70%）→ 原样保留 alpha；
+ * 2. 带底板的（ColorOS 会把应用图标画成圆角方块）→ 从包围盒四边向内区域生长，
+ *    把底板、渐变、柔光阴影一起吃掉；图案边缘是硬跳变，生长停下来；
+ * 3. 剩下的像素里，与底板调色板色差 ≤ 40 的视为"孔"（企鹅的肚子和眼睛、气泡高光），
+ *    打透明——这样图案保留内部结构，而不是糊成一团实心；
+ * 4. 再按连通块清掉贴边碎点；所有图形铺进同一块固定画布、统一上色，落屏尺寸一致；
+ * 5. 真取不出图案（照片/复杂底）→ 画一个统一的气泡占位。
  */
 internal class NotificationIconMonoHook(
     private val module: XposedModule,
     private val configuration: ProcessConfiguration,
 ) {
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private val mainLooper = Looper.getMainLooper()
+    private companion object {
+        /** 画布内图案占比（留一圈光学留白）。 */
+        const val FILL = 0.92f
 
-    /** 开关（含模块总开关）。只在主线程读写；关闭时不产生任何绘制/反射开销。 */
+        /** 覆盖率低于它 → 图标本身是线稿/剪影，直接用 alpha。 */
+        const val GLYPH_COVERAGE = 70
+
+        /** 区域生长步进容差：吃掉渐变底板和柔光阴影。 */
+        const val GROW_TOLERANCE = 20
+
+        /** 区域生长可继续的最低 alpha。 */
+        const val GROW_MIN_ALPHA = 100
+
+        /** 小于包围盒这个比例的连通块当碎点扔掉。 */
+        const val SPECK_FRACTION = 0.004f
+
+        /** 与底板调色板色差小于它 → 当成"孔"打透明。 */
+        const val HOLE_DISTANCE = 40
+    }
+
+    private val mainLooper = Looper.getMainLooper()
+    private val mainHandler = Handler(mainLooper)
+
     @Volatile
     private var enabled = false
 
-    /** 原厂 tint：关闭开关时按原值恢复，不一律设 null。 */
-    private class OriginalTint(val tint: ColorStateList?, val mode: PorterDuff.Mode?)
+    private class Replacement(val source: Drawable, val color: Int, val drawable: BitmapDrawable)
 
-    /** 已经替换成遮罩的图标：源 drawable → 遮罩 drawable。 */
-    private class MaskState(val source: Drawable, val mask: BitmapDrawable)
-
-    private sealed class Outcome {
-        class Masked(val drawable: BitmapDrawable) : Outcome()
-        object Plain : Outcome()
-        object Skip : Outcome()
-    }
-
-    private val originals = WeakHashMap<ImageView, OriginalTint>()
-
-    /** 最近一次从系统拿到的通知图标颜色；开关关闭期间也记，重新打开时立刻补染。 */
+    private val replacements = WeakHashMap<ImageView, Replacement>()
     private val lastColors = WeakHashMap<ImageView, Int>()
-
-    /** 已确认属于主状态栏通知图标区的视图；只缓存肯定的结果。 */
     private val notificationIcons = WeakHashMap<ImageView, Boolean>()
-
-    private val masks = WeakHashMap<ImageView, MaskState>()
-
-    /** 我们生成的遮罩 drawable；setImageDrawable 拦截里据此避免递归。 */
-    private val maskDrawables: MutableSet<Drawable> =
-        Collections.newSetFromMap(WeakHashMap<Drawable, Boolean>())
-
-    /** 背景不统一/像照片的图标：保持原样，不再反复尝试抠图。 */
-    private val skipped = WeakHashMap<ImageView, Boolean>()
-
-    private var showsConversationField: Field? = null
-    private var showsConversationResolved = false
-    private var applyCount = 0
     private val reported = Collections.synchronizedSet(HashSet<String>())
+
+    private var drawingSize = -1
+    private var scaleField: java.lang.reflect.Field? = null
+    private var scaleFieldResolved = false
 
     fun install(classLoader: ClassLoader) {
         val viewClass =
             runCatching {
-                Class.forName(VIEW_CLASS, false, classLoader)
+                Class.forName("com.android.systemui.statusbar.StatusBarIconView", false, classLoader)
             }.getOrNull()
         if (viewClass == null) {
             ModuleLog.warn("MONO_ICON_NO_VIEW_CLASS")
             return
         }
-        val setDecorColor =
-            runCatching {
-                viewClass.getDeclaredMethod("setDecorColor", Int::class.javaPrimitiveType)
-            }.getOrNull()
-        if (setDecorColor == null) {
-            ModuleLog.warn("MONO_ICON_NO_SET_DECOR")
-            return
+        runCatching { hookDecorColor(viewClass) }.onFailure {
+            ModuleLog.warn("MONO_ICON_DECOR_HOOK_FAILED", it)
         }
-        setDecorColor.isAccessible = true
-        runCatching {
-            module
-                .hook(setDecorColor)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .setId("free.systemui.mono_notification_icons")
-                .intercept { chain ->
-                    val result = chain.proceed()
-                    val view = chain.thisObject as? ImageView
-                    val color = chain.args.getOrNull(0) as? Int
-                    if (view != null && color != null) {
-                        if (Looper.myLooper() === mainLooper) {
-                            onDecorColor(view, color)
-                        } else {
-                            mainHandler.post { onDecorColor(view, color) }
-                        }
-                    }
-                    result
-                }
-        }.onSuccess {
-            ModuleLog.info("MONO_ICON_INSTALLED_1")
-        }.onFailure {
-            ModuleLog.warn("MONO_ICON_HOOK_FAILED", it)
-            return
+        runCatching { hookImageView(classLoader) }.onFailure {
+            ModuleLog.warn("MONO_ICON_IMAGE_HOOK_FAILED", it)
         }
-        runCatching { hookImageDrawable(classLoader) }.onFailure {
-            ModuleLog.warn("MONO_ICON_DRAWABLE_HOOK_FAILED", it)
-        }
-        // 初始快照与后续变更都走同一个入口：effective 已经包含模块总开关。
         configuration.observe { snapshot -> setEnabled(snapshot.monoNotificationIconsEffective) }
+        ModuleLog.info("MONO_ICON_INSTALLED_6")
     }
 
-    /**
-     * 宿主每更新一次通知都会 updateDrawable → ImageView.setImageDrawable，
-     * 把我们的遮罩换回原图；这里在换完后再套一次。
-     */
-    private fun hookImageDrawable(classLoader: ClassLoader) {
-        val imageViewClass = runCatching {
-            Class.forName("android.widget.ImageView", false, classLoader)
-        }.getOrNull() ?: return
-        val method =
-            runCatching {
-                imageViewClass.getDeclaredMethod("setImageDrawable", Drawable::class.java)
-            }.getOrNull() ?: return
+    private fun hookDecorColor(viewClass: Class<*>) {
+        val method = viewClass.getDeclaredMethod("setDecorColor", Int::class.javaPrimitiveType)
         method.isAccessible = true
         module
             .hook(method)
             .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-            .setId("free.systemui.mono_notification_drawable")
+            .setId("free.systemui.mono_icon.decor")
             .intercept { chain ->
                 val result = chain.proceed()
                 val view = chain.thisObject as? ImageView
-                val drawable = chain.args.getOrNull(0) as? Drawable
-                if (enabled && view != null && drawable != null &&
-                    view.javaClass.name == VIEW_CLASS &&
-                    !maskDrawables.contains(drawable)
-                ) {
+                val color = chain.args.getOrNull(0) as? Int
+                if (view != null && color != null) {
                     if (Looper.myLooper() === mainLooper) {
-                        onDrawableChanged(view)
+                        onDecorColor(view, color)
                     } else {
-                        mainHandler.post { onDrawableChanged(view) }
+                        mainHandler.post { onDecorColor(view, color) }
                     }
                 }
                 result
             }
+    }
+
+    private fun hookImageView(classLoader: ClassLoader) {
+        val imageViewClass =
+            runCatching { Class.forName("android.widget.ImageView", false, classLoader) }.getOrNull()
+                ?: return
+        runCatching {
+            val method = imageViewClass.getDeclaredMethod("setColorFilter", ColorFilter::class.java)
+            method.isAccessible = true
+            module
+                .hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId("free.systemui.mono_icon.color_filter")
+                .intercept { chain ->
+                    val view = chain.thisObject as? ImageView
+                    if (enabled && view != null && isNotificationIcon(view) && replacements[view] != null) {
+                        chain.proceed(arrayOf<Any?>(null))
+                    } else {
+                        chain.proceed()
+                    }
+                }
+        }.onFailure { ModuleLog.warn("MONO_ICON_FILTER_HOOK_FAILED", it) }
+        runCatching {
+            val method =
+                imageViewClass.getDeclaredMethod("setImageTintList", ColorStateList::class.java)
+            method.isAccessible = true
+            module
+                .hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId("free.systemui.mono_icon.tint")
+                .intercept { chain ->
+                    val view = chain.thisObject as? ImageView
+                    if (enabled && view != null && isNotificationIcon(view) &&
+                        replacements[view] != null
+                    ) {
+                        chain.proceed(arrayOf<Any?>(null))
+                    } else {
+                        chain.proceed()
+                    }
+                }
+        }.onFailure { ModuleLog.warn("MONO_ICON_TINT_HOOK_FAILED", it) }
+        runCatching {
+            val method =
+                imageViewClass.getDeclaredMethod(
+                    "setImageDrawable",
+                    Drawable::class.java,
+                )
+            method.isAccessible = true
+            module
+                .hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId("free.systemui.mono_icon.drawable")
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    val view = chain.thisObject as? ImageView
+                    if (enabled && view != null && isNotificationIcon(view)) {
+                        if (Looper.myLooper() === mainLooper) onView(view) else mainHandler.post { onView(view) }
+                    }
+                    result
+                }
+        }.onFailure { ModuleLog.warn("MONO_ICON_DRAWABLE_HOOK_FAILED", it) }
     }
 
     private fun setEnabled(next: Boolean) {
@@ -182,94 +185,512 @@ internal class NotificationIconMonoHook(
         val action =
             Runnable {
                 if (enabled) {
-                    reapplyAll()
+                    for (view in ArrayList(lastColors.keys)) onView(view)
                 } else {
-                    restoreAll()
+                    for ((view, state) in ArrayList(replacements.entries)) {
+                        runCatching {
+                            if (view.drawable === state.drawable) view.setImageDrawable(state.source)
+                        }
+                    }
+                    replacements.clear()
+                    report("MONO_ICON_RESTORE")
                 }
             }
         if (Looper.myLooper() === mainLooper) action.run() else mainHandler.post(action)
     }
 
-    /**
-     * setDecorColor 的拦截点：参数就是系统当前的通知图标 tint。
-     * 关闭时也记颜色，重新打开时已存在的图标不必等下一次亮/暗切换。
-     */
     private fun onDecorColor(view: ImageView, color: Int) {
-        if (color == 0 || Color.alpha(color) == 0) return
-        if (!isMainBarNotificationIcon(view)) return
+        if (Color.alpha(color) == 0) return
         lastColors[view] = color
-        if (!enabled) return
-        if (showsConversation(view)) return
-        ensureGlyph(view, color)
+        onView(view)
     }
 
-    private fun onDrawableChanged(view: ImageView) {
-        if (!enabled) return
-        val color = lastColors[view] ?: return
-        if (!isMainBarNotificationIcon(view)) return
-        if (showsConversation(view)) return
-        ensureGlyph(view, color)
-    }
-
-    /** 确保当前 drawable 已经按目标颜色处理：线稿直接 tint，整块彩图先抠底。 */
-    private fun ensureGlyph(view: ImageView, color: Int) {
+    private fun onView(view: ImageView) {
+        if (!enabled || !isNotificationIcon(view)) return
         val current = view.drawable ?: return
-        val existing = masks[view]
-        if (existing != null && existing.mask === current) {
-            applyTint(view, color)
-            return
-        }
-        if (maskDrawables.contains(current)) {
-            applyTint(view, color)
-            return
-        }
-        if (skipped[view] == true) return
-        val outcome = runCatching { buildMask(view, current) }.getOrNull() ?: return
-        when (outcome) {
-            is Outcome.Masked -> {
-                skipped.remove(view)
-                masks[view] = MaskState(current, outcome.drawable)
-                maskDrawables.add(outcome.drawable)
-                // 会再次进入 setImageDrawable 拦截；maskDrawables 命中后直接放行。
-                view.setImageDrawable(outcome.drawable)
-                applyTint(view, color)
-                report("MONO_ICON_GLYPH_OK")
+        val color = lastColors[view] ?: return
+        val previous = replacements[view]
+        val source = if (previous != null && current === previous.drawable) previous.source else current
+        if (previous != null && current === previous.drawable && previous.color == color) return
+        val canvas = targetCanvas(view)
+        var width = 0
+        var height = 0
+        var pixels: IntArray? = null
+        var layerPixels: IntArray? = null
+        val intrinsic = bitmapSize(view, source)
+        width = intrinsic.first
+        height = intrinsic.second
+        pixels = runCatching { render(view, source, width, height) }.getOrNull()
+        // 应用图标（整块底板）优先用系统给的自适应图标前景层：那是应用自己提供的图案，
+        // 比从像素里猜底板/图案可靠得多（酷狗概念版、微信这类）。
+        if (pixels != null) {
+            if (coveragePercent(pixels) >= 70) {
+                val layer = packageOf(view)?.let { adaptiveLayer(view, it) }
+                if (layer != null) {
+                    val rendered = runCatching { renderLayer(layer, canvas) }.getOrNull()
+                    layerPixels = rendered
+                    // 前景层必须是"图案本身"（周围透明）才直接当图形用；整层不透明的
+                    // 多半是照片式头像/铺满图（豆包那种），留着给"照片式"兜底。
+                    if (rendered != null && coveragePercent(rendered) < 70) {
+                        pixels = rendered
+                        width = canvas
+                        height = canvas
+                    }
+                }
             }
-            Outcome.Plain -> {
-                skipped.remove(view)
-                applyTint(view, color)
-                report("MONO_ICON_PLAIN")
-            }
-            Outcome.Skip -> {
-                skipped[view] = true
-                clearTint(view)
-                report("MONO_ICON_SKIP_COMPLEX")
+        }
+        // 个别通知的手绘字形优先（短信、未接来电）。
+        val notification = notificationOf(view)
+        val pkg = notificationString(notification, "getPackageName")
+        val category = notificationString(notificationInner(notification), "getCategory")
+        val tag = notificationString(notification, "getTag")
+        val channel = notificationString(notificationInner(notification), "getChannelId")
+        val override = NotificationIconOverrides.pathFor(pkg, category, tag, channel)
+        if (override != null) {
+            val drawn = runCatching { NotificationIconOverrides.render(override, color, canvas) }.getOrNull()
+            if (drawn != null && hasVisiblePixels(drawn)) {
+                replace(view, source, color, drawn)
+                report("MONO_ICON_OVERRIDE")
+                return
             }
         }
+        var bitmap =
+            if (pixels != null) {
+                runCatching { glyph(pixels, width, height, color, canvas) }.getOrNull()
+            } else {
+                null
+            }
+        // 实心方块（抠图把整块底板留下了）没有信息量，改走"照片式"。
+        if (bitmap != null && isSolidBlock(bitmap)) {
+            bitmap = null
+            report("MONO_ICON_SOLID")
+        }
+        if (bitmap == null || !hasVisiblePixels(bitmap)) {
+            // 照片式：按亮度映射 alpha（人像类图标只能这样保留住长相）。
+            val photo = layerPixels ?: pixels
+            if (photo != null && width > 0) {
+                val stencilled =
+                    runCatching { stencil(photo, width, height, color, canvas) }.getOrNull()
+                if (stencilled != null && hasVisiblePixels(stencilled) && !isSolidBlock(stencilled)) {
+                    bitmap = stencilled
+                    report("MONO_ICON_STENCIL")
+                }
+            }
+        }
+        if (bitmap == null || !hasVisiblePixels(bitmap)) {
+            bitmap = runCatching { bubble(color, canvas) }.getOrNull() ?: return
+            report("MONO_ICON_FALLBACK")
+        } else {
+            report("MONO_ICON_GLYPH")
+        }
+        // 墨迹只占画布一小块（< 35%）说明取出来的图形没信息量，换兜底气泡。
+        if (inkMaxDimension(bitmap) * 100 / bitmap.width < 35) {
+            val fallback = runCatching { bubble(color, canvas) }.getOrNull() ?: return
+            report("MONO_ICON_TOO_SMALL")
+            bitmap = fallback
+        }
+        replace(view, source, color, bitmap)
+        val diagPkg = packageOf(view) ?: "?"
+        if (diagSeen.add(diagPkg)) {
+            ModuleLog.debug("Free") {
+                "MONO_ICON_SRC pkg=" + diagPkg +
+                    " src=" + source.javaClass.simpleName +
+                    " canvas=" + canvas +
+                    " ink=" + inkMaxDimension(bitmap) * 100 / bitmap.width + "%"
+            }
+        }
+    }
+
+    private val diagSeen = Collections.synchronizedSet(HashSet<String>())
+
+    /** 墨迹包围盒的长边（alpha > 24 才算）。 */
+    private fun inkMaxDimension(bitmap: Bitmap): Int {
+        val pixels = IntArray(bitmap.width * bitmap.height)
+        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        var left = bitmap.width
+        var top = bitmap.height
+        var right = -1
+        var bottom = -1
+        for (y in 0 until bitmap.height) {
+            for (x in 0 until bitmap.width) {
+                if ((pixels[y * bitmap.width + x] ushr 24) > 24) {
+                    if (x < left) left = x
+                    if (x > right) right = x
+                    if (y < top) top = y
+                    if (y > bottom) bottom = y
+                }
+            }
+        }
+        if (right < left) return 0
+        return maxOf(right - left + 1, bottom - top + 1)
+    }
+
+    /** 照片式：去掉近白底板后按亮度映射 alpha，人像/照片类图标靠它保住长相。 */
+    private fun stencil(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        color: Int,
+        canvas: Int,
+    ): Bitmap? {
+        val out = IntArray(pixels.size)
+        val colorAlpha = Color.alpha(color)
+        val rgb = color and 0x00FFFFFF
+        var kept = 0
+        for (index in pixels.indices) {
+            val pixel = pixels[index]
+            val alpha = pixel ushr 24
+            if (alpha <= 8) continue
+            val r = (pixel shr 16) and 0xFF
+            val g = (pixel shr 8) and 0xFF
+            val b = pixel and 0xFF
+            // 接近纯白 → 视为底板
+            if (minOf(255 - r, 255 - g, 255 - b) < 28) continue
+            val luma = (r * 299 + g * 587 + b * 114) / 1000
+            val shaped = (((255 - luma) * 1.15f).toInt()).coerceIn(20, 255)
+            val outAlpha = shaped * alpha / 255
+            if (outAlpha <= 8) continue
+            out[index] = ((outAlpha * colorAlpha / 255) shl 24) or rgb
+            kept++
+        }
+        if (kept * 100 / pixels.size < 3) return null
+        val source = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        source.setPixels(out, 0, width, 0, 0, width, height)
+        return fit(source, canvas)
+    }
+
+    /** 位移到画布后仍然近乎实心（覆盖率很高）→ 判定为无效图形。 */
+    private fun isSolidBlock(bitmap: Bitmap): Boolean {
+        val pixels = IntArray(bitmap.width * bitmap.height)
+        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        var visible = 0
+        for (pixel in pixels) if ((pixel ushr 24) > 8) visible++
+        return visible * 100 / pixels.size.coerceAtLeast(1) >= 80
     }
 
     /**
-     * 把源 drawable 渲染成小位图，识别「整块底色」并抠成 alpha 遮罩。
+     * 取出图案的 alpha 并上色。
      *
-     * 判定：不透明覆盖率高、最外圈颜色统一 → 抠底；覆盖率低（本来就是透明底线稿）→ Plain；
-     * 边缘颜色杂乱（照片/复杂插画）→ Skip，保持原样。
+     * 透明底 → 直接用 alpha；整块底板 → 从包围盒四边向内区域生长把底板吃掉，
+     * 再把与底板同色的"孔"打透明，最后清碎点。
      */
-    private fun buildMask(view: ImageView, source: Drawable): Outcome {
-        val intrinsicW = source.intrinsicWidth
-        val intrinsicH = source.intrinsicHeight
-        val width =
-            intrinsicW.takeIf { it in 1..384 }
-                ?: view.width.takeIf { it in 1..384 }
-                ?: 96
-        val height =
-            intrinsicH.takeIf { it in 1..384 }
-                ?: view.height.takeIf { it in 1..384 }
-                ?: 96
-        // 宿主可能已经给 drawable 套了颜色/矩阵；在副本上抠图，必须看原始像素。
-        // 不用 getTintList()/getTintMode()：这两个 getter 在编译用的 android.jar 里不可见。
+    private fun glyphMask(pixels: IntArray, width: Int, height: Int): IntArray? {
+        val total = width * height
+        var opaque = 0
+        for (pixel in pixels) if ((pixel ushr 24) >= 250) opaque++
+        if (opaque * 100 / total < GLYPH_COVERAGE) {
+            return IntArray(total) { pixels[it] ushr 24 }
+        }
+        var left = width
+        var top = height
+        var right = -1
+        var bottom = -1
+        for (y in 0 until height) {
+            for (x in 0 until width) {
+                if ((pixels[y * width + x] ushr 24) >= 8) {
+                    if (x < left) left = x
+                    if (x > right) right = x
+                    if (y < top) top = y
+                    if (y > bottom) bottom = y
+                }
+            }
+        }
+        if (right < left || bottom < top) return null
+        val background = BooleanArray(total)
+        val queue = IntArray(total)
+        var head = 0
+        var tail = 0
+        fun seed(x: Int, y: Int) {
+            if (x < left || x > right || y < top || y > bottom) return
+            val index = y * width + x
+            if (background[index]) return
+            if ((pixels[index] ushr 24) < GROW_MIN_ALPHA) return
+            background[index] = true
+            queue[tail++] = index
+        }
+        for (x in left..right) {
+            seed(x, top)
+            seed(x, bottom)
+        }
+        for (y in top..bottom) {
+            seed(left, y)
+            seed(right, y)
+        }
+        if (tail == 0) return null
+        while (head < tail) {
+            val index = queue[head++]
+            val x = index % width
+            val y = index / width
+            val current = pixels[index]
+            for (direction in 0 until 4) {
+                val nx = x + if (direction == 0) -1 else if (direction == 1) 1 else 0
+                val ny = y + if (direction == 2) -1 else if (direction == 3) 1 else 0
+                if (nx < left || nx > right || ny < top || ny > bottom) continue
+                val next = ny * width + nx
+                if (background[next]) continue
+                val neighbour = pixels[next]
+                if ((neighbour ushr 24) < GROW_MIN_ALPHA) continue
+                if (colorDistance(current, neighbour) > GROW_TOLERANCE) continue
+                background[next] = true
+                queue[tail++] = next
+            }
+        }
+        val palette = backgroundPalette(pixels, background)
+        val mask = IntArray(total)
+        for (index in 0 until total) {
+            if (background[index]) continue
+            val pixel = pixels[index]
+            if ((pixel ushr 24) <= 8) continue
+            var distance = Int.MAX_VALUE
+            for (color in palette) {
+                val d = colorDistance(pixel, color)
+                if (d < distance) distance = d
+            }
+            if (distance <= HOLE_DISTANCE) continue
+            mask[index] = pixel ushr 24
+        }
+        // 碎点清理
+        // 碎点阈值按包围盒面积算，不能写死像素数：2K/高 DPI 机型的画布更大，
+        // 固定 24px 会把本该保留的小笔画也当碎点删掉。
+        val minSize = maxOf(4, ((right - left + 1) * (bottom - top + 1) * SPECK_FRACTION).toInt())
+        val seen = BooleanArray(total)
+        val stack = IntArray(total)
+        val cells = IntArray(total)
+        var ink = 0
+        for (index in 0 until total) {
+            if (seen[index] || mask[index] <= 8) continue
+            var count = 0
+            var sp = 0
+            stack[sp++] = index
+            seen[index] = true
+            while (sp > 0) {
+                val current = stack[--sp]
+                cells[count++] = current
+                val x = current % width
+                val y = current / width
+                for (direction in 0 until 4) {
+                    val nx = x + if (direction == 0) -1 else if (direction == 1) 1 else 0
+                    val ny = y + if (direction == 2) -1 else if (direction == 3) 1 else 0
+                    if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue
+                    val next = ny * width + nx
+                    if (seen[next] || mask[next] <= 8) continue
+                    seen[next] = true
+                    stack[sp++] = next
+                }
+            }
+            if (count < minSize) {
+                for (i in 0 until count) mask[cells[i]] = 0
+            } else {
+                ink += count
+            }
+        }
+        if (ink * 100 / total < 2) return null
+        return mask
+    }
+
+    /** 生长出来的背景区域的调色板（覆盖 95% 像素），用来判断哪些是"孔"。 */
+    private fun backgroundPalette(pixels: IntArray, background: BooleanArray): List<Int> {
+        val counts = IntArray(512)
+        val sumR = LongArray(512)
+        val sumG = LongArray(512)
+        val sumB = LongArray(512)
+        var total = 0
+        for (index in pixels.indices) {
+            if (!background[index]) continue
+            val pixel = pixels[index]
+            val r = (pixel shr 16) and 0xFF
+            val g = (pixel shr 8) and 0xFF
+            val b = pixel and 0xFF
+            val key = ((r shr 5) shl 6) or ((g shr 5) shl 3) or (b shr 5)
+            counts[key]++
+            sumR[key] += r.toLong()
+            sumG[key] += g.toLong()
+            sumB[key] += b.toLong()
+            total++
+        }
+        if (total == 0) return emptyList()
+        val colors = ArrayList<Int>()
+        var accumulated = 0
+        for (key in (0 until 512).sortedByDescending { counts[it] }) {
+            val count = counts[key]
+            if (count == 0) break
+            colors.add(
+                (0xFF shl 24) or
+                    ((sumR[key] / count).toInt() shl 16) or
+                    ((sumG[key] / count).toInt() shl 8) or
+                    (sumB[key] / count).toInt(),
+            )
+            accumulated += count
+            if (accumulated * 100 / total >= 95) break
+        }
+        return colors
+    }
+
+    private fun glyph(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        color: Int,
+        canvas: Int,
+    ): Bitmap? {
+        val mask = glyphMask(pixels, width, height) ?: return null
+        return paint(mask, width, height, color, canvas)
+    }
+
+    private fun paint(mask: IntArray, width: Int, height: Int, color: Int, canvas: Int): Bitmap? {
+        var left = width
+        var top = height
+        var right = -1
+        var bottom = -1
+        for (y in 0 until height) {
+            for (x in 0 until width) {
+                if (mask[y * width + x] > 8) {
+                    if (x < left) left = x
+                    if (x > right) right = x
+                    if (y < top) top = y
+                    if (y > bottom) bottom = y
+                }
+            }
+        }
+        if (right < left || bottom < top) return null
+        val colorAlpha = Color.alpha(color)
+        val rgb = color and 0x00FFFFFF
+        val out = IntArray(mask.size)
+        for (index in mask.indices) {
+            val alpha = mask[index]
+            if (alpha <= 8) continue
+            out[index] = ((alpha * colorAlpha / 255) shl 24) or rgb
+        }
+        val source = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        source.setPixels(out, 0, width, 0, 0, width, height)
+        return fit(source, canvas)
+    }
+
+    /** 等比铺满固定画布：所有图标落屏大小一致。 */
+    private fun fit(source: Bitmap, canvas: Int): Bitmap? {
+        val width = source.width
+        val height = source.height
+        val pixels = IntArray(width * height)
+        source.getPixels(pixels, 0, width, 0, 0, width, height)
+        var left = width
+        var top = height
+        var right = -1
+        var bottom = -1
+        for (y in 0 until height) {
+            for (x in 0 until width) {
+                if ((pixels[y * width + x] ushr 24) > 8) {
+                    if (x < left) left = x
+                    if (x > right) right = x
+                    if (y < top) top = y
+                    if (y > bottom) bottom = y
+                }
+            }
+        }
+        if (right < left || bottom < top) {
+            source.recycle()
+            return null
+        }
+        val boxW = right - left + 1
+        val boxH = bottom - top + 1
+        val scale = minOf(canvas * FILL / boxW, canvas * FILL / boxH)
+        val drawW = (boxW * scale).toInt().coerceIn(1, canvas)
+        val drawH = (boxH * scale).toInt().coerceIn(1, canvas)
+        val offsetX = (canvas - drawW) / 2
+        val offsetY = (canvas - drawH) / 2
+        val out = Bitmap.createBitmap(canvas, canvas, Bitmap.Config.ARGB_8888)
+        Canvas(out).drawBitmap(
+            source,
+            Rect(left, top, right + 1, bottom + 1),
+            Rect(offsetX, offsetY, offsetX + drawW, offsetY + drawH),
+            Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG),
+        )
+        source.recycle()
+        return out
+    }
+
+    /** 统一占位图形：一个气泡（圆形 + 左下小尾巴）。 */
+    private fun bubble(color: Int, canvas: Int): Bitmap {
+        val bitmap = Bitmap.createBitmap(canvas, canvas, Bitmap.Config.ARGB_8888)
+        val path = Path()
+        val centerX = canvas * 0.53f
+        val centerY = canvas * 0.44f
+        val radius = canvas * 0.40f
+        path.addCircle(centerX, centerY, radius, Path.Direction.CW)
+        val tail = Path()
+        tail.moveTo(centerX - radius * 0.62f, centerY + radius * 0.62f)
+        tail.lineTo(centerX - radius * 1.05f, centerY + radius * 1.22f)
+        tail.lineTo(centerX - radius * 0.10f, centerY + radius * 0.92f)
+        tail.close()
+        path.op(tail, Path.Op.UNION)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.color = color
+        Canvas(bitmap).drawPath(path, paint)
+        return bitmap
+    }
+
+    private fun replace(view: ImageView, source: Drawable, color: Int, bitmap: Bitmap) {
+        val replacement = SizedBitmapDrawable(view.resources, bitmap, bitmap.width, bitmap.height)
+        replacements[view] = Replacement(source, color, replacement)
+        view.imageTintList = null
+        view.colorFilter = null
+        view.setImageDrawable(replacement)
+    }
+
+    private fun targetCanvas(view: ImageView): Int {
+        val drawn = drawingSizePx(view)
+        val scale = iconScale(view)
+        return (drawn / scale.coerceIn(0.05f, 4f)).toInt().coerceIn(24, 320)
+    }
+
+    private fun drawingSizePx(view: ImageView): Int {
+        if (drawingSize > 0) return drawingSize
+        val value =
+            runCatching {
+                val resources = view.resources
+                val id =
+                    resources.getIdentifier(
+                        "status_bar_icon_drawing_size",
+                        "dimen",
+                        "com.android.systemui",
+                    )
+                if (id == 0) 0 else resources.getDimensionPixelSize(id)
+            }.getOrDefault(0)
+        if (value > 0) drawingSize = value
+        return if (value > 0) value else 48
+    }
+
+    private fun iconScale(view: ImageView): Float {
+        if (!scaleFieldResolved) {
+            scaleFieldResolved = true
+            var type: Class<*>? = view.javaClass
+            while (type != null && type != View::class.java) {
+                val field = runCatching { type.getDeclaredField("mIconScale") }.getOrNull()
+                if (field != null) {
+                    field.isAccessible = true
+                    scaleField = field
+                    break
+                }
+                type = type.superclass
+            }
+        }
+        val value = runCatching { scaleField?.getFloat(view) }.getOrNull()
+        return value?.takeIf { it > 0.01f && it.isFinite() } ?: 1f
+    }
+
+    private fun bitmapSize(view: ImageView, source: Drawable): Pair<Int, Int> {
+        val width = source.intrinsicWidth.takeIf { it in 1..512 }
+            ?: view.width.takeIf { it in 1..512 }
+            ?: 96
+        val height = source.intrinsicHeight.takeIf { it in 1..512 }
+            ?: view.height.takeIf { it in 1..512 }
+            ?: 96
+        return width to height
+    }
+
+    private fun render(view: ImageView, source: Drawable, width: Int, height: Int): IntArray? {
         val probe =
             runCatching { source.constantState?.newDrawable(view.resources)?.mutate() }
-                .getOrNull() ?: return Outcome.Plain
+                .getOrNull() ?: return null
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val oldBounds = probe.copyBounds()
@@ -282,248 +703,112 @@ internal class NotificationIconMonoHook(
         } finally {
             probe.bounds = oldBounds
         }
-        val total = width * height
-        val pixels = IntArray(total)
+        val pixels = IntArray(width * height)
         bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
         bitmap.recycle()
+        return pixels
+    }
 
+    private fun hasVisiblePixels(bitmap: Bitmap): Boolean {
+        val pixels = IntArray(bitmap.width * bitmap.height)
+        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        var visible = 0
+        for (pixel in pixels) if ((pixel ushr 24) > 8) visible++
+        return visible * 100 / pixels.size.coerceAtLeast(1) >= 1
+    }
+
+    private fun colorDistance(a: Int, b: Int): Int =
+        maxOf(
+            kotlin.math.abs(((a shr 16) and 0xFF) - ((b shr 16) and 0xFF)),
+            kotlin.math.abs(((a shr 8) and 0xFF) - ((b shr 8) and 0xFF)),
+            kotlin.math.abs((a and 0xFF) - (b and 0xFF)),
+        )
+
+    private fun coveragePercent(pixels: IntArray): Int {
+        if (pixels.isEmpty()) return 0
         var opaque = 0
-        for (pixel in pixels) {
-            if ((pixel ushr 24) >= 250) opaque++
-        }
-        val coverage = opaque.toFloat() / total
+        for (pixel in pixels) if ((pixel ushr 24) >= 250) opaque++
+        return opaque * 100 / pixels.size
+    }
 
-        val masked = IntArray(total)
-        var kept = 0
-        if (coverage < 0.35f) {
-            // 透明底线稿：alpha 本身就是图案，直接拿来归一化。
-            for (index in 0 until total) {
-                val alpha = pixels[index] ushr 24
-                masked[index] = (alpha shl 24) or 0x00FFFFFF
-                if (alpha > 8) kept++
-            }
-            report("MONO_ICON_STATS_c${(coverage * 100).toInt()}_line")
-        } else {
-            // 背景色取最外圈不透明像素的平均值，容差按外圈自身的离散程度（90 分位）定。
-            // 只数直方图会漏掉带渐变的底色：短信图标绿色分成多个色阶，最大色阶只有 23%，
-            // 被当成「没有主色」直接跳过，于是保留成彩色方块。
-            val ring = (minOf(width, height) / 24).coerceAtLeast(1)
-            var ringTotal = 0
-            var ringOpaque = 0
-            var sumR = 0L
-            var sumG = 0L
-            var sumB = 0L
-            val ringPixels = ArrayList<Int>()
-            for (y in 0 until height) {
-                val edgeY = y < ring || y >= height - ring
-                for (x in 0 until width) {
-                    if (!edgeY && x >= ring && x < width - ring) continue
-                    ringTotal++
-                    val pixel = pixels[y * width + x]
-                    if ((pixel ushr 24) < 250) continue
-                    ringOpaque++
-                    ringPixels.add(pixel)
-                    sumR += (pixel shr 16) and 0xFF
-                    sumG += (pixel shr 8) and 0xFF
-                    sumB += pixel and 0xFF
-                }
-            }
-            if (ringOpaque == 0 || ringOpaque * 100 / ringTotal.coerceAtLeast(1) < 45) {
-                // 外圈大半透明（圆角很大/线稿）：按 alpha 当图案。
-                for (index in 0 until total) {
-                    val alpha = pixels[index] ushr 24
-                    masked[index] = (alpha shl 24) or 0x00FFFFFF
-                    if (alpha > 8) kept++
-                }
-                report("MONO_ICON_STATS_ringline")
-            } else {
-                val bgR = (sumR / ringOpaque).toInt()
-                val bgG = (sumG / ringOpaque).toInt()
-                val bgB = (sumB / ringOpaque).toInt()
-                val ringDistances = IntArray(ringPixels.size)
-                for (i in ringPixels.indices) {
-                    val pixel = ringPixels[i]
-                    ringDistances[i] =
-                        maxOf(
-                            kotlin.math.abs(((pixel shr 16) and 0xFF) - bgR),
-                            kotlin.math.abs(((pixel shr 8) and 0xFF) - bgG),
-                            kotlin.math.abs((pixel and 0xFF) - bgB),
-                        )
-                }
-                ringDistances.sort()
-                val p90 = ringDistances[(ringDistances.size * 9 / 10).coerceAtMost(ringDistances.size - 1)]
-                if (p90 > 80) {
-                    report("MONO_ICON_SKIP_COMPLEX_EDGE_${p90}")
-                    return Outcome.Skip
-                }
-                // 渐变底色（短信的绿色）外圈很均匀，但越往中间色阶差越大；
-                // 只用外圈分位数会把中间残留成半透明噪声，这里给一个下限。
-                val tolerance = p90.coerceAtLeast(28)
-                report(
-                    "MONO_ICON_BG_${source.javaClass.simpleName}_${width}x${height}" +
-                        "_c${(coverage * 100).toInt()}_t${tolerance}" +
-                        "_${Integer.toHexString((0xFF shl 24) or (bgR shl 16) or (bgG shl 8) or bgB)}",
-                )
-                for (index in 0 until total) {
-                    val pixel = pixels[index]
-                    val alpha = pixel ushr 24
-                    if (alpha == 0) continue
-                    val distance =
-                        maxOf(
-                            kotlin.math.abs(((pixel shr 16) and 0xFF) - bgR),
-                            kotlin.math.abs(((pixel shr 8) and 0xFF) - bgG),
-                            kotlin.math.abs((pixel and 0xFF) - bgB),
-                        )
-                    val ratio = ((distance - tolerance) / 55.0).coerceIn(0.0, 1.0)
-                    val outAlpha = (ratio * alpha).toInt()
-                    if (outAlpha > 8) kept++
-                    masked[index] = (outAlpha shl 24) or 0x00FFFFFF
-                }
-            }
-            // 整块纯色、没有可辨认图案：保持原样比留一个色块好。
-            if (kept * 100 / total < 2) {
-                report("MONO_ICON_SKIP_FLAT_k${kept * 100 / total}")
-                return Outcome.Skip
-            }
-        }
-        if (kept == 0) return Outcome.Skip
+    private val adaptiveCache = HashMap<String, Drawable?>()
 
-        // 关键：按图案实际包围盒裁切，再统一缩放到同一个方框。
-        // 不同应用的图标留白差很多（自适应图标的前景只占中间一小块），
-        // 只换透明度不裁切的话，状态栏里就会一大一小。
-        var left = width
-        var top = height
-        var right = -1
-        var bottom = -1
-        for (y in 0 until height) {
-            for (x in 0 until width) {
-                // 只按“实心图案”取包围盒；<96 的半透明像素多是图标自带的投影/阴影，
-                // 把它们算进去会把真正图案（短信的气泡）压得很小。
-                if ((masked[y * width + x] ushr 24) > 200) {
-                    if (x < left) left = x
-                    if (x > right) right = x
-                    if (y < top) top = y
-                    if (y > bottom) bottom = y
+    /** 应用的自适应图标：有 Android 13 单色层就用单色层，否则用前景层（图案本身）。 */
+    private fun adaptiveLayer(view: ImageView, pkg: String): Drawable? {
+        if (adaptiveCache.containsKey(pkg)) return adaptiveCache[pkg]
+        val layer =
+            runCatching {
+                val icon = view.context.packageManager.getApplicationIcon(pkg)
+                if (icon is AdaptiveIconDrawable) icon.monochrome ?: icon.foreground else null
+            }.getOrNull()
+        adaptiveCache[pkg] = layer
+        return layer
+    }
+
+    /** 直接画一个 drawable（不改它的 tint，只在绘制期间临时设 bounds）。 */
+    private fun renderLayer(drawable: Drawable, size: Int): IntArray? {
+        if (size <= 0) return null
+        return runCatching {
+            val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            val oldBounds = drawable.copyBounds()
+            try {
+                drawable.setBounds(0, 0, size, size)
+                drawable.draw(canvas)
+            } finally {
+                drawable.bounds = oldBounds
+            }
+            val pixels = IntArray(size * size)
+            bitmap.getPixels(pixels, 0, size, 0, 0, size, size)
+            bitmap.recycle()
+            pixels
+        }.getOrNull()
+    }
+
+    /** StatusBarIconView 上的 StatusBarNotification（可能为 null）。 */
+    private fun notificationOf(view: View): Any? {
+        var type: Class<*>? = view.javaClass
+        while (type != null && type != View::class.java) {
+            for (field in runCatching { type.declaredFields }.getOrDefault(emptyArray())) {
+                if (field.type.name == "android.service.notification.StatusBarNotification") {
+                    field.isAccessible = true
+                    val value = runCatching { field.get(view) }.getOrNull()
+                    if (value != null) return value
                 }
             }
+            type = type.superclass
         }
-        if (right < left || bottom < top) return Outcome.Skip
-        val boxW = right - left + 1
-        val boxH = bottom - top + 1
-        // 统一「视觉高度」：目标高度 = 状态栏槽位高度的 0.9（实测与右侧闹钟一致，约 38px）。
-        // 宽度最多占满方框；宽扁图案在宽度受限时最多纵向拉伸 18%，避免鲸鱼/微信这类
-        // 图标看起来比方形图标小一截。targetPx 按 dp 推导，2K/不同密度下比例不变。
-        val density = view.resources.displayMetrics.density
-        val targetPx = maxOf(80, (30f * density).toInt())
-        val targetH = targetPx * 0.9f
-        val scale = minOf(targetPx.toFloat() / boxW, targetH / boxH)
-        val drawW = (boxW * scale).toInt().coerceIn(1, targetPx)
-        var drawH = (boxH * scale).toInt().coerceIn(1, targetPx)
-        val stretch = (targetH / drawH).coerceIn(1f, 1.18f)
-        drawH = (drawH * stretch).toInt().coerceIn(1, targetPx)
-        val offsetX = (targetPx - drawW) / 2
-        val offsetY = (targetPx - drawH) / 2
+        return null
+    }
 
-        val sourceBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        sourceBitmap.setPixels(masked, 0, width, 0, 0, width, height)
-        val maskBitmap = Bitmap.createBitmap(targetPx, targetPx, Bitmap.Config.ARGB_8888)
-        val maskCanvas = Canvas(maskBitmap)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        maskCanvas.drawBitmap(
-            sourceBitmap,
-            Rect(left, top, right + 1, bottom + 1),
-            Rect(offsetX, offsetY, offsetX + drawW, offsetY + drawH),
-            paint,
-        )
-        sourceBitmap.recycle()
+    /** StatusBarNotification → Notification。 */
+    private fun notificationInner(notification: Any?): Any? =
         runCatching {
-            maskBitmap.density = view.resources.displayMetrics.densityDpi
-        }
-        val iconScale =
-            runCatching {
-                (view.javaClass.getMethod("getIconScale").invoke(view) as? Float)
-            }.getOrNull() ?: 1f
-        report(
-            "MONO_ICON_MASK_src${width}x${height}_box${boxW}x${boxH}" +
-                "_draw${drawW}x${drawH}_t${targetPx}_k${kept * 100 / total}" +
-                "_v${view.width}x${view.height}_s$iconScale",
-        )
-        return Outcome.Masked(
-            SizedBitmapDrawable(view.resources, maskBitmap, targetPx, targetPx),
-        )
-    }
+            notification?.javaClass?.getMethod("getNotification")?.invoke(notification)
+        }.getOrNull()
 
-    private fun applyTint(view: ImageView, color: Int) {
-        val current = view.imageTintList
-        if (current != null &&
-            current.defaultColor == color &&
-            view.imageTintMode == PorterDuff.Mode.SRC_IN
-        ) {
-            return
-        }
-        if (!originals.containsKey(view)) {
-            originals[view] = OriginalTint(view.imageTintList, view.imageTintMode)
-        }
-        view.imageTintMode = PorterDuff.Mode.SRC_IN
-        view.imageTintList = ColorStateList.valueOf(color)
-        applyCount++
-        report("MONO_ICON_APPLY_" + Integer.toHexString(color))
-        if (applyCount == 1) report("MONO_ICON_FIRST_APPLY")
-    }
-
-    private fun clearTint(view: ImageView) {
-        val original = originals.remove(view) ?: return
+    private fun notificationString(target: Any?, method: String): String? =
         runCatching {
-            view.imageTintMode = original.mode
-            view.imageTintList = original.tint
-            view.invalidate()
-        }
-    }
+            target?.javaClass?.getMethod(method)?.invoke(target) as? String
+        }.getOrNull()?.takeIf { it.isNotEmpty() }
 
-    /** 设置从关到开：已存在的图标立刻补处理。 */
-    private fun reapplyAll() {
-        if (lastColors.isEmpty()) return
-        var count = 0
-        for ((view, color) in ArrayList(lastColors.entries)) {
-            if (!isMainBarNotificationIcon(view)) continue
-            if (showsConversation(view)) continue
-            ensureGlyph(view, color)
-            count++
-        }
-        if (count > 0) report("MONO_ICON_REAPPLY_$count")
-    }
-
-    /** 设置从开到关：换回原 drawable，并恢复每个图标记录的原始 tint。 */
-    private fun restoreAll() {
-        for ((view, state) in ArrayList(masks.entries)) {
-            runCatching {
-                if (view.drawable === state.mask) view.setImageDrawable(state.source)
+    /** 通知包名：先取 StatusBarNotification，再退回 mSlot 前缀。 */
+    private fun packageOf(view: View): String? {
+        notificationString(notificationOf(view), "getPackageName")?.let { return it }
+        var type: Class<*>? = view.javaClass
+        while (type != null && type != View::class.java) {
+            val field = runCatching { type.getDeclaredField("mSlot") }.getOrNull()
+            if (field != null) {
+                field.isAccessible = true
+                val slot = runCatching { field.get(view) as? String }.getOrNull()
+                if (!slot.isNullOrEmpty()) return slot.substringBefore('|').takeIf { it.isNotEmpty() }
             }
+            type = type.superclass
         }
-        masks.clear()
-        maskDrawables.clear()
-        skipped.clear()
-        var count = 0
-        for ((view, original) in ArrayList(originals.entries)) {
-            runCatching {
-                view.imageTintMode = original.mode
-                view.imageTintList = original.tint
-                view.invalidate()
-                count++
-            }
-        }
-        originals.clear()
-        report("MONO_ICON_RESTORE_$count")
+        return null
     }
 
-    /**
-     * 是否属于主状态栏的通知图标区。
-     *
-     * 向上找 notificationIcons / notification_icon_area，并要求根视图是
-     * StatusBarWindowView：下拉面板、AOD、锁屏通知列表即使复用了 StatusBarIconView
-     * 也不会命中。视图在构造阶段还没有父级，此时返回 false（不缓存）。
-     */
-    private fun isMainBarNotificationIcon(view: ImageView): Boolean {
+    private fun isNotificationIcon(view: ImageView): Boolean {
         if (notificationIcons[view] == true) return true
         var parent: ViewParent? = view.parent
         var inArea = false
@@ -550,28 +835,9 @@ internal class NotificationIconMonoHook(
         val root = view.rootView
         if (!root.javaClass.name.contains("StatusBarWindowView")) return false
         notificationIcons[view] = true
-        report("MONO_ICON_AREA_FOUND_" + root.javaClass.simpleName)
         return true
     }
 
-    private fun showsConversation(view: ImageView): Boolean {
-        if (!showsConversationResolved) {
-            showsConversationResolved = true
-            showsConversationField =
-                runCatching { view.javaClass.getDeclaredField("mShowsConversation") }
-                    .onSuccess { it.isAccessible = true }
-                    .getOrNull()
-            if (showsConversationField == null) report("MONO_ICON_NO_CONVERSATION_FIELD")
-        }
-        val field = showsConversationField ?: return false
-        return runCatching { field.getBoolean(view) }.getOrDefault(false)
-    }
-
-    private fun report(code: String) {
-        if (reported.add(code)) ModuleLog.debug("Free") { code }
-    }
-
-    /** 保持与源图标相同的固有尺寸，避免抠图后大小跳变。 */
     private class SizedBitmapDrawable(
         res: android.content.res.Resources,
         bitmap: Bitmap,
@@ -583,7 +849,7 @@ internal class NotificationIconMonoHook(
         override fun getIntrinsicHeight(): Int = fixedHeight
     }
 
-    private companion object {
-        const val VIEW_CLASS = "com.android.systemui.statusbar.StatusBarIconView"
+    private fun report(code: String) {
+        if (reported.add(code)) ModuleLog.debug("Free") { code }
     }
 }

@@ -1,6 +1,8 @@
 package io.github.hoerire.free.bubble
 
+import android.app.Notification
 import android.content.Context
+import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
 import android.service.notification.StatusBarNotification
@@ -32,6 +34,19 @@ internal class StatusTickerController(
     private val tickingKey: String? get() = tickingIdentity?.notificationKey
     private val previewGate = PreviewTickerGate()
     private var pending: PendingTicker? = null
+
+    /** 已经滚过一次的常驻通知（key → 已显示），避免每秒刷新反复滚。 */
+    private val persistentScrolled = HashSet<String>()
+
+    /**
+     * 常驻通知：ONGOING、NO_CLEAR（ColorOS 的"不可清除"）、前台服务三种都算。
+     * 只认 FLAG_ONGOING 会漏掉一大堆前台服务通知——它们照样每秒刷新。
+     */
+    private fun isPersistent(sbn: StatusBarNotification): Boolean {
+        if (sbn.isOngoing) return true
+        val flags = sbn.notification?.flags ?: 0
+        return (flags and (FLAG_NO_CLEAR or FLAG_FOREGROUND_SERVICE)) != 0
+    }
     private var scannerAttempts = 0
     private val scanAction = Runnable { scanRoots() }
 
@@ -58,6 +73,21 @@ internal class StatusTickerController(
         val config = settings()
         if (!config.statusScrollActive) return
         val packageName = sbn.packageName ?: return
+        // 常驻/不可清除的通知（音乐、加速器、下载）会每秒刷新进度，滚完一轮又一轮。
+        // 同一条常驻通知只滚一次，之后的更新一律忽略。
+        if (isPersistent(sbn)) {
+            val mark = sbn.key ?: (packageName + "#" + sbn.id)
+            val firstTime =
+                synchronized(persistentScrolled) {
+                    val added = persistentScrolled.add(mark)
+                    if (persistentScrolled.size > 128) persistentScrolled.clear()
+                    added
+                }
+            if (!firstTime) {
+                logger("STATUS_TICKER_SKIP_PERSISTENT_REPEAT", null)
+                return
+            }
+        }
         // 过滤列表：表内应用的通知不进滚动。判定放在拼文案之前，过滤掉的连文字都不用拼。
         val identity = BubbleIdentity(packageName, sbn.userId, sbn.key)
         if (!config.statusScrollAccepts(identity)) {
@@ -67,20 +97,23 @@ internal class StatusTickerController(
         if (previewGate.blocks(identity)) return
         val text = buildText(payload)
         if (text.isBlank()) return
+        val icon = payload.icon
         // 同一条通知的更新不打断；正在滚另一条时排队，让当前这一轮先走完。
         if (overlay?.isShowing() == true) {
             if (sbn.key != null && sbn.key == tickingKey) return
-            pending = PendingTicker(identity, text, config.statusScrollRounds, config.statusScrollSpeed)
+            pending =
+                PendingTicker(identity, text, icon, config.statusScrollRounds, config.statusScrollSpeed)
             runCatching { overlay?.finishCurrentRoundSoon() }
             return
         }
         val target = root
         if (target == null) {
-            pending = PendingTicker(identity, text, config.statusScrollRounds, config.statusScrollSpeed)
+            pending =
+                PendingTicker(identity, text, icon, config.statusScrollRounds, config.statusScrollSpeed)
             ensureScanner()
             return
         }
-        show(target, identity, text, config.statusScrollRounds, config.statusScrollSpeed)
+        show(target, identity, text, icon, config.statusScrollRounds, config.statusScrollSpeed)
     }
 
     /** 设置关闭/模块关闭时立刻收回，正显示的那条也一起停。 */
@@ -135,6 +168,7 @@ internal class StatusTickerController(
         host: ViewGroup,
         identity: BubbleIdentity,
         text: String,
+        icon: Drawable?,
         rounds: Int,
         speed: Int,
     ) {
@@ -145,9 +179,8 @@ internal class StatusTickerController(
         }
         runCatching { view.attachTo(host) }
             .onFailure { logger("STATUS_TICKER_ATTACH_FAILED", it) }
-        // 不再显示图标：QQ 这类应用给的是满幅图片，染色后就是一块实心方块；
-        // 文字本身已经以应用名开头（见 buildText），图标去掉反而更稳定。
-        runCatching { view.show(text, rounds, speed) }
+        // 应用身份用左侧固定的图标表示；文字只滚标题和正文（见 buildText）。
+        runCatching { view.show(text, icon, rounds, speed) }
             .onFailure { logger("STATUS_TICKER_SHOW_FAILED", it) }
         tickingIdentity = identity
     }
@@ -157,21 +190,12 @@ internal class StatusTickerController(
         val next = pending ?: return
         pending = null
         val host = root ?: return
-        show(host, next.identity, next.text, next.rounds, next.speed)
+        show(host, next.identity, next.text, next.icon, next.rounds, next.speed)
     }
 
+    /** 滚动的文字部分：标题 + 正文；重复的会话名由 [StatusTickerText] 去掉。 */
     private fun buildText(payload: BubblePayload): String =
-        buildString {
-            append(payload.appName)
-            if (payload.title.isNotEmpty()) {
-                if (isNotEmpty()) append('·')
-                append(payload.title)
-            }
-            if (payload.body.isNotEmpty()) {
-                if (isNotEmpty()) append(' ')
-                append(payload.body)
-            }
-        }
+        StatusTickerText.compose(payload.title, payload.body)
 
     // ---- 状态栏容器定位 -------------------------------------------------------
 
@@ -182,7 +206,14 @@ internal class StatusTickerController(
         val pendingNow = pending
         if (pendingNow != null) {
             pending = null
-            show(host, pendingNow.identity, pendingNow.text, pendingNow.rounds, pendingNow.speed)
+            show(
+                host,
+                pendingNow.identity,
+                pendingNow.text,
+                pendingNow.icon,
+                pendingNow.rounds,
+                pendingNow.speed,
+            )
         } else {
             runCatching { overlay?.attachTo(host) }
         }
@@ -361,6 +392,7 @@ internal class StatusTickerController(
     private data class PendingTicker(
         val identity: BubbleIdentity,
         val text: String,
+        val icon: Drawable?,
         val rounds: Int,
         val speed: Int,
     ) {
@@ -414,6 +446,10 @@ internal class StatusTickerController(
     private companion object {
         const val SCAN_INTERVAL_MS = 500L
         const val MAX_SCAN_ATTEMPTS = 60
+
+        /** 常驻通知判定用的两个标志位（ONGOING 之外 ColorOS 还用这两个）。 */
+        const val FLAG_NO_CLEAR = Notification.FLAG_NO_CLEAR
+        const val FLAG_FOREGROUND_SERVICE = Notification.FLAG_FOREGROUND_SERVICE
         val FRAGMENT_CLASSES =
             listOf(
                 "com.android.systemui.statusbar.phone.fragment.CollapsedStatusBarFragment",

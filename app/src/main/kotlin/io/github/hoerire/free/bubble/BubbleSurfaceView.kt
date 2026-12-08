@@ -1326,8 +1326,8 @@ internal class BubbleSurfaceView(
     /**
      * 结束拖动。
      *
-     * 快速纵向甩动满足时长、距离和方向阈值时，恢复拖动前的位置并执行上甩展开或下甩收起。
-     * 其余情况按拖动落点收尾，避免普通拖动被误判为展开或收起。
+     * 只有快速纵向甩动（时长、距离和方向都满足阈值）才会恢复拖动前的位置并执行
+     * 上甩展开或下甩收起。普通拖动——包括慢速下拉——一律按落点收尾，不再误关气泡。
      */
     private fun finishDrag(rawX: Float? = null, rawY: Float? = null) {
         dragging = false
@@ -1344,13 +1344,6 @@ internal class BubbleSurfaceView(
                 params.y = downWindowY
                 updateWindowLayout()
                 dispatchSwipe(distanceX, distanceY)
-                return
-            }
-            // 下滑关闭：慢速下拉超过阈值也直接收起，不再只是把气泡往下拖。
-            if (distanceY >= dp(SWIPE_DOWN_DISMISS_DP) &&
-                distanceY > Math.abs(distanceX) * 1.2f
-            ) {
-                dismissToBottom()
                 return
             }
         }
@@ -1765,9 +1758,6 @@ internal class BubbleSurfaceView(
 
         /** 长按后转为「展开队列」的上滑位移。 */
         private const val EXPAND_SWIPE_DP = 22f
-
-    /** 普通下滑关闭的阈值（dp）；超过它且以纵向为主就收起气泡。 */
-    private const val SWIPE_DOWN_DISMISS_DP = 48f
 
         /** 快速甩动判定：从按下到抬手的最大时长（毫秒）。 */
         private const val FLICK_MAX_MS = 220L

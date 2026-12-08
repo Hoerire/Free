@@ -3,7 +3,6 @@ package io.github.hoerire.free.hook
 import android.app.KeyguardManager
 import android.app.Notification
 import android.content.Context
-import android.content.pm.ApplicationInfo
 import io.github.hoerire.free.config.CallNotificationGuard
 import io.github.hoerire.free.log.ModuleLog
 import io.github.libxposed.api.XposedInterface
