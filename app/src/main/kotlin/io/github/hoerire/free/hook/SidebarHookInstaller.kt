@@ -53,8 +53,9 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
             .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
             .setId("free.sidebar.breeno_identify")
             .intercept { chain ->
-                // 总开关关闭、或「启用交互」关闭时，都走侧边栏自己的启动逻辑，不接管。
-                if (!configuration.snapshot.cornerInteractionActive) return@intercept chain.proceed()
+                // 没有任何入口能打开「更多」面板时，走侧边栏自己的启动逻辑，不接管。
+                // 底角关闭但返回手势/桌面滑动还开着时，面板仍可能把识屏工具摆出来，必须接管。
+                if (!configuration.snapshot.morePanelTriggerActive) return@intercept chain.proceed()
                 val sent = runCatching {
                     val service = chain.thisObject
                     val context = readContext(service)
@@ -128,8 +129,9 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
                     ) {
                         installSettingsSync(service)
                     }
-                    // 「启用交互」关闭：侧边栏按原厂逻辑走，完全不接管面板与目录。
-                    if (!configuration.snapshot.cornerInteractionActive) return@intercept original
+                    // 模块停用：侧边栏按原厂逻辑走，完全不接管面板与目录。
+                    // 底角开关不再参与：桌面滑动 / 返回手势打开的面板同样要这份原生桥。
+                    if (!configuration.snapshot.morePanelBridgeActive) return@intercept original
                     // 只保留「更多」面板的原生桥。目录读取已经改成各进程自己直读侧边栏 APK，
                     // 不再需要向侧边栏进程要数据，也没有任何跨进程通道。
                     if (service != null && intent?.action == ColorOsSidebarTarget.BIND_ACTION) {
@@ -174,14 +176,14 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
             handles += module.hook(adapter).setId("free.allapps.adapter")
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
                     val original = chain.proceed()
-                    if (!configuration.snapshot.cornerInteractionActive) return@intercept original
+                    if (!configuration.snapshot.morePanelBridgeActive) return@intercept original
                     endpoint?.onAdapterCreated(chain.thisObject, original)
                     original
                 }
             handles += module.hook(changeState).setId("free.allapps.native_state")
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
                     val original = chain.proceed()
-                    if (!configuration.snapshot.cornerInteractionActive) return@intercept original
+                    if (!configuration.snapshot.morePanelBridgeActive) return@intercept original
                     endpoint?.onNativeSidebarState((chain.getArg(0) as? Enum<*>)?.name)
                     original
                 }

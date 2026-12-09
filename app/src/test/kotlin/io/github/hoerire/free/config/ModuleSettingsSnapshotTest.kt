@@ -424,6 +424,59 @@ class ModuleSettingsSnapshotTest {
     }
 
     @Test
+    fun morePanelEntriesDoNotDependOnTheCornerSwitch() {
+        // 底角关、桌面上下滑开：面板仍可能被打开，monitor 也必须继续注册
+        // （桌面滑动的判定只在 system_server 输入回调里，拆掉 monitor 就直接失效）。
+        val desktopOnly =
+            ModuleSettingsSnapshot(
+                enabled = true,
+                radialInteractionEnabled = false,
+                leftCornerEnabled = false,
+                rightCornerEnabled = false,
+                predictiveBackEnabled = true,
+                desktopSwipePanel = true,
+            )
+        assertFalse(desktopOnly.cornerInteractionActive)
+        assertTrue(desktopOnly.desktopSwipePanelEffective)
+        assertTrue(desktopOnly.morePanelTriggerActive)
+        assertTrue(desktopOnly.systemInputMonitorActive)
+        assertTrue(desktopOnly.morePanelBridgeActive)
+
+        // 只开返回手势：面板入口不依赖底角。但返回手势走 SystemUI 广播，
+        // 不经过 system_server 的指针监视器，所以 monitor 不需要为它保留。
+        val backOnly = desktopOnly.copy(desktopSwipePanel = false)
+        assertTrue(backOnly.predictiveBackSwipeActive)
+        assertTrue(backOnly.morePanelTriggerActive)
+        assertFalse(backOnly.systemInputMonitorActive)
+
+        // 底角单独开着时也成立（回归）。
+        val cornerOnly = ModuleSettingsSnapshot(enabled = true, predictiveBackEnabled = false)
+        assertTrue(cornerOnly.cornerInteractionActive)
+        assertTrue(cornerOnly.morePanelTriggerActive)
+        assertTrue(cornerOnly.systemInputMonitorActive)
+
+        // 三条入口全关：不再需要 monitor；原生桥只看模块总开关。
+        val noTrigger = cornerOnly.copy(radialInteractionEnabled = false)
+        assertFalse(noTrigger.morePanelTriggerActive)
+        assertFalse(noTrigger.systemInputMonitorActive)
+        assertTrue(noTrigger.morePanelBridgeActive)
+        assertFalse(noTrigger.copy(enabled = false).morePanelBridgeActive)
+        assertFalse(noTrigger.copy(enabled = false).systemInputMonitorActive)
+
+        // 迷你窗长按静音单独也必须在 monitor 上（同一条指针流）。
+        val muteOnly =
+            ModuleSettingsSnapshot(
+                enabled = true,
+                radialInteractionEnabled = false,
+                predictiveBackEnabled = false,
+                zoomInteractionEnabled = true,
+                longPressMuteEnabled = true,
+            )
+        assertFalse(muteOnly.morePanelTriggerActive)
+        assertTrue(muteOnly.systemInputMonitorActive)
+    }
+
+    @Test
     fun whiteBarTransparencyRoundTripsAndClamps() {
         val preferences = InMemoryPreferences()
         // 越界值写盘时先钳到 100：这类百分比滑条不该把非法值落进配置。

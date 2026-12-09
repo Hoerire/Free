@@ -270,6 +270,32 @@ internal data class ModuleSettingsSnapshot(
     /** 桌面手势：与「返回手势」页其它功能一致，跟最上面的「启用扩展」总开关走。 */
     val desktopSwipePanelEffective: Boolean get() = predictiveBackEffective && desktopSwipePanel
 
+    /**
+     * 「更多」面板是否可能被某个入口打开。
+     *
+     * 三个入口互相独立：底角菜单、桌面上下滑、返回手势下拉。底角只是其中一个触发器，
+     * 关掉它不该把另外两条的宿主一起关掉；需要「面板在不在用」的地方一律读这里。
+     */
+    val morePanelTriggerActive: Boolean
+        get() = cornerInteractionActive || predictiveBackSwipeActive || desktopSwipePanelEffective
+
+    /**
+     * 原生「更多」面板桥是否该装。
+     *
+     * 只看模块总开关：桥本身不打开面板，只在面板被打开时改写列表与工具入口。
+     * 按触发器装的话，「关底角 → 再开桌面滑动」必须重启侧边栏进程才拿得到原生面板。
+     */
+    val morePanelBridgeActive: Boolean get() = enabled
+
+    /**
+     * system_server 指针监视器是否还有消费者。
+     *
+     * 同一条输入流同时喂三件事：底角菜单、桌面上下滑、迷你窗长按静音。任一需要就保持注册；
+     * 只按底角判断会让后两者在关掉底角后收不到任何事件（桌面滑动直接失效）。
+     */
+    val systemInputMonitorActive: Boolean
+        get() = cornerInteractionActive || desktopSwipePanelEffective || longPressMuteEffective
+
 
 
     /** 侧滑的触发距离（dp），已按上下限钳位。 */

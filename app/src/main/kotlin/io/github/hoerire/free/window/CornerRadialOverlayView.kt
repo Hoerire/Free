@@ -295,6 +295,13 @@ internal class CornerRadialOverlayView(
         shimmerEnabled: Boolean = ModulePreferences.DEFAULT_RADIAL_SHIMMER_ENABLED,
         breathingEnabled: Boolean = ModulePreferences.DEFAULT_RADIAL_BREATHING_ENABLED,
         shimmer: RadialShimmer = RadialShimmer(),
+        /**
+         * 只作为「更多」面板的背景层：不画菜单、不播入场动画、不挂菜单超时。
+         *
+         * 桌面上下滑与返回手势下拉跟底角菜单没有关系，不能借菜单的浮层来建面板；
+         * 但面板仍需要一层窗口来承载退场与遮罩的让位，这一档就是那个空背景。
+         */
+        backdropOnly: Boolean = false,
     ) {
         check(!isAttachedToWindow) { "Overlay must be initialized before it is attached" }
         this.keepOpen = keepOpen
@@ -331,6 +338,7 @@ internal class CornerRadialOverlayView(
         handoffLayoutState.value = EMPTY_LAYOUT
         handoffMetricsState.value = null
         panelModeState.value = false
+        backdropOnlyState.value = backdropOnly
         dismissing = false
         dismissNotified = false
         retracting.value = false
@@ -341,7 +349,8 @@ internal class CornerRadialOverlayView(
             safeInsets = OverlaySafeInsets(),
         )
         removeCallbacks(timeout)
-        if (!keepOpen) postDelayed(timeout, GESTURE_TIMEOUT_MS)
+        // 面板背景由面板自己的状态机收场；菜单超时只属于手还没松开的菜单。
+        if (!keepOpen && !backdropOnly) postDelayed(timeout, GESTURE_TIMEOUT_MS)
     }
 
     /**
@@ -1551,6 +1560,14 @@ internal class CornerRadialOverlayView(
     /** 当前是否处于内建「更多」面板模式。 */
     fun isPanelMode(): Boolean = panelModeState.value
 
+    /**
+     * 当前浮层是否在承载「更多」面板（原生面板的背景层或内建面板）。
+     *
+     * 宿主用它区分「菜单浮层」与「面板背景」：关底角、改设置时只能收掉菜单，
+     * 面板自己的状态机还没结束就不能把窗口拆掉。
+     */
+    fun isPanelHost(): Boolean = panelModeState.value || backdropOnlyState.value
+
     fun showBuiltInMorePanel() {
         if (disposed || !isAttachedToWindow) return
         backdropOnlyState.value = false
@@ -1561,6 +1578,9 @@ internal class CornerRadialOverlayView(
     }
 
     fun retainBackdropForPanel() {
+        // 面板一旦接管，菜单的自动收起超时就该停：原生面板开着超过这个时长时，
+        // 超时会把背景窗口先收掉，面板还在，退场与遮罩让位就断了。
+        removeCallbacks(timeout)
         backdropAlpha.floatValue = 1f
         backdropOnlyState.value = true
     }

@@ -433,10 +433,14 @@ internal class ColorOsFreeformCoordinator(
     }
 
     private fun applySettings(settings: ModuleSettingsSnapshot) {
+        val previous = lastSettings
         val selectionChanged =
-            settings.pinsSaved != lastSettings.pinsSaved ||
-                settings.pinnedTargets != lastSettings.pinnedTargets ||
-                settings.alternatePinnedTargets != lastSettings.alternatePinnedTargets
+            settings.pinsSaved != previous.pinsSaved ||
+                settings.pinnedTargets != previous.pinnedTargets ||
+                settings.alternatePinnedTargets != previous.alternatePinnedTargets
+        // 面板触发链从关到开也算「重新开始」：目录可能在这期间过期，按恢复处理刷新一次。
+        val panelResumed =
+            settings.morePanelTriggerActive && !previous.morePanelTriggerActive
         lastSettings = settings
         // 「屏蔽键盘」是否真的到了本进程：设置推送/落地的诊断（详细日志）。
         trace("SYSTEM_SETTINGS_APPLIED_pkb" + settings.pauseInKeyboard)
@@ -444,31 +448,52 @@ internal class ColorOsFreeformCoordinator(
         if (!settings.longPressMuteEffective) windowGestures.releaseAll()
         overlay?.setBackdropAlpha(ModulePreferences.backdropShadeAlpha(settings.backdropLevel))
         overlay?.setHideMore(settings.radialHideMore)
-        // monitor 只看"模块是否启用 + 底角手势是否开启 + 角落是否开启"，不再看环境：
-        // 环境判定本来就分两层（isInCornerZone 与 handlePointerEvent 都会拒），
-        // 若这里还按环境决定是否注销，改设置时一旦环境判定暂时为 false，
+        // monitor 的消费者不止底角菜单：桌面上下滑（system_server 输入通道）与迷你窗
+        // 长按静音也挂在同一条流上。任一需要就保持注册；底角关掉时**不能**顺手拆掉，
+        // 否则桌面滑动永远收不到事件（[handleDesktopVSwipe] 只在这条回调里）。
+        //
+        // 这里不看环境：环境判定本来就分两层（isInCornerZone 与 handlePointerEvent 都会拒），
+        // 若按环境决定是否注销，改设置时一旦环境判定暂时为 false，
         // monitor 就被拆掉且再也没人重建，表现是"改完触发范围后菜单完全拉不出来"。
-        // 「启用交互」关掉时按同一套流程拆掉 monitor：不再吃底角手势，直接把事件交回系统。
-        if (settings.enabled && settings.radialInteractionEnabled &&
-            (settings.leftCornerEnabled || settings.rightCornerEnabled)
-        ) {
-            val resuming = !pointerRegistered
-            if ((resuming || selectionChanged) && hasSidebarPins(settings)) entryCatalog.refresh()
+        val resuming = panelResumed || !pointerRegistered
+        if (settings.systemInputMonitorActive) {
             registerPointerListener()
+        } else {
+            unregisterPointerListener()
+        }
+        // 目录同时供菜单与内建「更多」面板使用，跟着「面板是否可能被打开」走，
+        // 不再只看底角：关掉底角后返回手势/桌面滑动仍要有内容可显示。
+        if (settings.morePanelTriggerActive) {
+            if ((resuming || selectionChanged) && hasSidebarPins(settings)) entryCatalog.refresh()
             val catalogEmpty =
                 catalogSnapshot.radialApps.isEmpty() && catalogSnapshot.alternateRadialApps.isEmpty()
             if (resuming || selectionChanged || !catalogSnapshot.matches(settings) || catalogEmpty) {
                 appCatalog.refresh(settings, reloadApps = resuming || selectionChanged || catalogEmpty)
             }
-        } else {
-            sidebar.cancel()
-            entryLaunchGeneration++
-            unregisterPointerListener()
-            activeEnvironmentApproved = false
-            activeGestureConfig = null
-            gestureEngine.cancel()
-            removeOverlay()
         }
+        // 底角关闭只该收掉「菜单」：正在承载「更多」面板的窗口属于另一条链路
+        // （桌面滑动 / 返回手势），面板自己的状态机还没结束，不能连带拆掉。
+        val hostingPanel = overlay?.isPanelHost() == true
+        when {
+            !settings.enabled -> {
+                sidebar.cancel()
+                resetActiveGestureState()
+                removeOverlay()
+            }
+            !settings.cornerInteractionActive && !hostingPanel -> {
+                sidebar.cancel()
+                resetActiveGestureState()
+                removeOverlay()
+            }
+        }
+    }
+
+    /** 底角关闭 / 模块停用：把仍在进行的菜单手势就地收场。 */
+    private fun resetActiveGestureState() {
+        entryLaunchGeneration++
+        activeEnvironmentApproved = false
+        activeGestureConfig = null
+        gestureEngine.cancel()
     }
 
     /**
@@ -479,7 +504,9 @@ internal class ColorOsFreeformCoordinator(
      */
     private fun isInCornerZone(event: MotionEvent): Boolean {
         val settings = lastSettings
-        if (!settings.enabled) return false
+        // 底角关掉时角区不再属于菜单：monitor 可能还在（桌面滑动/长按静音），
+        // 但这批事件不该被当成菜单手势复制进队列。
+        if (!settings.cornerInteractionActive) return false
         if (!environmentState.isGestureAllowed()) return false
         val metrics = context.resources.displayMetrics
         return CornerTriggerRegion.detectSide(
@@ -560,6 +587,9 @@ internal class ColorOsFreeformCoordinator(
                 deskSwipeTracking = false
                 deskSwipeUp = false
                 deskSwipeTriggered = false
+                // 浮层（菜单/面板）已经挂着时不再跟踪：桌面滑动触发后系统会重发 DOWN，
+                // 从头再攒一遍位移只会在面板打开期间重复请求。
+                if (overlay != null) return false
                 if (event.pointerCount != 1) return false
                 if (environmentState.foregroundPackageName() !in LAUNCHER_PACKAGES) return false
                 deskSwipeTracking = true
@@ -610,8 +640,13 @@ internal class ColorOsFreeformCoordinator(
             // 菜单已经挂出来时，主窗口不可触摸，事件会穿透到下层应用：
             // 这里只是"看一眼"有没有点在菜单外面，用来关闭菜单。
             if (overlay != null) {
-                val y = event.y
-                handler.post { handleOutsideTouch(y) }
+                // 只对「菜单」做点空白关闭。面板背景不算菜单：面板是系统独立窗口，
+                // 它自己处理点空白/返回键；这里再收一次会在面板刚打开时
+                // （桌面滑动触发后系统重发 DOWN）把背景层直接拆掉。
+                if (overlay?.isPanelHost() != true) {
+                    val y = event.y
+                    handler.post { handleOutsideTouch(y) }
+                }
                 cornerStream = false
             } else {
                 // 区域归属只在 DOWN 判定一次，避免手指滑出角区后 MOVE 被放给应用。
@@ -786,7 +821,9 @@ internal class ColorOsFreeformCoordinator(
                 pilferEngine.cancel()
                 pilferConfig = null
                 val settings = lastSettings
-                if (!settings.enabled || !environmentState.isGestureAllowed()) {
+                // 只有底角菜单会抢流。底角关掉而 monitor 仍在（为桌面滑动/长按静音保留）时，
+                // 绝不能因为角落热区还在就抢走应用的指针流——菜单不会弹出，这一流就白丢了。
+                if (!settings.cornerInteractionActive || !environmentState.isGestureAllowed()) {
                     false
                 } else {
                     val metrics = context.resources.displayMetrics
@@ -2248,11 +2285,12 @@ internal class ColorOsFreeformCoordinator(
     }
 
     /**
-     * 内滑下拉：打开「更多」面板。
+     * 返回手势下拉 / 桌面上下滑：打开「更多」面板。
      *
-     * 复用菜单点「更多」的整条链路（原生面板 + 模块遮罩 + 内建面板兜底）：
-     * 先按起手那一侧把浮层建出来（面板接口与遮罩都挂在它上面），再走 [onMorePanelRequested]。
-     * 浮层创建时会带上菜单入场动画，这里立刻切成「只留遮罩」的面板态，视觉上不会闪出菜单。
+     * 三个入口（底角菜单、桌面上下滑、返回手势下拉）走同一条宿主链路
+     * （原生面板 + 模块背景层 + 内建面板兜底），但**不再要求底角菜单先存在**：
+     * 没有背景层时用 [ensurePanelBackdrop] 建一个只负责背景/让位的空窗口，
+     * 不再借 [showOverlay] 去建一份菜单（那会带出目录、入场动画和菜单超时）。
      */
     internal fun openMorePanelFromGesture(sideLeft: Boolean, x: Float, y: Float) {
         if (!lastSettings.enabled) return
@@ -2261,13 +2299,60 @@ internal class ColorOsFreeformCoordinator(
             return
         }
         debug("SYSTEM_PREDICTIVE_BACK_PANEL_OPEN_L" + sideLeft)
+        // 已有面板会话在走（原生面板还没关干净）：这次不再排队。
+        // 否则 sidebar.open 会直接拒绝，刚建的背景层就留成一层收不掉的空窗口。
+        if (sidebar.isPending || sidebar.isPanelActive()) {
+            debug("SYSTEM_MORE_PANEL_BUSY")
+            return
+        }
         if (overlay == null) {
-            showOverlay(if (sideLeft) io.github.hoerire.free.gesture.CornerSide.Left
-            else io.github.hoerire.free.gesture.CornerSide.Right, x, y)
+            ensurePanelBackdrop(if (sideLeft) CornerSide.Left else CornerSide.Right, x, y)
         }
         val view = overlay ?: return
         view.retainBackdropForPanel()
         onMorePanelRequested()
+    }
+
+    /**
+     * 取一层只给「更多」面板用的背景窗口。
+     *
+     * 与 [showOverlay] 的区别：没有菜单入场动画，不挂触摸层，不设菜单超时；
+     * 窗口本身不可触摸也不可聚焦。内建面板回退时再由 [showBuiltInMorePanel]
+     * 换成可触摸参数，所以背景层只需要在面板使用期间存在。
+     *
+     * 目录照样取当前快照：内建面板直接读它（[CornerRadialOverlayView] 的面板列表）。
+     */
+    private fun ensurePanelBackdrop(side: CornerSide, x: Float, y: Float) {
+        if (overlay != null) return
+        entryLaunchGeneration++
+        overlayAtLeft = side == CornerSide.Left
+        overlayWindowType = overlayTypeForCurrentIme()
+        // 面板自己负责背景：这一层保持完全透明、不可触摸，也不挂模糊。
+        val params = createOverlayParams()
+        var view: CornerRadialOverlayView? = null
+        try {
+            view = CornerRadialOverlayView(context, this, ::debug)
+            view.setBackdropAlpha(ModulePreferences.backdropShadeAlpha(lastSettings.backdropLevel))
+            view.setHideMore(lastSettings.radialHideMore)
+            view.begin(
+                side = side,
+                catalog = catalogSnapshot,
+                x = x,
+                y = y,
+                keepOpen = true,
+                hideMore = true,
+                backdropOnly = true,
+            )
+            overlay = view
+            windowManager.addView(view, params)
+            overlayParams = params
+            detachTouchRegion()
+            trace("SYSTEM_PANEL_BACKDROP_SHOWN")
+        } catch (exception: RuntimeException) {
+            handleOverlayFailure(view, "SYSTEM_PANEL_BACKDROP_FAILED", exception)
+        } catch (error: LinkageError) {
+            handleOverlayFailure(view, "SYSTEM_PANEL_BACKDROP_FAILED", error)
+        }
     }
 
     /**
