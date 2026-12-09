@@ -15,8 +15,13 @@ import java.util.concurrent.ConcurrentHashMap
  */
 internal object TaskCloseGuard {
 
-    /** 覆盖退出动画 + 状态收尾；关闭失败时也会很快自然过期。 */
-    private const val WINDOW_MS = 1_500L
+    /**
+     * 覆盖退出动画 + 状态收尾；关闭失败时也会很快自然过期。
+     *
+     * 冷启动应用/高负载下退场事务可能超过 1.5s，过短会让保活在收尾阶段重新接管，
+     * 窗口就留在最上层（「关了没消失」）。给足 3s，关闭失败时也只是多等一会儿。
+     */
+    private const val WINDOW_MS = 3_000L
 
     private val closing = ConcurrentHashMap<Int, Long>()
 

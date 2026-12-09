@@ -270,10 +270,8 @@ internal class PredictiveBackSwipeHook(
     /** 滑够距离：通知 system_server 执行动作，并结束这次返回手势。 */
     private fun fire(action: String) {
         if (!armed || fired) return
-        if (!configuration.snapshot.predictiveBackTiltEffective) {
-            armed = false
-            return
-        }
+        // 方向提示只是可选的箭头绘制（updateArrowTilt / installArrowTilt 已单独判开关），
+        // 不能拿它当侧滑动作的闸门：关掉提示后侧滑必须照常触发。
         fired = true
         armed = false
         sendBroadcast(action) { intent ->

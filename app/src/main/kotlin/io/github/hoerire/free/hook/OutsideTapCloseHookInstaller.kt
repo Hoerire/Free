@@ -336,11 +336,18 @@ internal class OutsideTapCloseHookInstaller(
                         }.getOrNull()
                         val back = task?.let { runCatching { backConstructor.newInstance(it, true) }.getOrNull() }
                         if (task != null && back != null) {
+                            val closeId = taskIdOfTask(task)
+                            // 这里同样要挂「正在关窗」：自动收窗把 float 退场换成 to-back 时，
+                            // 浮标保活会挡住这次 makeInvisible，任务回后台了、窗口却还在最上层
+                            //（表现为「关不掉、一直压在上面」）。用户点窗外/底部关闭的路径
+                            // 只在上面 backStrategy 分支挂过，替换成 to-back 的这条没有。
+                            if (closeId > 0) TaskCloseGuard.begin(closeId)
+                            TaskCloseGuard.markClosingPackage(packageOfTask(task))
                             if (VerboseLog.enabled) {
-                                ModuleLog.debug { "ZOOM_REPLACE_TO_CLOSE" }
+                                ModuleLog.debug { "ZOOM_REPLACE_TO_CLOSE_task" + closeId }
                             }
                             // 原本是"收浮标"的退场被替换成"关窗"：窗口确实没了，静音要回收。
-                            WindowMuteEvents.windowClosed(taskIdOfTask(task))
+                            WindowMuteEvents.windowClosed(closeId)
                             // 同帧替换为 ToBack，但不再隐藏 surface：退场动画交给系统照常播完。
                             return@intercept chain.proceed(arrayOf(back))
                         }

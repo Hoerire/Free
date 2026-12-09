@@ -70,6 +70,8 @@ internal class NotificationPreviewView(
     private var finalAlpha: Float = 0f
     private var attached = false
     private var dismissing = false
+    /** 当前窗口是否接收触摸；不可见/无落点时关闭，避免透明卡片挡住下层点击。 */
+    private var touchable = true
     private var preferredPosition = BubbleMetrics.CONTENT_AUTO
     private var entranceAnimator: ValueAnimator? = null
     private var collapseAnimator: ValueAnimator? = null
@@ -204,6 +206,7 @@ internal class NotificationPreviewView(
 
     fun show(bubbleBounds: Rect, preferredPosition: Int): Boolean {
         if (attached || windowManager == null) return false
+        applyTouchable(true)
         this.preferredPosition = preferredPosition
         val placement = resolvePlacement(bubbleBounds) ?: return false
         val finalRect = placement.bounds
@@ -283,6 +286,9 @@ internal class NotificationPreviewView(
     private fun updateRestingPlacement() {
         val placement = resolvePlacement(lastBubbleBounds)
         visibility = if (placement == null) View.INVISIBLE else View.VISIBLE
+        // 没有落点时窗口仍挂着（等下一次锚点刷新），但透明窗口不能继续吃触摸：
+        // 否则气泡「附近」看起来点不动，实际是被这张看不见的卡片截走了。
+        applyTouchable(placement != null)
         if (placement == null) {
             // 暂时没有可用落点时不要留下永不收回的隐形卡片。
             scheduleDwell()
@@ -427,6 +433,8 @@ internal class NotificationPreviewView(
     fun dismiss() {
         if (!attached || dismissing) return
         dismissing = true
+        // 收起动画期间不再接受点击：否则透明/收缩中的卡片还会截走一次触摸。
+        applyTouchable(false)
         contentSettledAction = null
         stopContentScroll()
         handler.removeCallbacks(dwellAction)
@@ -874,6 +882,20 @@ internal class NotificationPreviewView(
             windowManager.updateViewLayout(this, params)
         } catch (ignored: Throwable) {
         }
+    }
+
+    /**
+     * 切换窗口的可触摸状态。
+     *
+     * 只改 FLAG_NOT_TOUCHABLE：命中测试在 WMS 侧跳过整块窗口，触摸落到下层应用；
+     * 不能用 View 的 visibility/返回 false 代替——窗口已经拿到事件，不会再派发给下层。
+     */
+    private fun applyTouchable(value: Boolean) {
+        if (touchable == value) return
+        touchable = value
+        val flag = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        params.flags = if (value) params.flags and flag.inv() else params.flags or flag
+        if (attached) updateLayout()
     }
 
     private fun setChildrenAlpha(alpha: Float) {
