@@ -194,7 +194,7 @@
     <string name="predictive_back_enable_title">启用扩展</string>
     <string name="predictive_back_summary">关闭后本页所有功能停用</string>
     <string name="predictive_back_mode_title">返回手势</string>
-    <string name="predictive_back_settings_title">返回手势设置</string>
+    <string name="predictive_back_settings_title">手势设置</string>
     <string name="predictive_back_tilt_title">方向提示</string>
     <string name="desktop_swipe_title">桌面手势</string>
     <string name="desktop_swipe_summary">桌面下快速上滑再折返下滑，打开「更多」</string>
