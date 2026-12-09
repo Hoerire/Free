@@ -231,11 +231,22 @@ internal class EdgeDragFullScreenHook(
         const val TOUCH_REGION_MGR = "com.android.server.wm.FlexibleCaptionViewTouchRegionMgr"
         const val SCALE_MANAGER = "com.android.server.wm.FlexibleTaskScaleManager"
 
-        /** 侧边可拖区域宽度（dp）：太宽会抢走应用内容边缘的点击。 */
-        const val EDGE_DP = 18f
+        /**
+         * 侧边可拖区域宽度（dp）：太宽会抢走应用内容边缘的点击。
+         *
+         * 2026-12-09 用户反馈「小窗右上角按钮点不动 / 要点很多次」：18dp 的带子正好压在
+         * 应用顶部工具栏按钮上（窗口右沿向内 18dp、顶部 40dp 以下全是 caption 的触摸区）。
+         * 收到 12dp，并把起拖点下移，既保留边缘拖拽，又让出应用自己的边缘按钮。
+         */
+        const val EDGE_DP = 12f
 
-        /** 顶部留给横条与按钮的高度（dp）：固定值，按窗口缩放折算，别用比例。 */
-        const val TOP_BAR_DP = 40f
+        /**
+         * 顶部留给横条与按钮的高度（dp）：固定值，按窗口缩放折算，别用比例。
+         *
+         * 40dp 只让开系统横条本身；应用自己的标题栏/工具栏通常还要再占 2～3 行，
+         * 那里的返回键、菜单键正好落在左右两条可拖带里。抬到 72dp，把常见应用顶栏让出来。
+         */
+        const val TOP_BAR_DP = 72f
 
         /**
          * 侧边可拖区在窗口底部让出的高度（dp）。
