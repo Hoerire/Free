@@ -481,6 +481,31 @@ class ModuleSettingsSnapshotTest {
     }
 
     @Test
+    fun singleDirectionSwipeModesKeepTheChainActiveAndRoundTrip() {
+        // 新增的存储值不能复用历史值 1 / 2，否则旧安装的配置会被解读成新动作。
+        assertEquals(5, PredictiveBackMode.OnlyUpZoom.storedValue)
+        assertEquals(6, PredictiveBackMode.OnlyDownMore.storedValue)
+
+        val base = ModuleSettingsSnapshot(enabled = true, predictiveBackEnabled = true, predictiveBackTilt = true)
+        for (mode in listOf(PredictiveBackMode.OnlyUpZoom, PredictiveBackMode.OnlyDownMore)) {
+            val on = base.copy(predictiveBackMode = mode)
+            // 单向方案仍然接管侧滑（只是另一方向不动作），方向提示跟着生效。
+            assertTrue(on.predictiveBackSwipeActive)
+            assertTrue(on.predictiveBackTiltEffective)
+
+            val preferences = InMemoryPreferences()
+            on.writeTo(preferences.edit()).commit()
+            assertEquals(mode, ModuleSettingsSnapshot.readFrom(preferences).predictiveBackMode)
+        }
+
+        // 「跟随系统」= 旧「关闭」：不接管，页面其它功能照常。
+        val follow = base.copy(predictiveBackMode = PredictiveBackMode.Disabled)
+        assertFalse(follow.predictiveBackSwipeActive)
+        assertFalse(follow.predictiveBackTiltEffective)
+        assertTrue(follow.predictiveBackEffective)
+    }
+
+    @Test
     fun whiteBarTransparencyRoundTripsAndClamps() {
         val preferences = InMemoryPreferences()
         // 越界值写盘时先钳到 100：这类百分比滑条不该把非法值落进配置。

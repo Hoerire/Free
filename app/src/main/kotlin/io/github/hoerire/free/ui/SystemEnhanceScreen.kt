@@ -437,6 +437,8 @@ private fun predictiveBackModeLabelRes(mode: PredictiveBackMode): Int =
     when (mode) {
         PredictiveBackMode.ZoomUpMoreDown -> R.string.predictive_back_mode_both
         PredictiveBackMode.ZoomDownMoreUp -> R.string.predictive_back_mode_more_up
+        PredictiveBackMode.OnlyUpZoom -> R.string.predictive_back_mode_up_only
+        PredictiveBackMode.OnlyDownMore -> R.string.predictive_back_mode_down_only
         PredictiveBackMode.Disabled -> R.string.predictive_back_mode_off
     }
 

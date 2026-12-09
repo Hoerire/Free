@@ -18,7 +18,8 @@ import java.lang.reflect.Method
  * 返回手势·侧滑：边缘内滑开始返回手势后，手指**上滑或下拉**超过设定距离执行对应动作。
  *
  * 方向即动作，具体由 [io.github.hoerire.free.config.PredictiveBackMode] 决定：
- * 默认「上滑切窗 · 下拉更多」，也可以选「上滑更多 · 下拉切窗」或「关闭」（不接管）。
+ * 默认「上滑切窗 · 下拉更多」，也可以选「上滑更多 · 下拉切窗」、只保留上滑 / 只保留下滑，
+ * 或「跟随系统」（完全不改写，按原厂返回手势走）。
  *
  * 原厂行为是「松手才返回」：手势过程中只是预览，`ACTION_UP` 才真正提交返回。
  * 这里接在侧滑手势的入口 `BackAnimationController.onMotionEvent(x, y, action, index,
@@ -213,7 +214,7 @@ internal class PredictiveBackSwipeHook(
         // 上滑单独用更短的阈值：内滑后手腕已内旋，再上抬要先克服这个角度，
         // 同样的物理行程体感更远。下拉沿用设置值。
         val up = threshold * UPWARD_FACTOR
-        // 方向即动作。两种模式都是双方向，互换了"哪个方向做哪件事"。
+        // 方向即动作：两个双向方案互换方向，两个单向方案只接一个方向、另一方向交回系统。
         val action =
             when (snapshot.predictiveBackMode) {
                 // 「关闭」时不会 arm，这里只是让 when 穷尽；真走到也直接放弃。
@@ -234,6 +235,11 @@ internal class PredictiveBackSwipeHook(
                         delta >= threshold -> ModulePreferences.ACTION_PREDICTIVE_BACK_ZOOM
                         else -> null
                     }
+                // 单向方案：另一方向不动作，回到系统原本的返回手势。
+                PredictiveBackMode.OnlyUpZoom ->
+                    if (delta <= -up) ModulePreferences.ACTION_PREDICTIVE_BACK_ZOOM else null
+                PredictiveBackMode.OnlyDownMore ->
+                    if (delta >= threshold) ModulePreferences.ACTION_PREDICTIVE_BACK_MORE_PANEL else null
             } ?: return
         // 角度约束只加在下拉上：下拉是顺着手指自然回落，方向一斜就会累计纵向位移、
         // 把「更多」面板误触出来；上滑本来就要先克服手腕内旋、不容易触发，不需要再限制。
