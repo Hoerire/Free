@@ -1,11 +1,36 @@
 package io.github.hoerire.free.hook
 
 import android.graphics.Rect
+import android.os.SystemClock
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.log.VerboseLog
 import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * 最近一次走系统 zoom 入口（startZoomWindow）的启动时刻。
+ *
+ * 复用小窗任务时，系统不一定会再调 calcLaunchBounds，而是走 getDefaultLaunchBounds /
+ * layoutLaunchBounds 直接给出默认落点（靠右）。这里记一个很短的时间窗，布局路径只在
+ * 「刚打开的新窗」这段时间内把靠右的默认落点改成居中；用户之后拖动窗口再触发布局
+ * （缩放、旋屏重排）不会被动拉回中间。
+ */
+internal object ZoomLaunchMoment {
+    private const val RECENT_WINDOW_MS = 3000L
+
+    @Volatile
+    private var at = 0L
+
+    fun note() {
+        at = SystemClock.uptimeMillis()
+    }
+
+    fun isRecent(): Boolean {
+        val marked = at
+        return marked > 0L && SystemClock.uptimeMillis() - marked <= RECENT_WINDOW_MS
+    }
+}
 
 /**
  * 小窗摆放：只允许一个小窗时，让新窗落在屏幕水平中央。
@@ -42,11 +67,107 @@ internal class CenterZoomWindowHook(
         }
         val avoid = installAvoidHook(target)
         val calc = installCalcLaunchHook(target)
-        ModuleLog.info("ZOOM_CENTER_INSTALLED_avoid" + avoid + "_calc" + calc)
+        // 复用小窗任务时系统不一定会再走 calcLaunchBounds；getDefaultLaunchBounds 与
+        // layoutLaunchBounds* 也会给出默认（靠右）落点，这里一并接管。
+        val layout = installLayoutHooks(target)
+        ModuleLog.info("ZOOM_CENTER_INSTALLED_avoid" + avoid + "_calc" + calc + "_layout" + layout)
         // 安装数量是 info，详细日志关闭时会被安装汇总吞掉；缺方法必须留一条 WARN，
         // 否则用户只看到「居中失效」而日志里什么都没有。
         if (avoid == 0) ModuleLog.warn("ZOOM_CENTER_NO_AVOID_METHOD")
         if (calc == 0) ModuleLog.warn("ZOOM_CENTER_NO_CALC_METHOD")
+        if (layout == 0) ModuleLog.warn("ZOOM_CENTER_NO_LAYOUT_METHOD")
+    }
+
+    /**
+     * 复用已有任务 / 新建窗口的「布局落点」出口。
+     *
+     * 只在 [ZoomLaunchMoment] 的短时间窗内接管：这段时间代表「用户刚刚从通知/图标打开」，
+     * 窗口还没被移动过；超过时间窗（用户拖动后缩放、旋屏重排）一律不动，避免把用户
+     * 摆好的位置拉回中间。
+     */
+    private fun installLayoutHooks(target: Class<*>): Int {
+        var installed = 0
+        for (method in target.declaredMethods) {
+            if (method.name !in LAYOUT_METHODS) continue
+            val rectIndex = method.parameterTypes.indexOfFirst { it == Rect::class.java }
+            val returnsRect = method.returnType == Rect::class.java
+            if (rectIndex < 0 && !returnsRect) continue
+            method.isAccessible = true
+            runCatching {
+                module
+                    .hook(method)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId("free.center.layout." + method.name + "." + installed)
+                    .intercept { chain ->
+                        val result = chain.proceed()
+                        val rect =
+                            if (rectIndex >= 0) {
+                                chain.getArg(rectIndex) as? Rect
+                            } else {
+                                result as? Rect
+                            }
+                        if (rect != null) {
+                            runCatching { centerOnLayout(chain.thisObject, rect, chain.args, method.name) }
+                        }
+                        result
+                    }
+                installed++
+            }
+        }
+        return installed
+    }
+
+    /** 布局出口的居中：条件比 calcLaunchBounds 更严（必须是一次刚发生的打开）。 */
+    private fun centerOnLayout(
+        policy: Any?,
+        rect: Rect,
+        args: List<Any?>?,
+        methodName: String,
+    ) {
+        if (!centerEnabled()) return
+        if (!ZoomLaunchMoment.isRecent()) return
+        if (rect.width() <= 0 || rect.height() <= 0) return
+        if (args.orEmpty().any { it is Int && ZoomCenterGeometry.isSideFlag(it) }) {
+            if (VerboseLog.enabled) {
+                ModuleLog.debug(TAG) { "ZOOM_CENTER_LAYOUT_SKIP_SIDE_" + methodName }
+            }
+            return
+        }
+        val context = screenContext(policy) ?: return
+        if (!context.portrait) return
+        // 找不到缩放就放弃：按 1 倍算会把窗口错误地挪到屏幕左侧。
+        val scale = taskScale(args) ?: return
+        val visibleWidth = Math.round(rect.width() * scale)
+        if (visibleWidth <= 0) return
+        val left = ZoomCenterGeometry.centeredLeft(context.centerX, visibleWidth)
+        if (VerboseLog.enabled) {
+            ModuleLog.debug(TAG) {
+                "ZOOM_CENTER_LAYOUT_SAW_" + methodName + "_flag0_" + rect.left + "->" + left +
+                    "_vw" + visibleWidth + "_tw" + rect.width() + "_sw" + context.screenWidth
+            }
+        }
+        if (rect.left == left) return
+        val oldLeft = rect.left
+        rect.left = left
+        rect.right = left + rect.width()
+        ModuleLog.info(
+            "ZOOM_CENTER_LAYOUT_APPLIED_" + methodName + "_" + oldLeft + "->" + left +
+                "_vw" + visibleWidth + "_tw" + rect.width() + "_sw" + context.screenWidth,
+        )
+    }
+
+    /** 渲染前的窗口缩放：布局宽度 × 它才是屏幕上看得见的宽高；参数里找不到就返回 null。 */
+    private fun taskScale(args: List<Any?>?): Float? {
+        args.orEmpty().forEach { arg ->
+            if (arg == null) return@forEach
+            val direct = OemReflection.callNoArg(arg, "getScale") as? Float
+            if (direct != null && direct > 0.05f && direct <= 1.05f) return direct
+            val wrapper = OemReflection.callNoArg(arg, "getWrapper")
+            val ext = wrapper?.let { OemReflection.callNoArg(it, "getExtImpl") }
+            val scale = ext?.let { OemReflection.callNoArg(it, "getScale") } as? Float
+            if (scale != null && scale > 0.05f && scale <= 1.05f) return scale
+        }
+        return null
     }
 
     /** 还原 avoidOverlappingAreas 推开的位移（已有小窗时的避让）。 */
@@ -160,23 +281,9 @@ internal class CenterZoomWindowHook(
             return
         }
         if (visibleWidth <= 0 || targetWidth <= 0) return
-        val windowBounds = OemReflection.readField(policy, "mWindowBounds") as? Rect
-        val centerX: Int
-        val portrait: Boolean
-        val screenWidth: Int
-        if (windowBounds != null && windowBounds.width() > 0 && windowBounds.height() > 0) {
-            centerX = windowBounds.centerX()
-            portrait = windowBounds.height() > windowBounds.width()
-            screenWidth = windowBounds.width()
-        } else {
-            val width = OemReflection.readField(policy, "mScreenWidth") as? Int ?: return
-            val height = OemReflection.readField(policy, "mScreenHeight") as? Int ?: return
-            centerX = width / 2
-            portrait = height > width
-            screenWidth = width
-        }
-        if (!portrait) return
-        val left = ZoomCenterGeometry.centeredLeft(centerX, visibleWidth)
+        val context = screenContext(policy) ?: return
+        if (!context.portrait) return
+        val left = ZoomCenterGeometry.centeredLeft(context.centerX, visibleWidth)
         val right = ZoomCenterGeometry.centeredRight(left, targetWidth)
         if (rect.left == left && rect.right == right) return
         val oldLeft = rect.left
@@ -187,7 +294,7 @@ internal class CenterZoomWindowHook(
         if (index <= APPLIED_INFO_LIMIT) {
             ModuleLog.info(
                 "ZOOM_CENTER_APPLIED_flag" + flag + "_" + oldLeft + "->" + left +
-                    "_vw" + visibleWidth + "_tw" + targetWidth + "_sw" + screenWidth,
+                    "_vw" + visibleWidth + "_tw" + targetWidth + "_sw" + context.screenWidth,
             )
         } else {
             ModuleLog.debug(TAG) {
@@ -196,11 +303,37 @@ internal class CenterZoomWindowHook(
         }
     }
 
+    /** 策略对象上的屏幕上下文：居中基准与是否竖屏。 */
+    private fun screenContext(policy: Any?): ScreenContext? {
+        val windowBounds = OemReflection.readField(policy, "mWindowBounds") as? Rect
+        return if (windowBounds != null && windowBounds.width() > 0 && windowBounds.height() > 0) {
+            ScreenContext(
+                centerX = windowBounds.centerX(),
+                screenWidth = windowBounds.width(),
+                portrait = windowBounds.height() > windowBounds.width(),
+            )
+        } else {
+            val width = OemReflection.readField(policy, "mScreenWidth") as? Int ?: return null
+            val height = OemReflection.readField(policy, "mScreenHeight") as? Int ?: return null
+            ScreenContext(centerX = width / 2, screenWidth = width, portrait = height > width)
+        }
+    }
+
+    private data class ScreenContext(
+        val centerX: Int,
+        val screenWidth: Int,
+        val portrait: Boolean,
+    )
+
     private companion object {
         const val TAG = "Free"
         const val POLICY_CLASS = "com.android.server.wm.OplusFlexibleTaskLayoutPolicy"
         const val AVOID_METHOD = "avoidOverlappingAreas"
         const val CALC_METHOD = "calcLaunchBounds"
         const val APPLIED_INFO_LIMIT = 8
+
+        /** 复用小窗任务时可能走的三条布局出口（与 LandscapeZoomSideHook 同一组方法）。 */
+        val LAYOUT_METHODS =
+            setOf("getDefaultLaunchBounds", "layoutLaunchBounds", "layoutLaunchBoundsWhenDisplayChanged")
     }
 }

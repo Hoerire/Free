@@ -149,7 +149,14 @@ internal class OutsideTapCloseHookInstaller(
                             lastAddedTaskId = taskIdOf(task)
                             lastAddedAt = android.os.SystemClock.uptimeMillis()
                             if (VerboseLog.enabled) {
-                                ModuleLog.debug { "ZOOM_ADD_task" + lastAddedTaskId + "_" + (packageOfTask(task) ?: "-") }
+                                // 记录加入时的任务 bounds：复用小窗任务时不再走 calcLaunchBounds，
+                                // 这条日志是「窗口最终摆在哪」的唯一现场证据。
+                                val bounds = OemReflection.callNoArg(task, "getBounds") as? android.graphics.Rect
+                                ModuleLog.debug {
+                                    "ZOOM_ADD_task" + lastAddedTaskId + "_" +
+                                        (packageOfTask(task) ?: "-") + "_" +
+                                        (bounds?.flattenToString() ?: "-")
+                                }
                             }
                             listOf(500L, 1000L, 1600L, 2600L).forEach { delay ->
                                 skinHandler.postDelayed(

@@ -16,6 +16,7 @@ import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.config.ZoomScenario
 import io.github.hoerire.free.platform.coloros.ColorOsFreeformRuntime
 import io.github.hoerire.free.hook.OemReflection
+import io.github.hoerire.free.hook.ZoomLaunchMoment
 
 /**
  * 在 ActivityStarter 执行启动前，将符合条件的请求改写为 ColorOS 自由小窗。
@@ -440,7 +441,11 @@ internal class ActivityStarterZoomInjector(
                 )
             val result =
                 start.invoke(instance, intent, zoomBundle(), userId(), targetPackage) as? Int
-            result != null && result >= 0
+            val started = result != null && result >= 0
+            // 通知/控制中心等 preempt 启动可能复用已有任务，系统不会重算 launch bounds；
+            // 记下这次启动，让布局路径在随后的窗口创建里补一次居中。
+            if (started) ZoomLaunchMoment.note()
+            started
         }.getOrDefault(false)
 
     private fun zoomBundle(): Bundle =
