@@ -17,7 +17,11 @@ import java.util.concurrent.atomic.AtomicInteger
  * （缩放、旋屏重排）不会被动拉回中间。
  */
 internal object ZoomLaunchMoment {
-    private const val RECENT_WINDOW_MS = 3000L
+    /**
+     * 只覆盖「启动 → 窗口落点」这一小段。窗口打开后用户马上拖动也会触发布局，
+     * 时间窗太长会把刚拖到的位置又拉回中间；1.5 秒足够覆盖开窗动画。
+     */
+    private const val RECENT_WINDOW_MS = 1500L
 
     @Volatile
     private var at = 0L
@@ -29,6 +33,11 @@ internal object ZoomLaunchMoment {
     fun isRecent(): Boolean {
         val marked = at
         return marked > 0L && SystemClock.uptimeMillis() - marked <= RECENT_WINDOW_MS
+    }
+
+    /** 启动失败时立刻失效，避免随后无关的布局被当成「刚打开的新窗」。 */
+    fun clear() {
+        at = 0L
     }
 }
 
@@ -118,6 +127,14 @@ internal class CenterZoomWindowHook(
     }
 
     /** 布局出口的居中：条件比 calcLaunchBounds 更严（必须是一次刚发生的打开）。 */
+    private val layoutSkipLogged = HashSet<String>()
+
+    private fun logLayoutSkipOnce(code: String) {
+        if (VerboseLog.enabled && layoutSkipLogged.add(code)) {
+            ModuleLog.debug(TAG) { code }
+        }
+    }
+
     private fun centerOnLayout(
         policy: Any?,
         rect: Rect,
@@ -125,7 +142,10 @@ internal class CenterZoomWindowHook(
         methodName: String,
     ) {
         if (!centerEnabled()) return
-        if (!ZoomLaunchMoment.isRecent()) return
+        if (!ZoomLaunchMoment.isRecent()) {
+            logLayoutSkipOnce("ZOOM_CENTER_LAYOUT_SKIP_STALE_" + methodName)
+            return
+        }
         if (rect.width() <= 0 || rect.height() <= 0) return
         if (args.orEmpty().any { it is Int && ZoomCenterGeometry.isSideFlag(it) }) {
             if (VerboseLog.enabled) {
@@ -136,7 +156,10 @@ internal class CenterZoomWindowHook(
         val context = screenContext(policy) ?: return
         if (!context.portrait) return
         // 找不到缩放就放弃：按 1 倍算会把窗口错误地挪到屏幕左侧。
-        val scale = taskScale(args) ?: return
+        val scale = taskScale(args) ?: run {
+            logLayoutSkipOnce("ZOOM_CENTER_LAYOUT_SKIP_NOSCALE_" + methodName)
+            return
+        }
         val visibleWidth = Math.round(rect.width() * scale)
         if (visibleWidth <= 0) return
         val left = ZoomCenterGeometry.centeredLeft(context.centerX, visibleWidth)
@@ -160,6 +183,8 @@ internal class CenterZoomWindowHook(
     private fun taskScale(args: List<Any?>?): Float? {
         args.orEmpty().forEach { arg ->
             if (arg == null) return@forEach
+            // layoutLaunchBounds / updateLaunchBoundsAndCalScale 把缩放作为 Float 参数直接传入。
+            if (arg is Float && arg > 0.05f && arg <= 1.05f) return arg
             val direct = OemReflection.callNoArg(arg, "getScale") as? Float
             if (direct != null && direct > 0.05f && direct <= 1.05f) return direct
             val wrapper = OemReflection.callNoArg(arg, "getWrapper")
@@ -332,8 +357,22 @@ internal class CenterZoomWindowHook(
         const val CALC_METHOD = "calcLaunchBounds"
         const val APPLIED_INFO_LIMIT = 8
 
-        /** 复用小窗任务时可能走的三条布局出口（与 LandscapeZoomSideHook 同一组方法）。 */
+        /**
+         * 复用小窗任务时的落点出口。
+         *
+         * 除了与 LandscapeZoomSideHook 同一组的三个布局方法，还包含最终把 Rect 交给
+         * 任务/控制器的 `setLaunchBounds`（两个重载）：21:13 的日志里第三次点击
+         * 既没有 calcLaunchBounds 也没有布局日志，最终 bounds 却是系统默认的 168，
+         * 说明落点是在最后这一步才定下来的。
+         */
         val LAYOUT_METHODS =
-            setOf("getDefaultLaunchBounds", "layoutLaunchBounds", "layoutLaunchBoundsWhenDisplayChanged")
+            setOf(
+                "getDefaultLaunchBounds",
+                "layoutLaunchBounds",
+                "layoutLaunchBoundsWhenDisplayChanged",
+                "setLaunchBounds",
+                "calDefaultLaunchBounds",
+                "updateLaunchBoundsAndCalScale",
+            )
     }
 }

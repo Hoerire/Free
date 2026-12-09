@@ -439,12 +439,14 @@ internal class ActivityStarterZoomInjector(
                     Int::class.javaPrimitiveType,
                     String::class.java,
                 )
+            // 必须**在** startZoomWindow 之前打时间戳：复用已有任务时，系统在
+            // startZoomWindow 内部同步走 layoutLaunchBounds / setLaunchBounds，
+            // 等调用返回再记就已经错过（21:13 日志里第三次点击就是这样漏掉的）。
+            ZoomLaunchMoment.note()
             val result =
                 start.invoke(instance, intent, zoomBundle(), userId(), targetPackage) as? Int
             val started = result != null && result >= 0
-            // 通知/控制中心等 preempt 启动可能复用已有任务，系统不会重算 launch bounds；
-            // 记下这次启动，让布局路径在随后的窗口创建里补一次居中。
-            if (started) ZoomLaunchMoment.note()
+            if (!started) ZoomLaunchMoment.clear()
             started
         }.getOrDefault(false)
 
