@@ -242,6 +242,7 @@ internal class StatusIconHider(
                 if (fraction != null && !hasFraction) {
                     shadeFraction = fraction
                     shadeOpen = fraction > SHADE_THRESHOLD
+                    ShadePanelState.onExpanded(shadeOpen)
                     postApply()
                 }
                 result
@@ -888,6 +889,10 @@ internal class StatusIconHider(
     private fun updateFraction(source: Int, value: Float) {
         if (!value.isFinite()) return
         val bounded = value.coerceIn(0f, 1f)
+        val previous = if (source == SOURCE_CONTROLS) controlsFraction else notificationFraction
+        // 逐帧回调里重复值是常态（展开后每帧都是 1.0）：直接返回，
+        // 不要每帧跑一遍 apply() —— 那会扫窗口树，下拉动画期间明显掉帧。
+        if (hasFraction && bounded == previous) return
         if (source == SOURCE_CONTROLS) controlsFraction = bounded else notificationFraction = bounded
         shadeFraction = maxOf(notificationFraction, controlsFraction)
         hasFraction = true
@@ -900,10 +905,24 @@ internal class StatusIconHider(
         }
         if (hasFraction) {
             revealAnimator?.cancel()
-            reveal = shadeFraction.coerceIn(0f, 1f)
-            notifyPresentation()
+            val target = shadeFraction.coerceIn(0f, 1f)
+            // 比例没变就不要标脏：展开后每帧重复 1.0 是常态。
+            if (kotlin.math.abs(target - reveal) >= 0.001f) {
+                reveal = target
+                notifyPresentation()
+            }
         }
-        postApply()
+        // 状态栏滚动条只关心「面板算不算展开」：fraction > 0 立刻上报（手指一动就暂停），
+        // 归零也直接确认收起；interactor / 触摸兜底会在 apply 里再校正一次，
+        // 避免 fraction 卡在非 0 时永远不恢复。
+        val expandedBefore = ShadePanelState.isExpanded
+        ShadePanelState.onFraction(shadeFraction)
+        // fraction 归零是「面板已收起」的可靠信号；不能只等 interactor/apply 采样，
+        // 否则没有隐藏图标时 apply 不跑，滚动条会永远处于暂停状态。
+        if (shadeFraction <= SHADE_THRESHOLD) ShadePanelState.onExpanded(false)
+        // apply() 逐帧跑就是掉帧本身：只在展开状态翻转或彻底收起的那一拍重排，
+        // 中间帧的图标淡入淡出由 reveal 逐帧推进。
+        if (shadeFraction <= SHADE_THRESHOLD || !expandedBefore) postApply()
     }
 
     /**
@@ -934,6 +953,8 @@ internal class StatusIconHider(
                             if (down >= 0f && event.rawY - down > TOUCH_PULL_THRESHOLD_PX) {
                                 if (!shadeOpen) {
                                     shadeOpen = true
+                                    // 手指刚过阈值就通知滚动条：不等 fraction / 200ms 采样。
+                                    ShadePanelState.onExpanded(true)
                                     if (!hasFraction) setReveal(1f, animate = true)
                                     postApply()
                                 }
@@ -944,6 +965,7 @@ internal class StatusIconHider(
                             handler.postDelayed(
                                 {
                                     shadeOpen = isShadeOpen()
+                                    ShadePanelState.onExpanded(isPanelExpanded())
                                     refreshReveal()
                                     postApply()
                                 },
@@ -1065,6 +1087,26 @@ internal class StatusIconHider(
         if (reportedSlots.add(slot) && reportedSlots.size <= SLOT_PROBE_LIMIT) {
             ModuleLog.info("HIDE_ICON_SLOT_" + slot)
         }
+    }
+
+    /**
+     * 只看下拉面板本身（不含锁屏）。
+     *
+     * 状态栏滚动条用它决定是否暂停：锁屏时状态栏本来就不该滚动，
+     * 但锁屏状态不能污染面板状态，否则解锁后没有 apply 就永远暂停。
+     */
+    private fun isPanelExpanded(): Boolean {
+        val interactor = expansionInteractor
+        if (interactor != null) {
+            val tracking =
+                runCatching { isTrackingMethod?.invoke(interactor) as? Boolean }.getOrNull()
+            val collapsed =
+                runCatching { isFullyCollapsedMethod?.invoke(interactor) as? Boolean }.getOrNull()
+            if (tracking == true) return true
+            if (collapsed != null) return !collapsed
+        }
+        if (hasFraction) return shadeFraction > SHADE_THRESHOLD
+        return shadeFraction > SHADE_THRESHOLD || shadeOpen
     }
 
     /**
@@ -1451,6 +1493,10 @@ internal class StatusIconHider(
         // 既不参与隐藏，也不会反过来改主状态栏的 reveal。
         if (mainBar) {
             shadeOpen = isShadeOpen()
+            // 周期采样是收起判定的兜底：interactor 确认完全收起后才允许滚动条恢复。
+            // 这里用面板状态而不是 shadeOpen——后者把锁屏也算「展开」，
+            // 锁屏解锁后没有 apply 的话会把滚动条永久卡在暂停。
+            ShadePanelState.onExpanded(isPanelExpanded())
             refreshReveal()
             // 合并布局制式文字的 Compose alpha（写 snapshot state，图层会自行重放）。
             runCatching {

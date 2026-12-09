@@ -9,6 +9,7 @@ import android.service.notification.StatusBarNotification
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import io.github.hoerire.free.hook.ShadePanelState
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 
@@ -35,6 +36,11 @@ internal class StatusTickerController(
     private val previewGate = PreviewTickerGate()
     private var pending: PendingTicker? = null
 
+    /** 面板展开期间新通知一律不滚；同一轮只记一行日志，避免刷屏。 */
+    private var panelSkipLogged = false
+
+    private val panelListener: (Boolean) -> Unit = { expanded -> onPanelExpansion(expanded) }
+
     /** 已经滚过一次的常驻通知（key → 已显示），避免每秒刷新反复滚。 */
     private val persistentScrolled = HashSet<String>()
 
@@ -51,6 +57,8 @@ internal class StatusTickerController(
     private val scanAction = Runnable { scanRoots() }
 
     fun install(classLoader: ClassLoader) {
+        // 面板一展开就停：既避免和面板动画抢帧，也避免收起后旧滚动条压在时钟上。
+        ShadePanelState.addListener(panelListener)
         runCatching { installFragmentHooks(classLoader) }
             .onFailure { logger("STATUS_TICKER_FRAGMENT_HOOK_FAILED", it) }
         runCatching { installViewHooks(classLoader) }
@@ -72,6 +80,14 @@ internal class StatusTickerController(
     fun onPosted(sbn: StatusBarNotification, payload: BubblePayload) {
         val config = settings()
         if (!config.statusScrollActive) return
+        // 面板展开时不滚：通知就在用户眼前，收起后也不该凭旧状态冒出一条滚动。
+        if (ShadePanelState.isExpanded) {
+            if (!panelSkipLogged) {
+                panelSkipLogged = true
+                logger("STATUS_TICKER_SKIP_PANEL", null)
+            }
+            return
+        }
         val packageName = sbn.packageName ?: return
         // 常驻/不可清除的通知（音乐、加速器、下载）会每秒刷新进度，滚完一轮又一轮。
         // 同一条常驻通知只滚一次，之后的更新一律忽略。
@@ -129,7 +145,7 @@ internal class StatusTickerController(
     fun removeAll() {
         tickingIdentity = null
         pending = null
-        runCatching { overlay?.removeImmediately() }
+        dismissNow()
     }
 
     /**
@@ -144,7 +160,7 @@ internal class StatusTickerController(
             tickingIdentity = null
             pending = null
             handler.removeCallbacks(scanAction)
-            runCatching { overlay?.removeImmediately() }
+            dismissNow()
             return
         }
         if (pending?.key == key) pending = null
@@ -156,6 +172,42 @@ internal class StatusTickerController(
         if (pending?.identity?.let(previewGate::blocks) == true) pending = null
         if (tickingIdentity?.let(previewGate::blocks) == true) {
             tickingIdentity = null
+            dismissNow()
+        }
+    }
+
+    /**
+     * 面板（通知中心 / 控制中心）开始展开或已经收起。
+     *
+     * 展开时必须让本轮滚动彻底结束：排队项、身份和滚动条一起清掉；
+     * 收起后不做任何恢复——旧文案不重新出现，新通知等下一次 onPosted。
+     */
+    private fun onPanelExpansion(expanded: Boolean) {
+        if (expanded) {
+            val active = overlay?.isShowing() == true || pending != null
+            // 第一帧同步置位：清理消息还没跑到时也不画。
+            runCatching { overlay?.setPanelSuspended(true) }
+            handler.post {
+                if (!ShadePanelState.isExpanded) return@post
+                pending = null
+                tickingIdentity = null
+                runCatching { overlay?.suspendForPanel() }
+            }
+            if (active) logger("STATUS_TICKER_PANEL_SUSPENDED", null)
+        } else {
+            panelSkipLogged = false
+            handler.post {
+                if (ShadePanelState.isExpanded) return@post
+                runCatching { overlay?.resumeAfterPanel() }
+            }
+        }
+    }
+
+    /** 面板展开期间用 suspend（收起时统一还邻居），平时立即移除。 */
+    private fun dismissNow() {
+        if (ShadePanelState.isExpanded) {
+            runCatching { overlay?.suspendForPanel() }
+        } else {
             runCatching { overlay?.removeImmediately(force = true) }
         }
     }
@@ -172,6 +224,7 @@ internal class StatusTickerController(
         rounds: Int,
         speed: Int,
     ) {
+        if (ShadePanelState.isExpanded) return
         if (previewGate.blocks(identity)) return
         val view = overlay ?: StatusScrollOverlay(context).also { created ->
             created.setFinishedAction { onFinished() }
@@ -187,6 +240,10 @@ internal class StatusTickerController(
 
     private fun onFinished() {
         tickingIdentity = null
+        if (ShadePanelState.isExpanded) {
+            pending = null
+            return
+        }
         val next = pending ?: return
         pending = null
         val host = root ?: return
@@ -203,6 +260,11 @@ internal class StatusTickerController(
         if (view == null) return
         val host = runCatching { resolveHost(view) }.getOrNull() ?: return
         root = host
+        if (ShadePanelState.isExpanded) {
+            // 面板展开期间不挂载；收起后新通知会重新走 show()。
+            pending = null
+            return
+        }
         val pendingNow = pending
         if (pendingNow != null) {
             pending = null
