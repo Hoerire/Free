@@ -238,6 +238,10 @@ internal class PredictiveBackSwipeHook(
                 // 单向方案：另一方向不动作，回到系统原本的返回手势。
                 PredictiveBackMode.OnlyUpZoom ->
                     if (delta <= -up) ModulePreferences.ACTION_PREDICTIVE_BACK_ZOOM else null
+                PredictiveBackMode.OnlyUpMore ->
+                    if (delta <= -up) ModulePreferences.ACTION_PREDICTIVE_BACK_MORE_PANEL else null
+                PredictiveBackMode.OnlyDownZoom ->
+                    if (delta >= threshold) ModulePreferences.ACTION_PREDICTIVE_BACK_ZOOM else null
                 PredictiveBackMode.OnlyDownMore ->
                     if (delta >= threshold) ModulePreferences.ACTION_PREDICTIVE_BACK_MORE_PANEL else null
             } ?: return

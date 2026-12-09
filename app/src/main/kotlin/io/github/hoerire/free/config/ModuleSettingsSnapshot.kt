@@ -96,7 +96,7 @@ internal data class ModuleSettingsSnapshot(
     /** 返回手势的触发距离（dp）：内滑后上滑或下拉超过该距离才接管。 */
     val predictiveBackSwipeDistanceDp: Int =
         ModulePreferences.DEFAULT_PREDICTIVE_BACK_SWIPE_DISTANCE_DP,
-    /** 返回手势：上滑切窗+下滑更多 / 上滑更多+下滑切窗 / 关闭。 */
+    /** 返回手势：跟随系统 / 四个单向动作 / 两个双向方案，见 [PredictiveBackMode]。 */
     val predictiveBackMode: PredictiveBackMode = ModulePreferences.DEFAULT_PREDICTIVE_BACK_MODE,
     /** 方向提示：返回箭头随上滑/下拉倾斜 45°；默认关闭。 */
     val predictiveBackTilt: Boolean = ModulePreferences.DEFAULT_PREDICTIVE_BACK_TILT,
@@ -260,7 +260,7 @@ internal data class ModuleSettingsSnapshot(
     /** 「手势相关」页总闸（「启用扩展」）：本页所有功能一起停；模块停用时等同关闭。 */
     val predictiveBackEffective: Boolean get() = enabled && predictiveBackEnabled
 
-    /** 返回手势链路是否生效：总开关成立且「返回手势」没有选关闭。 */
+    /** 返回手势链路是否生效：总开关成立且模式不是「跟随系统」。 */
     val predictiveBackSwipeActive: Boolean
         get() = predictiveBackEffective && predictiveBackMode != PredictiveBackMode.Disabled
 

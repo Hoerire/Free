@@ -184,12 +184,6 @@ internal object ModulePreferences {
     const val KEY_PREDICTIVE_BACK_ENABLED = "predictive_back_enabled_v1"
     const val DEFAULT_PREDICTIVE_BACK_ENABLED = false
 
-    /**
-     * 侧滑手势（两个模式 + 关闭），见 [PredictiveBackMode]。
-     *
-     * 默认 [PredictiveBackMode.ZoomUpMoreDown]：上滑切小窗、下滑打开「更多」，
-     * 与 4.0.7 之前的行为一致，升级后不改变手感。
-     */
     /** 侧滑方向提示：返回箭头随上滑/下拉倾斜；默认关闭，个别机型绘制异常时可整体停用。 */
     const val KEY_PREDICTIVE_BACK_TILT = "predictive_back_tilt_v1"
     const val DEFAULT_PREDICTIVE_BACK_TILT = false
@@ -199,7 +193,13 @@ internal object ModulePreferences {
     const val DEFAULT_DESKTOP_SWIPE_PANEL = false
 
     const val KEY_PREDICTIVE_BACK_MODE = "predictive_back_mode_v1"
-    val DEFAULT_PREDICTIVE_BACK_MODE = PredictiveBackMode.ZoomUpMoreDown
+
+    /**
+     * 侧滑动作：跟随系统 / 四个单向动作 / 两个双向方案，见 [PredictiveBackMode]。
+     *
+     * 默认 [PredictiveBackMode.Disabled]（跟随系统）：不接管、不改写，用户主动选了动作才介入。
+     */
+    val DEFAULT_PREDICTIVE_BACK_MODE = PredictiveBackMode.Disabled
 
     /** 按时长/三选一动作时代的旧键：只用于读取迁移与清除残留。 */
     const val LEGACY_KEY_PREDICTIVE_BACK_ACTION = "predictive_back_action_v1"

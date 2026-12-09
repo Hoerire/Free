@@ -379,6 +379,8 @@ class ModuleSettingsSnapshotTest {
             ModuleSettingsSnapshot(
                 enabled = true,
                 predictiveBackEnabled = true,
+                // 默认已是「跟随系统」，要验证总闸对返回手势链路的作用需显式选一个动作方案。
+                predictiveBackMode = PredictiveBackMode.ZoomUpMoreDown,
                 predictiveBackTilt = true,
                 desktopSwipePanel = true,
             )
@@ -403,6 +405,7 @@ class ModuleSettingsSnapshotTest {
             ModuleSettingsSnapshot(
                 enabled = true,
                 predictiveBackEnabled = true,
+                predictiveBackMode = PredictiveBackMode.ZoomUpMoreDown,
                 predictiveBackTilt = true,
                 desktopSwipePanel = true,
                 edgeDragFullScreen = true,
@@ -438,6 +441,7 @@ class ModuleSettingsSnapshotTest {
                 leftCornerEnabled = false,
                 rightCornerEnabled = false,
                 predictiveBackEnabled = true,
+                predictiveBackMode = PredictiveBackMode.ZoomUpMoreDown,
                 desktopSwipePanel = true,
             )
         assertFalse(desktopOnly.cornerInteractionActive)
@@ -484,10 +488,19 @@ class ModuleSettingsSnapshotTest {
     fun singleDirectionSwipeModesKeepTheChainActiveAndRoundTrip() {
         // 新增的存储值不能复用历史值 1 / 2，否则旧安装的配置会被解读成新动作。
         assertEquals(5, PredictiveBackMode.OnlyUpZoom.storedValue)
-        assertEquals(6, PredictiveBackMode.OnlyDownMore.storedValue)
+        assertEquals(6, PredictiveBackMode.OnlyUpMore.storedValue)
+        assertEquals(7, PredictiveBackMode.OnlyDownZoom.storedValue)
+        assertEquals(8, PredictiveBackMode.OnlyDownMore.storedValue)
 
         val base = ModuleSettingsSnapshot(enabled = true, predictiveBackEnabled = true, predictiveBackTilt = true)
-        for (mode in listOf(PredictiveBackMode.OnlyUpZoom, PredictiveBackMode.OnlyDownMore)) {
+        val singles =
+            listOf(
+                PredictiveBackMode.OnlyUpZoom,
+                PredictiveBackMode.OnlyUpMore,
+                PredictiveBackMode.OnlyDownZoom,
+                PredictiveBackMode.OnlyDownMore,
+            )
+        for (mode in singles) {
             val on = base.copy(predictiveBackMode = mode)
             // 单向方案仍然接管侧滑（只是另一方向不动作），方向提示跟着生效。
             assertTrue(on.predictiveBackSwipeActive)
@@ -527,9 +540,10 @@ class ModuleSettingsSnapshotTest {
     }
 
     @Test
-    fun predictiveBackModeRoundTripsAndDefaultsToBothDirections() {
+    fun predictiveBackModeRoundTripsAndDefaultsToFollowSystem() {
+        // 默认「跟随系统」：用户主动选动作之前不接管。
         assertEquals(
-            PredictiveBackMode.ZoomUpMoreDown,
+            PredictiveBackMode.Disabled,
             ModuleSettingsSnapshot().predictiveBackMode,
         )
         val preferences = InMemoryPreferences()
