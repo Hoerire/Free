@@ -53,6 +53,9 @@ internal class SystemServerHookInstaller(
         // 表现为穿透到下层应用。角区触摸改由 SystemUI 的受信任 SPY 热区吞下。
 
         CenterZoomWindowHook(module, configuration).install(classLoader)
+        // 气泡窗口的方形命中区裁成可见圆形：否则气泡「附近」的点击被吃掉。
+        runCatching { BubbleTouchRegionHook(module).install(classLoader) }
+            .onFailure { ModuleLog.warn("SYSTEMUI_BUBBLE_TOUCH_REGION_FAILED", it) }
         // 系统增强：小窗拖到左右边缘变全屏（放开系统本来就有的侧边缩放与最大化判定）。
         EdgeDragFullScreenHook(module, configuration).install(classLoader)
         // 贴边白条：只换浮标收起态的外观，展开/点击仍走系统自己的图标列表逻辑。

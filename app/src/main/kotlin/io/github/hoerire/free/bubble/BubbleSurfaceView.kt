@@ -195,7 +195,8 @@ internal class BubbleSurfaceView(
         params.setFitInsetsTypes(0)
         params.layoutInDisplayCutoutMode =
             WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-        params.setTitle("Bubble notification")
+        // 标题带气泡缩放：system_server 的触摸区钩子据此把窗口裁剪成可见圆形。
+        params.setTitle("Bubble notification#" + bubbleScale)
         resolvePosition(visual)
 
         ringPaint.style = Paint.Style.STROKE
@@ -1683,6 +1684,8 @@ internal class BubbleSurfaceView(
         }
         positionListener?.onPositionChanged(landscape, x, y, dockedEdge)
     }
+
+
 
     private fun isCoreTouch(event: MotionEvent): Boolean {
         val dx = event.x - width / 2f
