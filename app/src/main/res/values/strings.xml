@@ -198,7 +198,7 @@
     <string name="desktop_swipe_title">桌面手势</string>
     <string name="desktop_swipe_summary">桌面下快速上滑再折返下滑，打开「更多」</string>
     <string name="predictive_back_tilt_summary">返回手势时箭头随手指方向倾斜</string>
-    <string name="predictive_back_mode_summary">选择要接管的方向，跟随系统不接管</string>
+    <string name="predictive_back_mode_summary">选择要接管的方向</string>
     <string name="predictive_back_mode_off">跟随系统</string>
     <string name="predictive_back_mode_both">上滑切窗 · 下滑更多</string>
     <string name="predictive_back_mode_more_up">上滑更多 · 下滑切窗</string>
