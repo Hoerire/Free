@@ -1202,15 +1202,10 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             // 一整遍滚完：这里才是"完成一轮"。
             completedRounds++
             if (HorizontalTickerMotion.isFinished(completedRounds, displayRounds)) {
-                // 滚完再停够默认时长；本来就超过 5 秒的直接收。
-                val shownFor = SystemClock.uptimeMillis() - shownAt
-                if (shownFor in 0L until STATUS_TICKER_DWELL_MS) {
-                    handler.removeCallbacks(removeAction)
-                    handler.postDelayed(removeAction, STATUS_TICKER_DWELL_MS - shownFor)
-                    scheduleOverlayKeepAlive()
-                    return
-                }
-                removeImmediately()
+                // 文本已经全部滚出可视区，立即收回。
+                // 「停留 5 秒」只服务短文本（show 里 !scrollActive 的分支）；
+                // 滚动完再停会让状态栏只剩左边一个孤立图标，文字什么都看不到。
+                removeImmediately(force = true)
                 return
             }
             scrollOffset = 0f
