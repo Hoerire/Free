@@ -151,7 +151,14 @@ internal class CenterZoomWindowHook(
         flag: Int,
     ) {
         if (!centerEnabled()) return
-        if (ZoomCenterGeometry.isSideFlag(flag)) return
+        if (ZoomCenterGeometry.isSideFlag(flag)) {
+            // 明确要求靠边（13/14/22/31）时不接管。这条早退以前完全静默，
+            // 「通知点击后不居中」排查时看不到任何痕迹，这里补一条详细日志。
+            if (VerboseLog.enabled) {
+                ModuleLog.debug(TAG) { "ZOOM_CENTER_SKIP_SIDE_flag" + flag }
+            }
+            return
+        }
         if (visibleWidth <= 0 || targetWidth <= 0) return
         val windowBounds = OemReflection.readField(policy, "mWindowBounds") as? Rect
         val centerX: Int

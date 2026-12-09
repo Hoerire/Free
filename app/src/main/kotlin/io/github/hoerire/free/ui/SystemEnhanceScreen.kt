@@ -33,7 +33,7 @@ import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.component.SwitchPreference
 
 /**
- * 系统增强。
+ * 系统相关。
  *
  * 总览页**只有一张卡片**：一功能一行，参数一律进二级页，否则页面很快长到没人愿意翻。
  * 状态图标二级页 `SystemEnhancePage.StatusIcons`：网速刷新从总览页搬来，总览只留一行入口。
@@ -101,11 +101,12 @@ internal fun SystemEnhanceScreen(
     }
     val goBack: () -> Unit = { if (page == SystemEnhancePage.Overview) onBack() else backOne() }
     val enabled = state.settingsEditable && state.settings.enabled
-    // 返回手势页：所有功能（含以后新增的）都跟最上面的「启用扩展」总开关走，界面与行为一起停。
+    // 「手势相关」页：所有功能（含桌面手势与以后新增的）都跟最上面的「启用扩展」总闸走，
+    // 界面与行为一起停。
     val gestureSub = enabled && state.settings.predictiveBackEnabled
-    // 「侧滑手势」选关闭时只停侧滑这一条链路：方向提示、滑动距离跟着灰，其余功能不受影响。
+    // 「返回手势」选关闭时只停这条链路：方向提示、滑动距离跟着灰，其余功能不受影响。
     val swipeSub = gestureSub && state.settings.predictiveBackMode != PredictiveBackMode.Disabled
-    // 贴边浮标整组**不受小窗「启用交互」总闸管理**（只跟模块总开关走，与其它系统增强项一致）：
+    // 贴边浮标整组**不受小窗「启用交互」总闸管理**（只跟模块总开关走，与其它系统相关项一致）：
     // 它管的是窗口收成浮标之后怎么活、怎么画，关掉「启用交互」不影响这组开关。
     val floatEnabled = enabled
 
@@ -356,7 +357,7 @@ internal fun SystemEnhanceScreen(
                                 enabled = enabled,
                                 startAction = { PreferenceIcon(Icons.Rounded.Gesture, enabled) },
                             )
-                            // 侧滑手势：两个模式 + 关闭；只影响侧滑这一条链路。
+                            // 返回手势：两个模式 + 关闭；只影响返回手势这一条链路。
                             // 顺序是用户定稿的：紧跟在「启用扩展」下面，方向提示在它之后。
                             ListChoicePreference(
                                 title = stringResource(R.string.predictive_back_mode_title),
@@ -377,7 +378,7 @@ internal fun SystemEnhanceScreen(
                                 enabled = gestureSub,
                                 description = stringResource(R.string.predictive_back_mode_summary),
                             )
-                            // 方向提示：侧滑的可选绘制；侧滑选「关闭」时没有可提示的对象，跟滑动距离一起置灰。
+                            // 方向提示：返回手势的可选绘制；「返回手势」选「关闭」时没有可提示的对象，跟滑动距离一起置灰。
                             SwitchPreference(
                                 checked = state.settings.predictiveBackTilt,
                                 onCheckedChange = onPredictiveBackTiltChange,
@@ -388,7 +389,7 @@ internal fun SystemEnhanceScreen(
                                     PreferenceIcon(Icons.Rounded.SwapVert, gestureSub && swipeSub)
                                 },
                             )
-                            // 滑动距离只在侧滑开启时才有意义，关闭时置灰。
+                            // 滑动距离只在返回手势开启时才有意义，关闭时置灰。
                             RemoteDpSliderPreference(
                                 icon = Icons.Rounded.SwipeDown,
                                 confirmedValue = state.settings.predictiveBackSwipeDistanceDp,
@@ -403,8 +404,7 @@ internal fun SystemEnhanceScreen(
                                 onPreviewChange = {},
                                 onCommit = onPredictiveBackSwipeDistanceDpChange,
                             )
-                            // 桌面手势：本页所有功能都跟最上面的「启用扩展」走（含以后新增的），
-                            // 界面与行为一起停，所以这里也用同一个总开关。
+                            // 桌面手势：本页的一项，跟最上面的「启用扩展」总闸走（界面与行为一起停）。
                             SwitchPreference(
                                 checked = state.settings.desktopSwipePanel,
                                 onCheckedChange = onDesktopSwipePanelChange,
@@ -480,7 +480,7 @@ private fun StatusIconOption.titleRes(): Int =
         StatusIconOption.Location -> R.string.hidden_icon_location
     }
 
-/** 返回手势入口：侧滑与桌面手势各报一个状态，不在这里重复二级页的说明。 */
+/** 手势相关入口：返回手势与桌面手势各报一个状态，不在这里重复二级页的说明。 */
 @Composable
 private fun gestureEnhanceSummary(state: FrameworkConnectionState): String =
     stringResource(

@@ -61,7 +61,7 @@
     <string name="radial_side_left">左侧</string>
     <string name="radial_side_right">右侧</string>
 
-    <string name="system_enhance_title">系统增强</string>
+    <string name="system_enhance_title">系统相关</string>
     <string name="system_enhance_summary">增强部分系统功能，优化使用体验</string>
     <string name="panel_hidden_title">面板过滤</string>
     <string name="panel_hidden_screen_title">面板过滤</string>
@@ -91,7 +91,7 @@
     <string name="status_scroll_filter_empty_title">未过滤任何应用</string>
     <string name="status_scroll_filter_empty_summary">添加后，这些应用的通知不会在状态栏滚动显示</string>
     <string name="entry_on">开</string>
-    <string name="gesture_enhance_summary">侧滑 %1$s · 桌面手势 %2$s</string>
+    <string name="gesture_enhance_summary">返回手势 %1$s · 桌面手势 %2$s</string>
     <string name="float_group_title">贴边浮标</string>
     <string name="float_entry_summary">自动贴边 · 贴边挂机 · 贴边白条 · 贴边数量</string>
     <string name="entry_off">关</string>
@@ -190,14 +190,14 @@
     <string name="auto_close_window_summary">超过数量限制时直接关闭旧窗口，不收成浮标</string>
     <string name="mini_long_press_title">长按静音</string>
     <string name="mini_long_press_summary">长按迷你窗静音，再长按恢复</string>
-    <string name="predictive_back_title">返回手势</string>
+    <string name="predictive_back_title">手势相关</string>
     <string name="predictive_back_enable_title">启用扩展</string>
     <string name="predictive_back_summary">关闭后本页所有功能停用</string>
-    <string name="predictive_back_mode_title">侧滑手势</string>
+    <string name="predictive_back_mode_title">返回手势</string>
     <string name="predictive_back_tilt_title">方向提示</string>
     <string name="desktop_swipe_title">桌面手势</string>
     <string name="desktop_swipe_summary">桌面下快速上滑再折返下滑，打开「更多」</string>
-    <string name="predictive_back_tilt_summary">侧滑时箭头随手指方向倾斜</string>
+    <string name="predictive_back_tilt_summary">返回手势时箭头随手指方向倾斜</string>
     <string name="predictive_back_mode_summary">边缘内滑后，两个方向各自的动作</string>
     <string name="predictive_back_mode_off">关闭</string>
     <string name="predictive_back_mode_both">上滑切窗 · 下滑更多</string>
@@ -231,7 +231,7 @@
     <string name="net_speed_refresh_summary">按真实速率刷新状态栏网速；需先在系统设置里打开网速显示</string>
     <string name="mono_notification_icons_title">单色图标</string>
     <string name="mono_notification_icons_summary">通知小图标统一为单色，跟随系统明暗变化</string>
-    <!-- 系统增强 → 状态图标：网速刷新从总览页搬进来。 -->
+    <!-- 系统相关 → 状态图标：网速刷新从总览页搬进来。 -->
     <string name="status_icons_title">状态图标</string>
     <string name="status_icons_entry_summary">网速刷新 · 状态栏图标</string>
     <!-- 隐藏图标：列表与 ColorOS 自带「状态栏图标」页对齐；收起隐藏、下拉恢复。 -->

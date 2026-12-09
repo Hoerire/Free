@@ -446,7 +446,19 @@ internal class ActivityStarterZoomInjector(
     private fun zoomBundle(): Bundle =
         ZoomLaunchSpec.bundle(null).apply {
             putInt("android.activity.splashScreenStyle", 1)
-            putInt("start_zoom_at_other_side", LAUNCH_AT_RIGHT)
+            // 与 ColorOsFreeformLauncher.createLaunchOptions 同一口径：只允许一个小窗时
+            // **不指定出场方向**，把落点交给系统默认值，再由 CenterZoomWindowHook 按竖屏居中修正。
+            //
+            // 指定 14（右侧）会让系统的 calcLaunchBounds 以 flag=14 走「明确靠边」分支，
+            // 居中钩子按 isSideFlag 主动跳过 —— 通知中心 / 通知横幅点击走的正是这条
+            // preempt 代发路径，于是窗口固定偏右（日志里该次点击没有 ZOOM_CENTER_APPLIED，
+            // 其它入口却都有）。多窗口模式仍保留原来的靠右出场，避免叠在一起。
+            val settings = configuration.snapshot
+            val singleWindowCentered =
+                settings.zoomInteractionActive && settings.zoomMaxWindowCountEffective == 1
+            if (!singleWindowCentered) {
+                putInt("start_zoom_at_other_side", LAUNCH_AT_RIGHT)
+            }
         }
 
     private fun userId(): Int =

@@ -91,14 +91,14 @@ internal data class ModuleSettingsSnapshot(
     val hideZoomInRecents: Boolean = ModulePreferences.DEFAULT_HIDE_ZOOM_IN_RECENTS,
     /** 长按迷你窗静音，再次长按恢复；普通小窗不响应。 */
     val longPressMuteEnabled: Boolean = ModulePreferences.DEFAULT_LONG_PRESS_MUTE,
-    /** 返回手势·侧滑：边缘内滑后上滑切小窗、下拉打开更多。 */
+    /** 「手势相关」页总闸（「启用扩展」）：本页所有功能（返回手势 / 方向提示 / 滑动距离 / 桌面手势）都跟它走。 */
     val predictiveBackEnabled: Boolean = ModulePreferences.DEFAULT_PREDICTIVE_BACK_ENABLED,
-    /** 侧滑的触发距离（dp）：内滑后上滑或下拉超过该距离才接管。 */
+    /** 返回手势的触发距离（dp）：内滑后上滑或下拉超过该距离才接管。 */
     val predictiveBackSwipeDistanceDp: Int =
         ModulePreferences.DEFAULT_PREDICTIVE_BACK_SWIPE_DISTANCE_DP,
-    /** 侧滑手势：上滑切窗+下滑更多 / 上滑更多+下滑切窗 / 关闭。 */
+    /** 返回手势：上滑切窗+下滑更多 / 上滑更多+下滑切窗 / 关闭。 */
     val predictiveBackMode: PredictiveBackMode = ModulePreferences.DEFAULT_PREDICTIVE_BACK_MODE,
-    /** 侧滑方向提示：返回箭头随上滑/下拉倾斜 45°；默认关闭。 */
+    /** 方向提示：返回箭头随上滑/下拉倾斜 45°；默认关闭。 */
     val predictiveBackTilt: Boolean = ModulePreferences.DEFAULT_PREDICTIVE_BACK_TILT,
     /** 上下滑动：桌面下上滑再下滑打开「更多」面板。 */
     val desktopSwipePanel: Boolean = ModulePreferences.DEFAULT_DESKTOP_SWIPE_PANEL,
@@ -257,17 +257,17 @@ internal data class ModuleSettingsSnapshot(
         get() = zoomInteractionActive && zoomLandscapeSide != LandscapeZoomSide.FollowSystem
     /** 长按迷你窗跟灵动小窗总闸走（属于「手势交互」页）。 */
     val longPressMuteEffective: Boolean get() = zoomInteractionActive && longPressMuteEnabled
-    /** 返回手势页总开关（「启用扩展」）：模块停用时等同关闭。 */
+    /** 「手势相关」页总闸（「启用扩展」）：本页所有功能一起停；模块停用时等同关闭。 */
     val predictiveBackEffective: Boolean get() = enabled && predictiveBackEnabled
 
-    /** 侧滑这一条链路是否生效：总开关成立且「侧滑手势」没有选关闭。 */
+    /** 返回手势链路是否生效：总开关成立且「返回手势」没有选关闭。 */
     val predictiveBackSwipeActive: Boolean
         get() = predictiveBackEffective && predictiveBackMode != PredictiveBackMode.Disabled
 
-    /** 方向提示：侧滑生效且提示开关打开。 */
+    /** 方向提示：返回手势生效且提示开关打开。 */
     val predictiveBackTiltEffective: Boolean get() = predictiveBackSwipeActive && predictiveBackTilt
 
-    /** 桌面手势：与「返回手势」页其它功能一致，跟最上面的「启用扩展」总开关走。 */
+    /** 桌面手势：「手势相关」页的一项，跟页面总闸「启用扩展」走（本页所有功能一起停）。 */
     val desktopSwipePanelEffective: Boolean get() = predictiveBackEffective && desktopSwipePanel
 
     /**
@@ -298,7 +298,7 @@ internal data class ModuleSettingsSnapshot(
 
 
 
-    /** 侧滑的触发距离（dp），已按上下限钳位。 */
+    /** 返回手势的触发距离（dp），已按上下限钳位。 */
     val predictiveBackSwipeDistanceDpEffective: Int
         get() =
             ModulePreferences.coercePredictiveBackSwipeDistanceDp(predictiveBackSwipeDistanceDp)
@@ -306,16 +306,16 @@ internal data class ModuleSettingsSnapshot(
     val handleSwipeUpToMiniEffective: Boolean
         get() = zoomInteractionActive && handleSwipeUpToMiniEnabled
 
-    /** 横条沉浸属于「系统增强」，只跟模块总开关走。 */
+    /** 横条沉浸属于「系统相关」，只跟模块总开关走。 */
     val externalHandleEffective: Boolean get() = enabled && externalHandleEnabled
 
-    /** 网速刷新属于「系统增强」，只跟模块总开关走。 */
+    /** 网速刷新属于「系统相关」，只跟模块总开关走。 */
     val netSpeedRefreshEffective: Boolean get() = enabled && netSpeedRefresh
 
-    /** 通知图标单色属于「系统增强」，只跟模块总开关走。 */
+    /** 通知图标单色属于「系统相关」，只跟模块总开关走。 */
     val monoNotificationIconsEffective: Boolean get() = enabled && monoNotificationIcons
 
-    /** 内容拖拽属于「系统增强」，只跟模块总开关走；名单为空即关。 */
+    /** 内容拖拽属于「系统相关」，只跟模块总开关走；名单为空即关。 */
     val dragUnlockActive: Boolean get() = enabled && dragUnlockPackages.isNotEmpty()
 
     /** 左右拖动属于灵动小窗，与「启用交互」总开关一起开关。 */

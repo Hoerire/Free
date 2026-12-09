@@ -76,7 +76,7 @@ internal sealed interface AppRoute {
     /** 手势交互二级页：快速上滑 / 长按静音 / 关闭方式。 */
     object ZoomGesture : AppRoute
 
-    /** 系统增强二级页：横条沉浸 / 内容拖拽 / 返回手势 / 面板过滤 / 贴边浮标。 */
+    /** 系统相关二级页：横条沉浸 / 内容拖拽 / 手势相关 / 面板过滤 / 贴边浮标。 */
     object SystemEnhance : AppRoute
 
     /** 灵动通知：气泡通知与滚动通知两个入口（滚动通知还带一层二级页）。 */
@@ -141,9 +141,9 @@ internal fun FreeNavHost(
     onFloatHandleWhiteBarAlphaChange: (Int) -> Unit,
     onFloatHandleMaxCountChange: (Int) -> Unit,
     onNetSpeedRefreshChange: (Boolean) -> Unit,
-    // 通知图标单色（系统增强 → 状态图标）。
+    // 通知图标单色（系统相关 → 状态图标）。
     onMonoNotificationIconsChange: (Boolean) -> Unit,
-    // 隐藏图标（系统增强 → 状态图标 → 隐藏图标）。
+    // 隐藏图标（系统相关 → 状态图标 → 隐藏图标）。
     onHiddenStatusIconsChange: (List<String>) -> Unit,
     onLongPressMuteChange: (Boolean) -> Unit,
     onPredictiveBackEnabledChange: (Boolean) -> Unit,

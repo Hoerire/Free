@@ -386,11 +386,15 @@ class ModuleSettingsSnapshotTest {
         assertTrue(on.predictiveBackTiltEffective)
         assertTrue(on.desktopSwipePanelEffective)
 
-        // 「返回手势」页里的所有功能（含桌面手势）都跟最上面的「启用扩展」走。
+        // 「手势相关」页里的所有功能（含桌面手势）都跟最上面的「启用扩展」总闸走。
         val off = on.copy(predictiveBackEnabled = false)
         assertFalse(off.predictiveBackEffective)
+        assertFalse(off.predictiveBackSwipeActive)
         assertFalse(off.predictiveBackTiltEffective)
         assertFalse(off.desktopSwipePanelEffective)
+
+        // 模块总开关仍然是所有开关的上位。
+        assertFalse(off.copy(enabled = false).desktopSwipePanelEffective)
     }
 
     @Test
@@ -406,7 +410,7 @@ class ModuleSettingsSnapshotTest {
         assertTrue(on.predictiveBackSwipeActive)
 
         val off = on.copy(predictiveBackMode = PredictiveBackMode.Disabled)
-        // 「启用扩展」还开着，关的只是侧滑这一条链路。
+        // 「启用扩展」还开着，关的只是返回手势这一条链路。
         assertTrue(off.predictiveBackEffective)
         assertFalse(off.predictiveBackSwipeActive)
         assertFalse(off.predictiveBackTiltEffective)
