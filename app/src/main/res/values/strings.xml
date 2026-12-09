@@ -81,7 +81,6 @@
     <string name="drag_unlock_empty_title">未选择应用</string>
     <string name="drag_unlock_empty_summary">名单为空即关闭</string>
     <string name="status_scroll_title">滚动通知</string>
-    <string name="status_scroll_entry_on">开 · %1$d 轮 · %2$d px/秒</string>
     <string name="status_scroll_filter_title">过滤列表</string>
     <string name="status_scroll_filter_summary">表内应用的通知不在状态栏滚动</string>
     <string name="status_scroll_filter_entry_on">已过滤 %1$d 个应用</string>
@@ -243,8 +242,6 @@
     <string name="hidden_icons_title">隐藏图标</string>
     <string name="hidden_icons_summary_off">收起状态栏时不隐藏图标</string>
     <string name="hidden_icons_summary_on">已隐藏 %1$d 个图标</string>
-    <string name="hidden_icons_all_title">全部隐藏</string>
-    <string name="hidden_icons_all_summary">一次勾选下面所有图标</string>
     <string name="hidden_icon_statusbar">状态栏</string>
     <string name="hidden_icon_signal">信号</string>
     <string name="hidden_icon_signal_summary">同时隐藏 WiFi、数据网络、网络制式与上下行指示</string>
@@ -330,9 +327,6 @@
     <string name="notifications_title">灵动通知</string>
     <string name="notifications_entry_summary">气泡通知 · 滚动通知</string>
     <string name="bubble_feature_title">气泡通知</string>
-    <string name="bubble_feature_summary">白名单应用的通知收成可拖动气泡</string>
-    <string name="bubble_screen_title">气泡通知</string>
-    <string name="bubble_screen_subtitle">白名单应用的通知会收成一颗气泡，不再弹出系统横幅；点气泡打开对应应用或分身。</string>
     <string name="bubble_enabled_title">启用气泡</string>
     <string name="bubble_enabled_summary">白名单应用的通知以气泡形式出现</string>
     <string name="bubble_apps_title">应用 · %1$d</string>
