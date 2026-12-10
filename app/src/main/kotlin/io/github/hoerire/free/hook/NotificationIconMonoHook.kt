@@ -251,6 +251,15 @@ internal class NotificationIconMonoHook(
             if (drawn != null && hasVisiblePixels(drawn)) {
                 replace(view, source, color, drawn)
                 report("MONO_ICON_OVERRIDE")
+                // 手绘字形在这里就返回了，补一条带包名的来源日志，方便确认命中的是哪个应用。
+                val overridePkg = pkg ?: "?"
+                if (diagSeen.add(overridePkg)) {
+                    ModuleLog.debug("Free") {
+                        "MONO_ICON_SRC pkg=" + overridePkg +
+                            " src=override canvas=" + canvas +
+                            " ink=" + inkMaxDimension(drawn) * 100 / drawn.width + "%"
+                    }
+                }
                 return
             }
         }
