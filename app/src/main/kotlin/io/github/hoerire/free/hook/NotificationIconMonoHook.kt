@@ -41,9 +41,6 @@ internal class NotificationIconMonoHook(
     private val configuration: ProcessConfiguration,
 ) {
     private companion object {
-        /** 画布内图案占比（留一圈光学留白）。 */
-        const val FILL = 0.92f
-
         /**
          * 高度上限的兜底值：正常会直接量状态栏时钟数字的高度来对齐
          * （见 targetHeightPx），量不到时才用这个比例。
@@ -675,7 +672,8 @@ internal class NotificationIconMonoHook(
         val boxW = right - left + 1
         val boxH = bottom - top + 1
         val target = if (targetHeight > 0) targetHeight.toFloat() else canvas * HEIGHT_FILL
-        val scale = minOf(target / boxH, canvas * FILL / boxW)
+        // 统一按高度对齐；宽度放到画布 100%，宽图形也能尽量顶到同一高度。
+        val scale = minOf(target / boxH, canvas.toFloat() / boxW)
         val drawW = (boxW * scale).toInt().coerceIn(1, canvas)
         val drawH = (boxH * scale).toInt().coerceIn(1, canvas)
         val offsetX = (canvas - drawW) / 2

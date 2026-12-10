@@ -35,9 +35,6 @@ internal object NotificationIconOverrides {
             "com.oneplus.community",
         )
 
-    /** 画布内图案的最大宽度占比。 */
-    private const val FILL = 0.92f
-
     /** 高度兜底比例：正常由调用方按状态栏时钟数字的高度传入。 */
     private const val HEIGHT_FILL = 0.78f
 
@@ -75,10 +72,11 @@ internal object NotificationIconOverrides {
         if (bounds.width() <= 0f || bounds.height() <= 0f) return bitmap
         val target = Canvas(bitmap)
         val heightPx = if (targetHeight > 0) targetHeight.toFloat() else canvas * HEIGHT_FILL
+        // 手绘图形与自动链路同一规则：高度对齐，宽度最多占满画布。
         val scale =
             minOf(
                 heightPx / bounds.height(),
-                canvas * FILL / bounds.width(),
+                canvas.toFloat() / bounds.width(),
             )
         target.scale(scale, scale)
         target.translate(
