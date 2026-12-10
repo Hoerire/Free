@@ -44,6 +44,13 @@ internal class NotificationIconMonoHook(
         /** 画布内图案占比（留一圈光学留白）。 */
         const val FILL = 0.92f
 
+        /**
+         * 高度上限：只按最大边铺 92% 时，方形图形会比相邻图标高出一截
+         * （美团、一加、LSPosed 的 X 都中招）；高度单独压到 78%，
+         * 宽图形仍按 92% 铺满，视觉高度就一致了。
+         */
+        const val HEIGHT_FILL = 0.78f
+
         /** 覆盖率低于它 → 图标本身是线稿/剪影，直接用 alpha。 */
         const val GLYPH_COVERAGE = 70
 
@@ -263,12 +270,19 @@ internal class NotificationIconMonoHook(
                 return
             }
         }
-        var bitmap =
-            if (pixels != null) {
-                runCatching { glyph(pixels, width, height, color, canvas) }.getOrNull()
-            } else {
-                null
-            }
+        var bitmap: Bitmap? = null
+        if (pixels != null) {
+            // 白底"底板 + 图案"的图标先整体分割；判定不通过再走原来的区域生长。
+            val flat =
+                if (coveragePercent(pixels) >= GLYPH_COVERAGE) {
+                    runCatching { flatBackgroundMask(pixels, width, height) }.getOrNull()
+                        ?.let { mask -> runCatching { paint(mask, width, height, color, canvas) }.getOrNull() }
+                        ?.takeIf { hasVisiblePixels(it) }
+                } else {
+                    null
+                }
+            bitmap = flat ?: runCatching { glyph(pixels, width, height, color, canvas) }.getOrNull()
+        }
         // 实心方块（抠图把整块底板留下了）没有信息量，改走"照片式"。
         if (bitmap != null && isSolidBlock(bitmap)) {
             bitmap = null
@@ -497,6 +511,60 @@ internal class NotificationIconMonoHook(
         return mask
     }
 
+    /**
+     * 白底应用图标：ColorOS 常把图标做成"浅色圆角底板 + 彩色图案"（美团就是白底黄袋鼠）。
+     * 区域生长对高亮底板不稳，容易把图案边缘一起吃成"鱼形"；这里先取四角底色，
+     * 把与底色接近的像素整体去掉，剩下的图案直接上色。
+     *
+     * 只处理"四角接近纯白"的图标：深色底板、照片式图标不受影响，仍走原链路。
+     */
+    private fun flatBackgroundMask(pixels: IntArray, width: Int, height: Int): IntArray? {
+        if (coveragePercent(pixels) < GLYPH_COVERAGE) return null
+        val limit = minOf(width, height) * 20 / 100
+        val samples = IntArray(4)
+        for (corner in 0 until 4) {
+            val stepX = if (corner == 0 || corner == 2) 1 else -1
+            val stepY = if (corner == 0 || corner == 1) 1 else -1
+            val originX = if (stepX > 0) 0 else width - 1
+            val originY = if (stepY > 0) 0 else height - 1
+            var found = 0
+            var distance = 0
+            while (distance <= limit) {
+                val x = originX + stepX * distance
+                val y = originY + stepY * distance
+                val pixel = pixels[y * width + x]
+                if ((pixel ushr 24) >= 200) {
+                    found = pixel
+                    break
+                }
+                distance++
+            }
+            if (found == 0) return null
+            samples[corner] = found
+        }
+        val base = samples[0]
+        for (index in 1 until samples.size) {
+            if (colorDistance(samples[index], base) > 24) return null
+        }
+        // 只认浅色/白色底板：深色底板的图案化处理交给原来的区域生长。
+        val r = (base shr 16) and 0xFF
+        val g = (base shr 8) and 0xFF
+        val b = base and 0xFF
+        if ((r * 299 + g * 587 + b * 114) / 1000 < 235) return null
+        val mask = IntArray(pixels.size)
+        var ink = 0
+        for (index in pixels.indices) {
+            val pixel = pixels[index]
+            val alpha = pixel ushr 24
+            if (alpha <= 8) continue
+            if (colorDistance(pixel, base) <= 26) continue
+            mask[index] = alpha
+            ink++
+        }
+        if (ink * 100 / pixels.size < 8) return null
+        return mask
+    }
+
     /** 生长出来的背景区域的调色板（覆盖 95% 像素），用来判断哪些是"孔"。 */
     private fun backgroundPalette(pixels: IntArray, background: BooleanArray): List<Int> {
         val counts = IntArray(512)
@@ -601,7 +669,7 @@ internal class NotificationIconMonoHook(
         }
         val boxW = right - left + 1
         val boxH = bottom - top + 1
-        val scale = minOf(canvas * FILL / boxW, canvas * FILL / boxH)
+        val scale = minOf(canvas * HEIGHT_FILL / boxH, canvas * FILL / boxW)
         val drawW = (boxW * scale).toInt().coerceIn(1, canvas)
         val drawH = (boxH * scale).toInt().coerceIn(1, canvas)
         val offsetX = (canvas - drawW) / 2
