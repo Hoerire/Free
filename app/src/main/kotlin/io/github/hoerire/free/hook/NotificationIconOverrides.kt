@@ -38,10 +38,7 @@ internal object NotificationIconOverrides {
     /** 画布内图案的最大宽度占比。 */
     private const val FILL = 0.92f
 
-    /**
-     * 高度上限：方形图形只按最大边铺 92% 会比相邻图标高出一截，
-     * 高度单独压到 78%，宽图形仍按 92% 铺满。
-     */
+    /** 高度兜底比例：正常由调用方按状态栏时钟数字的高度传入。 */
     private const val HEIGHT_FILL = 0.78f
 
     private var chatPath: Path? = null
@@ -68,18 +65,19 @@ internal object NotificationIconOverrides {
     }
 
     /**
-     * 把字形画进画布：按**图形自身包围盒**缩放到画布的 92%（高度上限 78%），
-     * 和自动取图那条链路保持同一套尺寸规则。
+     * 把字形画进画布：按**图形自身包围盒**缩放到画布的 92%；
+     * 高度由调用方传入（与状态栏时钟数字对齐），缺省时按 [HEIGHT_FILL] 兜底。
      */
-    fun render(path: Path, color: Int, canvas: Int): Bitmap {
+    fun render(path: Path, color: Int, canvas: Int, targetHeight: Int = 0): Bitmap {
         val bitmap = Bitmap.createBitmap(canvas, canvas, Bitmap.Config.ARGB_8888)
         val bounds = RectF()
         path.computeBounds(bounds, true)
         if (bounds.width() <= 0f || bounds.height() <= 0f) return bitmap
         val target = Canvas(bitmap)
+        val heightPx = if (targetHeight > 0) targetHeight.toFloat() else canvas * HEIGHT_FILL
         val scale =
             minOf(
-                canvas * HEIGHT_FILL / bounds.height(),
+                heightPx / bounds.height(),
                 canvas * FILL / bounds.width(),
             )
         target.scale(scale, scale)
