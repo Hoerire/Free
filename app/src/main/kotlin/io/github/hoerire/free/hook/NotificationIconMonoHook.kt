@@ -17,7 +17,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewParent
 import android.widget.ImageView
-import android.widget.TextView
 import io.github.hoerire.free.log.ModuleLog
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
@@ -81,11 +80,8 @@ internal class NotificationIconMonoHook(
     private val reported = Collections.synchronizedSet(HashSet<String>())
 
     private var drawingSize = -1
-    /** 状态栏时钟数字高度（px），-1 = 还没量，0 = 这个 ROM 量不到。 */
-    private var clockHeight = -1
     /** 本次 onView 的目标字形高度（画布像素）；0 = 用 [HEIGHT_FILL] 兜底。 */
     private var targetHeight = 0
-    private var metricsLogged = false
     private var scaleField: java.lang.reflect.Field? = null
     private var scaleFieldResolved = false
 
@@ -747,62 +743,13 @@ internal class NotificationIconMonoHook(
     }
 
     /**
-     * 目标字形高度（画布像素）：直接量状态栏时钟数字的高度，按同一比例换算，
-     * 换分辨率/密度时时钟和图标一起缩放，就不会再出现"图标比时钟高一截"。
+     * 目标字形高度（画布像素）：直接用系统自己的 status_bar_icon_drawing_size。
      *
-     * 量不到时钟时退回 [HEIGHT_FILL]（其它 ROM 换了时钟控件的情况）。
+     * 系统就是按这个尺寸画通知图标的，它本身已经和时钟对齐；我们只是不额外放大
+     * （之前按画布 92% 铺满会把它再放大一截），换分辨率/密度时跟着系统一起缩放。
      */
-    private fun targetHeightPx(view: ImageView, canvas: Int): Int {
-        val drawing = drawingSizePx(view)
-        val clock = clockTextHeightPx(view)
-        val fraction =
-            if (clock > 0 && drawing > 0) {
-                (clock.toFloat() / drawing).coerceIn(0.60f, 0.90f)
-            } else {
-                HEIGHT_FILL
-            }
-        val height = (canvas * fraction).toInt().coerceIn(8, canvas)
-        if (!metricsLogged) {
-            metricsLogged = true
-            ModuleLog.debug("Free") {
-                "MONO_ICON_METRICS clock=" + clock +
-                    " drawing=" + drawing +
-                    " canvas=" + canvas +
-                    " target=" + height
-            }
-        }
-        return height
-    }
-
-    /** 状态栏时钟数字的高度（px）；-1 = 还没找，0 = 这个 ROM 量不到。 */
-    private fun clockTextHeightPx(view: View): Int {
-        if (clockHeight >= 0) return clockHeight
-        clockHeight = 0
-        val root = view.rootView
-        val id =
-            runCatching { view.resources.getIdentifier("clock", "id", "com.android.systemui") }
-                .getOrDefault(0)
-        val clock =
-            (if (id != 0) runCatching { root.findViewById<View>(id) }.getOrNull() else null)
-                ?: findClockView(root)
-        if (clock is TextView) {
-            val bounds = Rect()
-            runCatching { clock.paint.getTextBounds("0", 0, 1, bounds) }
-            if (bounds.height() in 6..300) clockHeight = bounds.height()
-        }
-        return clockHeight
-    }
-
-    private fun findClockView(view: View): View? {
-        if (view.javaClass.simpleName.contains("Clock")) return view
-        if (view is ViewGroup) {
-            for (index in 0 until view.childCount) {
-                val found = findClockView(view.getChildAt(index))
-                if (found != null) return found
-            }
-        }
-        return null
-    }
+    private fun targetHeightPx(view: ImageView, canvas: Int): Int =
+        drawingSizePx(view).coerceIn(8, canvas)
 
     private fun iconScale(view: ImageView): Float {
         if (!scaleFieldResolved) {

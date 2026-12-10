@@ -234,7 +234,7 @@
     <string name="external_handle_summary">沉浸式隐藏全面屏手势和小窗指示条，触摸恢复显示</string>
     <string name="net_speed_refresh_title">网速刷新</string>
     <string name="net_speed_refresh_summary">按真实速率刷新状态栏网速；需先在系统设置里打开网速显示</string>
-    <string name="mono_notification_icons_title">单色图标</string>
+    <string name="mono_notification_icons_title">单色通知</string>
     <string name="mono_notification_icons_summary">通知小图标统一为单色，跟随系统明暗变化</string>
     <!-- 系统相关 → 状态图标：网速刷新从总览页搬进来。 -->
     <string name="status_icons_title">状态图标</string>
