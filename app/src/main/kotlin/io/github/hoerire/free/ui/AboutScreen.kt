@@ -145,7 +145,11 @@ internal fun AboutScreen(
                             checked = verboseLogEnabled,
                             onCheckedChange = onVerboseLogChange,
                             title = stringResource(R.string.verbose_log_title),
-                            summary = stringResource(R.string.verbose_log_summary),
+                            summary =
+                                stringResource(
+                                    if (verboseLogEnabled) R.string.verbose_log_summary
+                                    else R.string.verbose_log_summary_off,
+                                ),
                             startAction = {
                                 PreferenceIcon(
                                     ImageVector.vectorResource(R.drawable.ic_log),

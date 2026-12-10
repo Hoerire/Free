@@ -27,6 +27,7 @@
     <string name="module_enabled_summary_off">已关闭角落唤出与灵动小窗</string>
     <string name="module_enabled_summary_waiting">连接框架后可更改</string>
     <string name="module_enabled_summary_process_waiting">模块进程未运行，重启后可用</string>
+    <string name="module_enabled_summary_diagnostic">当前处于诊断模式，实时记录诊断日志</string>
     <string name="module_enabled_summary_scope">补全所需作用域后可更改</string>
     <string name="corner_trigger_side_title">触发位置</string>
     <string name="corner_trigger_side_both">左右下角</string>
@@ -110,8 +111,9 @@
     <string name="zoom_excluded_add_summary">选择不允许浮窗的应用</string>
     <string name="zoom_excluded_empty_title">还没有添加应用</string>
     <string name="zoom_excluded_empty_summary">加入后，这些应用或服务不会以任何形式的自由浮窗打开</string>
-    <string name="verbose_log_title">详细日志</string>
-    <string name="verbose_log_summary">开启后记录详细的诊断日志，在 LSPosed 里导出给开发者，立即生效</string>
+    <string name="verbose_log_title">诊断模式</string>
+    <string name="verbose_log_summary">当前处于诊断模式，实时记录诊断日志</string>
+    <string name="verbose_log_summary_off">开启后实时记录诊断日志，可在 LSPosed 中导出给开发者</string>
     <string name="settings_tile_label">Free</string>
     <string name="hide_launcher_icon_title">隐藏图标</string>
     <string name="hide_launcher_icon_summary">从桌面与应用列表中移除入口。LSPosed 里的模块入口也会一起消失（管理器按桌面入口解析），隐藏后请用快捷设置里的「Free 设置」磁贴进入</string>

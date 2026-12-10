@@ -179,6 +179,11 @@ private fun RuntimeCard(
     // 换个更短的文案会让该行行数变化，整页高度随之跳动。
     val moduleSummary =
         when {
+            // 诊断模式下配置实际可写（门禁已放宽），先报这条，别再说"重启后可用"。
+            state.settings.verboseLogEnabled &&
+                state.settingsEditable &&
+                state.status != FrameworkConnectionStatus.Connected ->
+                stringResource(R.string.module_enabled_summary_diagnostic)
             state.status == FrameworkConnectionStatus.Waiting && state.serviceAvailable ->
                 stringResource(R.string.module_enabled_summary_process_waiting)
             !state.canChangeSettings && state.status != FrameworkConnectionStatus.Connected ->

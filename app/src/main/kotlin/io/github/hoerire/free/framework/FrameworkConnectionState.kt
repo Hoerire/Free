@@ -27,7 +27,7 @@ internal data class FrameworkConnectionState(
 
     val canChangeSettings: Boolean
         get() =
-            status == FrameworkConnectionStatus.Connected &&
+            writeGateOpen &&
                 !isUpdating &&
                 !isRequestingScope &&
                 missingScopes.isEmpty()
@@ -41,9 +41,24 @@ internal data class FrameworkConnectionState(
      */
     val settingsEditable: Boolean
         get() =
-            status == FrameworkConnectionStatus.Connected &&
+            writeGateOpen &&
                 !isRequestingScope &&
                 missingScopes.isEmpty()
+
+    /**
+     * 写入门禁：已连接，或诊断模式打开且框架服务可用。
+     *
+     * 诊断模式放宽的只有「必须有已注入进程」这一条：模块更新后进程还跑着旧代码，
+     * 状态会停在 Waiting；此时仍允许把配置写进框架远程偏好，重启后全部生效。
+     * 作用域仍要求完整——缺作用域时写入根本到不了目标进程，放宽也没有意义。
+     *
+     * 注意这里只管「能不能写」。代码本身不能热更新，没重启的进程仍是旧实现，
+     * 因此文案只能说「更新后可直接改配置，重启后全部生效」。
+     */
+    private val writeGateOpen: Boolean
+        get() =
+            status == FrameworkConnectionStatus.Connected ||
+                (settings.verboseLogEnabled && serviceAvailable)
 
     /** 申请作用域只需要框架服务，不要求模块已经在某个进程里跑起来。 */
     val canRequestScope: Boolean

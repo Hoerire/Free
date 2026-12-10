@@ -405,8 +405,10 @@ internal class FrameworkConnectionRepository(private val context: Context) {
         worker.execute {
             val connection = activeConnection ?: return@execute
             val previous = mutableState.value
-            if (!previous.canChangeSettings) return@execute
             val next = transform(previous.settings)
+            if (!previous.canChangeSettings && !opensDiagnosticMode(previous, next)) {
+                return@execute
+            }
             if (next == previous.settings) return@execute
             mutableState.value = previous.copy(isUpdating = true, issue = null)
             val committed = commitSettings(connection.preferences, next)
@@ -416,13 +418,32 @@ internal class FrameworkConnectionRepository(private val context: Context) {
                 activeConnection = connection.copy(confirmedState = confirmed)
                 mutableState.value = confirmed
                 // 任何设置变更都推送一次：跨进程 SharedPreferences 的变更监听不可靠，
-                // 只推固定项会让"详细日志""自动收窗"这类开关停留在旧快照里。
+                // 只推固定项会让"诊断模式""自动收窗"这类开关停留在旧快照里。
                 notifySettingsChanged(next)
             } else {
                 isolateFailedConnection(connection, previous)
             }
         }
     }
+
+    /**
+     * 唯一一条不依赖「已连接」的写入：打开诊断模式本身。
+     *
+     * 否则模块更新后进程还没重启，连这个开关都写不进去，
+     * 「更新后可直接改配置」就永远打不开。这里只放行「关 → 开」这一次；
+     * 打开之后其余设置走 [FrameworkConnectionState.canChangeSettings] 的放宽规则，
+     * 关闭时因为此前诊断模式已开，普通门禁本身就放行。
+     */
+    private fun opensDiagnosticMode(
+        previous: FrameworkConnectionState,
+        next: ModuleSettingsSnapshot,
+    ): Boolean =
+        next.verboseLogEnabled &&
+            !previous.settings.verboseLogEnabled &&
+            previous.serviceAvailable &&
+            previous.missingScopes.isEmpty() &&
+            !previous.isUpdating &&
+            !previous.isRequestingScope
 
     /**
      * 把整份设置推给各作用域进程。
