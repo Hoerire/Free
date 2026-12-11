@@ -15,7 +15,9 @@ import android.graphics.RectF
  * - 一加社区：原生图标是"红底 + 白色数字 1"，抠图后只剩一个数字，认不出是哪个应用，
  *   改画 OnePlus 的「1+」标记；
  * - CC 加速器：通知图标就是桌面图标（深色底 + 青色 CC 旋涡 + 发光 + "永久免费"文字），
- *   区域生长会顺着发光把主图案吃掉，只剩文字碎片，改画「CC」两个环。
+ *   区域生长会顺着发光把主图案吃掉，只剩文字碎片，改画「CC」两个环；
+ * - 软件更新：图标的取图结果在各机型上不一致（有的机型只剩一团像素，认不出是更新），
+ *   直接画「17」两个数字，一眼能认出是系统更新通知。
  *
  * 美团这类"白底 + 彩色图案"的图标**不在这里**：自动链路的四角底色分割就能拿到完整剪影
  * （见 [NotificationIconMonoHook.flatBackgroundMask]），不必按包名写死。
@@ -43,10 +45,19 @@ internal object NotificationIconOverrides {
     /** CC 加速器。 */
     private val CC_PACKAGES: Set<String> = setOf("cn.ccspeed.hw")
 
+    /** 软件更新 / 系统升级：不同机型包名不同，三个都兜住（channel/tag 里带 ota 的也算）。 */
+    private val SOFTWARE_UPDATE_PACKAGES: Set<String> =
+        setOf(
+            "com.oplus.ota",
+            "com.oplus.romupdate",
+            "com.oplus.cota",
+        )
+
     private var chatPath: Path? = null
     private var phonePath: Path? = null
     private var oneplusCommunityPath: Path? = null
     private var ccPath: Path? = null
+    private var softwareUpdatePath: Path? = null
 
     /**
      * @param category 通知 category（未接来电 = missed_call）
@@ -58,6 +69,7 @@ internal object NotificationIconOverrides {
         if (pkg != null && pkg in SMS_PACKAGES) return chat()
         if (pkg != null && pkg in ONEPLUS_COMMUNITY_PACKAGES) return oneplusCommunity()
         if (pkg != null && pkg in CC_PACKAGES) return cc()
+        if (isSoftwareUpdate(pkg, category, tag, channel)) return softwareUpdate()
         return null
     }
 
@@ -169,6 +181,56 @@ internal object NotificationIconOverrides {
         val gap = Path()
         gap.addRect(RectF(cx - 0.2f, gapTop, cx + outer + 1.0f, gapBottom), Path.Direction.CW)
         path.op(gap, Path.Op.DIFFERENCE)
+        return path
+    }
+
+    /**
+     * 软件更新通知的识别：包名优先，其次看 channel/tag/category 里的关键词。
+     *
+     * 各机型 OTA 的包名与 channel 都不一样（ColorOS 是 com.oplus.ota，
+     * 升级包又可能走 romupdate / cota），只按包名写死一定漏。
+     */
+    private fun isSoftwareUpdate(
+        pkg: String?,
+        category: String?,
+        tag: String?,
+        channel: String?,
+    ): Boolean {
+        if (pkg != null && pkg in SOFTWARE_UPDATE_PACKAGES) return true
+        val haystack = ((tag ?: "") + " " + (channel ?: "") + " " + (category ?: "")).lowercase()
+        return haystack.contains("software_update") ||
+            haystack.contains("softwareupdate") ||
+            haystack.contains("ota_update") ||
+            haystack.contains("rom_update")
+    }
+
+    /**
+     * 软件更新：直接画「17」两个数字。
+     *
+     * 原图标是「彩底 + 软件包图形」，自动取图在不同机型上结果差别很大：
+     * 有的能把图案抠出来，有的只剩一团杂边，用户根本认不出是更新通知。
+     * 这里不再尝试抠图，按通知本身的含义画版本数字，小尺寸下也一眼能读。
+     */
+    private fun softwareUpdate(): Path {
+        softwareUpdatePath?.let { return it }
+        val path = Path()
+        // 「1」：带旗的 1。旗在左上，竖笔 2.9 单位宽。
+        path.moveTo(3.8f, 9.6f)
+        path.lineTo(7.2f, 6.4f)
+        path.lineTo(10.2f, 6.4f)
+        path.lineTo(10.2f, 19.6f)
+        path.lineTo(7.3f, 19.6f)
+        path.lineTo(7.3f, 10.2f)
+        path.close()
+        // 「7」：横笔 + 向左下的斜笔，横笔与 1 之间留 1.6 单位间距。
+        path.moveTo(11.8f, 6.4f)
+        path.lineTo(21.0f, 6.4f)
+        path.lineTo(17.2f, 19.6f)
+        path.lineTo(14.2f, 19.6f)
+        path.lineTo(17.4f, 9.3f)
+        path.lineTo(11.8f, 9.3f)
+        path.close()
+        softwareUpdatePath = path
         return path
     }
 
