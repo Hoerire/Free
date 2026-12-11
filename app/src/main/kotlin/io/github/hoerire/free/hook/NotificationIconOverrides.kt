@@ -13,7 +13,9 @@ import android.graphics.RectF
  * - 未接来电：这个通知的图标是**电话本应用的图标**（com.android.contacts），剪影出来是个"人像"，
  *   跟电话没关系，所以按通知的 category/tag/channel 识别后换成听筒；
  * - 一加社区：原生图标是"红底 + 白色数字 1"，抠图后只剩一个数字，认不出是哪个应用，
- *   改画 OnePlus 的「1+」标记。
+ *   改画 OnePlus 的「1+」标记；
+ * - CC 加速器：通知图标就是桌面图标（深色底 + 青色 CC 旋涡 + 发光 + "永久免费"文字），
+ *   区域生长会顺着发光把主图案吃掉，只剩文字碎片，改画「CC」两个环。
  *
  * 美团这类"白底 + 彩色图案"的图标**不在这里**：自动链路的四角底色分割就能拿到完整剪影
  * （见 [NotificationIconMonoHook.flatBackgroundMask]），不必按包名写死。
@@ -38,9 +40,13 @@ internal object NotificationIconOverrides {
     /** 高度兜底比例：正常由调用方按状态栏时钟数字的高度传入。 */
     private const val HEIGHT_FILL = 0.78f
 
+    /** CC 加速器。 */
+    private val CC_PACKAGES: Set<String> = setOf("cn.ccspeed.hw")
+
     private var chatPath: Path? = null
     private var phonePath: Path? = null
     private var oneplusCommunityPath: Path? = null
+    private var ccPath: Path? = null
 
     /**
      * @param category 通知 category（未接来电 = missed_call）
@@ -51,6 +57,7 @@ internal object NotificationIconOverrides {
         if (isMissedCall(category, tag, channel)) return phone()
         if (pkg != null && pkg in SMS_PACKAGES) return chat()
         if (pkg != null && pkg in ONEPLUS_COMMUNITY_PACKAGES) return oneplusCommunity()
+        if (pkg != null && pkg in CC_PACKAGES) return cc()
         return null
     }
 
@@ -129,6 +136,39 @@ internal object NotificationIconOverrides {
         path.cubicTo(12.7f, 17.7f, 9.0f, 15.6f, 6.6f, 12.2f)
         path.close()
         phonePath = path
+        return path
+    }
+
+    /**
+     * CC 加速器：两个开口圆环拼成的「CC」。
+     *
+     * 原图标是桌面图标（带发光和"永久免费"宣传字），像素抠图只剩碎字；这里只画品牌标记。
+     */
+    private fun cc(): Path {
+        ccPath?.let { return it }
+        val path = ring(8.6f, 9.8f, 5.4f, 3.1f, 7.8f, 11.8f)
+        path.op(ring(16.8f, 15.0f, 3.9f, 2.2f, 13.2f, 16.8f), Path.Op.UNION)
+        ccPath = path
+        return path
+    }
+
+    /** 带右侧开口的圆环（C 字）：外圆挖内圆，再切掉右侧一块当开口。 */
+    private fun ring(
+        cx: Float,
+        cy: Float,
+        outer: Float,
+        inner: Float,
+        gapTop: Float,
+        gapBottom: Float,
+    ): Path {
+        val path = Path()
+        path.addCircle(cx, cy, outer, Path.Direction.CW)
+        val hole = Path()
+        hole.addCircle(cx, cy, inner, Path.Direction.CW)
+        path.op(hole, Path.Op.DIFFERENCE)
+        val gap = Path()
+        gap.addRect(RectF(cx - 0.2f, gapTop, cx + outer + 1.0f, gapBottom), Path.Direction.CW)
+        path.op(gap, Path.Op.DIFFERENCE)
         return path
     }
 

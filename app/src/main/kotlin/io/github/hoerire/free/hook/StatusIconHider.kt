@@ -108,6 +108,14 @@ internal class StatusIconHider(
     /** 视图 → 宿主布局基准 translationX（onLayout 时刷新）。 */
     private val baseTranslations = Collections.synchronizedMap(WeakHashMap<View, Float>())
 
+    /**
+     * 容器子视图签名（每个可见子视图的宽度）。
+     *
+     * 宿主重排（VPN/信号图标增减、制式文字变宽）后，旧的补位基准会失效；
+     * 签名一变就先把补位还原、触发一次布局，下一拍按新宽度重算。
+     */
+    private var lastGroupSignature = ""
+
     /** 视图 → 上一轮我们写入的 translationX（用于识别宿主是否重置了位移）。 */
     private val appliedTargets = Collections.synchronizedMap(WeakHashMap<View, Float>())
 
@@ -1277,11 +1285,43 @@ internal class StatusIconHider(
         }
     }
 
+    /** 可见子视图的宽度签名：数量或任一宽度变化即视为宿主重排过。 */
+    private fun groupSignature(group: android.view.ViewGroup): String {
+        val builder = StringBuilder()
+        for (index in 0 until group.childCount) {
+            val child = group.getChildAt(index)
+            if (child.visibility == View.GONE) continue
+            builder.append(child.width).append(',')
+        }
+        return builder.toString()
+    }
+
+    /** 把子视图的 translationX 还原到宿主基准，清掉「上一轮写入」记录。 */
+    private fun restoreShiftToBase(group: android.view.ViewGroup) {
+        for (index in 0 until group.childCount) {
+            val child = group.getChildAt(index)
+            val base = baseTranslations[child] ?: continue
+            if (kotlin.math.abs(child.translationX - base) > 0.5f) {
+                child.translationX = base
+            }
+            appliedTargets.remove(child)
+        }
+    }
+
     /** 补位：按基准位置 + 空档宽度重算，每次 apply 都跑，开关切换立刻生效/还原。 */
     private fun applyShiftsTo(group: android.view.ViewGroup): Boolean {
         // 没有要隐藏的图标、上一轮也没有补位：完全不动 translationX，
         // 避免和宿主自己的图标入场动画抢属性。
         if (!isHidingAnything() && !shiftActive) return false
+        val layoutSignature = groupSignature(group)
+        if (layoutSignature != lastGroupSignature) {
+            lastGroupSignature = layoutSignature
+            // 宿主刚重排过：先还原上一轮补位，再让宿主按新宽度布局一次。
+            // 不还原的话旧基准会把电池补到网速格/相邻图标上（VPN 断开后必现）。
+            restoreShiftToBase(group)
+            group.requestLayout()
+            return false
+        }
         ensureBaseTranslations(group)
         val factor = if (isHidingAnything()) 1f - revealProgress() else 0f
         var anyShift = false
