@@ -268,8 +268,6 @@ internal fun NotificationsScreen(
                                     }
                                 },
                                 enabled = masterEditable && state.settings.statusScrollEnabled,
-                                description =
-                                    stringResource(R.string.bubble_status_scroll_icon_summary),
                             )
                             // 过滤列表：有名单要维护，单开二级页（与「面板过滤」同一节奏）。
                             ArrowPreference(

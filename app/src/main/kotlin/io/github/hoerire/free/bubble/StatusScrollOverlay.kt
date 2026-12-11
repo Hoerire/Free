@@ -872,12 +872,18 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         if (Color.alpha(color) == 0) color = statusForeground()
         // 状态栏每帧都会走这个 preDraw；值没变就别重设 paint、也别 measureText。
         if (color == styleColor && size == styleSize && face === styleTypeface) return
+        val colorChanged = color != styleColor
         styleColor = color
         styleSize = size
         styleTypeface = face
         ticker.paint.color = color
         ticker.paint.textSize = size
         ticker.paint.typeface = face
+        // 单色图标跟着状态栏文字色走：深色壁纸/主题切换时重新上一遍色，
+        // 否则会出现「文字变白、图标还是黑的」。
+        if (colorChanged && tickerIconMono) {
+            tickerIconDrawable?.let { ticker.icon = bitmapForIcon(it, true, tickerIconPkg) }
+        }
         // 字号/字体变了，文本宽度要重新量。
         ticker.refreshWidth()
     }

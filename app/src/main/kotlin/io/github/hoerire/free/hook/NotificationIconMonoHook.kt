@@ -273,13 +273,18 @@ internal class NotificationIconMonoHook(
         }
         if (bitmap != null && isSolidBlock(bitmap)) bitmap = null
         if (bitmap == null || !hasVisiblePixels(bitmap)) {
-            val photo = layerPixels ?: pixels
-            if (useWidth > 0) {
-                val stencilled =
-                    runCatching { stencil(photo, useWidth, useHeight, color, canvas) }.getOrNull()
-                if (stencilled != null && hasVisiblePixels(stencilled) && !isSolidBlock(stencilled)) {
-                    bitmap = stencilled
+            // 自适应前景层永远是 canvas×canvas，不能拿它配原图的宽高去跑 stencil。
+            val layer = layerPixels
+            val stencilled =
+                if (layer != null) {
+                    runCatching { stencil(layer, canvas, canvas, color, canvas) }.getOrNull()
+                } else if (useWidth > 0) {
+                    runCatching { stencil(pixels, useWidth, useHeight, color, canvas) }.getOrNull()
+                } else {
+                    null
                 }
+            if (stencilled != null && hasVisiblePixels(stencilled) && !isSolidBlock(stencilled)) {
+                bitmap = stencilled
             }
         }
         if (bitmap == null || !hasVisiblePixels(bitmap)) {
