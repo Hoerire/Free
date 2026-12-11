@@ -861,7 +861,15 @@ internal class ColorOsFreeformCoordinator(
                     val inward = if (isLeftSide) x - downX else downX - x
                     val upward = downY - y
                     val moved = kotlin.math.sqrt(inward * inward + upward * upward)
-                    if (moved < PILFER_MIN_MOVE_PX) return false
+                    // 位移阈值必须跟着屏幕密度走：固定在 6px 时，高 DPI 机型上只有 1.5dp，
+                    // 手指点一下的抖动（6~15px）就够触发抢流 —— 应用收到 CANCEL，
+                    // 表现为「触发范围里点不动下面的按钮 / 要按好几次」。
+                    // 5dp + 3dp 内向位移：点按的抖动到不了，斜推手势第一个 MOVE 就过了。
+                    val density = context.resources.displayMetrics.density
+                    val minMove = maxOf(PILFER_MIN_MOVE_PX, density * PILFER_MIN_MOVE_DP)
+                    if (moved < minMove) return false
+                    // 角区手势的定义轴是「向内」：手抖、竖着蹭一下都不该抢。
+                    if (inward < density * PILFER_MIN_INWARD_DP) return false
                     // 只让这一帧，不弃权整条手势。
                     // 从底部角落起手时手指天然先往上走，首帧的 upward 必然偏大；
                     // 此处不得 cancel 并把 pilferConfig 置空：该流一旦不再被抢，
@@ -2902,13 +2910,30 @@ internal class ColorOsFreeformCoordinator(
 
 
         /**
-         * 抢流的最小位移（像素）。
+         * 抢流的最小位移（像素，低密度兜底）。
          *
-         * 只用来挡手指按住时的轻微抖动；不能按 touchSlop（8dp≈28px）来算——
-         * 页面横向滚动按位移累加，多收到一帧 MOVE 就会先滚一段再被抢回来，
-         * 那一段就是用户看到的左右横移。
+         * 真正生效的是 [PILFER_MIN_MOVE_DP] × density，这里只保证任何密度下都不低于 6px。
+         * 不能用 touchSlop（8dp≈28px）：页面横向滚动按位移累加，多收到一帧 MOVE
+         * 就会先滚一段再被抢回来，那一段就是用户看到的左右横移。
          */
         const val PILFER_MIN_MOVE_PX = 6f
+
+        /**
+         * 抢流的最小位移（dp）。
+         *
+         * 原来写死 6px：3.5 密度上只有 1.7dp、4.0 密度上 1.5dp，
+         * 手指点一下的抖动就够触发抢流，应用收到 CANCEL → 「触发范围里点不动」。
+         * 5dp 仍然远小于应用自己的 touchSlop（8dp），斜推手势第一个 MOVE 就能抢到。
+         */
+        const val PILFER_MIN_MOVE_DP = 5f
+
+        /**
+         * 抢流要求的最小「内向」位移（dp）。
+         *
+         * 角区菜单是往里斜推；手抖、竖向蹭、往屏幕外抹都不该抢走应用的流。
+         * 与 UI 引擎的激活阈值（内向 14dp）同向，只是提前到 3dp 就开始接管。
+         */
+        const val PILFER_MIN_INWARD_DP = 3f
         /** 读不到系统导航栏高度时的兜底值（dp）。 */
         const val BOTTOM_GESTURE_INSET_DP = 40f
 
