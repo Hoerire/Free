@@ -1330,9 +1330,15 @@ internal class StatusIconHider(
         ModuleLog.debug("Free") { builder.toString() }
     }
 
-    /** 可见子视图的宽度签名：数量或任一宽度变化即视为宿主重排过。 */
+    /**
+     * 可见子视图的宽度签名：数量或任一宽度变化即视为宿主重排过。
+     *
+     * 容器宽度也要算进去：录屏/投放这类隐私指示出现时，宿主常常只把整排槽位整体
+     * 挪一段、每个子视图的宽度一个不变（签名不变 → 不重算 → 网速被钉在旧位置，
+     * 看着就像「跑到电池后面」）。容器宽度变了同样说明重排，必须重算。
+     */
     private fun groupSignature(group: android.view.ViewGroup): String {
-        val builder = StringBuilder()
+        val builder = StringBuilder("w").append(group.width).append('|')
         for (index in 0 until group.childCount) {
             val child = group.getChildAt(index)
             if (child.visibility == View.GONE) continue
@@ -1378,11 +1384,15 @@ internal class StatusIconHider(
         ) {
             runCatching { dumpShift(group) }
         }
+        // 宿主动过某一格（重排/入场动画）就以宿主为准，见 syncBaseWithHost。
+        val rebased = syncBaseWithHost(group)
         val holes = ArrayList<FloatArray>()
         if (factor > 0.01f) {
             for (index in 0 until group.childCount) {
                 val child = group.getChildAt(index)
                 if (child.visibility == View.GONE || child.width <= 0) continue
+                // 正在动画的一格位置还是中间值，不能拿它当空档。
+                if (hostAnimating(child, group)) continue
                 val key = drawKeys[child] ?: continue
                 if (!selected(key)) continue
                 val base = baseTranslations[child] ?: child.translationX
@@ -1392,6 +1402,9 @@ internal class StatusIconHider(
         for (index in 0 until group.childCount) {
             val child = group.getChildAt(index)
             if (child.visibility == View.GONE) continue
+            // 宿主正在挪这一格：这一拍不写，等它落位后下一拍按新基准补位。
+            // 写进去会把宿主的动画取消在半途，位置就停在旧槽位上。
+            if (hostAnimating(child, group)) continue
             val base = baseTranslations[child] ?: continue
             var shift = 0f
             if (holes.isNotEmpty()) {
@@ -1424,7 +1437,7 @@ internal class StatusIconHider(
             if (revealAnimator?.isRunning != true) scheduleShiftInvalidate()
         }
         val signature = "h" + holes.size + "_s" + (if (anyShift) 1 else 0) +
-            "_c" + cancelled + "_f" + (if (factor >= 0.999f) 1 else 0)
+            "_c" + cancelled + "_r" + rebased + "_f" + (if (factor >= 0.999f) 1 else 0)
         if (signature != shiftApplySignature) {
             shiftApplySignature = signature
             ModuleLog.debug("Free") {
@@ -1433,6 +1446,52 @@ internal class StatusIconHider(
             }
         }
         return anyShift
+    }
+
+    /**
+     * 宿主自己写过 translationX 时，把它当成新基准。
+     *
+     * 只认「不是我们写的值」：[appliedTargets] 记的是上一轮我们写进去的目标，
+     * 当前值与它差过半像素，说明这一格被宿主重排/动画挪过。继续用旧基准 + 补位
+     * 写回去，等于把宿主的位移抹掉：录屏时隐私指示出现、整排槽位左移一段，
+     * 网速就会被钉在旧位置上，看着像「跑到电池后面」，要等下一次重排才恢复。
+     *
+     * @return 这一拍采纳了多少格宿主位移（诊断用，平时为 0）。
+     */
+    private fun syncBaseWithHost(group: android.view.ViewGroup): Int {
+        var rebased = 0
+        for (index in 0 until group.childCount) {
+            val child = group.getChildAt(index)
+            if (child.visibility == View.GONE) continue
+            // 动画中的值是中间态，采纳了会停在半途（动画结束后没人再来纠正）。
+            if (hostAnimating(child, group)) continue
+            val current = child.translationX
+            val written = appliedTargets[child]
+            if (written == null) {
+                // 没写过（复位后第一拍 / 动画刚结束）：当前值就是宿主槽位。
+                val base = baseTranslations[child]
+                if (base == null || kotlin.math.abs(current - base) > 0.5f) {
+                    baseTranslations[child] = current
+                    rebased++
+                }
+                continue
+            }
+            if (kotlin.math.abs(current - written) <= 0.5f) continue
+            baseTranslations[child] = current
+            appliedTargets.remove(child)
+            rebased++
+        }
+        return rebased
+    }
+
+    /** 宿主正在对这一格做 translationX 动画：这一拍不写，等它落位。 */
+    private fun hostAnimating(child: View, group: android.view.ViewGroup): Boolean {
+        val tag = translationXAnimatorTag(group)
+        if (tag == 0) return false
+        val animator =
+            runCatching { child.getTag(tag) as? android.animation.Animator }.getOrNull()
+                ?: return false
+        return runCatching { animator.isRunning }.getOrDefault(false)
     }
 
     /** 取 SystemUI 的 translation_x_animator_tag；取不到时不做任何事。 */
