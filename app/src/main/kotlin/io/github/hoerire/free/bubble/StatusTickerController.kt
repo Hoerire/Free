@@ -9,6 +9,7 @@ import android.service.notification.StatusBarNotification
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import io.github.hoerire.free.config.StatusTickerIconMode
 import io.github.hoerire.free.hook.ShadePanelState
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
@@ -233,7 +234,9 @@ internal class StatusTickerController(
         runCatching { view.attachTo(host) }
             .onFailure { logger("STATUS_TICKER_ATTACH_FAILED", it) }
         // 应用身份用左侧固定的图标表示；文字只滚标题和正文（见 buildText）。
-        runCatching { view.show(text, icon, rounds, speed) }
+        // 图标风格由「通知图标」选项决定：单色复用「单色通知」的取图，但那个开关关着也照用。
+        val mono = settings().statusTickerIconMode == StatusTickerIconMode.Monochrome
+        runCatching { view.show(text, icon, rounds, speed, mono, identity.packageName) }
             .onFailure { logger("STATUS_TICKER_SHOW_FAILED", it) }
         tickingIdentity = identity
     }

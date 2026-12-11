@@ -374,6 +374,10 @@
     <string name="bubble_status_scroll_rounds_summary">1–5 轮，每轮滚完一遍</string>
     <string name="bubble_status_scroll_speed_title">滚动速度</string>
     <string name="bubble_status_scroll_speed_summary">%1$d px/秒，越大越快</string>
+    <string name="bubble_status_scroll_icon_title">通知图标</string>
+    <string name="bubble_status_scroll_icon_summary">左侧图标的样式；单色与「单色通知」同一套取图，但不受它的开关影响</string>
+    <string name="bubble_status_scroll_icon_system">跟随系统</string>
+    <string name="bubble_status_scroll_icon_mono">单色图标</string>
 
     <string name="bubble_group_apps">应用范围</string>
     <string name="bubble_group_appearance">气泡外观</string>

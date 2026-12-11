@@ -122,6 +122,18 @@ internal class NavigationHandleImmersiveHook(
                 if (handle != null && configuration.snapshot.externalHandleEffective) {
                     reveal(handle)
                 }
+                // 触摸诊断：ColorOS 把底部手势区的触摸喂到这里，用它能确认
+                // 「第一次点按有没有走到底部手势链路、走的哪一条」。
+                if (io.github.hoerire.free.log.VerboseLog.enabled) {
+                    val motion = chain.getArg(0) as? MotionEvent
+                    if (motion != null) {
+                        io.github.hoerire.free.log.ModuleLog.debug("Free") {
+                            "NAV_HANDLE_TOUCH_a" + motion.actionMasked +
+                                "_x" + motion.rawX.toInt() + "_y" + motion.rawY.toInt() +
+                                "_v" + (if (revealed) 1 else 0)
+                        }
+                    }
+                }
                 chain.proceed()
             }
     }

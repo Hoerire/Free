@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lightbulb
@@ -24,8 +25,10 @@ import io.github.hoerire.free.apps.SelectableEntry
 import io.github.hoerire.free.bubble.CloneApp
 import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.config.ModuleSettingsSnapshot
+import io.github.hoerire.free.config.StatusTickerIconMode
 import io.github.hoerire.free.framework.FrameworkConnectionState
 import io.github.hoerire.free.ui.component.ArrowPreference
+import io.github.hoerire.free.ui.component.ListChoicePreference
 import io.github.hoerire.free.ui.component.PreferenceIcon
 import io.github.hoerire.free.ui.component.SectionTitle
 import io.github.hoerire.free.ui.component.SettingsGroup
@@ -237,6 +240,36 @@ internal fun NotificationsScreen(
                                 onPreviewChange = {},
                                 onCommit = onStatusScrollSpeedChange,
                                 showDpUnit = false,
+                            )
+                            // 通知图标：跟随系统 / 单色图标（单色复用「单色通知」的取图，不看它的开关）。
+                            ListChoicePreference(
+                                title = stringResource(R.string.bubble_status_scroll_icon_title),
+                                icon = {
+                                    PreferenceIcon(
+                                        Icons.Rounded.Image,
+                                        masterEditable && state.settings.statusScrollEnabled,
+                                    )
+                                },
+                                selected = state.settings.statusTickerIconMode,
+                                values = StatusTickerIconMode.entries,
+                                valueText = {
+                                    stringResource(
+                                        when (it) {
+                                            StatusTickerIconMode.FollowSystem ->
+                                                R.string.bubble_status_scroll_icon_system
+                                            StatusTickerIconMode.Monochrome ->
+                                                R.string.bubble_status_scroll_icon_mono
+                                        },
+                                    )
+                                },
+                                onSelected = { value ->
+                                    onBubbleSettingsChange {
+                                        it.copy(statusTickerIconMode = value)
+                                    }
+                                },
+                                enabled = masterEditable && state.settings.statusScrollEnabled,
+                                description =
+                                    stringResource(R.string.bubble_status_scroll_icon_summary),
                             )
                             // 过滤列表：有名单要维护，单开二级页（与「面板过滤」同一节奏）。
                             ArrowPreference(

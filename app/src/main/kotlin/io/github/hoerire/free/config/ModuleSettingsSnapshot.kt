@@ -189,6 +189,11 @@ internal data class ModuleSettingsSnapshot(
      * 互相独立：关掉滚动时这份名单原样保留。
      */
     val statusScrollExcluded: List<String> = emptyList(),
+    /**
+     * 滚动通知左侧图标：跟随系统 / 单色图标（复用「单色通知」的取图，但不看它的开关）。
+     */
+    val statusTickerIconMode: StatusTickerIconMode =
+        ModulePreferences.DEFAULT_STATUS_TICKER_ICON_MODE,
     /** 免打扰：当前应用 / 游戏 / 锁屏与息屏三种场景各自独立。 */
     val bubbleSkipForeground: Boolean = ModulePreferences.DEFAULT_BUBBLE_SKIP_FOREGROUND,
     val bubbleSkipGame: Boolean = ModulePreferences.DEFAULT_BUBBLE_SKIP_GAME,
@@ -544,6 +549,10 @@ internal data class ModuleSettingsSnapshot(
             .putString(
                 ModulePreferences.KEY_STATUS_SCROLL_EXCLUDED,
                 ModulePreferences.encodeBubbleKeys(statusScrollExcluded),
+            )
+            .putInt(
+                ModulePreferences.KEY_STATUS_TICKER_ICON_MODE,
+                statusTickerIconMode.storedValue,
             )
             .putBoolean(ModulePreferences.KEY_BUBBLE_AUTO_DISMISS, bubbleAutoDismiss)
             .putBoolean(
@@ -1046,6 +1055,13 @@ internal data class ModuleSettingsSnapshot(
                 statusScrollExcluded = ModulePreferences.decodeBubbleKeys(
                     preferences.getString(ModulePreferences.KEY_STATUS_SCROLL_EXCLUDED, null),
                 ),
+                statusTickerIconMode =
+                    StatusTickerIconMode.fromStoredValue(
+                        preferences.getInt(
+                            ModulePreferences.KEY_STATUS_TICKER_ICON_MODE,
+                            ModulePreferences.DEFAULT_STATUS_TICKER_ICON_MODE.storedValue,
+                        ),
+                    ),
                 suggestionsEnabled = preferences.getBoolean(
                     ModulePreferences.KEY_SUGGESTIONS_ENABLED,
                     ModulePreferences.DEFAULT_SUGGESTIONS_ENABLED,

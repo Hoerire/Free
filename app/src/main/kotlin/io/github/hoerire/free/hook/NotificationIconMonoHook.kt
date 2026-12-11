@@ -40,7 +40,17 @@ internal class NotificationIconMonoHook(
     private val module: XposedModule,
     private val configuration: ProcessConfiguration,
 ) {
-    private companion object {
+    internal companion object {
+        /**
+         * 当前进程里的实例。
+         *
+         * 滚动通知（状态栏文字滚动）在同一个 SystemUI 进程里，需要复用这里的取图逻辑，
+         * 但不能依赖「单色通知」的开关——所以只共享这份实现，不共享 enabled。
+         */
+        @Volatile
+        var shared: NotificationIconMonoHook? = null
+            private set
+
         /**
          * 高度上限的兜底值：正常会直接量状态栏时钟数字的高度来对齐
          * （见 targetHeightPx），量不到时才用这个比例。
@@ -83,6 +93,7 @@ internal class NotificationIconMonoHook(
     private var scaleFieldResolved = false
 
     fun install(classLoader: ClassLoader) {
+        shared = this
         val viewClass =
             runCatching {
                 Class.forName("com.android.systemui.statusbar.StatusBarIconView", false, classLoader)
@@ -202,6 +213,122 @@ internal class NotificationIconMonoHook(
                 }
             }
         if (Looper.myLooper() === mainLooper) action.run() else mainHandler.post(action)
+    }
+
+    /**
+     * 给滚动通知用：把一条通知的小图标做成单色字形。
+     *
+     * 与状态栏图标走**同一套取图**（自适应前景层 → 四角底色分割 → 区域生长 → 照片式 → 底泡），
+     * 区别只是没有 ImageView：画布尺寸由调用方给（滚动条的图标槽），颜色取状态栏前景色。
+     * 与「单色通知」的开关无关——那边关了，这里照样能出单色。
+     */
+    fun renderTickerIcon(
+        context: android.content.Context,
+        source: Drawable,
+        pkg: String?,
+        color: Int,
+        canvas: Int,
+    ): Bitmap? {
+        if (canvas <= 0) return null
+        val width = source.intrinsicWidth.takeIf { it in 1..512 } ?: canvas
+        val height = source.intrinsicHeight.takeIf { it in 1..512 } ?: canvas
+        var pixels = renderDrawable(source, context.resources, width, height) ?: return null
+        var useWidth = width
+        var useHeight = height
+        var layerPixels: IntArray? = null
+        // 整块底板的图标优先用系统自适应图标的前景层（应用自己画的图案）。
+        if (coveragePercent(pixels) >= GLYPH_COVERAGE && pkg != null) {
+            val layer =
+                runCatching { adaptiveLayer(context, pkg) }.getOrNull()
+            if (layer != null) {
+                val rendered = runCatching { renderLayer(layer, canvas) }.getOrNull()
+                layerPixels = rendered
+                if (rendered != null && coveragePercent(rendered) < GLYPH_COVERAGE) {
+                    pixels = rendered
+                    useWidth = canvas
+                    useHeight = canvas
+                }
+            }
+        }
+        // 包名级的手绘字形（短信、一加社区、CC、软件更新）；没有 tag/channel，只按包名匹配。
+        val override = NotificationIconOverrides.pathFor(pkg, null, null, null)
+        if (override != null) {
+            val drawn =
+                runCatching { NotificationIconOverrides.render(override, color, canvas, 0) }
+                    .getOrNull()
+            if (drawn != null && hasVisiblePixels(drawn)) return drawn
+        }
+        var bitmap: Bitmap? = null
+        if (coveragePercent(pixels) >= GLYPH_COVERAGE) {
+            bitmap =
+                runCatching { flatBackgroundMask(pixels, useWidth, useHeight) }.getOrNull()
+                    ?.let { mask ->
+                        runCatching { paint(mask, useWidth, useHeight, color, canvas) }.getOrNull()
+                    }
+                    ?.takeIf { hasVisiblePixels(it) }
+        }
+        if (bitmap == null) {
+            bitmap =
+                runCatching { glyph(pixels, useWidth, useHeight, color, canvas) }.getOrNull()
+        }
+        if (bitmap != null && isSolidBlock(bitmap)) bitmap = null
+        if (bitmap == null || !hasVisiblePixels(bitmap)) {
+            val photo = layerPixels ?: pixels
+            if (useWidth > 0) {
+                val stencilled =
+                    runCatching { stencil(photo, useWidth, useHeight, color, canvas) }.getOrNull()
+                if (stencilled != null && hasVisiblePixels(stencilled) && !isSolidBlock(stencilled)) {
+                    bitmap = stencilled
+                }
+            }
+        }
+        if (bitmap == null || !hasVisiblePixels(bitmap)) {
+            bitmap = runCatching { bubble(color, canvas) }.getOrNull()
+        }
+        if (bitmap != null && inkMaxDimension(bitmap) * 100 / bitmap.width < 35) {
+            bitmap = runCatching { bubble(color, canvas) }.getOrNull()
+        }
+        return bitmap
+    }
+
+    /** 不带 ImageView 的 [render]：用给定的资源解析 drawable 并画到像素数组。 */
+    private fun renderDrawable(
+        source: Drawable,
+        resources: android.content.res.Resources,
+        width: Int,
+        height: Int,
+    ): IntArray? {
+        val probe =
+            runCatching { source.constantState?.newDrawable(resources)?.mutate() }.getOrNull()
+                ?: return null
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val targetCanvas = Canvas(bitmap)
+        val oldBounds = probe.copyBounds()
+        try {
+            probe.setTintList(null)
+            probe.setTintMode(null)
+            probe.setColorFilter(null)
+            probe.setBounds(0, 0, width, height)
+            probe.draw(targetCanvas)
+        } finally {
+            probe.bounds = oldBounds
+        }
+        val pixels = IntArray(width * height)
+        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+        bitmap.recycle()
+        return pixels
+    }
+
+    /** 与 [adaptiveLayer] 同一套，但不依赖 ImageView（滚动通知没有 ImageView）。 */
+    private fun adaptiveLayer(context: android.content.Context, pkg: String): Drawable? {
+        if (adaptiveCache.containsKey(pkg)) return adaptiveCache[pkg]
+        val layer =
+            runCatching {
+                val icon = context.packageManager.getApplicationIcon(pkg)
+                if (icon is AdaptiveIconDrawable) icon.monochrome ?: icon.foreground else null
+            }.getOrNull()
+        adaptiveCache[pkg] = layer
+        return layer
     }
 
     private fun onDecorColor(view: ImageView, color: Int) {

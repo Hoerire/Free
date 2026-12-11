@@ -418,6 +418,12 @@ internal object ModulePreferences {
      */
     const val KEY_STATUS_SCROLL_EXCLUDED = "status_scroll_excluded_v1"
     /**
+     * 滚动通知左侧图标：跟随系统 / 单色图标。
+     *
+     * 单色走的是「系统增强 → 单色通知」同一套取图，但**不受它的开关影响**。
+     */
+    const val KEY_STATUS_TICKER_ICON_MODE = "status_ticker_icon_mode_v1"
+    /**
      * 免打扰：三种场景下不出气泡与建议。
      *
      * - 当前应用：通知/建议指向正在使用的应用时没有信息增量；
@@ -500,6 +506,8 @@ internal object ModulePreferences {
     const val DEFAULT_BUBBLE_MOTION_CONTINUOUS = true
     const val DEFAULT_STATUS_SCROLL_ENABLED = false
     const val DEFAULT_STATUS_SCROLL_ROUNDS = 1
+    /** 默认跟随系统：不改变现有观感。 */
+    val DEFAULT_STATUS_TICKER_ICON_MODE = StatusTickerIconMode.FollowSystem
     const val DEFAULT_SUGGESTIONS_ENABLED = false
     const val DEFAULT_SUGGESTION_FLASHLIGHT = true
     const val DEFAULT_SUGGESTION_MUSIC = true

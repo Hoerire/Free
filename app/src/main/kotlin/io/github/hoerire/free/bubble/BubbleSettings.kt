@@ -2,6 +2,7 @@ package io.github.hoerire.free.bubble
 
 import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.config.ModuleSettingsSnapshot
+import io.github.hoerire.free.config.StatusTickerIconMode
 import io.github.hoerire.free.logic.StatusScrollFilter
 
 /**
@@ -47,6 +48,9 @@ internal data class BubbleSettings(
     val statusScrollSpeed: Int = ModulePreferences.DEFAULT_STATUS_SCROLL_SPEED,
     /** 滚动通知的过滤列表：键与气泡白名单同一套（主应用 `包名`、分身 `包名#userId`）。 */
     val statusScrollExcluded: Set<String> = emptySet(),
+    /** 滚动通知左侧图标：跟随系统 / 单色图标（单色复用「单色通知」的取图）。 */
+    val statusTickerIconMode: StatusTickerIconMode =
+        ModulePreferences.DEFAULT_STATUS_TICKER_ICON_MODE,
     /** 免打扰：三种场景各自独立，见 [BubbleEnvironmentGate]。 */
     val skipForeground: Boolean = ModulePreferences.DEFAULT_BUBBLE_SKIP_FOREGROUND,
     val skipGame: Boolean = ModulePreferences.DEFAULT_BUBBLE_SKIP_GAME,
@@ -113,6 +117,7 @@ internal data class BubbleSettings(
                 statusScrollRounds = ModulePreferences.DEFAULT_STATUS_SCROLL_ROUNDS,
                 statusScrollSpeed = ModulePreferences.DEFAULT_STATUS_SCROLL_SPEED,
                 statusScrollExcluded = emptySet(),
+                statusTickerIconMode = ModulePreferences.DEFAULT_STATUS_TICKER_ICON_MODE,
                 suggestionsActive = false,
             )
 
@@ -142,6 +147,7 @@ internal data class BubbleSettings(
                 statusScrollSpeed =
                     ModulePreferences.coerceStatusScrollSpeed(snapshot.statusScrollSpeed),
                 statusScrollExcluded = snapshot.statusScrollExcluded.toSet(),
+                statusTickerIconMode = snapshot.statusTickerIconMode,
                 skipForeground = snapshot.bubbleSkipForeground,
                 skipGame = snapshot.bubbleSkipGame,
                 skipLocked = snapshot.bubbleSkipLocked,

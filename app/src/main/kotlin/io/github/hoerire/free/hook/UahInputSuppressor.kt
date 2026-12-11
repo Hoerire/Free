@@ -21,7 +21,13 @@ internal class UahInputSuppressor(
     private val configuration: ProcessConfiguration,
     private val environment: ModuleEnvironmentState,
 ) {
+    /** 已经接管这条流（后续 MOVE/UP 不再交给 UAH）。 */
     @Volatile private var suppressing = false
+
+    /** 这一次按下的落点在触发区内；还没确认是手势前不吞任何事件。 */
+    private var armedInTrigger = false
+    private var downX = 0f
+    private var downY = 0f
     private val completion = InputEventCompletionGuard { error ->
         ModuleLog.warn("UAH_INPUT_COMPLETION_FAILED_DISABLED", error)
     }
@@ -57,29 +63,72 @@ internal class UahInputSuppressor(
                 if (completion.disabled || !configuration.snapshot.cornerInteractionActive ||
                     !environment.isGestureAllowed()
                 ) {
-                    suppressing = false
+                    reset()
                     return@intercept chain.proceed()
                 }
-                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                    suppressing = insideTrigger(event)
-                    if (suppressing && VerboseLog.enabled) ModuleLog.info("UAH_SUPPRESS_DOWN")
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        // 按下**不吞**：先让 UAH 正常收到，点按才不会被这一层吞掉。
+                        // 只有随后确认是角区手势（有位移）才接管剩下的流。
+                        reset()
+                        armedInTrigger = insideTrigger(event)
+                        downX = event.rawX
+                        downY = event.rawY
+                        if (VerboseLog.enabled) {
+                            ModuleLog.debug("Free") {
+                                "UAH_TOUCH_DOWN_" + (if (armedInTrigger) "IN" else "OUT") +
+                                    "_x" + event.rawX.toInt() + "_y" + event.rawY.toInt() +
+                                    "_pc" + event.pointerCount
+                            }
+                        }
+                        return@intercept chain.proceed()
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (!suppressing) {
+                            if (!armedInTrigger) return@intercept chain.proceed()
+                            // 位移够了才认为是手势：点按（几乎没有 MOVE，或只有几像素抖动）
+                            // 到这里就放行了，不会再出现「第一次点按没反应」。
+                            val moved = kotlin.math.hypot(event.rawX - downX, event.rawY - downY)
+                            val density =
+                                android.content.res.Resources.getSystem().displayMetrics.density
+                            if (moved < density * CLAIM_DP) return@intercept chain.proceed()
+                            suppressing = true
+                            if (VerboseLog.enabled) {
+                                ModuleLog.debug("Free") {
+                                    "UAH_CLAIM_AT_" + moved.toInt() + "PX" +
+                                        "_x" + event.rawX.toInt() + "_y" + event.rawY.toInt()
+                                }
+                            }
+                        }
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        val wasSuppressing = suppressing
+                        reset()
+                        if (!wasSuppressing) return@intercept chain.proceed()
+                        // 已经接管过这条流：抬手同样不再交给 UAH。
+                        if (completion.tryFinish { receiver.finishInputEvent(event, true) }) {
+                            return@intercept null
+                        }
+                        return@intercept chain.proceed()
+                    }
                 }
-                val holding = suppressing
-                if (event.actionMasked == MotionEvent.ACTION_UP ||
-                    event.actionMasked == MotionEvent.ACTION_CANCEL
-                ) {
-                    suppressing = false
-                }
-                if (!holding) return@intercept chain.proceed()
+                if (!suppressing) return@intercept chain.proceed()
                 // 只有成功结算才能跳过系统回调；失败时禁用本接管路径并交还原始事件。
                 if (completion.tryFinish { receiver.finishInputEvent(event, true) }) {
                     null
                 } else {
-                    suppressing = false
+                    reset()
                     chain.proceed()
                 }
             }
         ModuleLog.info("UAH_INPUT_HOOK_INSTALLED_onInputEvent")
+    }
+
+    private fun reset() {
+        suppressing = false
+        armedInTrigger = false
+        downX = 0f
+        downY = 0f
     }
 
     private fun insideTrigger(event: MotionEvent): Boolean {
@@ -105,6 +154,15 @@ internal class UahInputSuppressor(
     }
 
     private companion object {
+        /**
+         * 位移超过这个量（dp）才把流从 UAH 接管过来。
+         *
+         * 原来按下就吞：UAH 拿不到 DOWN/MOVE/UP，ColorOS 把「底部区域按下后交给应用」
+         * 的那一步（SideGestureDetector 的 injectAllEvent）也就走不到，第一次点按被吞。
+         * 3dp 是纯手抖与真手势的分界，点按的抖动到不了。
+         */
+        const val CLAIM_DP = 3f
+
         const val RECEIVER_CLASS =
             "com.android.server.oplus.uah.util.OplusUAwareInputHelper\$UahExInputEventReceiver"
     }

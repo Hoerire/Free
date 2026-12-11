@@ -137,6 +137,7 @@ internal class SystemServerGestureMonitor(
      * 引擎已经 Activate 的那一帧才抢，抬手/取消时复位。
      */
     private fun dispatch(event: MotionEvent, pilferMethod: Method): Boolean {
+        val startedAt = android.os.SystemClock.uptimeMillis()
         // 诊断计数器：只累加，不输出。真正要看时再开「详细日志」。
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> downCount++
@@ -153,6 +154,25 @@ internal class SystemServerGestureMonitor(
             }
         }
         val wantsPilfer = onEvent(event)
+        // 触摸诊断：抬手/按下各一行，慢处理（>=8ms）也记一行。
+        // 用来回答「第一次点按到底有没有到这条通道、是不是在这里被拖慢了」。
+        if (io.github.hoerire.free.log.VerboseLog.enabled) {
+            val cost = android.os.SystemClock.uptimeMillis() - startedAt
+            if (event.actionMasked == MotionEvent.ACTION_DOWN ||
+                event.actionMasked == MotionEvent.ACTION_UP ||
+                event.actionMasked == MotionEvent.ACTION_CANCEL ||
+                cost >= SLOW_DISPATCH_MS
+            ) {
+                logger(
+                    Log.DEBUG,
+                    "SYSTEM_TOUCH_a" + event.actionMasked +
+                        "_x" + event.rawX.toInt() + "_y" + event.rawY.toInt() +
+                        "_cost" + cost + "_pc" + event.pointerCount +
+                        "_p" + (if (wantsPilfer) 1 else 0),
+                    null,
+                )
+            }
+        }
         if (wantsPilfer && !pilferActive) {
             val instance = monitor ?: return false
             try {
@@ -190,6 +210,9 @@ internal class SystemServerGestureMonitor(
 
     private companion object {
         const val MONITOR_TAG = "Free"
+
+        /** 单帧处理超过这个毫秒数就打一行诊断（触摸卡顿定位）。 */
+        const val SLOW_DISPATCH_MS = 8L
         const val THREAD_NAME = "Free-corner-system"
         val INPUT_MONITOR_CLASS: Class<*> = Class.forName("android.view.InputMonitor")
     }
