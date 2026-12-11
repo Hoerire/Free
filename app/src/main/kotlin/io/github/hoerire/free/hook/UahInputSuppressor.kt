@@ -3,6 +3,7 @@ package io.github.hoerire.free.hook
 import io.github.hoerire.free.log.VerboseLog
 import android.view.InputDevice
 import android.view.MotionEvent
+import io.github.hoerire.free.gesture.CornerGestureEngine
 import io.github.hoerire.free.gesture.CornerTriggerRegion
 import io.github.hoerire.free.log.ModuleLog
 import io.github.libxposed.api.XposedInterface
@@ -86,16 +87,37 @@ internal class UahInputSuppressor(
                     MotionEvent.ACTION_MOVE -> {
                         if (!suppressing) {
                             if (!armedInTrigger) return@intercept chain.proceed()
-                            // 位移够了才认为是手势：点按（几乎没有 MOVE，或只有几像素抖动）
-                            // 到这里就放行了，不会再出现「第一次点按没反应」。
-                            val moved = kotlin.math.hypot(event.rawX - downX, event.rawY - downY)
+                            // 确认是角区手势才接管：位移够大、而且要「往里斜着」推。
+                            // 只看总位移是不够的：实测用户的点按抖动到过 13～22px
+                            //（3dp 在 4.3 密度上就是 13px），按下就被接管，
+                            // UAH 这条链后面的抬手/重投递全断，表现就是「要点好几次」。
                             val density =
                                 android.content.res.Resources.getSystem().displayMetrics.density
-                            if (moved < density * CLAIM_DP) return@intercept chain.proceed()
+                            val moved = kotlin.math.hypot(event.rawX - downX, event.rawY - downY)
+                            if (moved < density * CLAIM_MOVE_DP) {
+                                return@intercept chain.proceed()
+                            }
+                            val width =
+                                android.content.res.Resources.getSystem().displayMetrics.widthPixels
+                            val isLeftSide = downX <= width / 2f
+                            val inward =
+                                if (isLeftSide) event.rawX - downX else downX - event.rawX
+                            val upward = downY - event.rawY
+                            if (inward < density * CLAIM_INWARD_DP) {
+                                return@intercept chain.proceed()
+                            }
+                            // 纯上滑是系统的回桌面/最近任务；纯横拖是列表、进度条。
+                            if (upward > inward * VERTICAL_UPWARD_RATIO) {
+                                return@intercept chain.proceed()
+                            }
+                            if (upward < inward * CornerGestureEngine.MIN_UPWARD_RATIO) {
+                                return@intercept chain.proceed()
+                            }
                             suppressing = true
                             if (VerboseLog.enabled) {
                                 ModuleLog.debug("Free") {
                                     "UAH_CLAIM_AT_" + moved.toInt() + "PX" +
+                                        "_in" + inward.toInt() + "_up" + upward.toInt() +
                                         "_x" + event.rawX.toInt() + "_y" + event.rawY.toInt()
                                 }
                             }
@@ -155,13 +177,19 @@ internal class UahInputSuppressor(
 
     private companion object {
         /**
-         * 位移超过这个量（dp）才把流从 UAH 接管过来。
+         * 接管 UAH 流的最小总位移（dp）。
          *
-         * 原来按下就吞：UAH 拿不到 DOWN/MOVE/UP，ColorOS 把「底部区域按下后交给应用」
-         * 的那一步（SideGestureDetector 的 injectAllEvent）也就走不到，第一次点按被吞。
-         * 3dp 是纯手抖与真手势的分界，点按的抖动到不了。
+         * 3dp 太小：高密度机型上只有十几个像素，用户点按时的手抖就会被当成手势接管，
+         * UAH 后面的抬手/重投递全断，表现为「要点好几次」。6dp 在 4.3 密度上约 26px，
+         * 仍小于系统手势自己的 touchSlop（8dp≈35px），不会让系统先抢走。
          */
-        const val CLAIM_DP = 3f
+        const val CLAIM_MOVE_DP = 6f
+
+        /** 接管要求的最小「内向」位移（dp）：角区手势是往里斜推，横向蹭、竖向划都不接管。 */
+        const val CLAIM_INWARD_DP = 5f
+
+        /** 与 CornerGestureEngine 一致：向上位移超过向内位移这个倍数就当系统上滑。 */
+        const val VERTICAL_UPWARD_RATIO = 3f
 
         const val RECEIVER_CLASS =
             "com.android.server.oplus.uah.util.OplusUAwareInputHelper\$UahExInputEventReceiver"

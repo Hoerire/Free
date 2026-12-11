@@ -375,6 +375,7 @@
     <string name="bubble_status_scroll_speed_title">滚动速度</string>
     <string name="bubble_status_scroll_speed_summary">%1$d px/秒，越大越快</string>
     <string name="bubble_status_scroll_icon_title">通知图标</string>
+    <string name="bubble_status_scroll_icon_summary">滚动通知应用图标样式</string>
     <string name="bubble_status_scroll_icon_system">跟随系统</string>
     <string name="bubble_status_scroll_icon_mono">单色通知</string>
 
