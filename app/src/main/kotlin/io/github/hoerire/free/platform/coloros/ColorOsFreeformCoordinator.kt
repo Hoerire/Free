@@ -279,6 +279,16 @@ internal class ColorOsFreeformCoordinator(
     private var cancelWatchScheduled = false
     /** 当前这条指针流是不是从角落起手的；monitor 线程读写。 */
     @Volatile private var cornerStream = false
+
+    /**
+     * 底角手势是否正在进行（从角区起手 → 抬手为止，含抢流后系统重发的流）。
+     *
+     * 桌面「上下滑动打开更多」在它期间整条流都不处理：
+     * 扇形本身就是「先上后内」的斜推，回拉取消时正好凑成桌面要求的
+     * 「上滑再下滑」，会在菜单收起的同一刻弹出「更多」面板。
+     * 只做门禁，不改桌面滑动自己的阈值与判定。
+     */
+    @Volatile private var cornerGestureActive = false
     /** 上一次指针事件的时间戳；用来识别"新手势"并复位卡住的抢流会话。 */
     private var lastPointerEventAt = 0L
     /** 只负责接触摸的小窗口；主窗口 FLAG_NOT_TOUCHABLE，点选靠它。 */
@@ -565,9 +575,6 @@ internal class ColorOsFreeformCoordinator(
     private var deskSwipeTracking = false
     private var deskSwipeUp = false
     private var deskSwipeTriggered = false
-
-    /** 本条流已经判给桌面上下滑：扇形这一侧整条流都不再处理（互斥）。 */
-    private var deskSwipeStream = false
     private var deskSwipeDownY = 0f
     private var deskSwipePeakY = 0f
     private var deskSwipeAt = 0L
@@ -585,27 +592,25 @@ internal class ColorOsFreeformCoordinator(
             deskSwipeTracking = false
             return false
         }
+        // 底角手势正在进行（已归属扇形，含抢流后系统重发的 DOWN）：整条流都不归桌面上下滑。
+        // 只在这里挡「正在进行」的状态，不改桌面滑动的判定条件——它自己的阈值、时长、
+        // 方向逻辑一行都没动，角区没参与时行为完全不变。
+        if (cornerGestureActive) {
+            deskSwipeTracking = false
+            deskSwipeUp = false
+            deskSwipeTriggered = false
+            return false
+        }
         val density = context.resources.displayMetrics.density
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 deskSwipeTracking = false
                 deskSwipeUp = false
                 deskSwipeTriggered = false
-                deskSwipeStream = false
                 // 浮层（菜单/面板）已经挂着时不再跟踪：桌面滑动触发后系统会重发 DOWN，
                 // 从头再攒一遍位移只会在面板打开期间重复请求。
                 if (overlay != null) return false
                 if (event.pointerCount != 1) return false
-                // 抢流后系统会把这些流**重新发一次 DOWN**，坐标是手指当前位置，早就不在角区里了。
-                // 只按「落点是否在角区」判互斥会被这一次重发绕过去：扇形已经激活，
-                // 桌面滑动却从这个重发点重新起算，用户往下拉取消菜单就被判成「上滑再下滑」，
-                // 结果 100% 弹出「更多」面板。这里按「这条流已经归属扇形」直接排除。
-                if (pilferSessionActive) return false
-                // 与底角扇形互斥：从角区起手的那条流只归扇形，不参与桌面上下滑判定。
-                // 底角手势本身就带「先上后内」的位移，攒到 24dp 上滑再回拉，
-                // 会同时满足桌面「上滑再下滑」的条件，表现为划角区却弹出「更多」面板。
-                // 角区关闭 / 环境不允许时 isInCornerZone 返回 false，桌面滑动照旧。
-                if (isInCornerZone(event)) return false
                 if (environmentState.foregroundPackageName() !in LAUNCHER_PACKAGES) return false
                 deskSwipeTracking = true
                 deskSwipeDownY = event.rawY
@@ -628,7 +633,6 @@ internal class ColorOsFreeformCoordinator(
                 }
                 if (y - deskSwipePeakY >= DESK_SWIPE_DOWN_DP * density) {
                     deskSwipeTriggered = true
-                    deskSwipeStream = true
                     val width = context.resources.displayMetrics.widthPixels
                     val leftSide = event.rawX < width / 2f
                     logger(Log.INFO, "DESKTOP_SWIPE_PANEL_TRIGGER", null)
@@ -664,12 +668,21 @@ internal class ColorOsFreeformCoordinator(
                     handler.post { handleOutsideTouch(y) }
                 }
                 cornerStream = false
+                cornerGestureActive = false
             } else {
                 // 区域归属只在 DOWN 判定一次，避免手指滑出角区后 MOVE 被放给应用。
                 cornerStream = isInCornerZone(event)
+                // 角区起手 = 底角手势正在进行：桌面上下滑整条流让路。
+                // 抢流后系统重发的 DOWN 坐标已经不在角区里，这条流仍归扇形，不能把标志清掉。
+                if (!pilferSessionActive) cornerGestureActive = cornerStream
             }
         }
         if (cornerStream) enqueuePointerEvent(event, generation)
+        if (event.actionMasked == MotionEvent.ACTION_UP ||
+            event.actionMasked == MotionEvent.ACTION_CANCEL
+        ) {
+            cornerGestureActive = false
+        }
         // 旁观者从不抢流；返回 false 让系统继续按原来的路由分发。
         return false
     }
@@ -928,14 +941,6 @@ internal class ColorOsFreeformCoordinator(
         }
         lastPointerEventAt = now
         val settings = lastSettings
-        // 桌面上下滑已经接管这条流：扇形这边整条流都不处理，避免「划角区弹出更多面板」。
-        if (deskSwipeStream) {
-            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                trace("SYSTEM_GESTURE_SKIPPED_DESK_SWIPE")
-            }
-            cancelActiveGesture()
-            return
-        }
         // 「启用交互」关掉后彻底不响应底角手势：正在进行的这次也立刻收掉。
         if (!settings.radialInteractionEnabled) {
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
