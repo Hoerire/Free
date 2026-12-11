@@ -1285,6 +1285,35 @@ internal class StatusIconHider(
         }
     }
 
+    /**
+     * 清零补位并让宿主重算槽位。
+     *
+     * ColorOS 的 StatusIconContainer 用 translationX 当槽位，重排后旧值会留在
+     * 子视图上；先清零再调一次 updateStates()，宿主会按当前图标集合重新分配槽位，
+     * 我们的 updateStates hook 随即按新基准补位。等价于「下拉一次状态栏」的手工修复。
+     */
+    private fun resetHostSlots(group: android.view.ViewGroup) {
+        for (index in 0 until group.childCount) {
+            val child = group.getChildAt(index)
+            child.translationX = 0f
+            appliedTargets.remove(child)
+        }
+        runCatching {
+            var type: Class<*>? = group.javaClass
+            var method: java.lang.reflect.Method? = null
+            while (type != null && method == null) {
+                method = runCatching { type!!.getDeclaredMethod("updateStates") }.getOrNull()
+                type = type.superclass
+            }
+            if (method != null) {
+                method.isAccessible = true
+                method.invoke(group)
+            }
+        }.onFailure { ModuleLog.warn("HIDE_ICON_SHIFT_RESET_FAILED", it) }
+        group.requestLayout()
+        (group.parent as? View)?.requestLayout()
+    }
+
     /** 诊断：宿主重排时把容器几何打一行，定位叠位用（每次重排一行，量很小）。 */
     private fun logGroupLayout(group: android.view.ViewGroup) {
         val builder = StringBuilder("HIDE_ICON_LAYOUT_w").append(group.width)
@@ -1333,12 +1362,10 @@ internal class StatusIconHider(
         if (layoutSignature != lastGroupSignature) {
             lastGroupSignature = layoutSignature
             logGroupLayout(group)
-            // 宿主刚重排过：先还原上一轮补位，再让宿主按新宽度布局一次。
-            // 不还原的话旧基准会把电池补到网速格/相邻图标上（VPN 断开后必现）。
-            restoreShiftToBase(group)
-            // 只请求容器自己不够：宿主的槽位缓存在父布局上，连父级一起重排。
-            group.requestLayout()
-            (group.parent as? View)?.requestLayout()
+            // 宿主刚重排过：把补位清零、让宿主用 updateStates() 重算槽位，
+            // 再按新槽位补位。直接还原到旧基准会把定位图标这一格算错
+            // （实测：重启 SystemUI 后首次定位必现叠位）。
+            resetHostSlots(group)
             return false
         }
         ensureBaseTranslations(group)
