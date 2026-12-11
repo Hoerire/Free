@@ -3,6 +3,7 @@ package io.github.hoerire.free.hook
 import android.view.MotionEvent
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
+import io.github.hoerire.free.gesture.CornerGestureRuntime
 import io.github.hoerire.free.gesture.CornerTriggerRegion
 import io.github.hoerire.free.log.ModuleLog
 
@@ -22,6 +23,9 @@ internal class SystemGestureSuppressor(
     private val configuration: ProcessConfiguration,
 ) {
     @Volatile private var suppressing = false
+
+    /** 这条流的按下落在角区里（是否吞，还要看扇形是不是真的在激活）。 */
+    private var armed = false
 
     fun install(loader: ClassLoader) {
         val target =
@@ -46,15 +50,26 @@ internal class SystemGestureSuppressor(
                 if (event == null) return@intercept chain.proceed()
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
-                        suppressing = isInCorner(event.x, event.y)
+                        // 按下先放行：普通点按必须能到应用。
+                        // 「系统隐藏手势指示条」的机型上，底部第一次点击正是系统用来
+                        // 唤出横条的那一下，按落点吞掉会让应用永远收不到这次点击。
+                        armed = isInCorner(event.x, event.y)
+                        suppressing = armed && CornerGestureRuntime.active
                         if (suppressing) return@intercept null
                     }
-                    MotionEvent.ACTION_MOVE -> if (suppressing) return@intercept null
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
-                        if (suppressing) {
-                            suppressing = false
+                    MotionEvent.ACTION_MOVE -> {
+                        // 扇形真的激活了（手势进行中）才开始吞：角区上滑不再缩成最近任务。
+                        if (armed && (suppressing || CornerGestureRuntime.active)) {
+                            suppressing = true
                             return@intercept null
                         }
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        val wasSuppressing = suppressing
+                        suppressing = false
+                        armed = false
+                        if (wasSuppressing) return@intercept null
+                    }
                     else -> Unit
                 }
                 chain.proceed()

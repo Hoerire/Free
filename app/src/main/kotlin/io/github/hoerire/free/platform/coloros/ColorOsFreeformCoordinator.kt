@@ -25,6 +25,7 @@ import io.github.hoerire.free.config.PinnedTargetCodec
 import io.github.hoerire.free.gesture.AdaptiveCornerGestureConfig
 import io.github.hoerire.free.gesture.CornerGestureConfig
 import io.github.hoerire.free.gesture.CornerGestureEngine
+import io.github.hoerire.free.gesture.CornerGestureRuntime
 import io.github.hoerire.free.gesture.CornerSide
 import io.github.hoerire.free.gesture.CornerTriggerRegion
 import io.github.hoerire.free.gesture.GestureAction
@@ -504,6 +505,7 @@ internal class ColorOsFreeformCoordinator(
         activeEnvironmentApproved = false
         activeGestureConfig = null
         gestureEngine.cancel()
+        CornerGestureRuntime.active = false
     }
 
     /**
@@ -611,6 +613,15 @@ internal class ColorOsFreeformCoordinator(
                 // 从头再攒一遍位移只会在面板打开期间重复请求。
                 if (overlay != null) return false
                 if (event.pointerCount != 1) return false
+                // 触发范围隔离：落在底角手势热区里的按下，**彻底不归**桌面上下滑。
+                // 这是区域级隔离，不看扇形有没有真的激活：那片区域已经划给底角手势，
+                // 手指在里面怎么抖、怎么回拉，都不该被桌面滑动再判一次。
+                if (isInCornerZone(event)) {
+                    deskSwipeTracking = false
+                    deskSwipeUp = false
+                    deskSwipeTriggered = false
+                    return false
+                }
                 if (environmentState.foregroundPackageName() !in LAUNCHER_PACKAGES) return false
                 deskSwipeTracking = true
                 deskSwipeDownY = event.rawY
@@ -971,6 +982,7 @@ internal class ColorOsFreeformCoordinator(
             if (pendingSide != null && overlay == null) {
                 pilferActivateSide = null
                 pilferSessionActive = true
+                CornerGestureRuntime.active = true
                 trace(
                     "SYSTEM_GESTURE_ACTIVATE_INSTANT_" + pendingSide.name + "_" +
                         pilferActivateX.toInt() + "_" + pilferActivateY.toInt(),
@@ -1072,6 +1084,7 @@ internal class ColorOsFreeformCoordinator(
         when (action) {
             is GestureAction.Activate -> {
                 pilferSessionActive = true
+                CornerGestureRuntime.active = true
                 trace(
                     "SYSTEM_GESTURE_ACTIVATE_" + action.side.name + "_" +
                         action.x.toInt() + "_" + action.y.toInt(),
@@ -1118,6 +1131,7 @@ internal class ColorOsFreeformCoordinator(
             activeEnvironmentApproved = false
             activeGestureConfig = null
             pilferSessionActive = false
+            CornerGestureRuntime.active = false
         }
     }
 
@@ -2021,6 +2035,7 @@ internal class ColorOsFreeformCoordinator(
     private fun cancelActiveGesture() {
         activeGestureConfig = null
         gestureEngine.cancel()
+        CornerGestureRuntime.active = false
         overlay?.cancelGesture()
     }
 

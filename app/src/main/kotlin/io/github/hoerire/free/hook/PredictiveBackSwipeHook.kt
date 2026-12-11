@@ -8,6 +8,7 @@ import android.view.View
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.hoerire.free.config.ModulePreferences
+import io.github.hoerire.free.gesture.CornerGestureRuntime
 import io.github.hoerire.free.config.PredictiveBackMode
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.log.VerboseLog
@@ -106,6 +107,14 @@ internal class PredictiveBackSwipeHook(
                 .setId("free.systemui.predictive_back_swipe")
                 .intercept { chain ->
                     if (injecting) return@intercept chain.proceed()
+                    // 底角手势进行中：不参与返回手势的方向动作。
+                    // 扇形是从屏幕右下角斜着推出来的，手指往回拉/上下滑时，
+                    // 系统可能同时被判成侧滑返回，本 hook 再把「下拉」解释成
+                    // 「下拉更多」——用户看到的就是「划角区却弹出更多面板」。
+                    if (CornerGestureRuntime.active) {
+                        resetGesture()
+                        return@intercept chain.proceed()
+                    }
                     val action = (chain.getArg(2) as? Number)?.toInt() ?: -1
                     when (action) {
                         ACTION_DOWN -> onDown(chain)
