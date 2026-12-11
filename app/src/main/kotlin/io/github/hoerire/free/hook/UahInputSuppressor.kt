@@ -151,6 +151,8 @@ internal class UahInputSuppressor(
                 }
             }
         ModuleLog.info("UAH_INPUT_HOOK_INSTALLED_onInputEvent")
+        // 版本指纹：日志里出现这一行，才能确定跑的是「输入统一门禁」这版。
+        ModuleLog.info("CORNER_INPUT_GATE_BUILD_2313")
     }
 
     private fun reset() {

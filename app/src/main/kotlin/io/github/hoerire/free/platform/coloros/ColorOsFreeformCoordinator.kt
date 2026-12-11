@@ -514,7 +514,7 @@ internal class ColorOsFreeformCoordinator(
      * 只用来决定"这条流要不要继续处理"，与引擎判定同一套参数，保证两边判断一致。
      * 必须在 monitor 线程调用，避免每帧都跨线程。
      */
-    private fun isInCornerZone(event: MotionEvent): Boolean {
+    private fun isInCornerZone(event: MotionEvent, margin: Float = 1f): Boolean {
         val settings = lastSettings
         // 底角关掉时角区不再属于菜单：monitor 可能还在（桌面滑动/长按静音），
         // 但这批事件不该被当成菜单手势复制进队列。
@@ -526,7 +526,9 @@ internal class ColorOsFreeformCoordinator(
             y = event.y,
             displayWidth = metrics.widthPixels.toFloat(),
             displayHeight = metrics.heightPixels.toFloat(),
-            radius = CornerTriggerRegion.radiusPx(settings.cornerTriggerRangeDp, metrics.density),
+            radius =
+                CornerTriggerRegion.radiusPx(settings.cornerTriggerRangeDp, metrics.density) *
+                    margin,
             leftEnabled = settings.leftCornerEnabled,
             rightEnabled = settings.rightCornerEnabled,
         ) != null
@@ -616,7 +618,7 @@ internal class ColorOsFreeformCoordinator(
                 // 触发范围隔离：落在底角手势热区里的按下，**彻底不归**桌面上下滑。
                 // 这是区域级隔离，不看扇形有没有真的激活：那片区域已经划给底角手势，
                 // 手指在里面怎么抖、怎么回拉，都不该被桌面滑动再判一次。
-                if (isInCornerZone(event)) {
+                if (isInCornerZone(event, margin = CORNER_BLOCK_MARGIN)) {
                     deskSwipeTracking = false
                     deskSwipeUp = false
                     deskSwipeTriggered = false
@@ -2855,6 +2857,16 @@ internal class ColorOsFreeformCoordinator(
         val LAUNCHER_PACKAGES = setOf("com.android.launcher", "com.android.launcher3", "com.oplus.launcher")
 
         /** 上滑段/折返下滑段的最小行程（dp）。 */
+        /**
+         * 桌面上下滑的「底角禁区」外扩倍数。
+         *
+         * 用户想划扇形时，落点常常落在触发范围边缘外一点点；只按精确半径排除，
+         * 这一丁点差距就足够让桌面滑动从边缘起手，照样被"上滑再下滑"命中。
+         * 外扩后底角附近的起手一律不归桌面滑动——真实使用里没人从屏幕最下角
+         * 往上滑来打开面板。
+         */
+        const val CORNER_BLOCK_MARGIN = 1.6f
+
         const val DESK_SWIPE_UP_DP = 24f
         const val DESK_SWIPE_DOWN_DP = 24f
 
