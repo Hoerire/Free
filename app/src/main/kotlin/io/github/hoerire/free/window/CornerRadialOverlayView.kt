@@ -318,7 +318,6 @@ internal class CornerRadialOverlayView(
         this.retractDurationMs = ModulePreferences.coerceRadialRetractDurationMs(retractDurationMs)
         shownAtUptime = android.os.SystemClock.uptimeMillis()
         entrySettled = false
-        entryExpanded = false
         entryAnimationPlayed = false
         this.catalog = catalog
         latestX = x
@@ -363,7 +362,6 @@ internal class CornerRadialOverlayView(
     fun retractAnimated() {
         if (disposed || retracting.value) return
         if (!exitAnimationsEnabled) return
-        entryExpanded = false
         retracting.value = true
     }
 
@@ -382,25 +380,8 @@ internal class CornerRadialOverlayView(
     /** 入场动画结束标志：由渲染层的动画完成回调置位，抬手只读它。 */
     @Volatile private var entrySettled = false
 
-    /**
-     * 扇形完全展开标志（入场动画真正走完）。
-     *
-     * 与 [entrySettled] 分开：后者在 60% 放行给跟手震动，前者只给「抬手启动应用」用。
-     * 用 @Volatile 布尔而不是读 Compose 的 entryProgress：coordinator 在非组合线程问它。
-     */
-    @Volatile private var entryExpanded = false
-
     /** 入场动画是否已经播完；没播完就抬手说明是误触，不该启动应用。 */
     fun isSettled(): Boolean = entrySettled
-
-    /**
-     * 扇形是否**完全**展开（图标都已落在终态）。
-     *
-     * 与 [isSettled] 的区别：isSettled 在展开 60% 时就放行（为了跟手震动），
-     * 但抬手「启动应用」必须等完全展开 —— 否则手指还在半路、格子刚飞出来，
-     * 松手就命中某一格并直接启动，用户看起来就是「没展开完就把应用点了」。
-     */
-    fun isFullyExpanded(): Boolean = entryExpanded && !dismissing && !retracting.value
 
     /** 「保持挂起」：菜单停在屏幕上、等用户点选，而不是随抬手收起。 */
     fun isKeepOpen(): Boolean = keepOpen && !panelModeState.value && !dismissing
@@ -536,13 +517,11 @@ internal class CornerRadialOverlayView(
             if (entryAnimationPlayed) {
                 entryProgress.snapTo(1f)
                 entrySettled = true
-                entryExpanded = true
                 return@LaunchedEffect
             }
             entryAnimationPlayed = true
             if (!animationsEnabled) {
                 entryProgress.snapTo(1f)
-                entryExpanded = true
             } else {
                 // 先等窗口真的画出第一帧。从应用返回桌面、收起键盘这类转场里，
                 // 浮层窗口要等转场结束才参与合成；动画在那之前跑完，浮层出现时已经全展开，
@@ -588,7 +567,6 @@ internal class CornerRadialOverlayView(
                 }
             }
             // 入场动画结束事件：抬手判定只读这个标志，不做任何时间计算。
-            entryExpanded = true
             entrySettled = true
         }
         // 收起：把入场进度线性退回 0，配合 RadialEntryMotion 的曲线就是"倒放展开"，
@@ -1773,12 +1751,11 @@ internal class CornerRadialOverlayView(
 
     private companion object {
         /**
-         * 跟手震动的放行点：展开进度到这里才开始逐格 feedback。
+         * 误触判定的放行点：展开进度到这里就允许提交。
          *
-         * 只影响震动，不再决定能不能提交 —— 提交必须等 [isFullyExpanded]。
+         * 0.6 与原 300ms 入场下的可用时刻大致对齐，避免"曲线变慢 → 轻扫失效"。
          */
         const val SETTLE_FRACTION = 0.6f
-
 
         /**
          * 首帧补偿的上限（毫秒）。

@@ -217,11 +217,6 @@ internal class CornerInputPilferMonitor(private val configuration: ProcessConfig
                         skip("horizontal")
                         return
                     }
-                    // 内向位移不够就是手抖/竖蹭：角区菜单是往里斜推，别把点按的流抢走。
-                    if (inward < metrics.density * PILFER_MIN_INWARD_DP) {
-                        skip("inward")
-                        return
-                    }
                 }
                 val slop = PILFER_SLOP_DP * metrics.density
                 if (dx * dx + dy * dy >= slop * slop) {
@@ -248,16 +243,13 @@ internal class CornerInputPilferMonitor(private val configuration: ProcessConfig
         const val MONITOR_NAME = "Free-corner-pilfer"
 
         /**
-         * 位移到这个量就抢流（dp）。
+         * 位移到这个量就抢流。
          *
-         * 原来是 1.5dp：高密度屏上只有几个像素，手指点一下的抖动就能触发，
-         * 应用收到 CANCEL，表现为「触发范围里点不动下层应用」。5dp 仍远小于
-         * 应用自己的 touchSlop（8dp），斜推手势第一个 MOVE 就能抢到。
+         * 取 3dp 时仍有概率漏到下层应用：抢流要过一轮 InputDispatcher 才生效，
+         * 手指快的时候这几帧已经让应用越过自己的 touchSlop（约 8dp）开始滚动。
+         * 1.5dp 把这段窗口压掉一半；点按（几乎不位移）仍然放行。
          */
-        const val PILFER_SLOP_DP = 5f
-
-        /** 与 system_server 侧一致：内向位移不够不抢流（点按的抖动不会到 3dp）。 */
-        const val PILFER_MIN_INWARD_DP = 3f
+        const val PILFER_SLOP_DP = 1.5f
 
         /** 与 CornerGestureEngine 一致：向上位移超过向内位移这么多倍，判为系统上滑。 */
         const val VERTICAL_UPWARD_RATIO = 3f

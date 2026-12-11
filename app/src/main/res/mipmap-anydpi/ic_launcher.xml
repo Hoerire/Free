@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  自适应图标：前景是位图（按最终参考图重绘的彩色光圈），背景是纯色。
+  前景位图铺满 108dp 画布、主体圆直径取 64dp，落在 72dp 安全区内，
+  任何遮罩（圆 / 方 / 圆角方）都不会切到图形。
+-->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@drawable/ic_launcher_background" />
-    <foreground android:drawable="@drawable/ic_launcher_foreground" />
+    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
     <monochrome android:drawable="@drawable/ic_launcher_monochrome" />
 </adaptive-icon>

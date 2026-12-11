@@ -25,7 +25,6 @@ import io.github.hoerire.free.config.PinnedTargetCodec
 import io.github.hoerire.free.gesture.AdaptiveCornerGestureConfig
 import io.github.hoerire.free.gesture.CornerGestureConfig
 import io.github.hoerire.free.gesture.CornerGestureEngine
-import io.github.hoerire.free.gesture.CornerGestureRuntime
 import io.github.hoerire.free.gesture.CornerSide
 import io.github.hoerire.free.gesture.CornerTriggerRegion
 import io.github.hoerire.free.gesture.GestureAction
@@ -280,16 +279,6 @@ internal class ColorOsFreeformCoordinator(
     private var cancelWatchScheduled = false
     /** 当前这条指针流是不是从角落起手的；monitor 线程读写。 */
     @Volatile private var cornerStream = false
-
-    /**
-     * 底角手势是否正在进行（从角区起手 → 抬手为止，含抢流后系统重发的流）。
-     *
-     * 桌面「上下滑动打开更多」在它期间整条流都不处理：
-     * 扇形本身就是「先上后内」的斜推，回拉取消时正好凑成桌面要求的
-     * 「上滑再下滑」，会在菜单收起的同一刻弹出「更多」面板。
-     * 只做门禁，不改桌面滑动自己的阈值与判定。
-     */
-    @Volatile private var cornerGestureActive = false
     /** 上一次指针事件的时间戳；用来识别"新手势"并复位卡住的抢流会话。 */
     private var lastPointerEventAt = 0L
     /** 只负责接触摸的小窗口；主窗口 FLAG_NOT_TOUCHABLE，点选靠它。 */
@@ -505,7 +494,6 @@ internal class ColorOsFreeformCoordinator(
         activeEnvironmentApproved = false
         activeGestureConfig = null
         gestureEngine.cancel()
-        CornerGestureRuntime.active = false
     }
 
     /**
@@ -513,6 +501,9 @@ internal class ColorOsFreeformCoordinator(
      *
      * 只用来决定"这条流要不要继续处理"，与引擎判定同一套参数，保证两边判断一致。
      * 必须在 monitor 线程调用，避免每帧都跨线程。
+     *
+     * [margin] 放大半径：桌面上下滑的禁区比扇形热区再外扩一圈，
+     * 斜着起手时手指在边缘抖动也不会掉进桌面滑动的判定里。
      */
     private fun isInCornerZone(event: MotionEvent, margin: Float = 1f): Boolean {
         val settings = lastSettings
@@ -526,9 +517,7 @@ internal class ColorOsFreeformCoordinator(
             y = event.y,
             displayWidth = metrics.widthPixels.toFloat(),
             displayHeight = metrics.heightPixels.toFloat(),
-            radius =
-                CornerTriggerRegion.radiusPx(settings.cornerTriggerRangeDp, metrics.density) *
-                    margin,
+            radius = CornerTriggerRegion.radiusPx(settings.cornerTriggerRangeDp, metrics.density) * margin,
             leftEnabled = settings.leftCornerEnabled,
             rightEnabled = settings.rightCornerEnabled,
         ) != null
@@ -545,9 +534,8 @@ internal class ColorOsFreeformCoordinator(
         //
         // ColorOS 17 的 SystemUI 侧 monitor 通道收不到事件（CORNER_TRACK 恒为 0），
         // 抢流环节缺失会让触发范围内的左滑穿透到下层应用。
-        // 改用 system_server 内建 monitor（收到全部事件副本、不消费），
-        // 并在扇形引擎真正 Activate（内向 14dp）的那一帧调 pilferPointers：
-        // 不再按「几 dp 位移」预判，否则高密度机型的点按抖动会被当成手势抢走。
+        // 改用 system_server 内建 monitor（收到全部事件副本、不消费）后，
+        // 在首个有效 MOVE（6px 阈值）调 pilferPointers 抢流，穿透消失。
         if (RomFlavor.isColorOs17OrNewer && startSystemGestureMonitor(generation)) return
         // 退路：WMS 指针监听（只观察，不抢流）。菜单能用，但左滑会穿透到下层应用。
         registerWindowPointerListener(generation)
@@ -596,15 +584,6 @@ internal class ColorOsFreeformCoordinator(
             deskSwipeTracking = false
             return false
         }
-        // 底角手势正在进行（已归属扇形，含抢流后系统重发的 DOWN）：整条流都不归桌面上下滑。
-        // 只在这里挡「正在进行」的状态，不改桌面滑动的判定条件——它自己的阈值、时长、
-        // 方向逻辑一行都没动，角区没参与时行为完全不变。
-        if (cornerGestureActive) {
-            deskSwipeTracking = false
-            deskSwipeUp = false
-            deskSwipeTriggered = false
-            return false
-        }
         val density = context.resources.displayMetrics.density
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -615,9 +594,10 @@ internal class ColorOsFreeformCoordinator(
                 // 从头再攒一遍位移只会在面板打开期间重复请求。
                 if (overlay != null) return false
                 if (event.pointerCount != 1) return false
-                // 触发范围隔离：落在底角手势热区里的按下，**彻底不归**桌面上下滑。
-                // 这是区域级隔离，不看扇形有没有真的激活：那片区域已经划给底角手势，
-                // 手指在里面怎么抖、怎么回拉，都不该被桌面滑动再判一次。
+                // 触发范围隔离：起手落在底角手势热区里的流，整条都不归桌面上下滑。
+                // 扇形是从角落斜着推出来的，手指在里面怎么抖、怎么回拉都不该被当成
+                // 「快速上滑再折返」——否则推开菜单的那一下会顺手弹出「更多」面板。
+                // 这是区域级判定，不看扇形有没有真的激活：那片区域已经划给底角手势。
                 if (isInCornerZone(event, margin = CORNER_BLOCK_MARGIN)) {
                     deskSwipeTracking = false
                     deskSwipeUp = false
@@ -681,21 +661,12 @@ internal class ColorOsFreeformCoordinator(
                     handler.post { handleOutsideTouch(y) }
                 }
                 cornerStream = false
-                cornerGestureActive = false
             } else {
                 // 区域归属只在 DOWN 判定一次，避免手指滑出角区后 MOVE 被放给应用。
                 cornerStream = isInCornerZone(event)
-                // 角区起手 = 底角手势正在进行：桌面上下滑整条流让路。
-                // 抢流后系统重发的 DOWN 坐标已经不在角区里，这条流仍归扇形，不能把标志清掉。
-                if (!pilferSessionActive) cornerGestureActive = cornerStream
             }
         }
         if (cornerStream) enqueuePointerEvent(event, generation)
-        if (event.actionMasked == MotionEvent.ACTION_UP ||
-            event.actionMasked == MotionEvent.ACTION_CANCEL
-        ) {
-            cornerGestureActive = false
-        }
         // 旁观者从不抢流；返回 false 让系统继续按原来的路由分发。
         return false
     }
@@ -891,33 +862,51 @@ internal class ColorOsFreeformCoordinator(
                 val index = event.findPointerIndex(event.getPointerId(0)).coerceAtLeast(0)
                 val x = event.getX(index)
                 val y = event.getY(index)
-                // 抢流时机 = 扇形引擎自己 Activate 的那一帧（内向 14dp、上向 4dp、方向判定全过）。
-                //
-                // 不能用「位移几 dp 就提前抢」来预判：实测有用户的点按抖动就有 28px（≈6.5dp），
-                // 预判会把这下点按抢走——应用收到 CANCEL，表现就是「点一下没反应、要点好几次」。
-                // 代价是应用会先收到约 14dp 的位移（桌面可能轻微滑一下），换来点按必中。
-                if (pilferEngine.phase != GesturePhase.Armed) return false
-                val activated =
-                    pilferEngine.move(
-                        event.getPointerId(index),
-                        event.pointerCount,
-                        x,
-                        y,
-                        config,
-                    ) is GestureAction.Activate
-                if (!activated) return false
-                val isLeftSide = pilferDownX <= config.displayWidth / 2f
-                // 诊断：抢流这一刻手指已经移动了多远。数值大说明应用在抢流前就收到了足够的位移。
-                logFirstPilfer(
-                    kotlin.math.hypot(x - pilferDownX, y - pilferDownY),
-                )
-                // 抢流即激活：抢流判定已经确认这是角区斜推手势（方向闸门在引擎里已过），
-                // 记下方向与原始落点，等重发 DOWN 到达 UI 引擎时直接进入 Revealing，
-                // 不再等 MOVE 攒位移——快速轻扫的 MOVE 流可能只有几毫秒。
-                pilferActivateSide = if (isLeftSide) CornerSide.Left else CornerSide.Right
-                pilferActivateX = pilferDownX
-                pilferActivateY = pilferDownY
-                true
+                // 抢流时机压到"第一个 MOVE"：
+                // 页面横向滚动是按手指位移累加的，只要应用多收到一帧 MOVE 就会滚一段，
+                // 接管后回弹即用户可见的横移。等 touchSlop（8dp≈28px）才抢，
+                // 这 28px 已经足够桌面翻小半页。所以这里只用一个极小的位移阈值挡手抖，
+                // 方向判定照旧：偏上（回桌面/迷你窗）让给系统，其余立刻抢。
+                if (pilferEngine.phase == GesturePhase.Armed) {
+                    val downX = pilferDownX
+                    val downY = pilferDownY
+                    val isLeftSide = downX <= config.displayWidth / 2f
+                    val inward = if (isLeftSide) x - downX else downX - x
+                    val upward = downY - y
+                    val moved = kotlin.math.sqrt(inward * inward + upward * upward)
+                    if (moved < PILFER_MIN_MOVE_PX) return false
+                    // 只让这一帧，不弃权整条手势。
+                    // 从底部角落起手时手指天然先往上走，首帧的 upward 必然偏大；
+                    // 此处不得 cancel 并把 pilferConfig 置空：该流一旦不再被抢，
+                    // 而 UI 引擎逐帧重判，稍后方向转内时菜单仍然激活，
+                    // 结果是菜单弹出但事件留在应用侧，形成穿透。
+                    if (upward > inward * VERTICAL_ABORT_RATIO) return false
+                    // 另一头：几乎纯水平的内向拖动也不是角区手势。
+                    // 视频进度条、横向滑动的列表就在触发范围内，拖动时 upward≈0 而 inward 很大；
+                    // 只挡"过于垂直"不足以排除它们，拖进度条的第一帧（6px）就会被抢流，
+                    // 表现为进度条拖不动、视频没法快进后退。
+                    // 同样只让这一帧、不 cancel：手指后续转成斜向时仍会正常抢流。
+                    // 比例必须与 CornerGestureEngine.MIN_UPWARD_RATIO 一致，
+                    // 否则会出现「菜单激活但流没被抢」的穿透。
+                    if (upward < inward * CornerGestureEngine.MIN_UPWARD_RATIO) return false
+                    // 诊断：抢流这一刻手指已经移动了多远。数值大说明应用在抢流前就收到了足够的位移。
+                    logFirstPilfer(moved)
+                    // 抢流即激活：抢流判定已确认这是角区斜推手势（非上滑方向），
+                    // 记下方向与原始落点，等重发 DOWN 到达 UI 引擎时直接进入 Revealing，
+                    // 不再等后续 MOVE 攒位移。快速轻扫（抢流后数毫秒内抬手）的 MOVE 流
+                    // 太短，等 MOVE 判定来不及，表现为菜单划不出来。
+                    pilferActivateSide = if (isLeftSide) CornerSide.Left else CornerSide.Right
+                    pilferActivateX = pilferDownX
+                    pilferActivateY = pilferDownY
+                    return true
+                }
+                pilferEngine.move(
+                    event.getPointerId(index),
+                    event.pointerCount,
+                    x,
+                    y,
+                    config,
+                ) is GestureAction.Activate
             }
             else -> {
                 pilferEngine.cancel()
@@ -984,7 +973,6 @@ internal class ColorOsFreeformCoordinator(
             if (pendingSide != null && overlay == null) {
                 pilferActivateSide = null
                 pilferSessionActive = true
-                CornerGestureRuntime.active = true
                 trace(
                     "SYSTEM_GESTURE_ACTIVATE_INSTANT_" + pendingSide.name + "_" +
                         pilferActivateX.toInt() + "_" + pilferActivateY.toInt(),
@@ -1086,7 +1074,6 @@ internal class ColorOsFreeformCoordinator(
         when (action) {
             is GestureAction.Activate -> {
                 pilferSessionActive = true
-                CornerGestureRuntime.active = true
                 trace(
                     "SYSTEM_GESTURE_ACTIVATE_" + action.side.name + "_" +
                         action.x.toInt() + "_" + action.y.toInt(),
@@ -1113,9 +1100,8 @@ internal class ColorOsFreeformCoordinator(
                 val view = overlay
                 // 开了「保持挂起」时不判误触：该模式下用户期望滑动后菜单保持显示，
                 // 再按「展开动画是否跑完」去拦，会变成"要等一会儿才挂得住"。
-                if (view != null && !view.isFullyExpanded() && !lastSettings.radialKeepOpen) {
-                    // 扇形还没完全展开就抬手：格子还在飞出来，此时命中的只是"半路的格子"，
-                    // 启动应用属于误触。必须等完全展开（isFullyExpanded）才允许提交。
+                if (view != null && !view.isSettled() && !lastSettings.radialKeepOpen) {
+                    // 菜单还在展开中就抬手：快速上滑容易命中第一格而"秒启动"，判为误触。
                     debug("SYSTEM_GESTURE_COMMIT_TOO_EARLY")
                     view.cancelGesture()
                 } else {
@@ -1133,7 +1119,6 @@ internal class ColorOsFreeformCoordinator(
             activeEnvironmentApproved = false
             activeGestureConfig = null
             pilferSessionActive = false
-            CornerGestureRuntime.active = false
         }
     }
 
@@ -2037,7 +2022,6 @@ internal class ColorOsFreeformCoordinator(
     private fun cancelActiveGesture() {
         activeGestureConfig = null
         gestureEngine.cancel()
-        CornerGestureRuntime.active = false
         overlay?.cancelGesture()
     }
 
@@ -2857,21 +2841,14 @@ internal class ColorOsFreeformCoordinator(
         val LAUNCHER_PACKAGES = setOf("com.android.launcher", "com.android.launcher3", "com.oplus.launcher")
 
         /** 上滑段/折返下滑段的最小行程（dp）。 */
-        /**
-         * 桌面上下滑的「底角禁区」外扩倍数。
-         *
-         * 用户想划扇形时，落点常常落在触发范围边缘外一点点；只按精确半径排除，
-         * 这一丁点差距就足够让桌面滑动从边缘起手，照样被"上滑再下滑"命中。
-         * 外扩后底角附近的起手一律不归桌面滑动——真实使用里没人从屏幕最下角
-         * 往上滑来打开面板。
-         */
-        const val CORNER_BLOCK_MARGIN = 1.6f
-
         const val DESK_SWIPE_UP_DP = 24f
         const val DESK_SWIPE_DOWN_DP = 24f
 
         /** 整段手势必须在这个时间内完成。 */
         const val DESK_SWIPE_FAST_MS = 700L
+
+        /** 桌面上下滑的角区禁区倍数：底角热区半径 × 这个值。 */
+        const val CORNER_BLOCK_MARGIN = 1.6f
 
         /** 恢复原因串：与系统点击用的 "onSingleTapConfirmed" 区分，便于在系统日志里识别。 */
         const val RESTORE_REASON = "freeFanRestore"
@@ -2930,6 +2907,24 @@ internal class ColorOsFreeformCoordinator(
          */
         const val SESSION_GAP_MS = 800L
 
+        /**
+         * upward / inward 超过这个比值就按「垂直上滑」处理，这一帧不抢流。
+         *
+         * 必须与 CornerGestureEngine 的 VERTICAL_UPWARD_RATIO（3f）一致：
+         * 抢流侧若更严（例如 2.5）会出现「UI 认为仍是角区手势、抢流已经放弃」的窄带，
+         * 落在窄带里的手势全程留给应用。
+         */
+        const val VERTICAL_ABORT_RATIO = 3f
+
+
+        /**
+         * 抢流的最小位移（像素）。
+         *
+         * 只用来挡手指按住时的轻微抖动；不能按 touchSlop（8dp≈28px）来算——
+         * 页面横向滚动按位移累加，多收到一帧 MOVE 就会先滚一段再被抢回来，
+         * 那一段就是用户看到的左右横移。
+         */
+        const val PILFER_MIN_MOVE_PX = 6f
         /** 读不到系统导航栏高度时的兜底值（dp）。 */
         const val BOTTOM_GESTURE_INSET_DP = 40f
 

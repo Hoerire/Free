@@ -8,8 +8,6 @@ import android.view.View
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.hoerire.free.config.ModulePreferences
-import io.github.hoerire.free.gesture.CornerGestureRuntime
-import io.github.hoerire.free.gesture.CornerTriggerRegion
 import io.github.hoerire.free.config.PredictiveBackMode
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.log.VerboseLog
@@ -46,9 +44,6 @@ internal class PredictiveBackSwipeHook(
 
     /** 本次手势是否已经触发过动作：触发后到松手之间的事件全部吞掉。 */
     @Volatile private var fired = false
-
-    /** 本条流从底角热区起手：整条都不参与返回手势，避免与扇形互抢。 */
-    private var cornerOwned = false
 
     /** 正在注入取消事件：让这次调用原样穿过钩子，不再被自己的逻辑改写。 */
     @Volatile private var injecting = false
@@ -112,29 +107,6 @@ internal class PredictiveBackSwipeHook(
                 .intercept { chain ->
                     if (injecting) return@intercept chain.proceed()
                     val action = (chain.getArg(2) as? Number)?.toInt() ?: -1
-                    // 触发范围隔离：从底角热区起手的流，整条都不参与返回手势的方向动作。
-                    // 不能只等 CornerGestureRuntime.active：扇形要攒到 14dp 才激活，
-                    // 而「下拉更多」的判定在更早的 MOVE 就可能完成——那时 active 还是 false，
-                    // 面板已经被拉起来了。所以按**起手位置**先隔离。
-                    if (action == ACTION_DOWN) {
-                        cornerOwned =
-                            startsInCorner(
-                                (chain.getArg(0) as? Number)?.toFloat() ?: 0f,
-                                (chain.getArg(1) as? Number)?.toFloat() ?: 0f,
-                            )
-                    }
-                    if (cornerOwned) {
-                        if (action == ACTION_UP || action == ACTION_CANCEL) cornerOwned = false
-                        return@intercept chain.proceed()
-                    }
-                    // 底角手势进行中：不参与返回手势的方向动作。
-                    // 扇形是从屏幕右下角斜着推出来的，手指往回拉/上下滑时，
-                    // 系统可能同时被判成侧滑返回，本 hook 再把「下拉」解释成
-                    // 「下拉更多」——用户看到的就是「划角区却弹出更多面板」。
-                    if (CornerGestureRuntime.active) {
-                        resetGesture()
-                        return@intercept chain.proceed()
-                    }
                     when (action) {
                         ACTION_DOWN -> onDown(chain)
                         ACTION_MOVE -> {
@@ -160,24 +132,6 @@ internal class PredictiveBackSwipeHook(
         } catch (exception: LinkageError) {
             ModuleLog.warn("PREDICTIVE_BACK_TARGET_LINKAGE_FAILED", exception)
         }
-    }
-
-    /** 起手是否落在底角手势的触发范围里（与扇形同一套参数）。 */
-    private fun startsInCorner(x: Float, y: Float): Boolean {
-        val settings = configuration.snapshot
-        if (!settings.cornerInteractionActive) return false
-        if (!settings.leftCornerEnabled && !settings.rightCornerEnabled) return false
-        val metrics = android.content.res.Resources.getSystem().displayMetrics
-        if (metrics.widthPixels <= 0 || metrics.heightPixels <= 0) return false
-        return CornerTriggerRegion.detectSide(
-            x = x,
-            y = y,
-            displayWidth = metrics.widthPixels.toFloat(),
-            displayHeight = metrics.heightPixels.toFloat(),
-            radius = CornerTriggerRegion.radiusPx(settings.cornerTriggerRangeDp, metrics.density),
-            leftEnabled = settings.leftCornerEnabled,
-            rightEnabled = settings.rightCornerEnabled,
-        ) != null
     }
 
     private fun onDown(chain: XposedInterface.Chain) {

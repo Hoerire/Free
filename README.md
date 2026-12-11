@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/icon.svg" width="112" alt="Free" />
+  <img src="docs/icon.png" width="112" alt="Free" />
 </p>
 
 <h1 align="center">ColorOS 小窗（Free）</h1>
@@ -175,6 +175,8 @@ Free 是一个 LSPosed 模块：不修改系统分区，窗口、动画与模糊
 - 网速刷新依赖 SystemUI 的 `NetworkSpeedIconState` / `NetworkSpeedView`，目前只在 ColorOS 17.0.1.200（SystemUI 17.99.02）上验证，其它版本需实测
 - 隐藏图标依赖 ColorOS 17 的状态栏无缝绘制层，目前只在 ColorOS 17.0.1.200 上验证
 - 单色图标依赖对图标底色的识别：照片类或底色不统一的图标会保持原样；2K 分辨率待实测
+- 部分机型在系统设置里开启「隐藏手势指示条」后，底角手势触发范围内的点击会失效（表现为点一下没反应、要连点）。
+  这是系统把底部触摸切到了另一条输入通道造成的：关掉系统这个开关，改用模块的 [横条沉浸](#横条沉浸) 即可
 - ColorOS 15 / 16 的角区手势不抢流：菜单可呼出，但触发范围内的左滑仍会穿透到下层应用
 - 需要回传结果的跨应用启动（登录、授权、选图、分享回传）交由官方处理，模块不改写
 - 内容拖拽不支持自绘界面与独立窗口内的网页；图片需能从 ImageView 获取
