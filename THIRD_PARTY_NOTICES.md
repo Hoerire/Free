@@ -39,19 +39,20 @@ COUI 是 ColorOS 17 风格的 Compose Multiplatform 组件库，构建在 [Miuix
 
 ## 应用图标
 
-应用图标为本项目原创的矢量图形（`res/drawable/ic_launcher_foreground.xml`、`ic_launcher_monochrome.xml`、`ic_launcher_background.xml`），不包含任何第三方厂商的图标素材。
+应用图标按参考图重绘：前景是 `res/mipmap-*/ic_launcher_foreground.png`（位图，五档密度），背景为纯色 `ic_launcher_background.xml`，主题单色层为矢量 `ic_launcher_monochrome.xml`。不包含任何第三方厂商的图标素材。
 
 ColorOS 小窗（Free）是面向 ColorOS 的非官方独立实现，与魅族、Flyme、OPPO、ColorOS 及其关联方无关。
 
-## 状态栏单色图标
+## 单色通知（状态栏图标）
 
-「单色图标」不包含任何第三方厂商的图标素材：每个图标都是运行时从该应用自己的通知图标里
-取图形（系统自适应图标的前景/单色层 → 线稿 alpha → 区域生长去底板 → 照片式亮度映射），
-取不出来时使用程序绘制的气泡占位。仓库里没有任何预制图片素材。
+「单色通知」不包含任何第三方厂商的图标素材：绝大多数图标都是运行时从该应用自己的图标或
+通知自带的 `smallIcon` 里取图形（自适应图标的前景/单色层 → smallIcon → 区域生长去底板 →
+照片式亮度映射），取不出来时使用程序绘制的气泡占位。仓库里没有任何预制图片素材。
 
-仅有的两个手绘图形在 `hook/NotificationIconOverrides.kt` 里，由本项目作者在代码中直接画出：
-短信的聊天气泡（圆角矩形 + 三角尾巴 + 三个镂空圆点）和未接来电的听筒（三段贝塞尔曲线，
-24×24 网格）。它们只是通用几何形状，未从任何图标库或厂商固件复制路径数据。
+少数「自动取图认不出来」的应用，由本项目作者在代码里按几何图形手绘，统一登记在
+`hook/NotificationIconOverrides.kt` 的 `GLYPHS` 表里（聊天气泡、听筒、软件版本数字、
+商店袋形、机器人脑袋等，坐标基于 24×24 网格）。这些只是通用几何形状，未从任何图标库
+或厂商固件复制路径数据；以后新增的手绘字形同样登记在这张表里。
 
 ## ColorOS-Enhance（状态栏图标方案参考，MIT）
 

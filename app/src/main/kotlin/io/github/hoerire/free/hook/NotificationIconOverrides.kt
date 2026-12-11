@@ -199,15 +199,66 @@ internal object NotificationIconOverrides {
     }
 
     /**
-     * CC 加速器：两个开口圆环拼成的「CC」。
+     * CC 加速器：照原图标的「CC + 顶部飘带」重画。
      *
-     * 原图标是桌面图标（带发光和"永久免费"宣传字），像素抠图只剩碎字；这里只画品牌标记。
+     * 原图标是深底上的青绿双 C，左 C 大、右 C 小，顶上一条从左上起笔、
+     * 向右收成尖的飘带，底部还有"永久免费"宣传字（像素抠图只剩碎字）。
+     * 这里只画品牌标记：两个开口圆环 + 变宽的飘带。
      */
     private fun cc(): Path {
         ccPath?.let { return it }
-        val path = ring(8.6f, 9.8f, 5.4f, 3.1f, 7.8f, 11.8f)
-        path.op(ring(16.8f, 15.0f, 3.9f, 2.2f, 13.2f, 16.8f), Path.Op.UNION)
+        val path = ring(7.6f, 13.2f, 5.8f, 3.6f, 11.9f, 14.7f)
+        path.op(ring(15.7f, 14.8f, 4.0f, 2.4f, 13.9f, 16.3f), Path.Op.UNION)
+        // 飘带：起笔粗 1.8，到右侧收成 0.2 的尖。
+        path.op(taperBand(4.6f, 7.4f, 11.8f, 1.0f, 20.6f, 5.2f, 1.8f, 0.2f), Path.Op.UNION)
         ccPath = path
+        return path
+    }
+
+    /**
+     * 沿二次曲线的变宽带：宽度从 [w0] 线性收到 [w1]（可为 0 收成尖）。
+     *
+     * 与 [archBand] 同一套采样思路，只是每帧按 t 变宽；用于飘带这类"起笔粗、收笔尖"的笔画。
+     */
+    private fun taperBand(
+        p0x: Float,
+        p0y: Float,
+        cx: Float,
+        cy: Float,
+        p2x: Float,
+        p2y: Float,
+        w0: Float,
+        w1: Float,
+    ): Path {
+        val steps = 32
+        val xs = FloatArray(steps + 1)
+        val ys = FloatArray(steps + 1)
+        val ws = FloatArray(steps + 1)
+        for (i in 0..steps) {
+            val t = i.toFloat() / steps
+            val m = 1f - t
+            xs[i] = m * m * p0x + 2f * m * t * cx + t * t * p2x
+            ys[i] = m * m * p0y + 2f * m * t * cy + t * t * p2y
+            ws[i] = (w0 * (1f - t) + w1 * t) / 2f
+        }
+        fun offset(i: Int, sign: Float): FloatArray {
+            val i0 = (i - 1).coerceAtLeast(0)
+            val i1 = (i + 1).coerceAtMost(steps)
+            val dx = xs[i1] - xs[i0]
+            val dy = ys[i1] - ys[i0]
+            val len = kotlin.math.hypot(dx, dy).takeIf { it > 0f } ?: 1f
+            return floatArrayOf(xs[i] - dy / len * ws[i] * sign, ys[i] + dx / len * ws[i] * sign)
+        }
+        val path = Path()
+        for (i in 0..steps) {
+            val o = offset(i, 1f)
+            if (i == 0) path.moveTo(o[0], o[1]) else path.lineTo(o[0], o[1])
+        }
+        for (i in steps downTo 0) {
+            val o = offset(i, -1f)
+            path.lineTo(o[0], o[1])
+        }
+        path.close()
         return path
     }
 
