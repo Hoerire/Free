@@ -1285,6 +1285,22 @@ internal class StatusIconHider(
         }
     }
 
+    /** 诊断：宿主重排时把容器几何打一行，定位叠位用（每次重排一行，量很小）。 */
+    private fun logGroupLayout(group: android.view.ViewGroup) {
+        val builder = StringBuilder("HIDE_ICON_LAYOUT_w").append(group.width)
+            .append("_n").append(group.childCount)
+        for (index in 0 until group.childCount) {
+            val child = group.getChildAt(index)
+            builder.append('|').append(index).append(':')
+                .append(child.javaClass.simpleName).append(':')
+                .append(child.visibility).append(':')
+                .append(child.left).append(':')
+                .append(child.translationX.toInt()).append(':')
+                .append(child.width)
+        }
+        ModuleLog.debug("Free") { builder.toString() }
+    }
+
     /** 可见子视图的宽度签名：数量或任一宽度变化即视为宿主重排过。 */
     private fun groupSignature(group: android.view.ViewGroup): String {
         val builder = StringBuilder()
@@ -1316,10 +1332,13 @@ internal class StatusIconHider(
         val layoutSignature = groupSignature(group)
         if (layoutSignature != lastGroupSignature) {
             lastGroupSignature = layoutSignature
+            logGroupLayout(group)
             // 宿主刚重排过：先还原上一轮补位，再让宿主按新宽度布局一次。
             // 不还原的话旧基准会把电池补到网速格/相邻图标上（VPN 断开后必现）。
             restoreShiftToBase(group)
+            // 只请求容器自己不够：宿主的槽位缓存在父布局上，连父级一起重排。
             group.requestLayout()
+            (group.parent as? View)?.requestLayout()
             return false
         }
         ensureBaseTranslations(group)

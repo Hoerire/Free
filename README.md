@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="app/src/main/res/drawable-nodpi/ic_launcher_mark.png" width="112" alt="ColorOS 小窗" />
+  <img src="docs/icon.svg" width="112" alt="Free" />
 </p>
 
 <h1 align="center">ColorOS 小窗（Free）</h1>
