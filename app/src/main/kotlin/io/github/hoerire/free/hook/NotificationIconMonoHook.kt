@@ -363,6 +363,21 @@ internal class NotificationIconMonoHook(
         // 比从像素里猜底板/图案可靠得多（酷狗概念版、微信这类）。
         if (pixels != null) {
             if (coveragePercent(pixels) >= 70) {
+                // 第三方应用最靠谱的来源：通知自带的 smallIcon。App 本来就是按"状态栏单色"
+                // 画的那张图，比从应用图标里猜底板/图案强得多；只在系统那张图是"整块底板"
+                // （覆盖率 ≥70%，就是这次取图失败的情形）时才顶上去，其余情况保持原链路。
+                val small = runCatching { smallIconBitmap(view, canvas, color) }.getOrNull()
+                if (small != null && hasVisiblePixels(small) && !isSolidBlock(small)) {
+                    replace(view, source, color, small)
+                    report("MONO_ICON_SMALLICON")
+                    if (diagSeen.add(packageOf(view) ?: "?")) {
+                        ModuleLog.debug("Free") {
+                            "MONO_ICON_SRC pkg=" + packageOf(view) +
+                                " src=smallIcon ink=" + inkMaxDimension(small) * 100 / small.width + "%"
+                        }
+                    }
+                    return
+                }
                 val layer = packageOf(view)?.let { adaptiveLayer(view, it) }
                 if (layer != null) {
                     val rendered = runCatching { renderLayer(layer, canvas) }.getOrNull()
@@ -459,6 +474,40 @@ internal class NotificationIconMonoHook(
     }
 
     private val diagSeen = Collections.synchronizedSet(HashSet<String>())
+
+    /**
+     * 通知自带的 smallIcon → 目标颜色剪影。
+     *
+     * smallIcon 本来就是给状态栏用的单色小图（App 侧按规范画的），所以只取 alpha 上色，
+     * 不走任何"抠底板"的启发式。取不到（旧通知没有 smallIcon、加载失败）返回 null，
+     * 调用方继续原链路，不影响既有行为。
+     */
+    private fun smallIconBitmap(view: ImageView, canvas: Int, color: Int): Bitmap? {
+        // notificationOf() 给的是 StatusBarStatusNotification，smallIcon 在内层 Notification 上。
+        val sbn = notificationOf(view) ?: return null
+        val inner = notificationInner(sbn) ?: return null
+        val icon =
+            runCatching {
+                inner.javaClass.getMethod("getSmallIcon").invoke(inner)
+            }.getOrNull() ?: return null
+        val drawable =
+            runCatching {
+                icon.javaClass
+                    .getMethod("loadDrawable", android.content.Context::class.java)
+                    .invoke(icon, view.context) as? Drawable
+            }.getOrNull() ?: return null
+        val pixels = renderLayer(drawable, canvas) ?: return null
+        val mask = IntArray(canvas * canvas)
+        var ink = 0
+        for (i in mask.indices) {
+            val alpha = pixels[i] ushr 24
+            mask[i] = alpha
+            if (alpha > 16) ink++
+        }
+        // 空图或几乎铺满画布（整块方块）都没有信息量，交回原链路。
+        if (ink < canvas * canvas * 2 / 100 || ink > canvas * canvas * 70 / 100) return null
+        return paint(mask, canvas, canvas, color, canvas)
+    }
 
     /** 墨迹包围盒的长边（alpha > 24 才算）。 */
     private fun inkMaxDimension(bitmap: Bitmap): Int {
