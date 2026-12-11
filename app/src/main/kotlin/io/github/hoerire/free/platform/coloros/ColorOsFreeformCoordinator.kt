@@ -1095,8 +1095,9 @@ internal class ColorOsFreeformCoordinator(
                 val view = overlay
                 // 开了「保持挂起」时不判误触：该模式下用户期望滑动后菜单保持显示，
                 // 再按「展开动画是否跑完」去拦，会变成"要等一会儿才挂得住"。
-                if (view != null && !view.isSettled() && !lastSettings.radialKeepOpen) {
-                    // 菜单还在展开中就抬手：快速上滑容易命中第一格而"秒启动"，判为误触。
+                if (view != null && !view.isFullyExpanded() && !lastSettings.radialKeepOpen) {
+                    // 扇形还没完全展开就抬手：格子还在飞出来，此时命中的只是"半路的格子"，
+                    // 启动应用属于误触。必须等完全展开（isFullyExpanded）才允许提交。
                     debug("SYSTEM_GESTURE_COMMIT_TOO_EARLY")
                     view.cancelGesture()
                 } else {
