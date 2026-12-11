@@ -531,8 +531,9 @@ internal class ColorOsFreeformCoordinator(
         //
         // ColorOS 17 的 SystemUI 侧 monitor 通道收不到事件（CORNER_TRACK 恒为 0），
         // 抢流环节缺失会让触发范围内的左滑穿透到下层应用。
-        // 改用 system_server 内建 monitor（收到全部事件副本、不消费）后，
-        // 在首个有效 MOVE（6px 阈值）调 pilferPointers 抢流，穿透消失。
+        // 改用 system_server 内建 monitor（收到全部事件副本、不消费），
+        // 并在扇形引擎真正 Activate（内向 14dp）的那一帧调 pilferPointers：
+        // 不再按「几 dp 位移」预判，否则高密度机型的点按抖动会被当成手势抢走。
         if (RomFlavor.isColorOs17OrNewer && startSystemGestureMonitor(generation)) return
         // 退路：WMS 指针监听（只观察，不抢流）。菜单能用，但左滑会穿透到下层应用。
         registerWindowPointerListener(generation)
@@ -849,59 +850,33 @@ internal class ColorOsFreeformCoordinator(
                 val index = event.findPointerIndex(event.getPointerId(0)).coerceAtLeast(0)
                 val x = event.getX(index)
                 val y = event.getY(index)
-                // 抢流时机压到"第一个 MOVE"：
-                // 页面横向滚动是按手指位移累加的，只要应用多收到一帧 MOVE 就会滚一段，
-                // 接管后回弹即用户可见的横移。等 touchSlop（8dp≈28px）才抢，
-                // 这 28px 已经足够桌面翻小半页。所以这里只用一个极小的位移阈值挡手抖，
-                // 方向判定照旧：偏上（回桌面/迷你窗）让给系统，其余立刻抢。
-                if (pilferEngine.phase == GesturePhase.Armed) {
-                    val downX = pilferDownX
-                    val downY = pilferDownY
-                    val isLeftSide = downX <= config.displayWidth / 2f
-                    val inward = if (isLeftSide) x - downX else downX - x
-                    val upward = downY - y
-                    val moved = kotlin.math.sqrt(inward * inward + upward * upward)
-                    // 位移阈值必须跟着屏幕密度走：固定在 6px 时，高 DPI 机型上只有 1.5dp，
-                    // 手指点一下的抖动（6~15px）就够触发抢流 —— 应用收到 CANCEL，
-                    // 表现为「触发范围里点不动下面的按钮 / 要按好几次」。
-                    // 5dp + 3dp 内向位移：点按的抖动到不了，斜推手势第一个 MOVE 就过了。
-                    val density = context.resources.displayMetrics.density
-                    val minMove = maxOf(PILFER_MIN_MOVE_PX, density * PILFER_MIN_MOVE_DP)
-                    if (moved < minMove) return false
-                    // 角区手势的定义轴是「向内」：手抖、竖着蹭一下都不该抢。
-                    if (inward < density * PILFER_MIN_INWARD_DP) return false
-                    // 只让这一帧，不弃权整条手势。
-                    // 从底部角落起手时手指天然先往上走，首帧的 upward 必然偏大；
-                    // 此处不得 cancel 并把 pilferConfig 置空：该流一旦不再被抢，
-                    // 而 UI 引擎逐帧重判，稍后方向转内时菜单仍然激活，
-                    // 结果是菜单弹出但事件留在应用侧，形成穿透。
-                    if (upward > inward * VERTICAL_ABORT_RATIO) return false
-                    // 另一头：几乎纯水平的内向拖动也不是角区手势。
-                    // 视频进度条、横向滑动的列表就在触发范围内，拖动时 upward≈0 而 inward 很大；
-                    // 只挡"过于垂直"不足以排除它们，拖进度条的第一帧（6px）就会被抢流，
-                    // 表现为进度条拖不动、视频没法快进后退。
-                    // 同样只让这一帧、不 cancel：手指后续转成斜向时仍会正常抢流。
-                    // 比例必须与 CornerGestureEngine.MIN_UPWARD_RATIO 一致，
-                    // 否则会出现「菜单激活但流没被抢」的穿透。
-                    if (upward < inward * CornerGestureEngine.MIN_UPWARD_RATIO) return false
-                    // 诊断：抢流这一刻手指已经移动了多远。数值大说明应用在抢流前就收到了足够的位移。
-                    logFirstPilfer(moved)
-                    // 抢流即激活：抢流判定已确认这是角区斜推手势（非上滑方向），
-                    // 记下方向与原始落点，等重发 DOWN 到达 UI 引擎时直接进入 Revealing，
-                    // 不再等后续 MOVE 攒位移。快速轻扫（抢流后数毫秒内抬手）的 MOVE 流
-                    // 太短，等 MOVE 判定来不及，表现为菜单划不出来。
-                    pilferActivateSide = if (isLeftSide) CornerSide.Left else CornerSide.Right
-                    pilferActivateX = pilferDownX
-                    pilferActivateY = pilferDownY
-                    return true
-                }
-                pilferEngine.move(
-                    event.getPointerId(index),
-                    event.pointerCount,
-                    x,
-                    y,
-                    config,
-                ) is GestureAction.Activate
+                // 抢流时机 = 扇形引擎自己 Activate 的那一帧（内向 14dp、上向 4dp、方向判定全过）。
+                //
+                // 不能用「位移几 dp 就提前抢」来预判：实测有用户的点按抖动就有 28px（≈6.5dp），
+                // 预判会把这下点按抢走——应用收到 CANCEL，表现就是「点一下没反应、要点好几次」。
+                // 代价是应用会先收到约 14dp 的位移（桌面可能轻微滑一下），换来点按必中。
+                if (pilferEngine.phase != GesturePhase.Armed) return false
+                val activated =
+                    pilferEngine.move(
+                        event.getPointerId(index),
+                        event.pointerCount,
+                        x,
+                        y,
+                        config,
+                    ) is GestureAction.Activate
+                if (!activated) return false
+                val isLeftSide = pilferDownX <= config.displayWidth / 2f
+                // 诊断：抢流这一刻手指已经移动了多远。数值大说明应用在抢流前就收到了足够的位移。
+                logFirstPilfer(
+                    kotlin.math.hypot(x - pilferDownX, y - pilferDownY),
+                )
+                // 抢流即激活：抢流判定已经确认这是角区斜推手势（方向闸门在引擎里已过），
+                // 记下方向与原始落点，等重发 DOWN 到达 UI 引擎时直接进入 Revealing，
+                // 不再等 MOVE 攒位移——快速轻扫的 MOVE 流可能只有几毫秒。
+                pilferActivateSide = if (isLeftSide) CornerSide.Left else CornerSide.Right
+                pilferActivateX = pilferDownX
+                pilferActivateY = pilferDownY
+                true
             }
             else -> {
                 pilferEngine.cancel()
@@ -2900,41 +2875,6 @@ internal class ColorOsFreeformCoordinator(
          */
         const val SESSION_GAP_MS = 800L
 
-        /**
-         * upward / inward 超过这个比值就按「垂直上滑」处理，这一帧不抢流。
-         *
-         * 必须与 CornerGestureEngine 的 VERTICAL_UPWARD_RATIO（3f）一致：
-         * 抢流侧若更严（例如 2.5）会出现「UI 认为仍是角区手势、抢流已经放弃」的窄带，
-         * 落在窄带里的手势全程留给应用。
-         */
-        const val VERTICAL_ABORT_RATIO = 3f
-
-
-        /**
-         * 抢流的最小位移（像素，低密度兜底）。
-         *
-         * 真正生效的是 [PILFER_MIN_MOVE_DP] × density，这里只保证任何密度下都不低于 6px。
-         * 不能用 touchSlop（8dp≈28px）：页面横向滚动按位移累加，多收到一帧 MOVE
-         * 就会先滚一段再被抢回来，那一段就是用户看到的左右横移。
-         */
-        const val PILFER_MIN_MOVE_PX = 6f
-
-        /**
-         * 抢流的最小位移（dp）。
-         *
-         * 原来写死 6px：3.5 密度上只有 1.7dp、4.0 密度上 1.5dp，
-         * 手指点一下的抖动就够触发抢流，应用收到 CANCEL → 「触发范围里点不动」。
-         * 5dp 仍然远小于应用自己的 touchSlop（8dp），斜推手势第一个 MOVE 就能抢到。
-         */
-        const val PILFER_MIN_MOVE_DP = 5f
-
-        /**
-         * 抢流要求的最小「内向」位移（dp）。
-         *
-         * 角区菜单是往里斜推；手抖、竖向蹭、往屏幕外抹都不该抢走应用的流。
-         * 与 UI 引擎的激活阈值（内向 14dp）同向，只是提前到 3dp 就开始接管。
-         */
-        const val PILFER_MIN_INWARD_DP = 3f
         /** 读不到系统导航栏高度时的兜底值（dp）。 */
         const val BOTTOM_GESTURE_INSET_DP = 40f
 
