@@ -565,6 +565,9 @@ internal class ColorOsFreeformCoordinator(
     private var deskSwipeTracking = false
     private var deskSwipeUp = false
     private var deskSwipeTriggered = false
+
+    /** 本条流已经判给桌面上下滑：扇形这一侧整条流都不再处理（互斥）。 */
+    private var deskSwipeStream = false
     private var deskSwipeDownY = 0f
     private var deskSwipePeakY = 0f
     private var deskSwipeAt = 0L
@@ -588,10 +591,16 @@ internal class ColorOsFreeformCoordinator(
                 deskSwipeTracking = false
                 deskSwipeUp = false
                 deskSwipeTriggered = false
+                deskSwipeStream = false
                 // 浮层（菜单/面板）已经挂着时不再跟踪：桌面滑动触发后系统会重发 DOWN，
                 // 从头再攒一遍位移只会在面板打开期间重复请求。
                 if (overlay != null) return false
                 if (event.pointerCount != 1) return false
+                // 与底角扇形互斥：从角区起手的那条流只归扇形，不参与桌面上下滑判定。
+                // 底角手势本身就带「先上后内」的位移，攒到 24dp 上滑再回拉，
+                // 会同时满足桌面「上滑再下滑」的条件，表现为划角区却弹出「更多」面板。
+                // 角区关闭 / 环境不允许时 isInCornerZone 返回 false，桌面滑动照旧。
+                if (isInCornerZone(event)) return false
                 if (environmentState.foregroundPackageName() !in LAUNCHER_PACKAGES) return false
                 deskSwipeTracking = true
                 deskSwipeDownY = event.rawY
@@ -614,6 +623,7 @@ internal class ColorOsFreeformCoordinator(
                 }
                 if (y - deskSwipePeakY >= DESK_SWIPE_DOWN_DP * density) {
                     deskSwipeTriggered = true
+                    deskSwipeStream = true
                     val width = context.resources.displayMetrics.widthPixels
                     val leftSide = event.rawX < width / 2f
                     logger(Log.INFO, "DESKTOP_SWIPE_PANEL_TRIGGER", null)
@@ -913,6 +923,14 @@ internal class ColorOsFreeformCoordinator(
         }
         lastPointerEventAt = now
         val settings = lastSettings
+        // 桌面上下滑已经接管这条流：扇形这边整条流都不处理，避免「划角区弹出更多面板」。
+        if (deskSwipeStream) {
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                trace("SYSTEM_GESTURE_SKIPPED_DESK_SWIPE")
+            }
+            cancelActiveGesture()
+            return
+        }
         // 「启用交互」关掉后彻底不响应底角手势：正在进行的这次也立刻收掉。
         if (!settings.radialInteractionEnabled) {
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
