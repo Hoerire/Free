@@ -4,6 +4,7 @@ import io.github.hoerire.free.log.VerboseLog
 import android.view.InputDevice
 import android.view.MotionEvent
 import io.github.hoerire.free.gesture.CornerGestureEngine
+import io.github.hoerire.free.gesture.CornerGestureRuntime
 import io.github.hoerire.free.gesture.CornerTriggerRegion
 import io.github.hoerire.free.log.ModuleLog
 import io.github.libxposed.api.XposedInterface
@@ -29,6 +30,10 @@ internal class UahInputSuppressor(
     private var armedInTrigger = false
     private var downX = 0f
     private var downY = 0f
+
+    /** 形状判定：连续「内向单调递增」的帧数，以及上一帧的内向位移。 */
+    private var monotonic = 0
+    private var lastInward = -1f
     private val completion = InputEventCompletionGuard { error ->
         ModuleLog.warn("UAH_INPUT_COMPLETION_FAILED_DISABLED", error)
     }
@@ -87,38 +92,38 @@ internal class UahInputSuppressor(
                     MotionEvent.ACTION_MOVE -> {
                         if (!suppressing) {
                             if (!armedInTrigger) return@intercept chain.proceed()
-                            // 确认是角区手势才接管：位移够大、而且要「往里斜着」推。
-                            // 只看总位移是不够的：实测用户的点按抖动到过 13～22px
-                            //（3dp 在 4.3 密度上就是 13px），按下就被接管，
-                            // UAH 这条链后面的抬手/重投递全断，表现就是「要点好几次」。
-                            val density =
-                                android.content.res.Resources.getSystem().displayMetrics.density
-                            val moved = kotlin.math.hypot(event.rawX - downX, event.rawY - downY)
-                            if (moved < density * CLAIM_MOVE_DP) {
-                                return@intercept chain.proceed()
-                            }
-                            val width =
-                                android.content.res.Resources.getSystem().displayMetrics.widthPixels
-                            val isLeftSide = downX <= width / 2f
-                            val inward =
-                                if (isLeftSide) event.rawX - downX else downX - event.rawX
-                            val upward = downY - event.rawY
-                            if (inward < density * CLAIM_INWARD_DP) {
-                                return@intercept chain.proceed()
-                            }
-                            // 纯上滑是系统的回桌面/最近任务；纯横拖是列表、进度条。
-                            if (upward > inward * VERTICAL_UPWARD_RATIO) {
-                                return@intercept chain.proceed()
-                            }
-                            if (upward < inward * CornerGestureEngine.MIN_UPWARD_RATIO) {
-                                return@intercept chain.proceed()
-                            }
-                            suppressing = true
-                            if (VerboseLog.enabled) {
-                                ModuleLog.debug("Free") {
-                                    "UAH_CLAIM_AT_" + moved.toInt() + "PX" +
-                                        "_in" + inward.toInt() + "_up" + upward.toInt() +
-                                        "_x" + event.rawX.toInt() + "_y" + event.rawY.toInt()
+                            // 两种时机接管：
+                            // 1. 扇形真的激活了（协调器置位）——兜底，保证菜单必然拿到流；
+                            // 2. 形状判定通过（下面）——提前接管，减少下层应用看到的位移（穿透）。
+                            if (CornerGestureRuntime.active) {
+                                claim(event, 0f, 0f, 0f, "ACTIVE")
+                            } else {
+                                val metrics =
+                                    android.content.res.Resources.getSystem().displayMetrics
+                                val density = metrics.density
+                                val moved =
+                                    kotlin.math.hypot(event.rawX - downX, event.rawY - downY)
+                                val isLeftSide = downX <= metrics.widthPixels / 2f
+                                val inward =
+                                    if (isLeftSide) event.rawX - downX else downX - event.rawX
+                                val upward = downY - event.rawY
+                                // 方向带：纯上滑（系统回桌面）与近乎水平（列表/进度条）都不算。
+                                val inBand =
+                                    inward > 0f &&
+                                        upward <= inward * VERTICAL_UPWARD_RATIO &&
+                                        upward >= inward * CornerGestureEngine.MIN_UPWARD_RATIO
+                                if (!inBand) {
+                                    monotonic = 0
+                                    lastInward = -1f
+                                    return@intercept chain.proceed()
+                                }
+                                // 单调性：点按的抖动是来回震荡的，内向位移不会连续多帧递增。
+                                if (inward > lastInward + 0.5f) monotonic++ else monotonic = 0
+                                lastInward = inward
+                                if (monotonic >= SHAPE_MONOTONIC_SAMPLES &&
+                                    inward >= density * SHAPE_INWARD_DP
+                                ) {
+                                    claim(event, moved, inward, upward, "SHAPE")
                                 }
                             }
                         }
@@ -126,6 +131,8 @@ internal class UahInputSuppressor(
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                         val wasSuppressing = suppressing
                         reset()
+                        // 本流已经结束：把运行时状态一并收掉，避免异常路径下一直停在「手势进行中」。
+                        if (wasSuppressing) CornerGestureRuntime.active = false
                         if (!wasSuppressing) return@intercept chain.proceed()
                         // 已经接管过这条流：抬手同样不再交给 UAH。
                         if (completion.tryFinish { receiver.finishInputEvent(event, true) }) {
@@ -151,6 +158,21 @@ internal class UahInputSuppressor(
         armedInTrigger = false
         downX = 0f
         downY = 0f
+        monotonic = 0
+        lastInward = -1f
+    }
+
+    /** 确认是角区手势，接管剩下的流；形状判定通过时同步置位运行时状态。 */
+    private fun claim(event: MotionEvent, moved: Float, inward: Float, upward: Float, why: String) {
+        suppressing = true
+        if (why == "SHAPE") CornerGestureRuntime.active = true
+        if (VerboseLog.enabled) {
+            ModuleLog.debug("Free") {
+                "UAH_CLAIM_" + why + "_at" + moved.toInt() + "PX" +
+                    "_in" + inward.toInt() + "_up" + upward.toInt() +
+                    "_x" + event.rawX.toInt() + "_y" + event.rawY.toInt()
+            }
+        }
     }
 
     private fun insideTrigger(event: MotionEvent): Boolean {
@@ -177,16 +199,18 @@ internal class UahInputSuppressor(
 
     private companion object {
         /**
-         * 接管 UAH 流的最小总位移（dp）。
+         * 形状判定的最小内向位移（dp）。
          *
-         * 3dp 太小：高密度机型上只有十几个像素，用户点按时的手抖就会被当成手势接管，
-         * UAH 后面的抬手/重投递全断，表现为「要点好几次」。6dp 在 4.3 密度上约 26px，
-         * 仍小于系统手势自己的 touchSlop（8dp≈35px），不会让系统先抢走。
+         * 约等于应用的 touchSlop，接管后下层最多收到这么多位移（几乎看不出滑动）。
          */
-        const val CLAIM_MOVE_DP = 6f
+        const val SHAPE_INWARD_DP = 8f
 
-        /** 接管要求的最小「内向」位移（dp）：角区手势是往里斜推，横向蹭、竖向划都不接管。 */
-        const val CLAIM_INWARD_DP = 5f
+        /**
+         * 形状判定要求连续多少帧「内向单调递增」。
+         *
+         * 点按的抖动是来回震荡的，内向位移不会连续多帧递增；真手势一定是单调的。
+         */
+        const val SHAPE_MONOTONIC_SAMPLES = 3
 
         /** 与 CornerGestureEngine 一致：向上位移超过向内位移这个倍数就当系统上滑。 */
         const val VERTICAL_UPWARD_RATIO = 3f
