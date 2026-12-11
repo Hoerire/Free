@@ -199,88 +199,62 @@ internal object NotificationIconOverrides {
     }
 
     /**
-     * CC 加速器：照原图标的「CC + 顶部飘带」重画。
+     * CC 加速器：直接描摹官方图标的标记（不是手摆的形状）。
      *
-     * 原图标是深底上的青绿双 C，左 C 大、右 C 小，顶上一条从左上起笔、
-     * 向右收成尖的飘带，底部还有"永久免费"宣传字（像素抠图只剩碎字）。
-     * 这里只画品牌标记：两个开口圆环 + 变宽的飘带。
+     * 数据来源 mipmap-xxhdpi/ic_launcher.png（144px）：取青色标记 → 1px 闭运算把飘带
+     * 渐变处的细缝接上 → Moore 轮廓跟踪 → RDP 抽稀 → 三点平滑三轮 → 按弧长重采样，
+     * 再整体除以 6 换算到 24 网格。两条轮廓分别是「左 C + 飘带」和「右 C + 尾巴」。
+     * 要重描：重跑描摹脚本覆盖 [CC_CONTOURS] 即可，不用动下面的函数。
      */
     private fun cc(): Path {
         ccPath?.let { return it }
-        val path = ring(7.6f, 13.2f, 5.8f, 3.6f, 11.9f, 14.7f)
-        path.op(ring(15.7f, 14.8f, 4.0f, 2.4f, 13.9f, 16.3f), Path.Op.UNION)
-        // 飘带：起笔粗 1.8，到右侧收成 0.2 的尖。
-        path.op(taperBand(4.6f, 7.4f, 11.8f, 1.0f, 20.6f, 5.2f, 1.8f, 0.2f), Path.Op.UNION)
+        val path = Path()
+        for (contour in CC_CONTOURS) {
+            path.moveTo(contour[0], contour[1])
+            var i = 2
+            while (i + 1 < contour.size) {
+                path.lineTo(contour[i], contour[i + 1])
+                i += 2
+            }
+            path.close()
+        }
         ccPath = path
         return path
     }
 
-    /**
-     * 沿二次曲线的变宽带：宽度从 [w0] 线性收到 [w1]（可为 0 收成尖）。
-     *
-     * 与 [archBand] 同一套采样思路，只是每帧按 t 变宽；用于飘带这类"起笔粗、收笔尖"的笔画。
-     */
-    private fun taperBand(
-        p0x: Float,
-        p0y: Float,
-        cx: Float,
-        cy: Float,
-        p2x: Float,
-        p2y: Float,
-        w0: Float,
-        w1: Float,
-    ): Path {
-        val steps = 32
-        val xs = FloatArray(steps + 1)
-        val ys = FloatArray(steps + 1)
-        val ws = FloatArray(steps + 1)
-        for (i in 0..steps) {
-            val t = i.toFloat() / steps
-            val m = 1f - t
-            xs[i] = m * m * p0x + 2f * m * t * cx + t * t * p2x
-            ys[i] = m * m * p0y + 2f * m * t * cy + t * t * p2y
-            ws[i] = (w0 * (1f - t) + w1 * t) / 2f
-        }
-        fun offset(i: Int, sign: Float): FloatArray {
-            val i0 = (i - 1).coerceAtLeast(0)
-            val i1 = (i + 1).coerceAtMost(steps)
-            val dx = xs[i1] - xs[i0]
-            val dy = ys[i1] - ys[i0]
-            val len = kotlin.math.hypot(dx, dy).takeIf { it > 0f } ?: 1f
-            return floatArrayOf(xs[i] - dy / len * ws[i] * sign, ys[i] + dx / len * ws[i] * sign)
-        }
-        val path = Path()
-        for (i in 0..steps) {
-            val o = offset(i, 1f)
-            if (i == 0) path.moveTo(o[0], o[1]) else path.lineTo(o[0], o[1])
-        }
-        for (i in steps downTo 0) {
-            val o = offset(i, -1f)
-            path.lineTo(o[0], o[1])
-        }
-        path.close()
-        return path
-    }
-
-    /** 带右侧开口的圆环（C 字）：外圆挖内圆，再切掉右侧一块当开口。 */
-    private fun ring(
-        cx: Float,
-        cy: Float,
-        outer: Float,
-        inner: Float,
-        gapTop: Float,
-        gapBottom: Float,
-    ): Path {
-        val path = Path()
-        path.addCircle(cx, cy, outer, Path.Direction.CW)
-        val hole = Path()
-        hole.addCircle(cx, cy, inner, Path.Direction.CW)
-        path.op(hole, Path.Op.DIFFERENCE)
-        val gap = Path()
-        gap.addRect(RectF(cx - 0.2f, gapTop, cx + outer + 1.0f, gapBottom), Path.Direction.CW)
-        path.op(gap, Path.Op.DIFFERENCE)
-        return path
-    }
+    private val CC_CONTOURS: Array<FloatArray> =
+        arrayOf(
+            floatArrayOf(
+                15.50f, 3.92f, 16.10f, 4.03f, 16.12f, 4.42f, 15.65f, 4.82f, 15.13f, 5.16f, 14.60f, 5.48f,
+                14.05f, 5.77f, 13.50f, 6.05f, 12.93f, 6.30f, 12.35f, 6.53f, 11.76f, 6.71f, 11.16f, 6.83f,
+                10.54f, 6.90f, 9.92f, 6.95f, 9.30f, 6.99f, 8.68f, 7.04f, 8.07f, 7.11f, 7.45f, 7.20f,
+                6.85f, 7.34f, 6.28f, 7.58f, 5.77f, 7.93f, 5.35f, 8.39f, 5.02f, 8.91f, 4.82f, 9.49f,
+                4.75f, 10.11f, 4.80f, 10.72f, 4.98f, 11.32f, 5.29f, 11.85f, 5.69f, 12.32f, 6.15f, 12.74f,
+                6.66f, 13.09f, 7.23f, 13.34f, 7.84f, 13.43f, 8.46f, 13.37f, 9.07f, 13.28f, 9.69f, 13.29f,
+                10.27f, 13.49f, 10.75f, 13.88f, 11.09f, 14.40f, 10.99f, 14.99f, 10.56f, 15.42f, 10.02f, 15.74f,
+                9.44f, 15.94f, 8.83f, 16.05f, 8.21f, 16.09f, 7.59f, 16.09f, 6.97f, 16.02f, 6.37f, 15.88f,
+                5.80f, 15.64f, 5.25f, 15.35f, 4.73f, 15.01f, 4.24f, 14.63f, 3.78f, 14.22f, 3.34f, 13.79f,
+                2.93f, 13.32f, 2.57f, 12.81f, 2.27f, 12.27f, 2.06f, 11.69f, 1.95f, 11.08f, 1.91f, 10.46f,
+                1.93f, 9.84f, 2.01f, 9.23f, 2.19f, 8.63f, 2.43f, 8.07f, 2.74f, 7.53f, 3.09f, 7.02f,
+                3.49f, 6.54f, 3.92f, 6.09f, 4.37f, 5.67f, 4.86f, 5.29f, 5.38f, 4.95f, 5.94f, 4.68f,
+                6.53f, 4.51f, 7.15f, 4.43f, 7.76f, 4.40f, 8.38f, 4.41f, 9.00f, 4.45f, 9.62f, 4.52f,
+                10.23f, 4.62f, 10.85f, 4.70f, 11.46f, 4.75f, 12.08f, 4.74f, 12.70f, 4.65f, 12.91f, 4.24f,
+                12.94f, 3.76f, 13.53f, 3.59f, 14.15f, 3.49f, 14.76f, 3.41f, 15.38f, 3.34f,
+            ),
+            floatArrayOf(
+                16.12f, 7.79f, 16.63f, 8.12f, 16.86f, 8.68f, 16.58f, 9.21f, 16.03f, 9.49f, 15.43f, 9.61f,
+                14.83f, 9.78f, 14.34f, 10.15f, 13.94f, 10.62f, 13.67f, 11.18f, 13.57f, 11.79f, 13.62f, 12.41f,
+                13.85f, 12.98f, 14.27f, 13.43f, 14.81f, 13.74f, 15.40f, 13.92f, 16.02f, 13.96f, 16.63f, 13.88f,
+                17.22f, 13.68f, 17.75f, 13.37f, 18.21f, 12.95f, 18.65f, 12.52f, 19.14f, 12.13f, 19.66f, 11.81f,
+                20.23f, 11.55f, 20.82f, 11.37f, 21.44f, 11.31f, 21.66f, 11.70f, 21.24f, 12.16f, 20.80f, 12.60f,
+                20.37f, 13.05f, 19.98f, 13.53f, 19.62f, 14.04f, 19.27f, 14.54f, 18.84f, 15.00f, 18.37f, 15.39f,
+                17.84f, 15.72f, 17.27f, 15.95f, 16.65f, 16.03f, 16.04f, 16.00f, 15.42f, 15.91f, 14.82f, 15.75f,
+                14.24f, 15.53f, 13.69f, 15.26f, 13.17f, 14.93f, 12.69f, 14.53f, 12.26f, 14.08f, 11.92f, 13.57f,
+                11.69f, 12.99f, 11.59f, 12.38f, 11.57f, 11.76f, 11.63f, 11.14f, 11.77f, 10.54f, 12.02f, 9.97f,
+                12.34f, 9.44f, 12.71f, 8.95f, 13.15f, 8.51f, 13.65f, 8.15f, 14.21f, 7.88f, 14.81f, 7.71f,
+                15.42f, 7.66f,
+            ),
+        )
 
     /**
      * 软件更新通知的识别：包名优先，其次看 channel/tag/category 里的关键词。
