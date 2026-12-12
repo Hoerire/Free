@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="window_background">#FF000000</color>
+    <!-- 深色模式：图标背景转黑，前景的薄荷/珊瑚图形直接压在黑底上。 -->
+    <color name="ic_launcher_background_color">#FF000000</color>
 </resources>

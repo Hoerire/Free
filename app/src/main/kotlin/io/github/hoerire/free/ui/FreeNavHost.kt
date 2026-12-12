@@ -11,6 +11,7 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Modifier
+import io.github.hoerire.free.config.StatusTickerIconMode
 import io.github.hoerire.free.apps.SelectableEntry
 import io.github.hoerire.free.config.OutsideTapCloseMode
 import io.github.hoerire.free.config.PinnedTarget
@@ -142,7 +143,7 @@ internal fun FreeNavHost(
     onFloatHandleMaxCountChange: (Int) -> Unit,
     onNetSpeedRefreshChange: (Boolean) -> Unit,
     // 通知图标单色（系统相关 → 状态图标）。
-    onMonoNotificationIconsChange: (Boolean) -> Unit,
+    onNotificationIconStyleChange: (StatusTickerIconMode) -> Unit,
     // 隐藏图标（系统相关 → 状态图标 → 隐藏图标）。
     onHiddenStatusIconsChange: (List<String>) -> Unit,
     onLongPressMuteChange: (Boolean) -> Unit,
@@ -364,7 +365,7 @@ internal fun FreeNavHost(
                     onFloatHandleMaxCountChange = onFloatHandleMaxCountChange,
                     onNavigateToAutoDock = navigateToAutoDock,
                     onNetSpeedRefreshChange = onNetSpeedRefreshChange,
-                    onMonoNotificationIconsChange = onMonoNotificationIconsChange,
+                    onNotificationIconStyleChange = onNotificationIconStyleChange,
                     onHiddenStatusIconsChange = onHiddenStatusIconsChange,
                 )
             AppRoute.RadialEffect ->

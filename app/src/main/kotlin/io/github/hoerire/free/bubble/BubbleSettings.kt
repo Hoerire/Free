@@ -51,6 +51,8 @@ internal data class BubbleSettings(
     /** 滚动通知左侧图标：跟随系统 / 单色图标（单色复用「单色通知」的取图）。 */
     val statusTickerIconMode: StatusTickerIconMode =
         ModulePreferences.DEFAULT_STATUS_TICKER_ICON_MODE,
+    /** 状态栏短消息停留时长（秒）：只对不滚动的短通知生效。 */
+    val statusTickerDwellSeconds: Int = ModulePreferences.DEFAULT_STATUS_TICKER_DWELL_SECONDS,
     /** 免打扰：三种场景各自独立，见 [BubbleEnvironmentGate]。 */
     val skipForeground: Boolean = ModulePreferences.DEFAULT_BUBBLE_SKIP_FOREGROUND,
     val skipGame: Boolean = ModulePreferences.DEFAULT_BUBBLE_SKIP_GAME,
@@ -118,6 +120,7 @@ internal data class BubbleSettings(
                 statusScrollSpeed = ModulePreferences.DEFAULT_STATUS_SCROLL_SPEED,
                 statusScrollExcluded = emptySet(),
                 statusTickerIconMode = ModulePreferences.DEFAULT_STATUS_TICKER_ICON_MODE,
+                statusTickerDwellSeconds = ModulePreferences.DEFAULT_STATUS_TICKER_DWELL_SECONDS,
                 suggestionsActive = false,
             )
 
@@ -148,6 +151,8 @@ internal data class BubbleSettings(
                     ModulePreferences.coerceStatusScrollSpeed(snapshot.statusScrollSpeed),
                 statusScrollExcluded = snapshot.statusScrollExcluded.toSet(),
                 statusTickerIconMode = snapshot.statusTickerIconMode,
+                statusTickerDwellSeconds =
+                    ModulePreferences.coerceStatusTickerDwellSeconds(snapshot.statusTickerDwellSeconds),
                 skipForeground = snapshot.bubbleSkipForeground,
                 skipGame = snapshot.bubbleSkipGame,
                 skipLocked = snapshot.bubbleSkipLocked,

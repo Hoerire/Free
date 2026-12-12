@@ -234,8 +234,10 @@
     <string name="external_handle_summary">沉浸式隐藏全面屏手势和小窗指示条，触摸恢复显示</string>
     <string name="net_speed_refresh_title">网速刷新</string>
     <string name="net_speed_refresh_summary">按真实速率刷新状态栏网速；需先在系统设置里打开网速显示</string>
-    <string name="mono_notification_icons_title">单色通知</string>
-    <string name="mono_notification_icons_summary">通知小图标统一为单色，跟随系统明暗变化</string>
+    <string name="mono_notification_icons_title">通知图标</string>
+    <string name="mono_notification_icons_summary">通知小图标的显示方式</string>
+    <string name="notification_icon_style_system">跟随系统</string>
+    <string name="notification_icon_style_mono">单色图标</string>
     <!-- 系统相关 → 状态图标：网速刷新从总览页搬进来。 -->
     <string name="status_icons_title">状态图标</string>
     <string name="status_icons_entry_summary">网速刷新 · 状态栏图标</string>
@@ -370,12 +372,15 @@
 
     <string name="bubble_status_scroll_enabled_title">接管通知</string>
     <string name="bubble_status_scroll_enabled_summary">通知内容在时钟位置滚动</string>
+    <string name="bubble_status_scroll_dwell_title">停留时长</string>
+    <string name="bubble_status_scroll_dwell_summary">状态栏短消息停留时长</string>
+    <string name="bubble_status_scroll_dwell_value">%1$d 秒</string>
     <string name="bubble_status_scroll_rounds_title">滚动轮数</string>
     <string name="bubble_status_scroll_rounds_summary">1–5 轮，每轮滚完一遍</string>
     <string name="bubble_status_scroll_speed_title">滚动速度</string>
     <string name="bubble_status_scroll_speed_summary">%1$d px/秒，越大越快</string>
-    <string name="bubble_status_scroll_icon_title">图标样式</string>
-    <string name="bubble_status_scroll_icon_summary">滚动通知应用图标样式</string>
+    <string name="bubble_status_scroll_icon_title">通知图标</string>
+    <string name="bubble_status_scroll_icon_summary">滚动通知的通知图标</string>
     <string name="bubble_status_scroll_icon_system">跟随系统</string>
     <string name="bubble_status_scroll_icon_mono">单色图标</string>
 

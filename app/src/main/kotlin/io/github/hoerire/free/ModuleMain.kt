@@ -93,7 +93,7 @@ class ModuleMain : XposedModule() {
                     // 网速刷新：接管状态栏网速的数值来源与刷新频率（SystemUI 侧每秒 ticker）。
                     "_netSpeed" + settings.netSpeedRefreshEffective +
                     // 通知图标单色：跟随系统通知图标颜色，压掉应用彩色小图标。
-                    "_mono" + settings.monoNotificationIconsEffective +
+                    "_notifstyle" + settings.notificationIconStyleEffective.storedValue +
                     // 隐藏图标：收起状态栏时隐藏的图标个数（0 = 不隐藏）。
                     "_hideIcons" + settings.hiddenStatusIcons.size +
                     // 底角手势总闸：关掉后抢流/防穿透/桌面接管都不参与，排查时先看这一位。

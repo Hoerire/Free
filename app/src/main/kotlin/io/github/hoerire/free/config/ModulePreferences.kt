@@ -94,7 +94,16 @@ internal object ModulePreferences {
      * 不自己判壁纸：颜色直接用系统已经为通知图标算好的 tint（亮页黑 / 暗页亮），
      * 系统变化时重新上色。默认关闭，用户可在「系统增强 → 状态图标」打开。
      */
+    /** 旧版布尔开关，仅用于迁移到 [KEY_NOTIFICATION_ICON_STYLE]。 */
     const val KEY_MONO_NOTIFICATION_ICONS = "mono_notification_icons_v1"
+
+    /**
+     * 通知图标（状态栏小图标）：跟随系统 / 单色图标。
+     *
+     * 与滚动通知的 `status_ticker_icon_mode_v1` **取值相同但设置独立**：
+     * 两处的渲染共用一套代码，配置各存各的。
+     */
+    const val KEY_NOTIFICATION_ICON_STYLE = "notification_icon_style_v1"
 
     /**
      * 隐藏状态栏图标：逗号分隔的图标键（见 [StatusIconOption]）。
@@ -424,6 +433,12 @@ internal object ModulePreferences {
      */
     const val KEY_STATUS_TICKER_ICON_MODE = "status_ticker_icon_mode_v1"
     /**
+     * 状态栏**短消息**的停留时长（秒）。
+     *
+     * 只对不滚动的短通知生效：长通知滚完就收，不受这个值影响。
+     */
+    const val KEY_STATUS_TICKER_DWELL_SECONDS = "status_ticker_dwell_seconds_v1"
+    /**
      * 免打扰：三种场景下不出气泡与建议。
      *
      * - 当前应用：通知/建议指向正在使用的应用时没有信息增量；
@@ -528,6 +543,11 @@ internal object ModulePreferences {
     const val DEFAULT_STATUS_SCROLL_SPEED = 150
     const val MIN_STATUS_SCROLL_SPEED = 40
     const val MAX_STATUS_SCROLL_SPEED = 300
+
+    /** 短消息停留时长区间（秒）：默认沿用一直以来的 5 秒。 */
+    const val DEFAULT_STATUS_TICKER_DWELL_SECONDS = 5
+    const val MIN_STATUS_TICKER_DWELL_SECONDS = 1
+    const val MAX_STATUS_TICKER_DWELL_SECONDS = 15
     private const val MAX_BUBBLE_WHITELIST = 200
 
     fun coerceBubbleSizePercent(value: Int): Int =
@@ -550,6 +570,9 @@ internal object ModulePreferences {
 
     fun coerceStatusScrollSpeed(value: Int): Int =
         value.coerceIn(MIN_STATUS_SCROLL_SPEED, MAX_STATUS_SCROLL_SPEED)
+
+    fun coerceStatusTickerDwellSeconds(value: Int): Int =
+        value.coerceIn(MIN_STATUS_TICKER_DWELL_SECONDS, MAX_STATUS_TICKER_DWELL_SECONDS)
 
     /** 隐藏图标名单：逗号分隔、去重、忽略未知键。 */
     fun decodeStatusIcons(raw: String?): List<String> =
@@ -606,6 +629,7 @@ internal object ModulePreferences {
     const val DEFAULT_EXTERNAL_HANDLE_ENABLED = false
     const val DEFAULT_NET_SPEED_REFRESH = false
     const val DEFAULT_MONO_NOTIFICATION_ICONS = false
+    val DEFAULT_NOTIFICATION_ICON_STYLE = StatusTickerIconMode.FollowSystem
     const val DEFAULT_PAUSE_IN_LANDSCAPE = true
     const val DEFAULT_PAUSE_IN_GAME_MODE = true
     const val DEFAULT_PAUSE_IN_KEYBOARD = false

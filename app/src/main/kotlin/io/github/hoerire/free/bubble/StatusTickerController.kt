@@ -119,18 +119,43 @@ internal class StatusTickerController(
         if (overlay?.isShowing() == true) {
             if (sbn.key != null && sbn.key == tickingKey) return
             pending =
-                PendingTicker(identity, text, icon, config.statusScrollRounds, config.statusScrollSpeed)
+                PendingTicker(
+                    identity,
+                    text,
+                    icon,
+                    config.statusScrollRounds,
+                    config.statusScrollSpeed,
+                    config.statusTickerIconMode,
+                    config.statusTickerDwellSeconds,
+                )
             runCatching { overlay?.finishCurrentRoundSoon() }
             return
         }
         val target = root
         if (target == null) {
             pending =
-                PendingTicker(identity, text, icon, config.statusScrollRounds, config.statusScrollSpeed)
+                PendingTicker(
+                    identity,
+                    text,
+                    icon,
+                    config.statusScrollRounds,
+                    config.statusScrollSpeed,
+                    config.statusTickerIconMode,
+                    config.statusTickerDwellSeconds,
+                )
             ensureScanner()
             return
         }
-        show(target, identity, text, icon, config.statusScrollRounds, config.statusScrollSpeed)
+        show(
+            target,
+            identity,
+            text,
+            icon,
+            config.statusScrollRounds,
+            config.statusScrollSpeed,
+            config.statusTickerIconMode,
+            config.statusTickerDwellSeconds,
+        )
     }
 
     /** 设置关闭/模块关闭时立刻收回，正显示的那条也一起停。 */
@@ -224,6 +249,8 @@ internal class StatusTickerController(
         icon: Drawable?,
         rounds: Int,
         speed: Int,
+        iconMode: StatusTickerIconMode,
+        dwellSeconds: Int,
     ) {
         if (ShadePanelState.isExpanded) return
         if (previewGate.blocks(identity)) return
@@ -235,8 +262,17 @@ internal class StatusTickerController(
             .onFailure { logger("STATUS_TICKER_ATTACH_FAILED", it) }
         // 应用身份用左侧固定的图标表示；文字只滚标题和正文（见 buildText）。
         // 图标风格由「通知图标」选项决定：单色复用「单色通知」的取图，但那个开关关着也照用。
-        val mono = settings().statusTickerIconMode == StatusTickerIconMode.Monochrome
-        runCatching { view.show(text, icon, rounds, speed, mono, identity.packageName) }
+        runCatching {
+            view.show(
+                text = text,
+                icon = icon,
+                rounds = rounds,
+                speedPxPerSecond = speed,
+                iconMode = iconMode,
+                pkg = identity.packageName,
+                dwellSeconds = dwellSeconds,
+            )
+        }
             .onFailure { logger("STATUS_TICKER_SHOW_FAILED", it) }
         tickingIdentity = identity
     }
@@ -250,7 +286,16 @@ internal class StatusTickerController(
         val next = pending ?: return
         pending = null
         val host = root ?: return
-        show(host, next.identity, next.text, next.icon, next.rounds, next.speed)
+        show(
+            host,
+            next.identity,
+            next.text,
+            next.icon,
+            next.rounds,
+            next.speed,
+            next.iconMode,
+            next.dwellSeconds,
+        )
     }
 
     /** 滚动的文字部分：标题 + 正文；重复的会话名由 [StatusTickerText] 去掉。 */
@@ -278,6 +323,8 @@ internal class StatusTickerController(
                 pendingNow.icon,
                 pendingNow.rounds,
                 pendingNow.speed,
+                pendingNow.iconMode,
+                pendingNow.dwellSeconds,
             )
         } else {
             runCatching { overlay?.attachTo(host) }
@@ -460,6 +507,8 @@ internal class StatusTickerController(
         val icon: Drawable?,
         val rounds: Int,
         val speed: Int,
+        val iconMode: StatusTickerIconMode,
+        val dwellSeconds: Int,
     ) {
         val key: String? get() = identity.notificationKey
     }

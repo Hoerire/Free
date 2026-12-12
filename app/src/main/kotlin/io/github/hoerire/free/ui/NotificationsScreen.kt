@@ -7,6 +7,7 @@ import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Speed
@@ -209,6 +210,26 @@ internal fun NotificationsScreen(
                                 startAction = {
                                     PreferenceIcon(Icons.Rounded.Notifications, masterEditable)
                                 },
+                            )
+                            // 停留时长：只对不滚动的短通知生效，长通知滚完就收。
+                            RemoteDpSliderPreference(
+                                icon = Icons.Rounded.Timer,
+                                confirmedValue = state.settings.statusTickerDwellSeconds,
+                                isUpdating = state.isUpdating,
+                                enabled = masterEditable && state.settings.statusScrollEnabled,
+                                title = stringResource(R.string.bubble_status_scroll_dwell_title),
+                                summary = stringResource(R.string.bubble_status_scroll_dwell_summary),
+                                minDp = ModulePreferences.MIN_STATUS_TICKER_DWELL_SECONDS,
+                                maxDp = ModulePreferences.MAX_STATUS_TICKER_DWELL_SECONDS,
+                                coerceDp = ModulePreferences::coerceStatusTickerDwellSeconds,
+                                onPreviewChange = {},
+                                onCommit = { value ->
+                                    onBubbleSettingsChange {
+                                        it.copy(statusTickerDwellSeconds = value)
+                                    }
+                                },
+                                showDpUnit = false,
+                                valueUnitRes = R.string.bubble_status_scroll_dwell_value,
                             )
                             RemoteDpSliderPreference(
                                 icon = Icons.Rounded.Layers,

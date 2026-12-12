@@ -17,6 +17,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewParent
 import android.widget.ImageView
+import io.github.hoerire.free.config.StatusTickerIconMode
 import io.github.hoerire.free.log.ModuleLog
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
@@ -108,7 +109,9 @@ internal class NotificationIconMonoHook(
         runCatching { hookImageView(classLoader) }.onFailure {
             ModuleLog.warn("MONO_ICON_IMAGE_HOOK_FAILED", it)
         }
-        configuration.observe { snapshot -> setEnabled(snapshot.monoNotificationIconsEffective) }
+        configuration.observe { snapshot ->
+            setEnabled(snapshot.notificationIconStyleEffective == StatusTickerIconMode.Monochrome)
+        }
         ModuleLog.info("MONO_ICON_INSTALLED_6")
     }
 

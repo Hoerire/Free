@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Contrast
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.CropPortrait
 import androidx.compose.material.icons.rounded.ElectricalServices
 import androidx.compose.material.icons.rounded.Gesture
@@ -23,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import io.github.hoerire.free.R
 import io.github.hoerire.free.config.ModulePreferences
+import io.github.hoerire.free.config.StatusTickerIconMode
 import io.github.hoerire.free.config.PredictiveBackMode
 import io.github.hoerire.free.config.StatusIconOption
 import io.github.hoerire.free.framework.FrameworkConnectionState
@@ -78,7 +80,7 @@ internal fun SystemEnhanceScreen(
     onNavigateToAutoDock: () -> Unit,
     onNetSpeedRefreshChange: (Boolean) -> Unit,
     // 通知图标单色：跟随系统当前通知图标颜色，压掉应用自带的彩色。
-    onMonoNotificationIconsChange: (Boolean) -> Unit,
+    onNotificationIconStyleChange: (StatusTickerIconMode) -> Unit,
     // 隐藏图标：收起时隐藏选中的状态图标，下拉面板展开后恢复。
     onHiddenStatusIconsChange: (List<String>) -> Unit,
 ) {
@@ -201,13 +203,26 @@ internal fun SystemEnhanceScreen(
                                 startAction = { PreferenceIcon(Icons.Rounded.Speed, enabled) },
                             )
                             // 通知图标单色：颜色直接复用系统当前通知图标 tint，不自己判壁纸。
-                            SwitchPreference(
-                                checked = state.settings.monoNotificationIcons,
-                                onCheckedChange = onMonoNotificationIconsChange,
+                            // 通知样式：跟随系统 / 单色图标 / 跟随主题。
+                            // 与「滚动通知 → 通知图标」取值相同、**设置独立**（各存各的键）。
+                            ListChoicePreference(
                                 title = stringResource(R.string.mono_notification_icons_title),
-                                summary = stringResource(R.string.mono_notification_icons_summary),
+                                icon = { PreferenceIcon(Icons.Rounded.Image, enabled) },
+                                selected = state.settings.notificationIconStyle,
+                                values = StatusTickerIconMode.entries,
+                                valueText = {
+                                    stringResource(
+                                        when (it) {
+                                            StatusTickerIconMode.FollowSystem ->
+                                                R.string.notification_icon_style_system
+                                            StatusTickerIconMode.Monochrome ->
+                                                R.string.notification_icon_style_mono
+                                        },
+                                    )
+                                },
+                                onSelected = onNotificationIconStyleChange,
                                 enabled = enabled,
-                                startAction = { PreferenceIcon(Icons.Rounded.Contrast, enabled) },
+                                description = stringResource(R.string.mono_notification_icons_summary),
                             )
                             // 隐藏图标：收起时隐藏选中图标，下拉面板展开后恢复。
                             ArrowPreference(

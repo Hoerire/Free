@@ -119,8 +119,8 @@ internal class FrameworkConnectionRepository(private val context: Context) {
         updateSettings { it.copy(netSpeedRefresh = enabled) }
 
     /** 通知图标单色：把应用彩色小图标压成系统当前的通知图标颜色。 */
-    fun setMonoNotificationIcons(enabled: Boolean) =
-        updateSettings { it.copy(monoNotificationIcons = enabled) }
+    fun setNotificationIconStyle(style: io.github.hoerire.free.config.StatusTickerIconMode) =
+        updateSettings { it.copy(notificationIconStyle = style) }
 
     /** 隐藏图标：状态栏收起时隐藏这些图标，面板展开后恢复显示。 */
     fun setHiddenStatusIcons(keys: List<String>) =

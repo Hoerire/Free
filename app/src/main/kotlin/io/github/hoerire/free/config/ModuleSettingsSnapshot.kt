@@ -37,8 +37,8 @@ internal data class ModuleSettingsSnapshot(
         ModulePreferences.DEFAULT_EXTERNAL_HANDLE_ENABLED,
     /** 网速刷新：每秒自己采样并接管状态栏网速的数值来源与刷新频率。 */
     val netSpeedRefresh: Boolean = ModulePreferences.DEFAULT_NET_SPEED_REFRESH,
-    /** 通知图标单色：把应用彩色小图标压成系统当前的通知图标颜色。 */
-    val monoNotificationIcons: Boolean = ModulePreferences.DEFAULT_MONO_NOTIFICATION_ICONS,
+    /** 通知图标：跟随系统 / 单色图标（与滚动通知的图标选项取值相同、设置独立）。 */
+    val notificationIconStyle: StatusTickerIconMode = ModulePreferences.DEFAULT_NOTIFICATION_ICON_STYLE,
     val pauseInLandscape: Boolean = ModulePreferences.DEFAULT_PAUSE_IN_LANDSCAPE,
     val pauseInGameMode: Boolean = ModulePreferences.DEFAULT_PAUSE_IN_GAME_MODE,
     /** 屏蔽键盘：输入法弹出时暂停菜单手势（默认关闭）。 */
@@ -194,6 +194,8 @@ internal data class ModuleSettingsSnapshot(
      */
     val statusTickerIconMode: StatusTickerIconMode =
         ModulePreferences.DEFAULT_STATUS_TICKER_ICON_MODE,
+    /** 状态栏短消息停留时长（秒）：长通知滚完即收，不看这个值。 */
+    val statusTickerDwellSeconds: Int = ModulePreferences.DEFAULT_STATUS_TICKER_DWELL_SECONDS,
     /** 免打扰：当前应用 / 游戏 / 锁屏与息屏三种场景各自独立。 */
     val bubbleSkipForeground: Boolean = ModulePreferences.DEFAULT_BUBBLE_SKIP_FOREGROUND,
     val bubbleSkipGame: Boolean = ModulePreferences.DEFAULT_BUBBLE_SKIP_GAME,
@@ -317,8 +319,9 @@ internal data class ModuleSettingsSnapshot(
     /** 网速刷新属于「系统相关」，只跟模块总开关走。 */
     val netSpeedRefreshEffective: Boolean get() = enabled && netSpeedRefresh
 
-    /** 通知图标单色属于「系统相关」，只跟模块总开关走。 */
-    val monoNotificationIconsEffective: Boolean get() = enabled && monoNotificationIcons
+    /** 通知图标属于「系统相关」，只跟模块总开关走。 */
+    val notificationIconStyleEffective: StatusTickerIconMode
+        get() = if (enabled) notificationIconStyle else StatusTickerIconMode.FollowSystem
 
     /** 内容拖拽属于「系统相关」，只跟模块总开关走；名单为空即关。 */
     val dragUnlockActive: Boolean get() = enabled && dragUnlockPackages.isNotEmpty()
@@ -554,6 +557,10 @@ internal data class ModuleSettingsSnapshot(
                 ModulePreferences.KEY_STATUS_TICKER_ICON_MODE,
                 statusTickerIconMode.storedValue,
             )
+            .putInt(
+                ModulePreferences.KEY_STATUS_TICKER_DWELL_SECONDS,
+                ModulePreferences.coerceStatusTickerDwellSeconds(statusTickerDwellSeconds),
+            )
             .putBoolean(ModulePreferences.KEY_BUBBLE_AUTO_DISMISS, bubbleAutoDismiss)
             .putBoolean(
                 ModulePreferences.KEY_BUBBLE_DISMISS_ON_TIMEOUT,
@@ -616,9 +623,9 @@ internal data class ModuleSettingsSnapshot(
                 ModulePreferences.KEY_NET_SPEED_REFRESH,
                 netSpeedRefresh,
             )
-            .putBoolean(
-                ModulePreferences.KEY_MONO_NOTIFICATION_ICONS,
-                monoNotificationIcons,
+            .putInt(
+                ModulePreferences.KEY_NOTIFICATION_ICON_STYLE,
+                notificationIconStyle.storedValue,
             )
         if (pinsSaved) {
             editor.putString(
@@ -706,11 +713,22 @@ internal data class ModuleSettingsSnapshot(
                     ModulePreferences.KEY_NET_SPEED_REFRESH,
                     ModulePreferences.DEFAULT_NET_SPEED_REFRESH,
                 )
-            val monoNotificationIcons =
-                preferences.getBoolean(
-                    ModulePreferences.KEY_MONO_NOTIFICATION_ICONS,
-                    ModulePreferences.DEFAULT_MONO_NOTIFICATION_ICONS,
-                )
+            val notificationIconStyle =
+                if (preferences.contains(ModulePreferences.KEY_NOTIFICATION_ICON_STYLE)) {
+                    StatusTickerIconMode.fromStoredValue(
+                        preferences.getInt(ModulePreferences.KEY_NOTIFICATION_ICON_STYLE, 0),
+                    )
+                } else if (
+                    preferences.getBoolean(
+                        ModulePreferences.KEY_MONO_NOTIFICATION_ICONS,
+                        ModulePreferences.DEFAULT_MONO_NOTIFICATION_ICONS,
+                    )
+                ) {
+                    // 旧版是布尔开关：开着就迁移成「单色图标」。
+                    StatusTickerIconMode.Monochrome
+                } else {
+                    ModulePreferences.DEFAULT_NOTIFICATION_ICON_STYLE
+                }
             val hasTargets = preferences.contains(ModulePreferences.KEY_PINNED_TARGETS)
             val pinsSaved = hasTargets || preferences.contains(ModulePreferences.KEY_CORNER_PINS)
             val pins = if (hasTargets) {
@@ -798,7 +816,7 @@ internal data class ModuleSettingsSnapshot(
                 handleSwipeUpToMiniEnabled = handleSwipeUpToMiniEnabled,
                 externalHandleEnabled = externalHandleEnabled,
                 netSpeedRefresh = netSpeedRefresh,
-                monoNotificationIcons = monoNotificationIcons,
+                notificationIconStyle = notificationIconStyle,
                 pauseInLandscape = preferences.getBoolean(
                     ModulePreferences.KEY_PAUSE_IN_LANDSCAPE,
                     ModulePreferences.DEFAULT_PAUSE_IN_LANDSCAPE,
@@ -1062,6 +1080,12 @@ internal data class ModuleSettingsSnapshot(
                             ModulePreferences.DEFAULT_STATUS_TICKER_ICON_MODE.storedValue,
                         ),
                     ),
+                statusTickerDwellSeconds = ModulePreferences.coerceStatusTickerDwellSeconds(
+                    preferences.getInt(
+                        ModulePreferences.KEY_STATUS_TICKER_DWELL_SECONDS,
+                        ModulePreferences.DEFAULT_STATUS_TICKER_DWELL_SECONDS,
+                    ),
+                ),
                 suggestionsEnabled = preferences.getBoolean(
                     ModulePreferences.KEY_SUGGESTIONS_ENABLED,
                     ModulePreferences.DEFAULT_SUGGESTIONS_ENABLED,

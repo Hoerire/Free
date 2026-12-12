@@ -17,6 +17,7 @@ import android.os.SystemClock
 import android.graphics.drawable.Drawable
 import android.text.TextPaint
 import io.github.hoerire.free.config.ModulePreferences
+import io.github.hoerire.free.config.StatusTickerIconMode
 import io.github.hoerire.free.hook.ShadePanelState
 import io.github.hoerire.free.log.ModuleLog
 import android.util.TypedValue
@@ -90,14 +91,17 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
 
     private var pendingText: String? = null
     private var pendingIcon: Drawable? = null
-    private var pendingIconMono = false
+    private var pendingIconMode: StatusTickerIconMode = StatusTickerIconMode.FollowSystem
     private var pendingIconPkg: String? = null
+
+    /** 短消息停留时长（毫秒）：长通知滚完即收，不看这个值。 */
+    private var dwellMillis = STATUS_TICKER_DWELL_MS
     private var hasPending = false
 
     /** 滚动条左侧固定显示的通知图标（不参与滚动）。 */
     private var tickerIconDrawable: Drawable? = null
-    /** 这条图标是否按「单色图标」模式绘制（与「单色通知」开关无关）。 */
-    private var tickerIconMono = false
+    /** 这条图标的样式：跟随系统 / 单色 / 跟随主题（后两者都走「单色通知」的取图）。 */
+    private var tickerIconMode: StatusTickerIconMode = StatusTickerIconMode.FollowSystem
     private var tickerIconPkg: String? = null
     /** 滚动期间被临时隐藏的邻居（时钟 / 通知图标组）及其原始状态。 */
     private val hiddenPeers = ArrayList<HiddenPeer>()
@@ -388,14 +392,14 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         if (hasPending) {
             val text = pendingText ?: ""
             val icon = pendingIcon
-            val mono = pendingIconMono
+            val mode = pendingIconMode
             val pkg = pendingIconPkg
             hasPending = false
             pendingText = null
             pendingIcon = null
-            pendingIconMono = false
+            pendingIconMode = StatusTickerIconMode.FollowSystem
             pendingIconPkg = null
-            show(text, icon, monoIcon = mono, pkg = pkg)
+            show(text, icon, iconMode = mode, pkg = pkg, dwellSeconds = (dwellMillis / 1000L).toInt())
         }
         registerExclusivityListener()
         // SystemUI 可能晚一帧才量完状态栏宿主：那时再布局一次，用上真实宿主边界。
@@ -772,7 +776,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         val rounds = displayRounds
         val speed = scrollPxPerSecond.toInt()
         val icon = tickerIconDrawable
-        val mono = tickerIconMono
+        val mode = tickerIconMode
         val pkg = tickerIconPkg
         val callback = finishedAction
         finishedAction = null
@@ -782,7 +786,9 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         val restart = Runnable {
             hostRestart = null
             if (!hasText && !ShadePanelState.isExpanded) {
-                runCatching { show(text, icon, rounds, speed, mono, pkg) }
+                runCatching {
+                    show(text, icon, rounds, speed, mode, pkg, (dwellMillis / 1000L).toInt())
+                }
             }
         }
         hostRestart = restart
@@ -881,8 +887,8 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         ticker.paint.typeface = face
         // 单色图标跟着状态栏文字色走：深色壁纸/主题切换时重新上一遍色，
         // 否则会出现「文字变白、图标还是黑的」。
-        if (colorChanged && tickerIconMono) {
-            tickerIconDrawable?.let { ticker.icon = bitmapForIcon(it, true, tickerIconPkg) }
+        if (colorChanged && tickerIconMode != StatusTickerIconMode.FollowSystem) {
+            tickerIconDrawable?.let { ticker.icon = bitmapForIcon(it, tickerIconMode, tickerIconPkg) }
         }
         // 字号/字体变了，文本宽度要重新量。
         ticker.refreshWidth()
@@ -893,10 +899,12 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         icon: Drawable? = null,
         rounds: Int = 1,
         speedPxPerSecond: Int = ModulePreferences.DEFAULT_STATUS_SCROLL_SPEED,
-        /** 单色图标：复用「单色通知」的取图（不看那个开关）。 */
-        monoIcon: Boolean = false,
+        /** 通知图标：跟随系统 / 单色图标。 */
+        iconMode: StatusTickerIconMode = StatusTickerIconMode.FollowSystem,
         /** 图标所属包名：单色取图要用它找自适应图标的前景层。 */
         pkg: String? = null,
+        /** 短消息停留时长（秒）：只在不滚动时生效。 */
+        dwellSeconds: Int = ModulePreferences.DEFAULT_STATUS_TICKER_DWELL_SECONDS,
     ) {
         // 面板展开时绝不启动：通知可能在面板里刚被阅读过，收起后更不该凭旧状态冒出来。
         if (ShadePanelState.isExpanded) {
@@ -910,7 +918,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         if (currentHost == null) {
             pendingText = text
             pendingIcon = icon
-            pendingIconMono = monoIcon
+            pendingIconMode = iconMode
             pendingIconPkg = pkg
             hasPending = true
             return
@@ -921,9 +929,11 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         handler.removeCallbacks(panelRestoreCheck)
         // 左侧图标（不滚）：先换好，后面的可视宽度计算要把它的槽位扣掉。
         tickerIconDrawable = icon
-        tickerIconMono = monoIcon
+        tickerIconMode = iconMode
         tickerIconPkg = pkg
-        ticker.icon = icon?.let { bitmapForIcon(it, monoIcon, pkg) }
+        ticker.icon = icon?.let { bitmapForIcon(it, iconMode, pkg) }
+        dwellMillis =
+            ModulePreferences.coerceStatusTickerDwellSeconds(dwellSeconds) * 1000L
         // 分辨率/密度/宿主尺寸可能在两条滚动之间变过：每次显示都按当前几何重排一次，
         // 不能沿用上一条留下的 top/height（改分辨率后时钟位置和状态栏高度都会变）。
         applyTickerBounds()
@@ -953,7 +963,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         handler.removeCallbacks(removeAction)
         if (!scrollActive) {
             // 短通知没有滚动结束回调，需要单独安排可见时长和移除。
-            handler.postDelayed(removeAction, STATUS_TICKER_DWELL_MS)
+            handler.postDelayed(removeAction, dwellMillis)
         }
         scheduleOverlayKeepAlive()
     }
@@ -964,8 +974,9 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
      * 单色取图与「单色通知」的开关无关：那边关掉，这里照样出单色。
      * 取图失败（例如 SystemUI 里没有实例）就退回原图，不让滚动条因为一个图标空掉。
      */
-    private fun bitmapForIcon(drawable: Drawable, mono: Boolean, pkg: String?): Bitmap {
-        if (mono) {
+    private fun bitmapForIcon(drawable: Drawable, mode: StatusTickerIconMode, pkg: String?): Bitmap {
+        if (mode != StatusTickerIconMode.FollowSystem) {
+            val tint = statusForeground()
             val renderer = io.github.hoerire.free.hook.NotificationIconMonoHook.shared
             if (renderer != null) {
                 val rendered =
@@ -974,7 +985,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
                             context,
                             drawable,
                             pkg,
-                            statusForeground(),
+                            tint,
                             ICON_RASTER_PX,
                         )
                     }.getOrNull()

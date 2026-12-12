@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="window_background">#FFF7F7F7</color>
+    <!-- 应用图标的背景层：前景是透明位图，深色模式靠这里换成黑底。 -->
+    <color name="ic_launcher_background_color">#FFFEFCFC</color>
 </resources>
