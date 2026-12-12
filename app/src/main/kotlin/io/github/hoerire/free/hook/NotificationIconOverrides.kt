@@ -42,6 +42,7 @@ internal object NotificationIconOverrides {
     /** 高度兜底比例：正常由调用方按状态栏时钟数字的高度传入。 */
     private const val HEIGHT_FILL = 0.78f
 
+
     /** CC 加速器。 */
     private val CC_PACKAGES: Set<String> = setOf("cn.ccspeed.hw")
 
@@ -75,6 +76,27 @@ internal object NotificationIconOverrides {
             "com.coloros.weather2",
             "com.coloros.weather",
             "com.oplus.weather",
+        )
+
+    /**
+     * 难对付的图标：按包名写死「按原图标描出来的矢量字形」。
+     *
+     * 数据格式：每个环 `x,y x,y …`，环之间用 `|` 分隔；第一个环是外轮廓，其余是挖空。
+     * 坐标就是描摹时的源图像素，[render] 会按包围盒缩放到状态栏尺寸，不需要归一到 24 网格。
+     *
+     * 只登记「主体抠得干净」的图标；照片式人脸这类复杂图标**不要**在这里一条条适配，
+     * 自动链路失败后由 [NotificationIconMonoHook.grayscale] 把原图标转成黑白灰。
+     *
+     * - 支付宝：直接描图标前景层里的那枚「支」（含下方飘带），图标底部的「AI」已剔除。
+     * - CF / 王者荣耀：照片式 launcher 图，走黑白灰兜底，不在此表。
+     */
+    private val TRACED_GLYPHS: Map<String, String> =
+        mapOf(
+            "com.sankuai.meituan.takeoutnew" to
+                "M37.11,27.33L39.78,27.33L43.33,28.67L46.44,32.22L49.56,47.78L50.89,47.78L51.78,46.44L54.00,32.67L56.67,29.11L60.67,27.33L65.11,27.78L67.33,29.11L70.00,32.67L70.44,37.56L66.44,51.78L70.44,54.44L74.00,58.00L76.22,61.56L77.11,65.11L76.67,69.11L74.89,72.67L72.22,75.78L68.67,78.44L63.33,81.11L58.44,82.44L58.00,85.56L36.67,85.56L36.67,68.67L35.78,61.56L29.56,36.67L30.00,33.56L31.33,30.89L33.56,28.67L36.67,27.78Z M49.56,57.11L50.89,57.11L52.67,58.89L53.11,60.67L53.11,62.89L51.33,66.00L49.56,66.00L47.78,63.78L47.78,59.78L49.11,57.56Z M50.89,71.78L51.78,71.78L54.89,74.89L56.22,75.33L60.22,74.89L60.22,76.22L58.44,76.67L54.89,76.22L53.11,75.33L50.44,72.22Z",
+            "com.eg.android.AlipayGphone" to
+                "110,0 124,0 124,30 186,30 186,40 183,45 125,45 124,65 167,65 169,67 165,99 158,118 149,133 177,144 221,151 220,173 218,179 210,188 193,189 178,185 154,173 131,157 112,172 94,181 62,189 44,189 28,185 15,177 5,165 0,150 2,131 11,116 29,104 50,100 67,101 98,109 116,118 120,117 126,101 129,81 49,81 47,79 51,65 92,65 92,45 30,44 31,34 34,30 92,30 94,7 101,2 110,0" +
+                    "|103,141 100,137 79,127 62,122 43,121 23,128 15,138 14,149 17,156 24,163 37,168 52,169 64,167 81,160 94,151 103,141",
         )
 
     /** 淘宝：原图标是橙底白「淘」+ 左上黄点，通知里解析不出来，直接描字形。 */
@@ -145,6 +167,7 @@ internal object NotificationIconOverrides {
         if (isMissedCall(category, tag, channel)) return phone()
         if (pkg != null) {
             GLYPHS.firstOrNull { pkg in it.first }?.let { return it.second() }
+            TRACED_GLYPHS[pkg]?.let { return traced(it) }
         }
         if (isSoftwareUpdate(pkg, category, tag, channel)) return softwareUpdate()
         return null
@@ -155,6 +178,39 @@ internal object NotificationIconOverrides {
         val haystack =
             ((tag ?: "") + " " + (channel ?: "")).lowercase()
         return haystack.contains("missedcall") || haystack.contains("missed_call")
+    }
+
+    /**
+     * 文字转字形：用系统最重的无衬线字重取轮廓，交给 [render] 统一缩放上色。
+     *
+     * 只用于「原图标里本来就有字样」的游戏图标（CF / 王者荣耀）；字重取
+     * sans-serif-black，24 网格下两字符仍然清楚。
+     */
+    private fun traced(data: String): Path? {
+        val path = Path()
+        path.fillType = Path.FillType.EVEN_ODD
+        var any = false
+        // 数据里环的分隔既可能是 '|'（支付宝那类手写数据），也可能是 ' M'（描摹工具直接输出），
+        // 统一按 '|' 归一，否则整串会被当成一个环解析。
+        for (loop in data.replace(" M", "|M").split('|')) {
+            // 两种数据格式都吃：'x,y x,y …'（手写）和 'M x,y L x,y … Z'（描摹工具输出）。
+            val points =
+                Regex("-?\\d+(?:\\.\\d+)?,-?\\d+(?:\\.\\d+)?")
+                    .findAll(loop)
+                    .mapNotNull { match ->
+                        val (xs, ys) = match.value.split(',')
+                        val x = xs.toFloatOrNull() ?: return@mapNotNull null
+                        val y = ys.toFloatOrNull() ?: return@mapNotNull null
+                        x to y
+                    }
+                    .toList()
+            if (points.size < 3) continue
+            path.moveTo(points.first().first, points.first().second)
+            for (i in 1 until points.size) path.lineTo(points[i].first, points[i].second)
+            path.close()
+            any = true
+        }
+        return if (any) path else null
     }
 
     /**

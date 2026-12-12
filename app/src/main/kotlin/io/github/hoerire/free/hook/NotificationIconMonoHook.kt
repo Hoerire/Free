@@ -43,6 +43,15 @@ internal class NotificationIconMonoHook(
 ) {
     internal companion object {
         /**
+         * 强制走黑白灰的应用：这些图标的主体抠不干净，抠出来会丢细节（美团的袋鼠就是
+         * 典型——只剩一个轮廓，看着像老鼠），所以不做抠图/重绘，直接用原图标本体渲染。
+         */
+        val FORCE_GRAYSCALE_PACKAGES: Set<String> = setOf("com.sankuai.meituan")
+
+        /** 位图渲染的超采样倍数：出图放大 N 倍，交给系统缩回，边缘更锐。 */
+        const val SUPERSAMPLE = 3
+
+        /**
          * 当前进程里的实例。
          *
          * 滚动通知（状态栏文字滚动）在同一个 SystemUI 进程里，需要复用这里的取图逻辑，
@@ -508,6 +517,10 @@ internal class NotificationIconMonoHook(
         var pixels = renderDrawable(source, context.resources, width, height) ?: return null
         var useWidth = width
         var useHeight = height
+        // 指定包名：不做任何抠图/重绘，直接用原图标的模板出黑白灰（细节全保留）。
+        if (pkg != null && pkg in FORCE_GRAYSCALE_PACKAGES) {
+            return runCatching { grayscale(pixels, useWidth, useHeight, canvas, color) }.getOrNull()
+        }
         var layerPixels: IntArray? = null
         // 整块底板的图标优先用系统自适应图标的前景层（应用自己画的图案）。
         if (coveragePercent(pixels) >= GLYPH_COVERAGE && pkg != null) {
@@ -561,10 +574,16 @@ internal class NotificationIconMonoHook(
             }
         }
         if (bitmap == null || !hasVisiblePixels(bitmap)) {
+            // 抠不出主体：直接把原图标做成黑白灰，不再画统一气泡（用户 2026-12-12 定）。
+            bitmap = runCatching { grayscale(pixels, useWidth, useHeight, canvas, color) }.getOrNull()
+        }
+        if (bitmap == null || !hasVisiblePixels(bitmap)) {
             bitmap = runCatching { bubble(color, canvas) }.getOrNull()
         }
         if (bitmap != null && inkMaxDimension(bitmap) * 100 / bitmap.width < 35) {
-            bitmap = runCatching { bubble(color, canvas) }.getOrNull()
+            bitmap =
+                runCatching { grayscale(pixels, useWidth, useHeight, canvas, color) }.getOrNull()
+                    ?: runCatching { bubble(color, canvas) }.getOrNull()
         }
         return bitmap
     }
@@ -623,8 +642,10 @@ internal class NotificationIconMonoHook(
         val previous = replacements[view]
         val source = if (previous != null && current === previous.drawable) previous.source else current
         if (previous != null && current === previous.drawable && previous.color == color) return
-        val canvas = targetCanvas(view)
-        targetHeight = targetHeightPx(view, canvas)
+        // 2× 超采样：按视图尺寸的两倍出图，系统再缩回实际大小，边缘不会糊。
+        val baseCanvas = targetCanvas(view)
+        val canvas = baseCanvas * SUPERSAMPLE
+        targetHeight = targetHeightPx(view, baseCanvas) * SUPERSAMPLE
         var width = 0
         var height = 0
         var pixels: IntArray? = null
@@ -633,6 +654,28 @@ internal class NotificationIconMonoHook(
         width = intrinsic.first
         height = intrinsic.second
         pixels = runCatching { render(view, source, width, height) }.getOrNull()
+        // 指定包名：跳过 smallIcon / 前景层这些「剪影」链路（它们只取 alpha，眼睛鼻子会没），
+        // 直接用原图标本体出黑白灰，保留全部细节。
+        val forcedPkg = packageOf(view)
+        if (pixels != null && forcedPkg != null && forcedPkg in FORCE_GRAYSCALE_PACKAGES) {
+            // 优先用应用自己的彩色图标（五官细节都在）；通知自带的小图往往是纯白剪影，
+            // 拿它做灰度等于没有细节。
+            val iconPixels =
+                runCatching {
+                    renderLayer(view.context.packageManager.getApplicationIcon(forcedPkg), canvas)
+                }.getOrNull()
+            val gray =
+                if (iconPixels != null) {
+                    runCatching { grayscale(iconPixels, canvas, canvas, canvas, color) }.getOrNull()
+                } else {
+                    runCatching { grayscale(pixels, width, height, canvas, color) }.getOrNull()
+                }
+            if (gray != null && hasVisiblePixels(gray)) {
+                replace(view, source, color, gray)
+                report("MONO_ICON_GRAYSCALE")
+                return
+            }
+        }
         // 应用图标（整块底板）优先用系统给的自适应图标前景层：那是应用自己提供的图案，
         // 比从像素里猜底板/图案可靠得多（酷狗概念版、微信这类）。
         if (pixels != null) {
@@ -672,7 +715,13 @@ internal class NotificationIconMonoHook(
         val category = notificationString(notificationInner(notification), "getCategory")
         val tag = notificationString(notification, "getTag")
         val channel = notificationString(notificationInner(notification), "getChannelId")
-        val override = NotificationIconOverrides.pathFor(pkg, category, tag, channel)
+        // 通知里带的包名偶尔和应用本身不一致（美团外卖：通知包名是美团、图标包名是外卖），
+        // 所以再用图标视图的包名兜一次，否则手绘字形命中不了。
+        val override =
+            NotificationIconOverrides.pathFor(pkg, category, tag, channel)
+                ?: packageOf(view)?.let {
+                    NotificationIconOverrides.pathFor(it, category, tag, channel)
+                }
         if (override != null) {
             val drawn =
                 runCatching {
@@ -1152,6 +1201,49 @@ internal class NotificationIconMonoHook(
         )
         source.recycle()
         return out
+    }
+
+    /**
+     * 兜底：把原图标转成黑白灰三阶，保留原图长相。
+     *
+     * 用户 2026-12-12 定：抠不到主体的图标（照片式 launcher 图）不要一个个适配，
+     * 直接用原图标做黑白灰。亮度换灰阶、保留 alpha；以中灰为轴拉高对比（1.55），
+     * 暗部压黑、亮部提亮，否则整块发灰在状态栏里看不清；
+     * 状态栏是浅色（目标色为深色）时整体反相，保证在浅底状态栏也能看清。
+     */
+    private fun grayscale(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        canvas: Int,
+        color: Int,
+    ): Bitmap? {
+        if (width <= 0 || height <= 0) return null
+        val targetLuma =
+            (((color shr 16) and 0xFF) * 299 + ((color shr 8) and 0xFF) * 587 + (color and 0xFF) * 114) /
+                1000
+        val invert = targetLuma < 128
+        val out = IntArray(pixels.size)
+        var visible = 0
+        for (index in pixels.indices) {
+            val pixel = pixels[index]
+            val alpha = pixel ushr 24
+            if (alpha <= 8) continue
+            val r = (pixel shr 16) and 0xFF
+            val g = (pixel shr 8) and 0xFF
+            val b = pixel and 0xFF
+            val luma = (r * 299 + g * 587 + b * 114) / 1000
+            // 加深：以中灰为轴拉对比，暗部压到黑、亮部提亮，避免整块发灰看不清
+            var shaped = ((luma - 128) * 1.55f + 128f).toInt().coerceIn(0, 255)
+            if (invert) shaped = 255 - shaped
+            val value = shaped
+            out[index] = (alpha shl 24) or (value shl 16) or (value shl 8) or value
+            visible++
+        }
+        if (visible * 100 / pixels.size < 2) return null
+        val source = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        source.setPixels(out, 0, width, 0, 0, width, height)
+        return fit(source, canvas)
     }
 
     /** 统一占位图形：一个气泡（圆形 + 左下小尾巴）。 */

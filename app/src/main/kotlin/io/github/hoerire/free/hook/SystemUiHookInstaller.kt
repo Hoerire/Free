@@ -70,7 +70,7 @@ internal class SystemUiHookInstaller(
                         }
                         installSettingsObserver(context)
                         // 全面屏手势指示条：与「横条沉浸」共用一个开关，空闲时不绘制、触摸时出现。
-                        // 不撤 inset、不改布局，所以应用不会像官方开关那样整体下沉。
+                        // 只跳过绘制，不改可见性、不改布局参数。
                         runCatching {
                             NavigationHandleImmersiveHook(module, configuration)
                                 .install(classLoader)
