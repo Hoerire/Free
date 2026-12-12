@@ -56,6 +56,30 @@ internal object NotificationIconOverrides {
             "com.oppo.market",
         )
 
+    /**
+     * 时钟：ColorOS 是 com.coloros.alarmclock（Clock.apk），AOSP / 一加各留一个包名。
+     *
+     * 原图标是白底表盘 + 60 个刻钟 + 12/3/6/9 数字 + 蓝针；单色下只保留表圈、刻钟和指针。
+     */
+    private val CLOCK_PACKAGES: Set<String> =
+        setOf(
+            "com.coloros.alarmclock",
+            "com.oplus.alarmclock",
+            "com.android.deskclock",
+            "com.google.android.deskclock",
+        )
+
+    /** 天气：原图标是蓝底 + 云 + 后面的太阳。 */
+    private val WEATHER_PACKAGES: Set<String> =
+        setOf(
+            "com.coloros.weather2",
+            "com.coloros.weather",
+            "com.oplus.weather",
+        )
+
+    /** 淘宝：原图标是橙底白「淘」+ 左上黄点，通知里解析不出来，直接描字形。 */
+    private val TAOBAO_PACKAGES: Set<String> = setOf("com.taobao.taobao")
+
     /** Scene（com.omarea.vtools）：原图标是「蓝圆底 + 黄齿轮」压在半个机器人脑袋上。 */
     private val SCENE_PACKAGES: Set<String> = setOf("com.omarea.vtools")
 
@@ -74,6 +98,9 @@ internal object NotificationIconOverrides {
     private var softwareUpdatePath: Path? = null
     private var appStorePath: Path? = null
     private var scenePath: Path? = null
+    private var clockPath: Path? = null
+    private var taobaoPath: Path? = null
+    private var weatherPath: Path? = null
 
     /**
      * 单色通知的手绘字形登记表：包名集合 → 字形工厂。
@@ -104,6 +131,9 @@ internal object NotificationIconOverrides {
             CC_PACKAGES to ::cc,
             APP_STORE_PACKAGES to ::appStore,
             SCENE_PACKAGES to ::scene,
+            CLOCK_PACKAGES to ::clock,
+            TAOBAO_PACKAGES to ::taobao,
+            WEATHER_PACKAGES to ::weather,
         )
 
     /**
@@ -343,6 +373,188 @@ internal object NotificationIconOverrides {
         }
         path.op(cells, Path.Op.DIFFERENCE)
         appStorePath = path
+        return path
+    }
+
+    /**
+     * 天气：云 + 后面的太阳。
+     *
+     * 参照原图标：太阳圆盘在云的右上角后面，只露出上半；云由三团 + 圆角底座并成。
+     * 两者同色会糊成一团，所以**先把云外扩 0.65 再从太阳里扣掉**，留一条缝当"云在太阳前面"。
+     */
+    private fun weather(): Path {
+        weatherPath?.let { return it }
+        val cloud = cloudShape(0f)
+        val sun = Path()
+        sun.addCircle(16.8f, 9.0f, 4.4f, Path.Direction.CW)
+        sun.op(cloudShape(0.65f), Path.Op.DIFFERENCE)
+        val path = Path()
+        path.op(sun, Path.Op.UNION)
+        path.op(cloud, Path.Op.UNION)
+        weatherPath = path
+        return path
+    }
+
+    /** 云：三团椭圆 + 圆角底座；[inflate] 用于生成"云外扩一圈"的形状。 */
+    private fun cloudShape(inflate: Float): Path {
+        val d = inflate
+        val path = Path()
+        path.addOval(RectF(4.4f - d, 12.6f - d, 11.4f + d, 19.6f + d), Path.Direction.CW)
+        path.addOval(RectF(7.2f - d, 8.6f - d, 16.4f + d, 17.8f + d), Path.Direction.CW)
+        path.addOval(RectF(12.2f - d, 8.9f - d, 21.2f + d, 17.9f + d), Path.Direction.CW)
+        path.addRoundRect(
+            RectF(4.6f - d, 14.0f - d, 19.6f + d, 18.6f + d),
+            3.4f + d,
+            3.4f + d,
+            Path.Direction.CW,
+        )
+        return path
+    }
+
+    /**
+     * 淘宝：「淘」字（原图标 144px 的白色字形 + 左上黄点，描摹得到轮廓）。
+     *
+     * 字形细节多，24px 下会糊，但和原图标同形；数据由 tmpp 下的描摹脚本生成，
+     * 要重描改 [TAOBAO_CONTOURS] 即可。
+     */
+    private fun taobao(): Path {
+        taobaoPath?.let { return it }
+        val path = Path()
+        for (contour in TAOBAO_CONTOURS) {
+            path.moveTo(contour[0], contour[1])
+            var i = 2
+            while (i + 1 < contour.size) {
+                path.lineTo(contour[i], contour[i + 1])
+                i += 2
+            }
+            path.close()
+        }
+        taobaoPath = path
+        return path
+    }
+
+    private val TAOBAO_CONTOURS: Array<FloatArray> =
+        arrayOf(
+            floatArrayOf(
+                9.50f, 4.93f, 10.05f, 5.00f, 10.59f, 5.11f, 10.92f, 5.46f, 10.77f, 5.98f, 11.20f, 6.23f,
+                11.74f, 6.15f, 12.26f, 5.99f, 12.80f, 5.86f, 13.33f, 5.74f, 13.87f, 5.63f, 14.42f, 5.60f,
+                14.97f, 5.57f, 15.52f, 5.59f, 16.07f, 5.63f, 16.61f, 5.70f, 17.16f, 5.78f, 17.69f, 5.91f,
+                18.21f, 6.10f, 18.70f, 6.34f, 19.17f, 6.62f, 19.60f, 6.97f, 19.95f, 7.39f, 20.23f, 7.86f,
+                20.47f, 8.36f, 20.66f, 8.87f, 20.80f, 9.41f, 20.92f, 9.94f, 20.99f, 10.49f, 21.02f, 11.04f,
+                21.03f, 11.59f, 21.04f, 12.13f, 21.03f, 12.68f, 21.02f, 13.23f, 20.99f, 13.78f, 20.93f, 14.33f,
+                20.86f, 14.88f, 20.76f, 15.42f, 20.63f, 15.95f, 20.46f, 16.47f, 20.24f, 16.98f, 19.97f, 17.46f,
+                19.65f, 17.90f, 19.26f, 18.28f, 18.77f, 18.54f, 18.26f, 18.74f, 17.73f, 18.89f, 17.19f, 18.99f,
+                16.65f, 19.03f, 16.10f, 19.02f, 15.55f, 18.98f, 15.00f, 18.91f, 14.47f, 18.78f, 14.13f, 18.40f,
+                14.46f, 17.99f, 15.00f, 17.94f, 15.55f, 17.95f, 16.10f, 17.94f, 16.62f, 17.80f, 17.13f, 17.58f,
+                17.57f, 17.26f, 17.88f, 16.81f, 18.10f, 16.30f, 18.26f, 15.78f, 18.41f, 15.25f, 18.55f, 14.72f,
+                18.64f, 14.17f, 18.70f, 13.63f, 18.73f, 13.08f, 18.76f, 12.53f, 18.76f, 11.98f, 18.75f, 11.43f,
+                18.72f, 10.88f, 18.68f, 10.33f, 18.61f, 9.79f, 18.51f, 9.25f, 18.31f, 8.73f, 17.99f, 8.29f,
+                17.61f, 7.90f, 17.18f, 7.56f, 16.68f, 7.33f, 16.13f, 7.25f, 15.59f, 7.22f, 15.04f, 7.19f,
+                14.49f, 7.19f, 13.94f, 7.19f, 13.39f, 7.22f, 12.84f, 7.26f, 12.30f, 7.36f, 11.76f, 7.49f,
+                11.23f, 7.61f, 10.69f, 7.74f, 10.18f, 7.94f, 9.71f, 8.22f, 9.22f, 8.48f, 8.72f, 8.71f,
+                8.24f, 8.98f, 7.75f, 9.21f, 7.32f, 8.99f, 7.31f, 8.45f, 7.53f, 7.95f, 7.81f, 7.48f,
+                8.03f, 6.98f, 8.24f, 6.47f, 8.42f, 5.95f, 8.59f, 5.42f, 8.88f, 4.98f,
+            ),
+            floatArrayOf(
+                5.61f, 5.64f, 6.08f, 5.92f, 6.41f, 6.36f, 6.53f, 6.89f, 6.46f, 7.43f, 6.19f, 7.90f,
+                5.76f, 8.24f, 5.24f, 8.35f, 4.70f, 8.26f, 4.22f, 8.00f, 3.89f, 7.57f, 3.74f, 7.05f,
+                3.83f, 6.51f, 4.09f, 6.03f, 4.53f, 5.71f, 5.06f, 5.55f,
+            ),
+            floatArrayOf(
+                10.91f, 8.45f, 11.42f, 8.63f, 11.74f, 9.06f, 12.26f, 9.20f, 12.81f, 9.23f, 13.36f, 9.22f,
+                13.91f, 9.21f, 14.46f, 9.19f, 15.01f, 9.18f, 15.56f, 9.16f, 16.10f, 9.16f, 16.65f, 9.17f,
+                17.13f, 9.35f, 16.99f, 9.86f, 16.55f, 10.17f, 16.01f, 10.29f, 15.47f, 10.34f, 14.93f, 10.43f,
+                14.54f, 10.76f, 14.67f, 11.25f, 15.13f, 11.52f, 15.66f, 11.66f, 16.20f, 11.73f, 16.75f, 11.77f,
+                17.29f, 11.86f, 17.61f, 12.20f, 17.23f, 12.59f, 16.73f, 12.80f, 16.22f, 13.00f, 15.72f, 13.23f,
+                15.28f, 13.56f, 14.92f, 13.96f, 14.68f, 14.44f, 14.91f, 14.85f, 15.44f, 14.80f, 15.94f, 14.57f,
+                16.41f, 14.29f, 16.90f, 14.27f, 17.10f, 14.78f, 17.15f, 15.32f, 17.13f, 15.87f, 16.95f, 16.38f,
+                16.47f, 16.62f, 15.99f, 16.45f, 15.79f, 15.96f, 15.29f, 16.04f, 14.79f, 16.28f, 14.28f, 16.49f,
+                13.77f, 16.70f, 13.26f, 16.90f, 12.74f, 17.07f, 12.21f, 17.21f, 11.67f, 17.29f, 11.12f, 17.33f,
+                10.57f, 17.33f, 10.02f, 17.30f, 9.48f, 17.19f, 8.98f, 16.98f, 8.59f, 16.59f, 8.45f, 16.07f,
+                8.41f, 15.52f, 8.42f, 14.97f, 8.51f, 14.43f, 8.87f, 14.10f, 9.42f, 14.13f, 9.96f, 14.24f,
+                10.31f, 14.61f, 10.47f, 15.14f, 10.80f, 15.56f, 11.30f, 15.58f, 11.56f, 15.14f, 11.61f, 14.61f,
+                11.52f, 14.07f, 11.22f, 13.62f, 10.83f, 13.25f, 10.32f, 13.06f, 9.79f, 12.89f, 9.27f, 12.71f,
+                8.83f, 12.40f, 9.05f, 12.01f, 9.57f, 11.84f, 10.09f, 11.66f, 10.59f, 11.42f, 10.91f, 11.01f,
+                10.58f, 10.66f, 10.03f, 10.63f, 9.51f, 10.79f, 8.97f, 10.84f, 8.76f, 10.42f, 8.96f, 9.91f,
+                9.28f, 9.46f, 9.62f, 9.03f, 9.99f, 8.62f,
+            ),
+            floatArrayOf(
+                5.21f, 10.01f, 5.70f, 10.27f, 6.16f, 10.58f, 6.58f, 10.92f, 6.96f, 11.32f, 7.26f, 11.78f,
+                7.37f, 12.32f, 7.32f, 12.86f, 7.22f, 13.40f, 7.06f, 13.93f, 6.85f, 14.44f, 6.66f, 14.95f,
+                6.47f, 15.47f, 6.27f, 15.98f, 6.07f, 16.49f, 5.85f, 17.00f, 5.62f, 17.50f, 5.39f, 18.00f,
+                5.05f, 18.42f, 4.51f, 18.47f, 4.00f, 18.27f, 3.52f, 18.01f, 3.07f, 17.70f, 2.93f, 17.22f,
+                3.24f, 16.77f, 3.62f, 16.37f, 3.94f, 15.92f, 4.29f, 15.49f, 4.62f, 15.06f, 4.95f, 14.62f,
+                5.28f, 14.18f, 5.60f, 13.73f, 5.86f, 13.25f, 6.00f, 12.72f, 5.80f, 12.22f, 5.40f, 11.86f,
+                4.92f, 11.59f, 4.43f, 11.34f, 3.96f, 11.07f, 3.83f, 10.58f, 4.11f, 10.11f, 4.55f, 9.84f,
+            ),
+        )
+
+    /**
+     * 时钟：表圈 + 12 个刻钟 + 时针/分针 + 中心点。
+     *
+     * 参照原图标（Clock.apk 的 ic_launcher_clock.png）：60 个分钟刻度在 24px 下会糊成一片，
+     * 这里保留 12 个刻钟，其中 3/6/9/12 四个正点刻度更长更粗；指针角度也照原图——
+     * 时针指向左上（9 点略偏上），分针指向上偏右（约 1:50）。
+     */
+    private fun clock(): Path {
+        clockPath?.let { return it }
+        val ring = Path()
+        ring.addCircle(12f, 12f, 9.4f, Path.Direction.CW)
+        val inner = Path()
+        // 表圈：外 9.4 / 内 8.1（粗 1.3）——原版 0.9 在 20px 下太细。
+        inner.addCircle(12f, 12f, 8.1f, Path.Direction.CW)
+        ring.op(inner, Path.Op.DIFFERENCE)
+        for (i in 0 until 12) {
+            val major = i % 3 == 0
+            ring.op(
+                tick(i * 30f, if (major) 7.85f else 7.75f, if (major) 6.3f else 6.8f, if (major) 1.15f else 0.85f),
+                Path.Op.UNION,
+            )
+        }
+        ring.op(hand(-4.9f, -1.1f, 1.7f), Path.Op.UNION)
+        ring.op(hand(3.6f, -4.0f, 1.4f), Path.Op.UNION)
+        val center = Path()
+        center.addCircle(12f, 12f, 1.2f, Path.Direction.CW)
+        ring.op(center, Path.Op.UNION)
+        clockPath = ring
+        return ring
+    }
+
+    /** 表盘上的一个刻钟：从半径 [r0] 到 [r1] 的粗线（圆头）。角度 0 = 12 点方向，顺时针。 */
+    private fun tick(angleDeg: Float, r0: Float, r1: Float, width: Float): Path {
+        val a = Math.toRadians(angleDeg.toDouble())
+        val sin = kotlin.math.sin(a).toFloat()
+        val cos = kotlin.math.cos(a).toFloat()
+        val x0 = 12f + sin * r0
+        val y0 = 12f - cos * r0
+        val x1 = 12f + sin * r1
+        val y1 = 12f - cos * r1
+        val len = kotlin.math.hypot(x1 - x0, y1 - y0).takeIf { it > 0f } ?: 1f
+        val nx = -(y1 - y0) / len * width / 2f
+        val ny = (x1 - x0) / len * width / 2f
+        val path = Path()
+        path.moveTo(x0 - nx, y0 - ny)
+        path.lineTo(x1 - nx, y1 - ny)
+        path.lineTo(x1 + nx, y1 + ny)
+        path.lineTo(x0 + nx, y0 + ny)
+        path.close()
+        path.addCircle(x0, y0, width / 2f, Path.Direction.CW)
+        path.addCircle(x1, y1, width / 2f, Path.Direction.CW)
+        return path
+    }
+
+    /** 从表心出发的指针：[dx]/[dy] 是尖端相对表心的偏移（24 网格），圆头。 */
+    private fun hand(dx: Float, dy: Float, width: Float): Path {
+        val len = kotlin.math.hypot(dx, dy).takeIf { it > 0f } ?: 1f
+        val nx = -dy / len * width / 2f
+        val ny = dx / len * width / 2f
+        val path = Path()
+        path.moveTo(12f - nx, 12f - ny)
+        path.lineTo(12f + dx - nx, 12f + dy - ny)
+        path.lineTo(12f + dx + nx, 12f + dy + ny)
+        path.lineTo(12f + nx, 12f + ny)
+        path.close()
+        path.addCircle(12f + dx, 12f + dy, width / 2f, Path.Direction.CW)
         return path
     }
 
