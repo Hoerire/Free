@@ -122,6 +122,18 @@ internal class FrameworkConnectionRepository(private val context: Context) {
     fun setNotificationIconStyle(style: io.github.hoerire.free.config.StatusTickerIconMode) =
         updateSettings { it.copy(notificationIconStyle = style) }
 
+    /** 息屏显示：息屏时钟下方通知图标的显示方式（跟随系统 / 单色图标）。 */
+    fun setAodIconStyle(style: io.github.hoerire.free.config.StatusTickerIconMode) =
+        updateSettings { it.copy(aodIconStyle = style) }
+
+    /** 隐藏解锁：锁屏顶部的锁标识（上锁 / 解锁两种状态）都不显示。 */
+    fun setHideLockIcon(enabled: Boolean) =
+        updateSettings { it.copy(hideLockIcon = enabled) }
+
+    /** 隐藏状态：锁屏页面下隐藏整条状态栏。 */
+    fun setHideKeyguardStatusBar(enabled: Boolean) =
+        updateSettings { it.copy(hideKeyguardStatusBar = enabled) }
+
     /** 隐藏图标：状态栏收起时隐藏这些图标，面板展开后恢复显示。 */
     fun setHiddenStatusIcons(keys: List<String>) =
         updateSettings {

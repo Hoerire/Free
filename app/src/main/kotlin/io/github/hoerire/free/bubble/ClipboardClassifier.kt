@@ -48,6 +48,32 @@ internal object ClipboardClassifier {
         val appPackage: String?,
     )
 
+    /**
+     * 文件 / 图片 / URI 的复制不是可执行文本。
+     *
+     * 文件管理器、相册、下载管理器复制文件时，ClipData 里是 `content://` 或 `file://`，
+     * `coerceToText` 往往退化成 `/storage/emulated/0/...` 这样的路径；这类内容不该出建议。
+     * 两条来路（system_server 钩子、SystemUI 监听）都只走这一个判定。
+     */
+    fun isFileOrUriPayload(text: String?): Boolean {
+        val value = text?.trim().orEmpty()
+        if (value.isEmpty()) return true
+        return value.startsWith("/") ||
+            value.startsWith("content://") ||
+            value.startsWith("file://") ||
+            value.startsWith("media://") ||
+            value.startsWith("storage/")
+    }
+
+    /** 剪贴板条目本身就是一条 URI（复制文件/图片）时，直接当文件处理。 */
+    fun isUriClip(clip: android.content.ClipData?): Boolean {
+        if (clip == null || clip.itemCount == 0) return false
+        for (index in 0 until clip.itemCount) {
+            if (clip.getItemAt(index).uri != null) return true
+        }
+        return false
+    }
+
     /** 购物站点：一律按「打开购物应用」处理。 */
     private val SHOPPING_HOSTS = arrayOf(
         "taobao.com", "tmall.com", "tb.cn", "tmall.hk", "jd.com", "jd.hk", "3.cn",
@@ -643,7 +669,8 @@ internal object ClipboardClassifier {
     private fun searchQuery(text: String?): String? {
         if (text == null) return null
         val normalized = SEARCH_WHITESPACE.replace(text, " ").trim()
-        if (normalized.length < 2 || normalized.length > SEARCH_MAX_CHARS) return null
+        // 单字也允许搜（用户明确要求）：只挡空串与超长。
+        if (normalized.isEmpty() || normalized.length > SEARCH_MAX_CHARS) return null
         if (!SEARCHABLE.containsMatchIn(normalized)) return null
         // 超长、无空格、非中文的单个 token 更像密码/密钥/哈希，不做搜索建议。
         if (normalized.length > 40 && !normalized.contains(' ') &&

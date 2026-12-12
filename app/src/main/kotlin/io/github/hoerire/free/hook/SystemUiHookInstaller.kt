@@ -102,6 +102,18 @@ internal class SystemUiHookInstaller(
                             }.onFailure {
                                 ModuleLog.warn("SYSTEMUI_MONO_ICON_INSTALL_FAILED", it)
                             }
+                            // 隐藏解锁：锁屏页面顶部的锁标识，上锁/解锁两种状态都不显示。
+                            runCatching {
+                                LockIconHider(module, configuration).install(classLoader)
+                            }.onFailure {
+                                ModuleLog.warn("SYSTEMUI_LOCK_ICON_INSTALL_FAILED", it)
+                            }
+                            // 隐藏状态：锁屏页面下隐藏整条状态栏。
+                            runCatching {
+                                KeyguardStatusBarHider(module, configuration).install(classLoader)
+                            }.onFailure {
+                                ModuleLog.warn("SYSTEMUI_KGSB_INSTALL_FAILED", it)
+                            }
                             // 不要在这里 hook SideGestureDetector 的竖向取消分支。
                             // 当前手势路径的诊断未命中该分支，
                             // 而跳过它的 cancelGesture 会连带跳过 injectAllEvent()，

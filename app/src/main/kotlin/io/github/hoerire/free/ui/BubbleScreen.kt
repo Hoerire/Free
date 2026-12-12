@@ -535,16 +535,6 @@ internal fun BubbleSuggestionsPage(
                     enabled = bubbleEditable && settings.suggestionsEnabled,
                     startAction = { PreferenceIcon(Icons.Rounded.LightMode, bubbleEditable) },
                 )
-                SwitchPreference(
-                    checked = settings.suggestionNoEdge,
-                    onCheckedChange = { value ->
-                        onSettingsChange { it.copy(suggestionNoEdge = value) }
-                    },
-                    title = stringResource(R.string.bubble_suggestion_no_edge_title),
-                    summary = stringResource(R.string.bubble_suggestion_no_edge_summary),
-                    enabled = bubbleEditable && settings.suggestionsEnabled,
-                    startAction = { PreferenceIcon(Icons.Rounded.SwipeRight, bubbleEditable) },
-                )
             }
         }
     }

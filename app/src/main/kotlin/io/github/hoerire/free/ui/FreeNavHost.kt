@@ -144,6 +144,12 @@ internal fun FreeNavHost(
     onNetSpeedRefreshChange: (Boolean) -> Unit,
     // 通知图标单色（系统相关 → 状态图标）。
     onNotificationIconStyleChange: (StatusTickerIconMode) -> Unit,
+    // 息屏显示（系统相关 → 状态图标）：AOD 图标行的显示方式。
+    onAodIconStyleChange: (StatusTickerIconMode) -> Unit,
+    // 隐藏解锁（系统相关）：锁屏顶部的锁标识。
+    onHideLockIconChange: (Boolean) -> Unit,
+    // 隐藏状态（系统相关）：锁屏页面下隐藏整条状态栏。
+    onHideKeyguardStatusBarChange: (Boolean) -> Unit,
     // 隐藏图标（系统相关 → 状态图标 → 隐藏图标）。
     onHiddenStatusIconsChange: (List<String>) -> Unit,
     onLongPressMuteChange: (Boolean) -> Unit,
@@ -366,6 +372,9 @@ internal fun FreeNavHost(
                     onNavigateToAutoDock = navigateToAutoDock,
                     onNetSpeedRefreshChange = onNetSpeedRefreshChange,
                     onNotificationIconStyleChange = onNotificationIconStyleChange,
+                    onAodIconStyleChange = onAodIconStyleChange,
+                    onHideLockIconChange = onHideLockIconChange,
+                    onHideKeyguardStatusBarChange = onHideKeyguardStatusBarChange,
                     onHiddenStatusIconsChange = onHiddenStatusIconsChange,
                 )
             AppRoute.RadialEffect ->

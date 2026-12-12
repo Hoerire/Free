@@ -277,20 +277,25 @@ internal class BubbleCoordinator(
         // 只通知模式下强制浮动、且不吸附边缘：贴边气泡在 show() 里不计时，
         // 而用户又点不动也拖不走，会变成一块收不掉的残留。
         val noticeOnly = noticeOnlyFor(item)
-        if (hasRuntimePosition && runtimeLandscape == landscape) {
+        // 即时建议是临时气泡：永远按自由位置出现、不吸附边缘。
+        // 否则会继承上一颗气泡记忆的贴边落点，一出现就贴边；贴边又是"用户停在这里"的
+        // 语义，按设计不参与自动收起，结果就是建议气泡赖着不走、也不跟「气泡停留」计时。
+        val suggestionFree = item.suggestionId != null
+        val useRuntime = hasRuntimePosition && runtimeLandscape == landscape &&
+            !(suggestionFree && runtimeDock != 0)
+        if (useRuntime) {
             bubble.applyRuntimePosition(runtimeX, runtimeY, if (noticeOnly) 0 else runtimeDock)
         } else {
             bubble.applyPersistedPosition(
                 placement.positionX(landscape),
                 placement.positionY(landscape),
-                if (noticeOnly) 0 else placement.dockEdge(landscape),
+                if (noticeOnly || suggestionFree) 0 else placement.dockEdge(landscape),
             )
         }
         bubble.setIcon(item.payload.icon)
         bubble.setAppBadge(payloadBadge(item))
-        bubble.setDockingEnabled(
-            !noticeOnly && !(item.suggestionId != null && settings.suggestionNoEdge),
-        )
+        // 建议气泡不参与吸附：拖到边缘也保持自由位置。
+        bubble.setDockingEnabled(!noticeOnly && item.suggestionId == null)
         // 只通知模式下到点必须照常生效：那颗气泡既不收触摸也拖不走，
         // 一旦漏掉到点就再也收不回来，所以校验只看「屏幕是否可用」。
         // 这里按队首实时求值，设置中途切换也能跟上。

@@ -106,6 +106,24 @@ internal object ModulePreferences {
     const val KEY_NOTIFICATION_ICON_STYLE = "notification_icon_style_v1"
 
     /**
+     * 息屏显示（AOD）通知图标：跟随系统 / 单色图标。
+     *
+     * 与 [KEY_NOTIFICATION_ICON_STYLE] **完全独立**：那边只管状态栏，这里只管息屏显示。
+     * 默认跟随系统，跟模块总开关走（关掉模块即恢复系统原样）。
+     */
+    const val KEY_AOD_ICON_STYLE = "aod_icon_style_v1"
+
+    /**
+     * 隐藏解锁：锁屏顶部的锁标识（上锁 / 解锁两种状态）都不显示。
+     *
+     * 只改可见性（INVISIBLE，保留布局），不撤布局参数、不改位置。
+     */
+    const val KEY_HIDE_LOCK_ICON = "hide_lock_icon_v1"
+
+    /** 隐藏状态：锁屏页面下隐藏整条状态栏（只影响锁屏，普通应用的状态栏不动）。 */
+    const val KEY_HIDE_KEYGUARD_STATUSBAR = "hide_keyguard_statusbar_v1"
+
+    /**
      * 隐藏状态栏图标：逗号分隔的图标键（见 [StatusIconOption]）。
      *
      * 状态栏收起时隐藏选中的图标，下拉面板一展开就全部恢复；空串 = 全部显示。
@@ -466,7 +484,6 @@ internal object ModulePreferences {
     const val KEY_SUGGESTION_CLIPBOARD = "suggestion_clipboard_v1"
     /** 常亮建议：屏幕即将休眠时建议保持常亮。 */
     const val KEY_SUGGESTION_KEEP_AWAKE = "suggestion_keep_awake_v1"
-    const val KEY_SUGGESTION_NO_EDGE = "suggestion_no_edge_v1"
 
     /**
      * system_server → SystemUI：屏幕正处于「连续变暗、即将休眠」的状态。
@@ -529,7 +546,7 @@ internal object ModulePreferences {
     const val DEFAULT_SUGGESTION_APP_INSTALL = true
     const val DEFAULT_SUGGESTION_CLIPBOARD = false
     const val DEFAULT_SUGGESTION_KEEP_AWAKE = false
-    const val DEFAULT_SUGGESTION_NO_EDGE = false
+
     const val DEFAULT_BUBBLE_SKIP_FOREGROUND = true
     const val DEFAULT_BUBBLE_SKIP_GAME = true
     const val DEFAULT_BUBBLE_SKIP_LOCKED = true
@@ -630,6 +647,9 @@ internal object ModulePreferences {
     const val DEFAULT_NET_SPEED_REFRESH = false
     const val DEFAULT_MONO_NOTIFICATION_ICONS = false
     val DEFAULT_NOTIFICATION_ICON_STYLE = StatusTickerIconMode.FollowSystem
+    val DEFAULT_AOD_ICON_STYLE = StatusTickerIconMode.FollowSystem
+    const val DEFAULT_HIDE_LOCK_ICON = false
+    const val DEFAULT_HIDE_KEYGUARD_STATUSBAR = false
     const val DEFAULT_PAUSE_IN_LANDSCAPE = true
     const val DEFAULT_PAUSE_IN_GAME_MODE = true
     const val DEFAULT_PAUSE_IN_KEYBOARD = false

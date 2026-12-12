@@ -198,7 +198,8 @@ internal class ImmediateSuggestionController(
             Suggestion(
                 TYPE_FLASHLIGHT, context.packageName, icon, null,
                 "关闭手电筒", "手电筒已持续开启，点击立即关闭",
-                { turnOffTorch() }, 0,
+                // 手电筒一直开着就一直挂着：只有关灯（或用户点掉）才收。
+                { turnOffTorch() }, KEEP_UNTIL_DISMISSED,
             ),
         )
     }
@@ -305,9 +306,12 @@ internal class ImmediateSuggestionController(
             }
             val clip: ClipData? = clipboard.primaryClip
             if (clip == null || clip.itemCount == 0) return
+            // 复制文件 / 图片时剪贴板里是 URI，不该当成文本建议。
+            if (ClipboardClassifier.isUriClip(clip)) return
             val value: CharSequence? = clip.getItemAt(0).coerceToText(context)
             val text = value?.toString()?.trim().orEmpty()
             if (text.isEmpty() || text.length > 4096 || text == lastClipboardText) return
+            if (ClipboardClassifier.isFileOrUriPayload(text)) return
             lastClipboardText = text
             classifyClipboard(text)
         } catch (error: Throwable) {
@@ -673,6 +677,9 @@ internal class ImmediateSuggestionController(
 
         /** 建议自带停留时间：0 = 跟随「气泡停留」设置，负数 = 不自动消失。 */
         const val USE_BUBBLE_TIMEOUT = 0
+
+    /** -1 = 不按「气泡停留」计时，一直挂到场景结束或用户操作（手电筒这类）。 */
+    const val KEEP_UNTIL_DISMISSED = -1
 
         private const val TORCH_DELAY_MS = 5_000L
         private const val NATIVE_CLIPBOARD_GRACE_MS = 1_800L

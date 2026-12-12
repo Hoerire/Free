@@ -39,6 +39,12 @@ internal data class ModuleSettingsSnapshot(
     val netSpeedRefresh: Boolean = ModulePreferences.DEFAULT_NET_SPEED_REFRESH,
     /** 通知图标：跟随系统 / 单色图标（与滚动通知的图标选项取值相同、设置独立）。 */
     val notificationIconStyle: StatusTickerIconMode = ModulePreferences.DEFAULT_NOTIFICATION_ICON_STYLE,
+    /** 息屏显示（AOD）通知图标：跟随系统 / 单色图标（与状态栏的「通知图标」互不影响）。 */
+    val aodIconStyle: StatusTickerIconMode = ModulePreferences.DEFAULT_AOD_ICON_STYLE,
+    /** 隐藏解锁：锁屏顶部的锁标识（上锁 / 解锁两种状态）都不显示。 */
+    val hideLockIcon: Boolean = ModulePreferences.DEFAULT_HIDE_LOCK_ICON,
+    /** 隐藏状态：锁屏页面下隐藏整条状态栏。 */
+    val hideKeyguardStatusBar: Boolean = ModulePreferences.DEFAULT_HIDE_KEYGUARD_STATUSBAR,
     val pauseInLandscape: Boolean = ModulePreferences.DEFAULT_PAUSE_IN_LANDSCAPE,
     val pauseInGameMode: Boolean = ModulePreferences.DEFAULT_PAUSE_IN_GAME_MODE,
     /** 屏蔽键盘：输入法弹出时暂停菜单手势（默认关闭）。 */
@@ -209,7 +215,7 @@ internal data class ModuleSettingsSnapshot(
     /** 常亮建议：屏幕即将休眠时可点气泡保持常亮。 */
     val suggestionKeepAwake: Boolean = ModulePreferences.DEFAULT_SUGGESTION_KEEP_AWAKE,
     /** 建议气泡不贴边（保持自由位置）。 */
-    val suggestionNoEdge: Boolean = ModulePreferences.DEFAULT_SUGGESTION_NO_EDGE,
+
 ) {
 
     /**
@@ -322,6 +328,16 @@ internal data class ModuleSettingsSnapshot(
     /** 通知图标属于「系统相关」，只跟模块总开关走。 */
     val notificationIconStyleEffective: StatusTickerIconMode
         get() = if (enabled) notificationIconStyle else StatusTickerIconMode.FollowSystem
+
+    /** 息屏显示同样是「系统相关」，只跟模块总开关走。 */
+    val aodIconStyleEffective: StatusTickerIconMode
+        get() = if (enabled) aodIconStyle else StatusTickerIconMode.FollowSystem
+
+    /** 隐藏解锁属于「系统相关」，只跟模块总开关走。 */
+    val hideLockIconEffective: Boolean get() = enabled && hideLockIcon
+
+    /** 隐藏状态属于「系统相关」，只跟模块总开关走。 */
+    val hideKeyguardStatusBarEffective: Boolean get() = enabled && hideKeyguardStatusBar
 
     /** 内容拖拽属于「系统相关」，只跟模块总开关走；名单为空即关。 */
     val dragUnlockActive: Boolean get() = enabled && dragUnlockPackages.isNotEmpty()
@@ -531,7 +547,6 @@ internal data class ModuleSettingsSnapshot(
             .putBoolean(ModulePreferences.KEY_SUGGESTION_APP_INSTALL, suggestionAppInstall)
             .putBoolean(ModulePreferences.KEY_SUGGESTION_CLIPBOARD, suggestionClipboard)
             .putBoolean(ModulePreferences.KEY_SUGGESTION_KEEP_AWAKE, suggestionKeepAwake)
-            .putBoolean(ModulePreferences.KEY_SUGGESTION_NO_EDGE, suggestionNoEdge)
             .putBoolean(ModulePreferences.KEY_BUBBLE_SKIP_FOREGROUND, bubbleSkipForeground)
             .putBoolean(ModulePreferences.KEY_BUBBLE_SKIP_GAME, bubbleSkipGame)
             .putBoolean(ModulePreferences.KEY_BUBBLE_SKIP_LOCKED, bubbleSkipLocked)
@@ -626,6 +641,18 @@ internal data class ModuleSettingsSnapshot(
             .putInt(
                 ModulePreferences.KEY_NOTIFICATION_ICON_STYLE,
                 notificationIconStyle.storedValue,
+            )
+            .putInt(
+                ModulePreferences.KEY_AOD_ICON_STYLE,
+                aodIconStyle.storedValue,
+            )
+            .putBoolean(
+                ModulePreferences.KEY_HIDE_LOCK_ICON,
+                hideLockIcon,
+            )
+            .putBoolean(
+                ModulePreferences.KEY_HIDE_KEYGUARD_STATUSBAR,
+                hideKeyguardStatusBar,
             )
         if (pinsSaved) {
             editor.putString(
@@ -729,6 +756,23 @@ internal data class ModuleSettingsSnapshot(
                 } else {
                     ModulePreferences.DEFAULT_NOTIFICATION_ICON_STYLE
                 }
+            val aodIconStyle =
+                StatusTickerIconMode.fromStoredValue(
+                    preferences.getInt(
+                        ModulePreferences.KEY_AOD_ICON_STYLE,
+                        ModulePreferences.DEFAULT_AOD_ICON_STYLE.storedValue,
+                    ),
+                )
+            val hideLockIcon =
+                preferences.getBoolean(
+                    ModulePreferences.KEY_HIDE_LOCK_ICON,
+                    ModulePreferences.DEFAULT_HIDE_LOCK_ICON,
+                )
+            val hideKeyguardStatusBar =
+                preferences.getBoolean(
+                    ModulePreferences.KEY_HIDE_KEYGUARD_STATUSBAR,
+                    ModulePreferences.DEFAULT_HIDE_KEYGUARD_STATUSBAR,
+                )
             val hasTargets = preferences.contains(ModulePreferences.KEY_PINNED_TARGETS)
             val pinsSaved = hasTargets || preferences.contains(ModulePreferences.KEY_CORNER_PINS)
             val pins = if (hasTargets) {
@@ -817,6 +861,9 @@ internal data class ModuleSettingsSnapshot(
                 externalHandleEnabled = externalHandleEnabled,
                 netSpeedRefresh = netSpeedRefresh,
                 notificationIconStyle = notificationIconStyle,
+                aodIconStyle = aodIconStyle,
+                hideLockIcon = hideLockIcon,
+                hideKeyguardStatusBar = hideKeyguardStatusBar,
                 pauseInLandscape = preferences.getBoolean(
                     ModulePreferences.KEY_PAUSE_IN_LANDSCAPE,
                     ModulePreferences.DEFAULT_PAUSE_IN_LANDSCAPE,
@@ -1110,10 +1157,7 @@ internal data class ModuleSettingsSnapshot(
                     ModulePreferences.KEY_SUGGESTION_KEEP_AWAKE,
                     ModulePreferences.DEFAULT_SUGGESTION_KEEP_AWAKE,
                 ),
-                suggestionNoEdge = preferences.getBoolean(
-                    ModulePreferences.KEY_SUGGESTION_NO_EDGE,
-                    ModulePreferences.DEFAULT_SUGGESTION_NO_EDGE,
-                ),
+
                 bubbleSkipForeground = preferences.getBoolean(
                     ModulePreferences.KEY_BUBBLE_SKIP_FOREGROUND,
                     ModulePreferences.DEFAULT_BUBBLE_SKIP_FOREGROUND,

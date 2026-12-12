@@ -236,6 +236,14 @@
     <string name="net_speed_refresh_summary">按真实速率刷新状态栏网速；需先在系统设置里打开网速显示</string>
     <string name="mono_notification_icons_title">通知图标</string>
     <string name="mono_notification_icons_summary">通知小图标的显示方式</string>
+    <string name="lock_screen_title">息屏锁屏</string>
+    <string name="lock_screen_entry_summary">单色通知、锁定标识、隐藏状态</string>
+    <string name="hide_keyguard_statusbar_title">隐藏状态</string>
+    <string name="hide_keyguard_statusbar_summary">锁屏页面下隐藏整条状态栏</string>
+    <string name="hide_lock_icon_title">锁定标识</string>
+    <string name="hide_lock_icon_summary">隐藏锁屏页面的锁定标识</string>
+    <string name="aod_icon_mono_title">息屏通知</string>
+    <string name="aod_icon_mono_summary">息屏显示通知图标的显示方式</string>
     <string name="notification_icon_style_system">跟随系统</string>
     <string name="notification_icon_style_mono">单色图标</string>
     <!-- 系统相关 → 状态图标：网速刷新从总览页搬进来。 -->
@@ -420,6 +428,5 @@
     <string name="takeover_fullscreen_title">来电通知</string>
     <string name="takeover_fullscreen_summary">解锁状态下拦截第三方应用的全屏来电通知，使用气泡接管</string>
     <string name="bubble_skip_locked_summary">锁屏或息屏时不显示气泡，通知仍留在通知栏</string>
-    <string name="bubble_suggestion_no_edge_title">悬浮建议</string>
-    <string name="bubble_suggestion_no_edge_summary">建议气泡保持自由位置，不吸附屏幕边缘</string>
+
 </resources>

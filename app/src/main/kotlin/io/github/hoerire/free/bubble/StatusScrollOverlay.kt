@@ -981,7 +981,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             if (renderer != null) {
                 val rendered =
                     runCatching {
-                        renderer.renderTickerIcon(
+                        renderer.renderMonoIcon(
                             context,
                             drawable,
                             pkg,

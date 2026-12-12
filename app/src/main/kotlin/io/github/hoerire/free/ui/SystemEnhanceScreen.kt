@@ -8,6 +8,7 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.CropPortrait
 import androidx.compose.material.icons.rounded.ElectricalServices
 import androidx.compose.material.icons.rounded.Gesture
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PictureInPicture
 import androidx.compose.material.icons.rounded.SignalCellularAlt
@@ -51,6 +52,8 @@ import io.github.hoerire.free.ui.component.SwitchPreference
 private enum class SystemEnhancePage {
     Overview,
     StatusIcons,
+    /** 息屏锁屏：单色通知（息屏显示）、锁定标识与隐藏状态。 */
+    LockScreen,
     HiddenIcons,
     PredictiveBack,
     /** 「手势相关」页下的「返回手势」二级页：模式 / 方向提示 / 滑动距离。 */
@@ -81,6 +84,12 @@ internal fun SystemEnhanceScreen(
     onNetSpeedRefreshChange: (Boolean) -> Unit,
     // 通知图标单色：跟随系统当前通知图标颜色，压掉应用自带的彩色。
     onNotificationIconStyleChange: (StatusTickerIconMode) -> Unit,
+    // 息屏显示：息屏时钟下方通知图标的显示方式，与上面那条互不影响。
+    onAodIconStyleChange: (StatusTickerIconMode) -> Unit,
+    // 隐藏解锁：锁屏顶部的锁标识（上锁 / 解锁两种状态）都不显示。
+    onHideLockIconChange: (Boolean) -> Unit,
+    // 隐藏状态：锁屏页面下隐藏整条状态栏。
+    onHideKeyguardStatusBarChange: (Boolean) -> Unit,
     // 隐藏图标：收起时隐藏选中的状态图标，下拉面板展开后恢复。
     onHiddenStatusIconsChange: (List<String>) -> Unit,
 ) {
@@ -156,6 +165,15 @@ internal fun SystemEnhanceScreen(
                                 },
                             )
 
+                            // 息屏锁屏：单色通知、锁定标识、隐藏状态都只影响息屏/锁屏，单独收一页。
+                            ArrowPreference(
+                                title = stringResource(R.string.lock_screen_title),
+                                summary = stringResource(R.string.lock_screen_entry_summary),
+                                onClick = { navigateTo(SystemEnhancePage.LockScreen) },
+                                enabled = enabled,
+                                startAction = { PreferenceIcon(Icons.Rounded.Lock, enabled) },
+                            )
+
                             // 内容拖拽：按应用开启，默认关闭。全局补配置会让部分机型/应用
                             // 在 bind 阶段崩溃，所以参数（生效应用名单）放进二级页。
                             ArrowPreference(
@@ -229,6 +247,53 @@ internal fun SystemEnhanceScreen(
                                 title = stringResource(R.string.hidden_icons_title),
                                 summary = hiddenIconsSummary(state),
                                 onClick = { navigateTo(SystemEnhancePage.HiddenIcons) },
+                                enabled = enabled,
+                                startAction = {
+                                    PreferenceIcon(Icons.Rounded.VisibilityOff, enabled)
+                                },
+                            )
+                        }
+                    }
+                }
+            SystemEnhancePage.LockScreen ->
+                SettingsPage(title = stringResource(R.string.lock_screen_title), onBack = goBack) {
+                    item(key = "lockScreen") {
+                        SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+                            // 单色通知：息屏显示（AOD）时钟下方那排通知图标。
+                            ListChoicePreference(
+                                title = stringResource(R.string.aod_icon_mono_title),
+                                icon = { PreferenceIcon(Icons.Rounded.Contrast, enabled) },
+                                selected = state.settings.aodIconStyle,
+                                values = StatusTickerIconMode.entries,
+                                valueText = {
+                                    stringResource(
+                                        when (it) {
+                                            StatusTickerIconMode.FollowSystem ->
+                                                R.string.notification_icon_style_system
+                                            StatusTickerIconMode.Monochrome ->
+                                                R.string.notification_icon_style_mono
+                                        },
+                                    )
+                                },
+                                onSelected = onAodIconStyleChange,
+                                enabled = enabled,
+                                description = stringResource(R.string.aod_icon_mono_summary),
+                            )
+                            // 锁定标识：锁屏页面顶部那个锁图标，上锁/解锁两种状态都不显示。
+                            SwitchPreference(
+                                checked = state.settings.hideLockIcon,
+                                onCheckedChange = onHideLockIconChange,
+                                title = stringResource(R.string.hide_lock_icon_title),
+                                summary = stringResource(R.string.hide_lock_icon_summary),
+                                enabled = enabled,
+                                startAction = { PreferenceIcon(Icons.Rounded.Lock, enabled) },
+                            )
+                            // 隐藏状态：锁屏页面下隐藏整条状态栏。
+                            SwitchPreference(
+                                checked = state.settings.hideKeyguardStatusBar,
+                                onCheckedChange = onHideKeyguardStatusBarChange,
+                                title = stringResource(R.string.hide_keyguard_statusbar_title),
+                                summary = stringResource(R.string.hide_keyguard_statusbar_summary),
                                 enabled = enabled,
                                 startAction = {
                                     PreferenceIcon(Icons.Rounded.VisibilityOff, enabled)

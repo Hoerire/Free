@@ -94,6 +94,12 @@ class ModuleMain : XposedModule() {
                     "_netSpeed" + settings.netSpeedRefreshEffective +
                     // 通知图标单色：跟随系统通知图标颜色，压掉应用彩色小图标。
                     "_notifstyle" + settings.notificationIconStyleEffective.storedValue +
+                    // 息屏显示：AOD 图标行的显示方式，与状态栏那条独立。
+                    "_aodstyle" + settings.aodIconStyleEffective.storedValue +
+                    // 隐藏解锁：锁屏顶部锁标识是否隐藏。
+                    "_hideLock" + settings.hideLockIconEffective +
+                    // 隐藏状态：锁屏下整条状态栏是否隐藏。
+                    "_hideKgsb" + settings.hideKeyguardStatusBarEffective +
                     // 隐藏图标：收起状态栏时隐藏的图标个数（0 = 不隐藏）。
                     "_hideIcons" + settings.hiddenStatusIcons.size +
                     // 底角手势总闸：关掉后抢流/防穿透/桌面接管都不参与，排查时先看这一位。

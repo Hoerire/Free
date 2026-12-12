@@ -65,7 +65,7 @@ internal data class BubbleSettings(
     val suggestionAppInstall: Boolean = true,
     val suggestionClipboard: Boolean = false,
     val suggestionKeepAwake: Boolean = false,
-    val suggestionNoEdge: Boolean = false,
+
 ) {
     val previewActive: Boolean get() = active && previewEnabled
 
@@ -163,7 +163,7 @@ internal data class BubbleSettings(
                 suggestionAppInstall = snapshot.suggestionAppInstall,
                 suggestionClipboard = snapshot.suggestionClipboard,
                 suggestionKeepAwake = snapshot.suggestionKeepAwake,
-                suggestionNoEdge = snapshot.suggestionNoEdge,
+        
             )
     }
 }
