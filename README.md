@@ -184,7 +184,7 @@ Free 是一个 LSPosed 模块：不修改系统分区，窗口、动画与模糊
 
 ## 致谢
 
-- [Flyna](https://github.com/Mangi-11/Flyna)：上游来源，原作者 Mangi-11
+- [Flyna](https://github.com/Mangi-11/Flyna)：上游来源（Mangi-11）
 - [BubbleNotify](https://github.com/congree-ci/BubbleNotify)：气泡通知的视觉与动效参考
 - [coloros-mod](https://github.com/rikumi/coloros-mod/)：贴边白条的功能与外观参考
 - [ColorOS-Enhance](https://github.com/Howard-Tse/ColorOS-Enhance)：状态栏图标隐藏的下拉进度与绘制层方案参考
