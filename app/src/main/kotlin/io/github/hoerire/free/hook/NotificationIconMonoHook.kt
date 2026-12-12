@@ -72,6 +72,17 @@ internal class NotificationIconMonoHook(
 
         /** 与底板调色板色差小于它 → 当成"孔"打透明。 */
         const val HOLE_DISTANCE = 40
+
+        /**
+         * 颜色兜底顺序：息屏显示的图标颜色只落在这些字段上。
+         *
+         * mIconColor 是系统最后一次给图标设的 tint，最接近实际绘制颜色；
+         * 其余三个分别是静态底板色、装饰色、底板色，按这个顺序退。
+         */
+        private val COLOR_FIELDS = arrayOf("mIconColor", "mDrawableColor", "mDecorColor", "mStaticDrawableColor")
+
+        /** 息屏显示（AOD）通知图标行：VariUIEngine 里自己 onDraw 位图的自定义 View。 */
+        private const val EG_NOTIFICATION_VIEW = "com.oplus.egview.widget.NotificationView"
     }
 
     private val mainLooper = Looper.getMainLooper()
@@ -85,6 +96,15 @@ internal class NotificationIconMonoHook(
     private val replacements = WeakHashMap<ImageView, Replacement>()
     private val lastColors = WeakHashMap<ImageView, Int>()
     private val notificationIcons = WeakHashMap<ImageView, Boolean>()
+    private val keyguardSeen = Collections.synchronizedSet(HashSet<String>())
+
+    /** AOD 图标行里被换掉的图标：留着原图，关掉开关时能还回去。 */
+    private class AodIcon(val source: Drawable, val replacement: Drawable)
+
+    private val aodIcons = WeakHashMap<ImageView, AodIcon>()
+
+    /** 已挂钩的 AOD 图标行类（由插件 APK 的 ClassLoader 加载，按类名去重）。 */
+    private val egHooked = Collections.synchronizedSet(HashSet<String>())
     private val reported = Collections.synchronizedSet(HashSet<String>())
 
     private var drawingSize = -1
@@ -109,10 +129,23 @@ internal class NotificationIconMonoHook(
         runCatching { hookImageView(classLoader) }.onFailure {
             ModuleLog.warn("MONO_ICON_IMAGE_HOOK_FAILED", it)
         }
+        // 息屏显示（AOD）：走自己的一套 NotificationLayout，不是状态栏那条链。
+        runCatching { hookAodNotificationLayout(classLoader) }.onFailure {
+            ModuleLog.warn("MONO_ICON_AOD_LAYOUT_HOOK_FAILED", it)
+        }
+        // 诊断：AOD 内容挂在 NotificationShade 窗口里，前面的判据都认不出来；
+        // 首次展示时把图标行的类名/父链打一次，确定真正的容器。
+        runCatching { hookAodTreeProbe(classLoader) }.onFailure {
+            ModuleLog.warn("MONO_ICON_AOD_TREE_HOOK_FAILED", it)
+        }
+        // AOD 不调用 setDecorColor，颜色写在 mIconColor 上，而且晚于绑图，补一次重绘。
+        runCatching { hookIconColor(viewClass) }.onFailure {
+            ModuleLog.warn("MONO_ICON_COLOR_HOOK_FAILED", it)
+        }
         configuration.observe { snapshot ->
             setEnabled(snapshot.notificationIconStyleEffective == StatusTickerIconMode.Monochrome)
         }
-        ModuleLog.info("MONO_ICON_INSTALLED_6")
+        ModuleLog.info("MONO_ICON_INSTALLED_8_AOD")
     }
 
     private fun hookDecorColor(viewClass: Class<*>) {
@@ -150,7 +183,9 @@ internal class NotificationIconMonoHook(
                 .setId("free.systemui.mono_icon.color_filter")
                 .intercept { chain ->
                     val view = chain.thisObject as? ImageView
-                    if (enabled && view != null && isNotificationIcon(view) && replacements[view] != null) {
+                    if (enabled && view != null && isNotificationIcon(view) &&
+                        replacements[view] != null && !isKeyguardIcon(view)
+                    ) {
                         chain.proceed(arrayOf<Any?>(null))
                     } else {
                         chain.proceed()
@@ -168,7 +203,7 @@ internal class NotificationIconMonoHook(
                 .intercept { chain ->
                     val view = chain.thisObject as? ImageView
                     if (enabled && view != null && isNotificationIcon(view) &&
-                        replacements[view] != null
+                        replacements[view] != null && !isKeyguardIcon(view)
                     ) {
                         chain.proceed(arrayOf<Any?>(null))
                     } else {
@@ -198,6 +233,331 @@ internal class NotificationIconMonoHook(
         }.onFailure { ModuleLog.warn("MONO_ICON_DRAWABLE_HOOK_FAILED", it) }
     }
 
+    /**
+     * 接管息屏显示（AOD）的通知图标行。
+     *
+     * AOD 的通知图标不走状态栏那条链：ColorOS 的 NotificationLayout 每来一条通知就新建一个
+     * ImageView，把「应用图标」直接塞进去（状态栏看到彩色应用图标也是同一来源——系统用应用
+     * 图标顶替了通知小图标），外面再套一层圆角裁剪。所以这里在它绑完图之后，用与状态栏、
+     * 滚动通知同一套取图把这张图换成单色字形，颜色取 AOD 自己的文字色。
+     *
+     * 图标行最多 6 个，第 6 个是系统自己的「…」图标，保持原样。
+     */
+    private fun hookAodNotificationLayout(classLoader: ClassLoader) {
+        val layoutClass =
+            OemReflection.loadOrNull(
+                classLoader,
+                "com.oplus.systemui.aod.aodclock.off.notification.NotificationLayout",
+            ) ?: run {
+                ModuleLog.debug("Free") { "MONO_ICON_AOD_LAYOUT_ABSENT" }
+                return
+            }
+        // 诊断：确认这套图标行在当前机型上到底有没有被创建、是否被「新的渲染方式」关掉。
+        // 只记一次，AOD 每次亮起都会重建这个布局。
+        for (constructor in layoutClass.declaredConstructors) {
+            runCatching {
+                constructor.isAccessible = true
+                module
+                    .hook(constructor)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId("free.systemui.mono_icon.aod_layout_init")
+                    .intercept { chain ->
+                        val result = chain.proceed()
+                        val layout = chain.thisObject as? ViewGroup
+                        if (enabled && layout != null && keyguardSeen.add("aod_layout_created")) {
+                            ModuleLog.debug("Free") {
+                                "MONO_ICON_AOD_LAYOUT_CREATED need=" +
+                                    OemReflection.readField(layout, "mIsNeedShowNotification") +
+                                    " visibility=" + layout.visibility
+                            }
+                        }
+                        result
+                    }
+            }.onFailure { ModuleLog.warn("MONO_ICON_AOD_LAYOUT_INIT_HOOK_FAILED", it) }
+        }
+        val method =
+            OemReflection.findMethodByArity(layoutClass, "updateNotificationView", 1)
+                ?: run {
+                    ModuleLog.debug("Free") { "MONO_ICON_AOD_LAYOUT_NO_METHOD" }
+                    return
+                }
+        module
+            .hook(method)
+            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .setId("free.systemui.mono_icon.aod_layout")
+            .intercept { chain ->
+                val result = chain.proceed()
+                val layout = chain.thisObject as? ViewGroup
+                val notification = chain.args.getOrNull(0)
+                if (enabled && layout != null && notification != null) {
+                    if (Looper.myLooper() === mainLooper) {
+                        decorateAodIcon(layout, notification)
+                    } else {
+                        mainHandler.post { decorateAodIcon(layout, notification) }
+                    }
+                }
+                result
+            }
+    }
+
+    /**
+     * AOD 展示时定位图标行并挂钩。
+     *
+     * 息屏内容挂在 NotificationShade 窗口的子树里，根视图既不是 StatusBarWindowView
+     * 也不是 KeyguardRootView，所以「通知图标」的既有判据完全不命中；而且图标行不是
+     * ImageView 列表，而是 VariUIEngine 的 NotificationView 自己 onDraw 位图。
+     * 它的类由插件 APK 的 ClassLoader 加载，只有一个实例在手才能拿到 Class，
+     * 所以在 AOD 根布局创建后延迟几次遍历，找到就挂上。
+     */
+    private fun hookAodTreeProbe(classLoader: ClassLoader) {
+        val controller =
+            OemReflection.loadOrNull(
+                classLoader,
+                "com.oplus.systemui.aod.controller.BaseAodClockLayoutController",
+            ) ?: return
+        val method = OemReflection.findMethodByArity(controller, "createAndInitRootView", 0)
+            ?: return
+        module
+            .hook(method)
+            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .setId("free.systemui.mono_icon.aod_tree")
+            .intercept { chain ->
+                val result = chain.proceed()
+                val target = chain.thisObject
+                if (enabled) {
+                    // 图标行要等通知区绑定完才出现，多探两次。
+                    for (delay in longArrayOf(250L, 700L, 1400L, 2500L, 4000L)) {
+                        mainHandler.postDelayed({ probeAodTree(target) }, delay)
+                    }
+                }
+                result
+            }
+    }
+
+    private fun probeAodTree(controller: Any?) {
+        if (!enabled || controller == null) return
+        val root = OemReflection.callNoArg(controller, "getRootLayout") as? View ?: return
+        if (!root.isAttachedToWindow) return
+        findEgNotificationView(root, 0)
+    }
+
+    /** 在 AOD 子树里找 VariUIEngine 的 NotificationView；找到就挂一次钩。 */
+    private fun findEgNotificationView(view: View, depth: Int) {
+        if (depth > 24) return
+        if (view.javaClass.name == EG_NOTIFICATION_VIEW) {
+            hookEgNotificationView(view)
+            return
+        }
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) {
+                findEgNotificationView(view.getChildAt(index), depth + 1)
+            }
+        }
+    }
+
+    /**
+     * 接管 AOD 图标行的两条取图路径。
+     *
+     * 1. [getPackageDrawable]：状态栏通知 → 应用图标 → 圆角位图，直接把返回值换成单色；
+     * 2. [updateNotificationView]：包名 + 原图（锁屏/批量数据路径），换掉 mIconMap 里的值。
+     * 两条都写进同一个 mIconMap，onDraw 只认这个 map，所以换完就落屏。
+     */
+    private fun hookEgNotificationView(view: View) {
+        val type = view.javaClass
+        if (!egHooked.add(type.name)) return
+        ModuleLog.debug("Free") { "MONO_ICON_AOD_EG_HOOK " + type.name }
+        runCatching {
+            val method =
+                OemReflection.findMethod(
+                    type,
+                    "getPackageDrawable",
+                    List::class.java,
+                    String::class.java,
+                    android.service.notification.StatusBarNotification::class.java,
+                ) ?: throw NoSuchMethodException("getPackageDrawable")
+            module
+                .hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId("free.systemui.mono_icon.eg_package")
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    val host = chain.thisObject as? View
+                    val pkg = chain.args.getOrNull(1) as? String
+                    val source = result as? Drawable
+                    if (enabled && host != null && pkg != null && source != null &&
+                        !aodIconRowFull(host)
+                    ) {
+                        val mono = runCatching { monoAodDrawable(host, pkg, source) }.getOrNull()
+                        if (mono != null) return@intercept mono
+                    }
+                    result
+                }
+        }.onFailure { ModuleLog.warn("MONO_ICON_EG_PACKAGE_HOOK_FAILED", it) }
+        runCatching {
+            val method =
+                OemReflection.findMethod(
+                    type,
+                    "updateNotificationView",
+                    String::class.java,
+                    Drawable::class.java,
+                ) ?: throw NoSuchMethodException("updateNotificationView")
+            module
+                .hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId("free.systemui.mono_icon.eg_update")
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    val host = chain.thisObject as? View
+                    val pkg = chain.args.getOrNull(0) as? String
+                    val source = chain.args.getOrNull(1) as? Drawable
+                    if (enabled && host != null && pkg != null && source != null &&
+                        !aodIconRowFull(host)
+                    ) {
+                        runCatching { replaceEgIcon(host, pkg, source) }
+                    }
+                    result
+                }
+        }.onFailure { ModuleLog.warn("MONO_ICON_EG_UPDATE_HOOK_FAILED", it) }
+    }
+
+    /** 图标行最多 6 个，第 6 个起系统画的是「…」，不转换。 */
+    private fun aodIconRowFull(host: View): Boolean {
+        val shown =
+            OemReflection.readField(host, "mHasShowNotificationList") as? Collection<*> ?: return false
+        return shown.size >= 6
+    }
+
+    private fun replaceEgIcon(host: View, pkg: String, source: Drawable) {
+        val map = OemReflection.readField(host, "mIconMap") as? MutableMap<Any?, Any?> ?: return
+        val mono = monoAodDrawable(host, pkg, source) ?: return
+        map[pkg] = mono
+        host.postInvalidate()
+        if (diagSeen.add("aod:" + pkg)) {
+            ModuleLog.debug("Free") { "MONO_ICON_AOD_ICON pkg=" + pkg + " src=update" }
+        }
+    }
+
+    /**
+     * 一条通知的图标 → 单色 Drawable。
+     *
+     * 尺寸取 NotificationView 自己的 mIconSize（dp_16 对应的像素），颜色取它的
+     * 「更多」文字色（AOD 前景色，通常纯白）。取图完全复用状态栏/滚动通知那一套。
+     */
+    private fun monoAodDrawable(host: View, pkg: String, source: Drawable): Drawable? {
+        val size =
+            (OemReflection.readField(host, "mIconSize") as? Int)?.takeIf { it in 8..512 }
+                ?: source.intrinsicWidth.takeIf { it in 8..512 }
+                ?: return null
+        val color =
+            (OemReflection.readField(host, "mMoreTextPaint") as? Paint)?.color
+                ?.takeIf { Color.alpha(it) != 0 }
+                ?: Color.WHITE
+        val bitmap = renderTickerIcon(host.context, source, pkg, color, size) ?: return null
+        if (diagSeen.add("aod:" + pkg)) {
+            ModuleLog.debug("Free") {
+                "MONO_ICON_AOD_ICON pkg=" + pkg +
+                    " size=" + size +
+                    " color=" + Integer.toHexString(color) +
+                    " ink=" + inkMaxDimension(bitmap) * 100 / bitmap.width + "%"
+            }
+        }
+        return SizedBitmapDrawable(host.resources, bitmap, bitmap.width, bitmap.height)
+    }
+
+    /** 把刚加进 AOD 图标行的那个 ImageView 换成单色字形。 */
+    private fun decorateAodIcon(layout: ViewGroup, notification: Any) {
+        if (!enabled || layout.childCount == 0) return
+        // 第 6 个（含）之后系统画的是「…」图标，不该被当成应用图标处理。
+        val shown =
+            OemReflection.readField(layout, "mHasShowNotificationList") as? Collection<*>
+        if ((shown?.size ?: 0) >= 6) return
+        val icon = layout.getChildAt(layout.childCount - 1) as? ImageView ?: return
+        if (aodIcons.containsKey(icon)) return
+        val source = icon.drawable ?: return
+        val canvas =
+            (OemReflection.readField(layout, "mDataIconSize") as? Int)
+                ?.takeIf { it in 8..512 }
+                ?: return
+        val color =
+            (OemReflection.readField(layout, "mIconColor") as? Int)
+                ?.takeIf { Color.alpha(it) != 0 }
+                ?: Color.WHITE
+        val pkg = notificationString(notification, "getPackageName")
+        val bitmap =
+            runCatching { renderTickerIcon(layout.context, source, pkg, color, canvas) }.getOrNull()
+                ?: return
+        val replacement = SizedBitmapDrawable(layout.resources, bitmap, bitmap.width, bitmap.height)
+        aodIcons[icon] = AodIcon(source, replacement)
+        icon.imageTintList = null
+        icon.colorFilter = null
+        icon.setImageDrawable(replacement)
+        if (diagSeen.add("aod:" + (pkg ?: "?"))) {
+            ModuleLog.debug("Free") {
+                "MONO_ICON_AOD_ICON pkg=" + pkg +
+                    " canvas=" + canvas +
+                    " color=" + Integer.toHexString(color) +
+                    " ink=" + inkMaxDimension(bitmap) * 100 / bitmap.width + "%"
+            }
+        }
+    }
+
+    /**
+     * 息屏显示的颜色来源补丁。
+     *
+     * 状态栏由系统调 setDecorColor 直接给颜色；AOD 不给，只把颜色写进 mIconColor
+     * （而且往往在绑图之后），所以这里把新的颜色记下来再重绘一次。
+     * 只对钥匙屏/AOD 根下的图标生效，状态栏链路保持原来「只认 setDecorColor」的语义。
+     */
+    private fun hookIconColor(viewClass: Class<*>) {
+        runCatching {
+            val method =
+                OemReflection.findMethod(
+                    viewClass,
+                    "setIconColor",
+                    Int::class.javaPrimitiveType!!,
+                    Boolean::class.javaPrimitiveType!!,
+                ) ?: throw NoSuchMethodException("setIconColor")
+            method.isAccessible = true
+            module
+                .hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId("free.systemui.mono_icon.icon_color")
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    val view = chain.thisObject as? ImageView
+                    val color = chain.args.getOrNull(0) as? Int
+                    if (enabled && view != null && color != null && isKeyguardIcon(view)) {
+                        val run = Runnable { onDecorColor(view, color) }
+                        if (Looper.myLooper() === mainLooper) run.run() else mainHandler.post(run)
+                    }
+                    result
+                }
+        }.onFailure { ModuleLog.warn("MONO_ICON_ICON_COLOR_HOOK_FAILED", it) }
+        runCatching {
+            val method =
+                OemReflection.findMethod(
+                    viewClass,
+                    "setStaticDrawableColor",
+                    Int::class.javaPrimitiveType!!,
+                ) ?: throw NoSuchMethodException("setStaticDrawableColor")
+            method.isAccessible = true
+            module
+                .hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId("free.systemui.mono_icon.static_color")
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    val view = chain.thisObject as? ImageView
+                    val color = chain.args.getOrNull(0) as? Int
+                    if (enabled && view != null && color != null && isKeyguardIcon(view)) {
+                        val run = Runnable { onDecorColor(view, color) }
+                        if (Looper.myLooper() === mainLooper) run.run() else mainHandler.post(run)
+                    }
+                    result
+                }
+        }.onFailure { ModuleLog.warn("MONO_ICON_STATIC_COLOR_HOOK_FAILED", it) }
+    }
+
     private fun setEnabled(next: Boolean) {
         if (next == enabled) return
         enabled = next
@@ -212,6 +572,14 @@ internal class NotificationIconMonoHook(
                         }
                     }
                     replacements.clear()
+                    // 息屏显示的那几个图是 ColorOS 自己 new 出来的 ImageView，不在状态栏树里，
+                    // 关掉开关时同样要把原图还回去，否则要等下一次亮屏才会恢复彩色。
+                    for ((view, state) in ArrayList(aodIcons.entries)) {
+                        runCatching {
+                            if (view.drawable === state.replacement) view.setImageDrawable(state.source)
+                        }
+                    }
+                    aodIcons.clear()
                     report("MONO_ICON_RESTORE")
                 }
             }
@@ -348,7 +716,8 @@ internal class NotificationIconMonoHook(
     private fun onView(view: ImageView) {
         if (!enabled || !isNotificationIcon(view)) return
         val current = view.drawable ?: return
-        val color = lastColors[view] ?: return
+        val color = colorOf(view) ?: return
+        lastColors[view] = color
         val previous = replacements[view]
         val source = if (previous != null && current === previous.drawable) previous.source else current
         if (previous != null && current === previous.drawable && previous.color == color) return
@@ -373,7 +742,7 @@ internal class NotificationIconMonoHook(
                 if (small != null && hasVisiblePixels(small) && !isSolidBlock(small)) {
                     replace(view, source, color, small)
                     report("MONO_ICON_SMALLICON")
-                    if (diagSeen.add(packageOf(view) ?: "?")) {
+                    if (diagSeen.add(diagKey(view, packageOf(view) ?: "?"))) {
                         ModuleLog.debug("Free") {
                             "MONO_ICON_SRC pkg=" + packageOf(view) +
                                 " src=smallIcon ink=" + inkMaxDimension(small) * 100 / small.width + "%"
@@ -412,7 +781,7 @@ internal class NotificationIconMonoHook(
                 report("MONO_ICON_OVERRIDE")
                 // 手绘字形在这里就返回了，补一条带包名的来源日志，方便确认命中的是哪个应用。
                 val overridePkg = pkg ?: "?"
-                if (diagSeen.add(overridePkg)) {
+                if (diagSeen.add(diagKey(view, overridePkg))) {
                     ModuleLog.debug("Free") {
                         "MONO_ICON_SRC pkg=" + overridePkg +
                             " src=override canvas=" + canvas +
@@ -466,9 +835,10 @@ internal class NotificationIconMonoHook(
         }
         replace(view, source, color, bitmap)
         val diagPkg = packageOf(view) ?: "?"
-        if (diagSeen.add(diagPkg)) {
+        if (diagSeen.add(diagKey(view, diagPkg))) {
             ModuleLog.debug("Free") {
                 "MONO_ICON_SRC pkg=" + diagPkg +
+                    " root=" + view.rootView.javaClass.simpleName +
                     " src=" + source.javaClass.simpleName +
                     " canvas=" + canvas +
                     " ink=" + inkMaxDimension(bitmap) * 100 / bitmap.width + "%"
@@ -477,6 +847,15 @@ internal class NotificationIconMonoHook(
     }
 
     private val diagSeen = Collections.synchronizedSet(HashSet<String>())
+
+    /**
+     * 诊断日志的去重键。
+     *
+     * 同一个包在状态栏和息屏显示各出一条，避免状态栏先记过之后 AOD 这条再也看不到；
+     * 排查「AOD 没变」时首先要确认的正是 AOD 究竟有没有走到这里。
+     */
+    private fun diagKey(view: ImageView, pkg: String): String =
+        (if (isKeyguardIcon(view)) "kg:" else "sb:") + pkg
 
     /**
      * 通知自带的 smallIcon → 目标颜色剪影。
@@ -1105,11 +1484,72 @@ internal class NotificationIconMonoHook(
             parent = candidate.parent
             depth++
         }
-        if (!inArea) return false
-        val root = view.rootView
-        if (!root.javaClass.name.contains("StatusBarWindowView")) return false
+        // 状态栏：必须在通知图标区里且挂在状态栏窗口下（原判据，保持不变）。
+        // 息屏显示（AOD）：图标挂在 KeyguardRootView 下，容器名可能是厂商自己的，
+        // 只认「钥匙屏根 + StatusBarIconView」——钥匙屏里只有通知图标是这个类。
+        val matched =
+            if (isKeyguardIcon(view)) {
+                inArea || view.javaClass.name.contains("StatusBarIconView")
+            } else {
+                inArea && view.rootView.javaClass.name.contains("StatusBarWindowView")
+            }
+        if (!matched) {
+            diagnoseKeyguardIcon(view)
+            return false
+        }
         notificationIcons[view] = true
         return true
+    }
+
+    /**
+     * 钥匙屏 / 息屏显示的根视图。
+     *
+     * AOD 没有状态栏窗口，图标树挂在 KeyguardRootView 下；厂商也可能换成 AOD 自己的容器，
+     * 所以按名字同时认这两类根。未挂载的视图 rootView 是它自己，这里返回 false，
+     * 由 [hookAttachment] 在挂载后再判一次。
+     */
+    private fun isKeyguardIcon(view: View): Boolean {
+        val name = view.rootView.javaClass.name
+        return name.contains("KeyguardRootView") ||
+            name.contains("KeyguardView") ||
+            name.contains("KeyguardScene") ||
+            name.lowercase().contains("aod")
+    }
+
+    /**
+     * 当前图标该用的颜色。
+     *
+     * 状态栏由系统通过 setDecorColor 给（[lastColors]）；息屏显示不给，颜色落在
+     * StatusBarIconView 的 mIconColor 上（doze 时是白色）。字段都读不到、但确实是
+     * 钥匙屏图标时用纯白：AOD 本来就是黑底浅色字。
+     */
+    private fun colorOf(view: ImageView): Int? {
+        lastColors[view]?.let { return it }
+        for (name in COLOR_FIELDS) {
+            val value = OemReflection.readField(view, name) as? Int ?: continue
+            if (Color.alpha(value) != 0) return value
+        }
+        return if (isKeyguardIcon(view)) Color.WHITE else null
+    }
+
+    /**
+     * 诊断：钥匙屏下没能认成通知图标的 ImageView，首次出现时记下类名与父链。
+     *
+     * 只写一次；AOD 每一帧都会走绘制，不做去重会把日志刷爆。
+     */
+    private fun diagnoseKeyguardIcon(view: ImageView) {
+        if (view.drawable == null || !isKeyguardIcon(view)) return
+        val chain = StringBuilder(view.javaClass.name)
+        var parent: ViewParent? = view.parent
+        var depth = 0
+        while (parent is View && depth < 6) {
+            chain.append(" < ").append(parent.javaClass.name)
+            parent = parent.parent
+            depth++
+        }
+        if (keyguardSeen.add(chain.toString())) {
+            ModuleLog.debug("Free") { "MONO_ICON_KG_VIEW " + chain }
+        }
     }
 
     private class SizedBitmapDrawable(

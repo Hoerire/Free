@@ -399,7 +399,9 @@ internal object NotificationIconOverrides {
     private fun cloudShape(inflate: Float): Path {
         val d = inflate
         val path = Path()
-        path.addOval(RectF(4.4f - d, 12.6f - d, 11.4f + d, 19.6f + d), Path.Direction.CW)
+        // 左下这一团必须和底板同一条底边（18.6）：多探 1 个单位会在云底留下一个
+        // 小尖角，状态栏 24px 下就是"左下角多出来一点点"。
+        path.addOval(RectF(4.4f - d, 11.6f - d, 11.4f + d, 18.6f + d), Path.Direction.CW)
         path.addOval(RectF(7.2f - d, 8.6f - d, 16.4f + d, 17.8f + d), Path.Direction.CW)
         path.addOval(RectF(12.2f - d, 8.9f - d, 21.2f + d, 17.9f + d), Path.Direction.CW)
         path.addRoundRect(
