@@ -2,7 +2,7 @@
   <img src="docs/icon.png" width="112" alt="Free" />
 </p>
 
-<h1 align="center">ColorOS 小窗（Free）</h1>
+<h1 align="center">Free</h1>
 
 <p align="center">
   <img src="https://img.shields.io/badge/ROM-ColorOS-00A862" alt="面向 ColorOS" />

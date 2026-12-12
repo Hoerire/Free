@@ -41,7 +41,7 @@ COUI 是 ColorOS 17 风格的 Compose Multiplatform 组件库，构建在 [Miuix
 
 应用图标按参考图重绘：前景是 `res/mipmap-*/ic_launcher_foreground.png`（位图，五档密度），背景为纯色 `ic_launcher_background.xml`，主题单色层为矢量 `ic_launcher_monochrome.xml`。不包含任何第三方厂商的图标素材。
 
-ColorOS 小窗（Free）是面向 ColorOS 的非官方独立实现，与魅族、Flyme、OPPO、ColorOS 及其关联方无关。
+Free 是面向 ColorOS 的非官方独立实现，与魅族、Flyme、OPPO、ColorOS 及其关联方无关。
 
 ## 单色通知（状态栏图标）
 
