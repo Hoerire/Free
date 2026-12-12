@@ -103,6 +103,8 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
     /** 这条图标的样式：跟随系统 / 单色 / 跟随主题（后两者都走「单色通知」的取图）。 */
     private var tickerIconMode: StatusTickerIconMode = StatusTickerIconMode.FollowSystem
     private var tickerIconPkg: String? = null
+    /** 当前 [TickerView.icon] 位图用的上色；换色后必须重新出图（Int.MIN_VALUE = 未上色）。 */
+    private var tickerIconTint = Int.MIN_VALUE
     /** 滚动期间被临时隐藏的邻居（时钟 / 通知图标组）及其原始状态。 */
     private val hiddenPeers = ArrayList<HiddenPeer>()
     private val removeAction = Runnable { removeImmediately() }
@@ -876,22 +878,33 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             face = clock.typeface
         }
         if (Color.alpha(color) == 0) color = statusForeground()
+        // 单色图标跟着状态栏文字色走：图标和文字必须同源同色，否则会出现
+        // 「文字变白、图标还是黑的」。这里放在样式早退之前：颜色没变也可能
+        // 刚换上一条通知（图标还没按当前颜色出过图）。
+        refreshTickerIconIfNeeded()
         // 状态栏每帧都会走这个 preDraw；值没变就别重设 paint、也别 measureText。
         if (color == styleColor && size == styleSize && face === styleTypeface) return
-        val colorChanged = color != styleColor
         styleColor = color
         styleSize = size
         styleTypeface = face
         ticker.paint.color = color
         ticker.paint.textSize = size
         ticker.paint.typeface = face
-        // 单色图标跟着状态栏文字色走：深色壁纸/主题切换时重新上一遍色，
-        // 否则会出现「文字变白、图标还是黑的」。
-        if (colorChanged && tickerIconMode != StatusTickerIconMode.FollowSystem) {
-            tickerIconDrawable?.let { ticker.icon = bitmapForIcon(it, tickerIconMode, tickerIconPkg) }
-        }
         // 字号/字体变了，文本宽度要重新量。
         ticker.refreshWidth()
+    }
+
+    /**
+     * 单色图标重新上色（只在颜色真的变了才重画）。
+     *
+     * 状态栏每帧都会走一次 preDraw，每次都重出位图会明显吃掉滚动帧率，
+     * 所以用 [tickerIconTint] 记住当前位图用的颜色，相同就直接返回。
+     */
+    private fun refreshTickerIconIfNeeded() {
+        if (tickerIconMode == StatusTickerIconMode.FollowSystem) return
+        val drawable = tickerIconDrawable ?: return
+        if (tickerForeground() == tickerIconTint) return
+        ticker.icon = bitmapForIcon(drawable, tickerIconMode, tickerIconPkg)
     }
 
     fun show(
@@ -976,7 +989,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
      */
     private fun bitmapForIcon(drawable: Drawable, mode: StatusTickerIconMode, pkg: String?): Bitmap {
         if (mode != StatusTickerIconMode.FollowSystem) {
-            val tint = statusForeground()
+            val tint = tickerForeground()
             val renderer = io.github.hoerire.free.hook.NotificationIconMonoHook.shared
             if (renderer != null) {
                 val rendered =
@@ -989,9 +1002,24 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
                             ICON_RASTER_PX,
                         )
                     }.getOrNull()
-                if (rendered != null) return rendered
+                if (rendered != null) {
+                    tickerIconTint = tint
+                    ModuleLog.debug("BubbleNotify") {
+                        "STATUS_TICKER_ICON pkg=" + pkg +
+                            " tint=#" + Integer.toHexString(tint) +
+                            " clock=#" + Integer.toHexString(clockView?.currentTextColor ?: 0) +
+                            " bar=#" + Integer.toHexString(
+                            io.github.hoerire.free.hook.NotificationIconMonoHook.shared
+                                ?.lastStatusBarColor ?: 0,
+                        ) +
+                            " night=" + nightMode()
+                    }
+                    return rendered
+                }
             }
         }
+        // 退回原图（没有单色上色可言）：记成无效色，字幕一换色就再试一次单色取图。
+        tickerIconTint = Int.MIN_VALUE
         return rasterizeIcon(drawable)
     }
 
@@ -1105,6 +1133,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         ticker.text = ""
         ticker.icon = null
         tickerIconDrawable = null
+        tickerIconTint = Int.MIN_VALUE
         fullText = ""
         measuredTextWidth = 0f
         scrollOffset = 0f
@@ -1294,11 +1323,33 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         overlayAttached = false
     }
 
-    private fun statusForeground(): Int {
-        val dark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
-        return if (dark) Color.WHITE else Color.BLACK
+    /**
+     * 状态栏此刻真正在用的前景色（文字与单色图标共用这一条来源）。
+     *
+     * **不能只看 `uiMode`**：状态栏明暗由当前窗口/壁纸决定（深色应用、深色壁纸会把
+     * 时钟和图标刷成白色），跟系统夜间模式不一定同步。之前按 `uiMode` 取色，
+     * 就出现「文字是白的、滚动通知的图标还是黑的」。
+     * 顺序：时钟当前文字色 → 上次同步的样式色 → 状态栏图标色（SystemUI 下发同源）→ uiMode 猜。
+     */
+    private fun tickerForeground(): Int {
+        val clock = clockView
+        if (clock != null) {
+            val color = clock.currentTextColor
+            if (Color.alpha(color) != 0) return color
+        }
+        if (styleColor != Int.MIN_VALUE && Color.alpha(styleColor) != 0) return styleColor
+        val shared = io.github.hoerire.free.hook.NotificationIconMonoHook.shared
+        val bar = shared?.lastStatusBarColor ?: Int.MIN_VALUE
+        if (bar != Int.MIN_VALUE && Color.alpha(bar) != 0) return bar
+        return statusForeground()
     }
+
+    private fun nightMode(): Boolean =
+        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+
+    /** 最后的兜底：时钟和状态栏图标色都拿不到时，按系统夜间模式猜一个。 */
+    private fun statusForeground(): Int = if (nightMode()) Color.WHITE else Color.BLACK
 
     private fun findClockView(root: ViewGroup): View? {
         // 优先按 id 查找状态栏时钟

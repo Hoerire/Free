@@ -94,6 +94,17 @@ internal class NotificationIconMonoHook(
         private const val EG_NOTIFICATION_VIEW = "com.oplus.egview.widget.NotificationView"
     }
 
+    /**
+     * 状态栏最近一次下发的通知图标色（`StatusBarIconView.setDecorColor`）。
+     *
+     * 滚动通知的单色图标没有自己的 ImageView，时钟又可能被藏起来/被 SystemUI 换掉，
+     * 需要一条和状态栏图标**完全同源**的前景色兜底——按 uiMode 猜会黑图标配深色背景。
+     * 只记状态栏链路；AOD 的 setIconColor / setStaticDrawableColor 不算。
+     */
+    @Volatile
+    var lastStatusBarColor: Int = Int.MIN_VALUE
+        private set
+
     private val mainLooper = Looper.getMainLooper()
     private val mainHandler = Handler(mainLooper)
 
@@ -631,6 +642,7 @@ internal class NotificationIconMonoHook(
     private fun onDecorColor(view: ImageView, color: Int) {
         if (Color.alpha(color) == 0) return
         lastColors[view] = color
+        if (!isKeyguardIcon(view)) lastStatusBarColor = color
         onView(view)
     }
 
