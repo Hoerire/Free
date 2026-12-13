@@ -88,7 +88,7 @@ internal fun FreeCategoryTitle(text: String) {
         modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(start = 28.dp, top = 16.dp, bottom = 8.dp),
+                .padding(start = 32.dp, top = 16.dp, bottom = 8.dp),
     )
 }
 
@@ -141,13 +141,14 @@ internal fun FreeRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (startAction != null) {
+            // 图标盒宽度等于图形本身：左侧可见留白才和右侧控件边缘一致。
             Box(
-                modifier = Modifier.size(width = 32.dp, height = 38.dp),
+                modifier = Modifier.size(width = 22.dp, height = 38.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 startAction()
             }
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(14.dp))
         }
         Column(modifier = Modifier.weight(1f)) {
             FreeText(text = title, style = FreeUI.textStyles.rowTitle, color = titleColor)
@@ -267,12 +268,12 @@ internal fun FreeSliderRow(
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (startAction != null) {
                 Box(
-                    modifier = Modifier.size(width = 32.dp, height = 38.dp),
+                    modifier = Modifier.size(width = 22.dp, height = 38.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     startAction()
                 }
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(14.dp))
             }
             Column(modifier = Modifier.weight(1f)) {
                 FreeText(text = title, style = FreeUI.textStyles.rowTitle, color = titleColor)
@@ -343,8 +344,6 @@ private fun FreeSliderBar(
         modifier =
             Modifier
                 .fillMaxWidth()
-                // 左端与行首图标的图形边缘对齐：图标盒 32dp 里图形居中，视觉上内缩约 6dp。
-                .padding(start = 6.dp)
                 .height(40.dp)
                 .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
                 .pointerInput(enabled, min, max) {
@@ -368,37 +367,20 @@ private fun FreeSliderBar(
         // 纯轨道进度条：没有浮钮，填充就代表当前值，手指可以直接拖整条。
         val trackHeight = 18.dp.toPx()
         val trackRadius = trackHeight / 2f
-        // 整数区间且段数不多时画成等宽分段：1 就是第 1 段，不会是空条。
-        val span = max - min
-        val segmentCount = if (span >= 1f && span <= 19f) span.roundToInt() + 1 else 0
-        if (segmentCount > 1) {
-            val gap = 3.dp.toPx()
-            val segWidth = ((size.width - gap * (segmentCount - 1)) / segmentCount).coerceAtLeast(1f)
-            val filledCount = ((value - min).roundToInt() + 1).coerceIn(1, segmentCount)
-            for (index in 0 until segmentCount) {
-                drawRoundRect(
-                    color = if (index < filledCount) activeColor else inactiveColor,
-                    topLeft = Offset(index * (segWidth + gap), centerY - trackHeight / 2f),
-                    size = Size(segWidth, trackHeight),
-                    cornerRadius = CornerRadius(trackRadius),
-                )
-            }
-        } else {
+        // 一整条轨道，不拆分；填充长度按「第几档 / 总档数」算，拉满铺满、取最小值也有一格。
+        drawRoundRect(
+            color = inactiveColor,
+            topLeft = Offset(0f, centerY - trackHeight / 2f),
+            size = Size(size.width, trackHeight),
+            cornerRadius = CornerRadius(trackRadius),
+        )
+        if (fraction > 0f) {
             drawRoundRect(
-                color = inactiveColor,
+                color = activeColor,
                 topLeft = Offset(0f, centerY - trackHeight / 2f),
-                size = Size(size.width, trackHeight),
+                size = Size(size.width * fraction, trackHeight),
                 cornerRadius = CornerRadius(trackRadius),
             )
-            // 连续区间：填充比例就是数值比例，拉满时铺满整条。
-            if (fraction > 0f) {
-                drawRoundRect(
-                    color = activeColor,
-                    topLeft = Offset(0f, centerY - trackHeight / 2f),
-                    size = Size(size.width * fraction, trackHeight),
-                    cornerRadius = CornerRadius(trackRadius),
-                )
-            }
         }
     }
 }
