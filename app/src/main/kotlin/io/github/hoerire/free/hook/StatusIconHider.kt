@@ -1618,6 +1618,13 @@ internal class StatusIconHider(
         if (!sweepOthers) return
         for (root in all) {
             if (root === mainRoot) continue
+            // 屏幕上不存在的窗口不扫：下拉栏收起时它那棵树有近两千个视图，
+            // 每 2 秒全树扫一遍会正好卡在滚动动画的某一帧上（实测每两秒顿一下）。
+            val view = root.rootView
+            if (!view.isShown) continue
+            if (!ShadePanelState.isExpanded && view.javaClass.name.contains("NotificationShade")) {
+                continue
+            }
             runCatching { applyTo(root, false) }
         }
     }
@@ -1626,7 +1633,7 @@ internal class StatusIconHider(
         // 兜底：设置变化依赖 App 广播，广播丢了/进程没收到时这里每 2 秒重读一次，
         // 避免「关掉开关后图标不恢复」要重启才能生效。
         val nowMs = android.os.SystemClock.uptimeMillis()
-        if (nowMs - lastConfigReload > 2000L) {
+        if (nowMs - lastConfigReload > CONFIG_RELOAD_FALLBACK_MS) {
             lastConfigReload = nowMs
             runCatching { configuration.forceReload() }
         }
@@ -2138,6 +2145,9 @@ internal class StatusIconHider(
         const val SHADE_THRESHOLD = 0.01f
         const val SLOT_PROBE_LIMIT = 40
         const val TICK_INTERVAL_MS = 200L
+
+        /** 设置兜底重读间隔：正常情况下靠广播推送，丢广播才需要这么久补一次。 */
+        const val CONFIG_RELOAD_FALLBACK_MS = 15_000L
         const val SOURCE_NOTIFICATION = 0
         const val SOURCE_CONTROLS = 1
 
