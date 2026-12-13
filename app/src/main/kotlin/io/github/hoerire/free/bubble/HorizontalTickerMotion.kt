@@ -36,6 +36,19 @@ internal object HorizontalTickerMotion {
         return Math.min(0f, next)
     }
 
+    /**
+     * 单帧最多推进这么多毫秒。
+     *
+     * 主线程被拖慢时（通知刷新、状态栏重建、转场），真实帧间隔会突然变成 100ms 以上。
+     * 按真实间隔「补帧」会把积压的位移一次性推过去——那一跳比整体慢一帧刺眼得多，
+     * 所以超过预算的部分直接丢掉。
+     */
+    const val MAX_STEP_MS = 50L
+
+    /** 一帧实际用来推进的时长：真实间隔超过预算时只按预算走。 */
+    fun stepBudgetMs(elapsedMs: Long): Long =
+        if (elapsedMs <= 0L) 0L else Math.min(elapsedMs, MAX_STEP_MS)
+
     /** 把位移夹在「起点 0」与「终点 `-textWidth`」之间。 */
     fun clampOffset(offset: Float, textWidth: Float): Float {
         if (textWidth <= 0f) return 0f

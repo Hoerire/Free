@@ -649,6 +649,34 @@ internal class ColorOsAutoDock(
         logger(code, null)
     }
 
+    /**
+     * 这个任务是不是小窗 / 分屏 / 画中画等非全屏形态（按任务号）。
+     *
+     * 自动贴边用它判断「新前台只是盖在目标上面」：这类前台不算真实前台，
+     * 底下的全屏应用并没有回到后台。
+     */
+    fun isFlexibleTask(taskId: Int): Boolean {
+        if (taskId <= 0) return false
+        val task =
+            tasksOfFocusedDisplay()
+                ?.firstOrNull { taskIdOf(it) == taskId }
+                ?: return false
+        return isFlexibleScenario(task) || isPartialWindow(task)
+    }
+
+    /**
+     * 当前焦点任务如果是**全屏**形态，返回它的包名与任务号。
+     *
+     * 给小窗转全屏补判用：那一刻焦点一直在小窗上，没有前台切换事件可等。
+     */
+    fun fullscreenFocusedTask(): Pair<String, Int>? {
+        val tasks = tasksOfFocusedDisplay() ?: return null
+        val focused = tasks.firstOrNull { isTaskFocused(it) } ?: return null
+        if (isFlexibleScenario(focused) || isPartialWindow(focused)) return null
+        val packageName = packageOfTask(focused) ?: return null
+        return packageName to taskIdOf(focused)
+    }
+
     private fun isFlexibleScenario(task: Any): Boolean =
         runCatching {
             OemReflection.call(controller, "isTaskInFlexibleScenario", task) as? Boolean ?: false

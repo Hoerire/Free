@@ -137,4 +137,26 @@ class HorizontalTickerMotionTest {
         val degenerate = HorizontalTickerMotion.fadeStopOffsets(0f, 10f, 10f)
         assertEquals(4, degenerate.size)
     }
+
+    @Test
+    fun stalledFrameUsesFixedBudgetInsteadOfCatchingUp() {
+        // 正常帧：预算就是真实间隔。
+        assertEquals(16L, HorizontalTickerMotion.stepBudgetMs(16L))
+        // 拖慢到 60ms：只按 50ms 预算走，多出来的 10ms 丢掉。
+        assertEquals(HorizontalTickerMotion.MAX_STEP_MS, HorizontalTickerMotion.stepBudgetMs(60L))
+        // 严重卡顿（400ms）：丢掉积压，不出现「一口气滑一大段」。
+        assertEquals(
+            -20f,
+            HorizontalTickerMotion.advanceOffset(
+                offset = 0f,
+                elapsedMs = HorizontalTickerMotion.stepBudgetMs(400L),
+                pxPerSecond = 400f,
+                textWidth = 2000f,
+            ),
+            0.01f,
+        )
+        // 0/负间隔不推进。
+        assertEquals(0L, HorizontalTickerMotion.stepBudgetMs(0L))
+        assertEquals(0L, HorizontalTickerMotion.stepBudgetMs(-8L))
+    }
 }

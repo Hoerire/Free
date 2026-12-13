@@ -48,6 +48,9 @@ private const val ICON_RASTER_PX = 72
 /** 文字预渲染位图的宽度上限：再长就退回 drawText，避免超出 GPU 纹理安全尺寸。 */
 private const val MAX_TEXT_RASTER_PX = 4096
 
+/** 帧间隔超过这么久才记一条卡顿诊断：60/120Hz 的正常间隔不会刷屏。 */
+private const val STALL_LOG_MS = 80L
+
 /**
  * 融入状态栏的滚动通知组件（类似 lyricon 的状态栏歌词）。
  * 不创建独立浮层，而是直接以子视图插入状态栏通知区，并替换时钟位置：
@@ -1376,13 +1379,19 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             return
         }
         val timestamp = SystemClock.uptimeMillis()
-        // 用真实时间差算位移：任一步被 SystemUI 主线程拖慢时，
-        // 下一拍用累计时长补回来，速度仍是恒定的像素/秒。
         val elapsed = Math.max(1L, timestamp - lastScrollStepAt)
         lastScrollStepAt = timestamp
+        // 卡顿后不追帧：按固定帧预算推进。真实间隔超过预算时宁可整体慢一点，
+        // 也不要在恢复的第一帧把积压的位移一次性推过去（那一跳比慢一帧更刺眼）。
+        if (elapsed > STALL_LOG_MS) {
+            ModuleLog.debug("BubbleNotify") {
+                "STATUS_TICKER_SCROLL_STALL_" + elapsed + "ms_drop" +
+                    (elapsed - HorizontalTickerMotion.MAX_STEP_MS)
+            }
+        }
         scrollOffset = HorizontalTickerMotion.advanceOffset(
             offset = scrollOffset,
-            elapsedMs = elapsed,
+            elapsedMs = HorizontalTickerMotion.stepBudgetMs(elapsed),
             pxPerSecond = scrollPxPerSecond,
             textWidth = measuredTextWidth,
         )

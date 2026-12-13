@@ -20,6 +20,10 @@ import io.github.libxposed.api.XposedModule
  * 见 [AutoDockPolicy]。这里因此自己记「上一个真实前台」：临时界面不覆盖它，
  * 临时界面结束后回到原应用什么都不发生，去了别处则在那一刻判定。
  *
+ * 小窗 / 分屏 / 画中画盖上来是同一种「不算真实前台」：目标应用仍全屏在底下，
+ * 看得见、并没有回到后台。这类前台同样不覆盖真实前台；等它被拉成全屏的那一刻
+ * （转场结束、焦点任务已是全屏）再由 [promoteFlexibleForeground] 补判一次。
+ *
  * **收窗必须等切换转场结束**：新前台 resume 发生在转场刚开始的时候（回桌面实测
  * 约 900ms）。如果这一刻就 addFloatHandle + exitFlexibleTask，应用会在转场动画
  * 还没播完时缩成浮标，观感很突兀。所以这里只记 pending，由
@@ -54,6 +58,14 @@ internal class AutoDockHook(
      * 记下前台那一刻的任务号，收窗时就能精确命中真正退回后台的那个实例。
      */
     @Volatile private var lastRealForegroundTaskId: Int = 0
+
+    /**
+     * 自从上一次真实前台以来，是否见过小窗 / 分屏 / 画中画前台。
+     *
+     * 这类前台不算真实前台（底下的全屏应用还看得见），但它被拉成全屏时没有前台切换
+     * 事件可等，只能靠 onTransitionFinished 补判，见 [promoteFlexibleForeground]。
+     */
+    @Volatile private var flexibleForegroundSeen = false
 
     /** 一条待执行的收窗：挂起时刻 + 代次（防旧触发在新触发后仍然收窗）+ 目标任务号。 */
     private data class Pending(val at: Long, val generation: Long, val taskId: Int)
@@ -101,8 +113,9 @@ internal class AutoDockHook(
                 .setId("free.system.auto_dock.transition_finished")
                 .intercept { hookCall ->
                     val proceeded = hookCall.proceed()
-                    // 只在有 pending 时排队；proceed 已释放 WMS 锁。
-                    if (hasPending()) {
+                    // 有 pending（正常收窗）或见过小窗前台（转全屏补判）时排队；
+                    // proceed 已释放 WMS 锁。
+                    if (hasPending() || flexibleForegroundSeen) {
                         handler.postDelayed({ onTransitionFinished() }, POST_FINISH_SETTLE_MS)
                     }
                     proceeded
@@ -120,6 +133,13 @@ internal class AutoDockHook(
         val newForeground = packageName ?: return
         currentForeground = newForeground
         if (AutoDockPolicy.isTransientForeground(newForeground)) return
+        // 小窗 / 分屏 / 画中画盖上来不算真实前台：底下那个全屏应用还看得见，
+        // 没有回到后台。这类前台不覆盖 lastRealForeground，等它被拉成全屏时补判。
+        if (isAutoDockActive() && isFlexibleForeground(record)) {
+            flexibleForegroundSeen = true
+            return
+        }
+        flexibleForegroundSeen = false
 
         // 目标在收窗前又回到前台：它已经不在后台了，这次不收。
         cancelPending(newForeground, "returned_foreground")
@@ -160,8 +180,9 @@ internal class AutoDockHook(
         ModuleLog.info("AUTO_DOCK_WAIT_TRANSITION_" + previous + "_to_" + newForeground)
     }
 
-    /** 转场真正结束：把已经不在前台的 pending 收掉，再等一帧让转场清理完。 */
+    /** 转场真正结束：先补判「小窗转全屏」，再把已经不在前台的 pending 收掉。 */
     private fun onTransitionFinished() {
+        promoteFlexibleForeground()
         val ready =
             synchronized(pendingLock) {
                 pending.entries
@@ -177,6 +198,65 @@ internal class AutoDockHook(
             },
             POST_FINISH_SETTLE_MS,
         )
+    }
+
+    /**
+     * 小窗转全屏补判。
+     *
+     * 全屏应用 A 被小窗 B 盖住时，B 成为前台但 A 并没有回到后台（A 仍全屏在底下），
+     * 收窗入口因此跳过；用户随后把 B 拉成全屏时焦点一直在 B 上，没有前台切换事件可等。
+     * 只能在这里补一次判断：转场结束时焦点任务已是全屏、且不是记录里的真实前台，
+     * 说明 A 此刻才真正被盖住，对它走一次收窗。
+     */
+    private fun promoteFlexibleForeground() {
+        if (!flexibleForegroundSeen) return
+        val focused = executor?.fullscreenFocusedTask() ?: return
+        val previous = lastRealForeground ?: return
+        val (packageName, taskId) = focused
+        if (packageName == previous) {
+            flexibleForegroundSeen = false
+            return
+        }
+        val snapshot = configuration.snapshot
+        if (!snapshot.enabled || snapshot.autoDockPackages.isEmpty()) return
+        val previousTaskId = lastRealForegroundTaskId
+        lastRealForeground = packageName
+        lastRealForegroundTaskId = taskId
+        flexibleForegroundSeen = false
+        if (!AutoDockPolicy.shouldDock(
+                snapshot.enabled,
+                snapshot.autoDockPackages,
+                previous,
+                packageName,
+            )
+        ) {
+            return
+        }
+        // 用户刚关掉的那颗小窗让焦点落回全屏应用：那是关窗，不是回到后台。
+        if (TaskCloseGuard.closingPackage(previous)) {
+            ModuleLog.info("AUTO_DOCK_SKIP_RECENT_CLOSE_" + previous)
+            return
+        }
+        synchronized(pendingLock) {
+            pending[previous] =
+                Pending(SystemClock.uptimeMillis(), ++generationCounter, previousTaskId)
+        }
+        PendingAutoDock.arm(previous)
+        scheduleTimeout()
+        ModuleLog.info("AUTO_DOCK_FLEXIBLE_FULLSCREEN_" + previous + "_to_" + packageName)
+    }
+
+    /** 自动贴边是否在生效（关闭时不额外做任何任务扫描）。 */
+    private fun isAutoDockActive(): Boolean {
+        val snapshot = configuration.snapshot
+        return snapshot.enabled && snapshot.autoDockPackages.isNotEmpty()
+    }
+
+    /** 新前台是不是小窗 / 分屏 / 画中画形态：这类前台不算真实前台。 */
+    private fun isFlexibleForeground(record: Any?): Boolean {
+        val taskId = taskIdOf(record)
+        if (taskId <= 0) return false
+        return runCatching { executor?.isFlexibleTask(taskId) == true }.getOrDefault(false)
     }
 
     /**
