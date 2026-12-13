@@ -226,6 +226,13 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
 
         private val iconPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
+        // 逐帧 onDraw 里不再新建 FontMetrics / RectF：它们会持续制造垃圾，
+        // 在 165Hz 滚动时长文本会偶尔触发一次 GC，看起来就是"卡一下"。
+        private val iconDst = RectF()
+        private var baselineY = Float.NaN
+        private var baselineHeight = -1
+        private var baselineTextSize = -1f
+
         /** 图标占用的横向宽度（图标 + 与文字的间距）；没有图标时为 0。 */
         fun iconSlot(): Int = if (icon == null) 0 else iconSize() + dp(4f)
 
@@ -257,22 +264,23 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             icon?.let { bitmap ->
                 val size = iconSize()
                 val top = (height - size) / 2f
-                canvas.drawBitmap(
-                    bitmap,
-                    null,
-                    RectF(paddingLeft.toFloat(), top, paddingLeft + size.toFloat(), top + size),
-                    iconPaint,
-                )
+                iconDst.set(paddingLeft.toFloat(), top, paddingLeft + size.toFloat(), top + size)
+                canvas.drawBitmap(bitmap, null, iconDst, iconPaint)
             }
             if (text.isEmpty()) return
             val textLeft = paddingLeft + slot
-            val metrics = paint.fontMetrics
-            val baseline = height / 2f - (metrics.ascent + metrics.descent) / 2f
+            if (baselineHeight != height || baselineTextSize != paint.textSize) {
+                val metrics = paint.fontMetrics
+                baselineY = height / 2f - (metrics.ascent + metrics.descent) / 2f
+                baselineHeight = height
+                baselineTextSize = paint.textSize
+            }
+            val baseline = baselineY
             canvas.save()
             canvas.clipRect(
                 textLeft.toFloat(),
                 0f,
-                (width - paddingRight).toFloat(),
+                width.toFloat(),
                 height.toFloat(),
             )
             // 两端渐隐只加在文字本身：文字从右缘淡入、向左缘淡出，
@@ -296,7 +304,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
          */
         private fun edgeFadeShader(): Shader? {
             val left = (paddingLeft + iconSlot()).toFloat()
-            val right = (width - paddingRight).toFloat()
+            val right = width.toFloat()
             val clipWidth = right - left
             if (clipWidth <= 0f) return null
             if (!HorizontalTickerMotion.shouldScroll(textWidth, clipWidth)) return null
@@ -389,11 +397,9 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
                 " tickerH=" + height + " top=" + top +
                 " l=" + left + " r=" + right
         }
-        val textWidth = Math.max(1, width - paddingLeft - paddingRight)
-        contentWidth = Math.max(
-            1,
-            textWidth - ticker.paddingLeft - ticker.paddingRight - ticker.iconSlot(),
-        )
+        // 短消息阈值以「文字起点到屏幕正中」为准：尾部右侧留白不算可视宽度，
+        // 否则刚好半屏的消息会被误判成超长而滚动。
+        contentWidth = Math.max(1, width - ticker.paddingLeft - ticker.iconSlot())
         ticker.visibility = View.VISIBLE
         applyLayout(left, top, width, height)
         visibility = View.VISIBLE
@@ -482,11 +488,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         val top = centeredTopInHost(height)
         val right = tickerRightBoundary(currentHost)
         val width = Math.max(1, right - left)
-        val textWidth = Math.max(1, width - paddingLeft - paddingRight)
-        contentWidth = Math.max(
-            1,
-            textWidth - ticker.paddingLeft - ticker.paddingRight - ticker.iconSlot(),
-        )
+        contentWidth = Math.max(1, width - ticker.paddingLeft - ticker.iconSlot())
         // 几何没变就不 measure/layout：滚动期间只走路位移，
         // 面板动画期间也不会因为无关的保活调用触发重排。
         if (left == this.left && top == this.top && width == viewportWidth &&
@@ -563,8 +565,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         // 不在 onLayout 中调用 layout() 或修改 LayoutParams，以免触发宿主重排到 (0,0)。
         val newContentWidth = Math.max(
             1,
-            (r - l) - paddingLeft - paddingRight - ticker.paddingLeft - ticker.paddingRight -
-                ticker.iconSlot(),
+            (r - l) - ticker.paddingLeft - ticker.iconSlot(),
         )
         if (newContentWidth == contentWidth) return
         contentWidth = newContentWidth
