@@ -567,12 +567,13 @@ internal object ModulePreferences {
     const val MIN_STATUS_SCROLL_ROUNDS = 1
     const val MAX_STATUS_SCROLL_ROUNDS = 5
     /**
-     * 滚动速度区间（px/s）。默认 150px/s 大约是每秒 8 个汉字，
-     * 长通知也不会滚太久；下限 40 适合慢慢读，上限 300 给习惯快读的人。
+     * 滚动速度区间（px/s）：恒定速度，与文本长度无关。
+     * 默认 150px/s 大约是每秒 8 个汉字，长通知也不会滚太久；
+     * 下限 100 适合慢慢读，上限 500 给习惯快读的人。
      */
     const val DEFAULT_STATUS_SCROLL_SPEED = 150
     const val MIN_STATUS_SCROLL_SPEED = 100
-    const val MAX_STATUS_SCROLL_SPEED = 400
+    const val MAX_STATUS_SCROLL_SPEED = 500
 
     /** 短消息停留时长区间（秒）：默认沿用一直以来的 5 秒。 */
     const val DEFAULT_STATUS_TICKER_DWELL_SECONDS = 5
