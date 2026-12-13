@@ -58,10 +58,13 @@ internal class NotificationIconMonoHook(
         /**
          * 通知小图标本身已经是"带细节的剪影"的应用。
          *
-         * 京东的小狗在抠图链路里只剩一个头形，五官全丢；这类包名直接给原图上色，
-         * 不做背景分割与字形简化。
+         * 这类包名直接给原图上色，不做背景分割与字形简化。
+         *
+         * 京东曾经在这里（它的小狗走抠图只剩头形、五官全丢），但它的推送小图标各版本
+         * 不统一（狗头 / 「JD」字），已改为手绘字形（见 NotificationIconOverrides）。
+         * 手绘字形在主链路里更早命中，这里再登记同一个包名不会有任何效果。
          */
-        val DETAIL_ICON_PACKAGES: Set<String> = setOf("com.jingdong.app.mall")
+        val DETAIL_ICON_PACKAGES: Set<String> = emptySet()
 
         /** 位图渲染的超采样倍数：出图放大 N 倍，交给系统缩回，边缘更锐。 */
         const val SUPERSAMPLE = 3
