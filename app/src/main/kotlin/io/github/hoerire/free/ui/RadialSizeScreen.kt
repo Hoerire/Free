@@ -1,14 +1,6 @@
 package io.github.hoerire.free.ui
 
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.BlurCircular
-import androidx.compose.material.icons.rounded.UnfoldLess
-import androidx.compose.material.icons.rounded.UnfoldMore
-import androidx.compose.material.icons.rounded.Waves
-import androidx.compose.material.icons.rounded.ZoomOutMap
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -19,6 +11,7 @@ import io.github.hoerire.free.ui.component.ArrowPreference
 import io.github.hoerire.free.ui.component.PreferenceIcon
 import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.component.SwitchPreference
+import io.github.hoerire.free.ui.component.FreeIcons
 
 /**
  * 外观参数页：图标大小、菜单大小、背景遮罩、展开/收回时长、呼吸特效，以及「选中特效」入口。
@@ -47,7 +40,7 @@ internal fun RadialSizeScreen(
         item(key = "sizeGroup") {
             SettingsGroup(modifier = Modifier.fillMaxWidth()) {
                 RemoteDpSliderPreference(
-                    icon = Icons.Rounded.Apps,
+                    icon = FreeIcons.Apps,
                     confirmedValue = state.settings.radialIconSizeDp,
                     isUpdating = state.isUpdating,
                     enabled = enabled,
@@ -60,7 +53,7 @@ internal fun RadialSizeScreen(
                     onCommit = onRadialIconSizeChange,
                 )
                 RemoteDpSliderPreference(
-                    icon = Icons.Rounded.ZoomOutMap,
+                    icon = FreeIcons.ZoomOutMap,
                     confirmedValue = state.settings.radialRadiusPercent,
                     isUpdating = state.isUpdating,
                     enabled = enabled,
@@ -74,7 +67,7 @@ internal fun RadialSizeScreen(
                     showDpUnit = false,
                 )
                 RemoteDpSliderPreference(
-                    icon = Icons.Rounded.BlurCircular,
+                    icon = FreeIcons.BlurCircular,
                     confirmedValue = state.settings.backdropLevel,
                     isUpdating = state.isUpdating,
                     enabled = enabled,
@@ -88,7 +81,7 @@ internal fun RadialSizeScreen(
                     showDpUnit = false,
                 )
                 RemoteDpSliderPreference(
-                    icon = Icons.Rounded.UnfoldMore,
+                    icon = FreeIcons.UnfoldMore,
                     confirmedValue = state.settings.radialExpandDurationMs,
                     isUpdating = state.isUpdating,
                     enabled = enabled,
@@ -102,7 +95,7 @@ internal fun RadialSizeScreen(
                     onCommit = onRadialExpandDurationChange,
                 )
                 RemoteDpSliderPreference(
-                    icon = Icons.Rounded.UnfoldLess,
+                    icon = FreeIcons.UnfoldLess,
                     confirmedValue = state.settings.radialRetractDurationMs,
                     isUpdating = state.isUpdating,
                     enabled = enabled,
@@ -121,14 +114,14 @@ internal fun RadialSizeScreen(
                     title = stringResource(R.string.radial_breathing_title),
                     summary = stringResource(R.string.radial_breathing_summary),
                     enabled = enabled,
-                    startAction = { PreferenceIcon(Icons.Rounded.Waves, enabled) },
+                    startAction = { PreferenceIcon(FreeIcons.Waves, enabled) },
                 )
                 ArrowPreference(
                     title = stringResource(R.string.radial_effect_group_title),
                     summary = stringResource(R.string.radial_effect_entry_summary),
                     onClick = onNavigateToRadialEffect,
                     enabled = enabled,
-                    startAction = { PreferenceIcon(Icons.Rounded.AutoAwesome, enabled) },
+                    startAction = { PreferenceIcon(FreeIcons.AutoAwesome, enabled) },
                 )
             }
         }

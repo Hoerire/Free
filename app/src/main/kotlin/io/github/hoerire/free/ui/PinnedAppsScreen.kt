@@ -18,15 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SwipeRight
-import androidx.compose.material.icons.rounded.Widgets
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -71,6 +62,9 @@ import io.github.hoerire.free.ui.component.ListChoicePreference
 import io.github.hoerire.free.ui.component.PreferenceIcon
 import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.theme.FreeUI
+import io.github.hoerire.free.ui.component.FreeIcon
+import io.github.hoerire.free.ui.component.FreeIcons
+import io.github.hoerire.free.ui.component.FreeText
 
 @Composable
 internal fun PinnedAppsScreen(
@@ -133,7 +127,7 @@ internal fun PinnedAppsScreen(
         ) {
             // 说明放在页面顶部而不是顶栏副标题：顶栏副标题只有单行，长文案会被截断。
             item(key = "intro") {
-                Text(
+                FreeText(
                     text =
                         stringResource(
                             if (group == RadialGroup.Alternate) {
@@ -151,7 +145,7 @@ internal fun PinnedAppsScreen(
                 SettingsGroup(modifier = Modifier.fillMaxWidth()) {
                     ListChoicePreference(
                         title = stringResource(R.string.radial_apps_group_title),
-                        icon = { PreferenceIcon(Icons.Rounded.Widgets, state.settingsEditable) },
+                        icon = { PreferenceIcon(FreeIcons.Widgets, state.settingsEditable) },
                         selected = group,
                         values = RadialGroup.entries,
                         valueText = { radialGroupLabel(it) },
@@ -168,7 +162,7 @@ internal fun PinnedAppsScreen(
                         // 只有第二组需要「生效位置」：默认不启用，选了哪一侧就只替换那一侧。
                         ListChoicePreference(
                             title = stringResource(R.string.radial_secondary_side_title),
-                            icon = { PreferenceIcon(Icons.Rounded.SwipeRight, state.settingsEditable) },
+                            icon = { PreferenceIcon(FreeIcons.SwipeRight, state.settingsEditable) },
                             selected = state.settings.secondaryGroupSide,
                             values = RadialGroupSide.entries,
                             valueText = { radialGroupSideLabel(it) },
@@ -180,7 +174,7 @@ internal fun PinnedAppsScreen(
                     }
                     BasicComponent(
                         title = stringResource(R.string.select_apps_action),
-                        startAction = { PreferenceIcon(Icons.Rounded.Add, state.settingsEditable) },
+                        startAction = { PreferenceIcon(FreeIcons.Add, state.settingsEditable) },
                         onClick = {
                             pickerQuery = ""
                             pickerOpen = true
@@ -190,7 +184,7 @@ internal fun PinnedAppsScreen(
                 }
             }
             item(key = "added_intro") {
-                Text(
+                FreeText(
                     text =
                         stringResource(
                             R.string.added_apps_title,
@@ -324,8 +318,8 @@ internal fun PinnedAppsScreen(
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
+                FreeIcon(
+                    spec = FreeIcons.Search,
                     contentDescription = null,
                     modifier = Modifier.padding(start = 16.dp, end = 4.dp).size(20.dp),
                     tint = FreeUI.colors.labelSecondary,
@@ -368,7 +362,7 @@ internal fun PinnedAppsScreen(
                         }
                     else -> groups.forEach { (groupTitle, entries) ->
                         item(key = "group_$groupTitle") {
-                            Text(
+                            FreeText(
                                 text = stringResource(groupTitle),
                                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp).semantics { heading() },
                                 style = FreeUI.textStyles.bodyS,
@@ -394,8 +388,8 @@ internal fun PinnedAppsScreen(
                                 endActions =
                                     if (added) {
                                         {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Check,
+                                            FreeIcon(
+                                                spec = FreeIcons.Check,
                                                 contentDescription = null,
                                                 modifier = Modifier.size(20.dp),
                                                 tint = FreeUI.colors.primary,
@@ -506,7 +500,7 @@ private fun AddedAppRow(
                                 .background(FreeUI.colors.backgroundElevated),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(
+                        FreeText(
                             text = "?",
                             color = FreeUI.colors.labelSecondary,
                             style = FreeUI.textStyles.bodyM,
@@ -524,8 +518,8 @@ private fun AddedAppRow(
                             .clickable(enabled = enabled, onClick = onRemove),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Remove,
+                    FreeIcon(
+                        spec = FreeIcons.Remove,
                         contentDescription =
                             stringResource(
                                 R.string.remove_named_app_action,

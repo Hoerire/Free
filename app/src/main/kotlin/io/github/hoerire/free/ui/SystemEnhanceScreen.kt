@@ -2,22 +2,6 @@ package io.github.hoerire.free.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Contrast
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.CropPortrait
-import androidx.compose.material.icons.rounded.ElectricalServices
-import androidx.compose.material.icons.rounded.Gesture
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.LockOpen
-import androidx.compose.material.icons.rounded.PictureInPicture
-import androidx.compose.material.icons.rounded.SignalCellularAlt
-import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.SwapVert
-import androidx.compose.material.icons.rounded.SwipeDown
-import androidx.compose.material.icons.rounded.SwipeRight
-import androidx.compose.material.icons.rounded.UnfoldMore
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateListOf
@@ -36,6 +20,7 @@ import io.github.hoerire.free.ui.component.PreferenceIcon
 import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.component.SwitchPreference
 import io.github.hoerire.free.ui.shell.LocalFreeTabBarVisibility
+import io.github.hoerire.free.ui.component.FreeIcons
 
 /**
  * 系统相关。
@@ -162,14 +147,14 @@ internal fun SystemEnhanceScreen(
                                 title = stringResource(R.string.external_handle_title),
                                 summary = stringResource(R.string.external_handle_summary),
                                 enabled = enabled,
-                                startAction = { PreferenceIcon(Icons.Rounded.UnfoldMore, enabled) },
+                                startAction = { PreferenceIcon(FreeIcons.UnfoldMore, enabled) },
                             )
                             ArrowPreference(
                                 title = stringResource(R.string.predictive_back_title),
                                 summary = gestureEnhanceSummary(state),
                                 onClick = { navigateTo(SystemEnhancePage.PredictiveBack) },
                                 enabled = enabled,
-                                startAction = { PreferenceIcon(Icons.Rounded.Gesture, enabled) },
+                                startAction = { PreferenceIcon(FreeIcons.Gesture, enabled) },
                             )
                             // 内容拖拽：按应用开启，默认关闭。参数（生效应用名单）在二级页。
                             ArrowPreference(
@@ -177,7 +162,7 @@ internal fun SystemEnhanceScreen(
                                 summary = dragUnlockSummary(state),
                                 onClick = onNavigateToDragUnlock,
                                 enabled = enabled,
-                                startAction = { PreferenceIcon(Icons.Rounded.LockOpen, enabled) },
+                                startAction = { PreferenceIcon(FreeIcons.LockOpen, enabled) },
                             )
                             // 网速刷新与网络制式都收进这个二级页，总览只留一行入口。
                             ArrowPreference(
@@ -185,7 +170,7 @@ internal fun SystemEnhanceScreen(
                                 summary = stringResource(R.string.status_icons_entry_summary),
                                 onClick = { navigateTo(SystemEnhancePage.StatusIcons) },
                                 enabled = enabled,
-                                startAction = { PreferenceIcon(Icons.Rounded.SignalCellularAlt, enabled) },
+                                startAction = { PreferenceIcon(FreeIcons.SignalCellularAlt, enabled) },
                             )
                             // 息屏锁屏：单色通知、锁定标识、隐藏状态都只影响息屏/锁屏。
                             ArrowPreference(
@@ -193,7 +178,7 @@ internal fun SystemEnhanceScreen(
                                 summary = stringResource(R.string.lock_screen_entry_summary),
                                 onClick = { navigateTo(SystemEnhancePage.LockScreen) },
                                 enabled = enabled,
-                                startAction = { PreferenceIcon(Icons.Rounded.Lock, enabled) },
+                                startAction = { PreferenceIcon(FreeIcons.Lock, enabled) },
                             )
                             // 这一组只跟模块总开关走，不受小窗「启用交互」总闸管理。
                             ArrowPreference(
@@ -202,7 +187,7 @@ internal fun SystemEnhanceScreen(
                                 onClick = { navigateTo(SystemEnhancePage.FloatHandle) },
                                 enabled = floatEnabled,
                                 startAction = {
-                                    PreferenceIcon(Icons.Rounded.PictureInPicture, floatEnabled)
+                                    PreferenceIcon(FreeIcons.PictureInPicture, floatEnabled)
                                 },
                             )
                             // 更多过滤：配置「更多」面板里不显示的应用，排在贴边浮标之后。
@@ -212,7 +197,7 @@ internal fun SystemEnhanceScreen(
                                 onClick = onNavigateToPanelHidden,
                                 enabled = enabled,
                                 startAction = {
-                                    PreferenceIcon(Icons.Rounded.VisibilityOff, enabled)
+                                    PreferenceIcon(FreeIcons.VisibilityOff, enabled)
                                 },
                             )
                         }
@@ -233,14 +218,14 @@ internal fun SystemEnhanceScreen(
                                 title = stringResource(R.string.net_speed_refresh_title),
                                 summary = stringResource(R.string.net_speed_refresh_summary),
                                 enabled = enabled,
-                                startAction = { PreferenceIcon(Icons.Rounded.Speed, enabled) },
+                                startAction = { PreferenceIcon(FreeIcons.Speed, enabled) },
                             )
                             // 通知图标单色：颜色直接复用系统当前通知图标 tint，不自己判壁纸。
                             // 通知样式：跟随系统 / 单色图标 / 跟随主题。
                             // 与「滚动通知 → 通知图标」取值相同、**设置独立**（各存各的键）。
                             ListChoicePreference(
                                 title = stringResource(R.string.mono_notification_icons_title),
-                                icon = { PreferenceIcon(Icons.Rounded.Image, enabled) },
+                                icon = { PreferenceIcon(FreeIcons.Image, enabled) },
                                 selected = state.settings.notificationIconStyle,
                                 values = StatusTickerIconMode.entries,
                                 valueText = {
@@ -264,7 +249,7 @@ internal fun SystemEnhanceScreen(
                                 onClick = { navigateTo(SystemEnhancePage.HiddenIcons) },
                                 enabled = enabled,
                                 startAction = {
-                                    PreferenceIcon(Icons.Rounded.VisibilityOff, enabled)
+                                    PreferenceIcon(FreeIcons.VisibilityOff, enabled)
                                 },
                             )
                         }
@@ -280,7 +265,7 @@ internal fun SystemEnhanceScreen(
                             // 单色通知：息屏显示（AOD）时钟下方那排通知图标。
                             ListChoicePreference(
                                 title = stringResource(R.string.aod_icon_mono_title),
-                                icon = { PreferenceIcon(Icons.Rounded.Contrast, enabled) },
+                                icon = { PreferenceIcon(FreeIcons.Contrast, enabled) },
                                 selected = state.settings.aodIconStyle,
                                 values = StatusTickerIconMode.entries,
                                 valueText = {
@@ -304,7 +289,7 @@ internal fun SystemEnhanceScreen(
                                 title = stringResource(R.string.hide_lock_icon_title),
                                 summary = stringResource(R.string.hide_lock_icon_summary),
                                 enabled = enabled,
-                                startAction = { PreferenceIcon(Icons.Rounded.Lock, enabled) },
+                                startAction = { PreferenceIcon(FreeIcons.Lock, enabled) },
                             )
                             // 隐藏状态：锁屏页面下隐藏整条状态栏。
                             SwitchPreference(
@@ -314,7 +299,7 @@ internal fun SystemEnhanceScreen(
                                 summary = stringResource(R.string.hide_keyguard_statusbar_summary),
                                 enabled = enabled,
                                 startAction = {
-                                    PreferenceIcon(Icons.Rounded.VisibilityOff, enabled)
+                                    PreferenceIcon(FreeIcons.VisibilityOff, enabled)
                                 },
                             )
                         }
@@ -381,7 +366,7 @@ internal fun SystemEnhanceScreen(
                                 summary = autoDockSummary(state),
                                 onClick = onNavigateToAutoDock,
                                 enabled = floatEnabled,
-                                startAction = { PreferenceIcon(Icons.Rounded.SwipeRight, floatEnabled) },
+                                startAction = { PreferenceIcon(FreeIcons.SwipeRight, floatEnabled) },
                             )
                             // 贴边挂机：收成浮标后保持应用继续运行。
                             SwitchPreference(
@@ -391,7 +376,7 @@ internal fun SystemEnhanceScreen(
                                 summary = stringResource(R.string.float_keep_alive_summary),
                                 enabled = floatEnabled,
                                 startAction = {
-                                    PreferenceIcon(Icons.Rounded.ElectricalServices, floatEnabled)
+                                    PreferenceIcon(FreeIcons.ElectricalServices, floatEnabled)
                                 },
                             )
                             // 贴边白条：只换浮标收起态的外观，点开仍走系统逻辑。
@@ -402,12 +387,12 @@ internal fun SystemEnhanceScreen(
                                 summary = stringResource(R.string.float_handle_white_bar_summary),
                                 enabled = floatEnabled,
                                 startAction = {
-                                    PreferenceIcon(Icons.Rounded.CropPortrait, floatEnabled)
+                                    PreferenceIcon(FreeIcons.CropPortrait, floatEnabled)
                                 },
                             )
                             // 透明程度：与贴边白条绑定，白条关掉时没有可绘制的对象。
                             RemoteDpSliderPreference(
-                                icon = Icons.Rounded.CropPortrait,
+                                icon = FreeIcons.CropPortrait,
                                 confirmedValue = state.settings.floatHandleWhiteBarAlpha,
                                 isUpdating = state.isUpdating,
                                 enabled = floatEnabled && state.settings.floatHandleWhiteBar,
@@ -424,7 +409,7 @@ internal fun SystemEnhanceScreen(
                             )
                             // 贴边数量：同时保留的浮标个数。
                             RemoteDpSliderPreference(
-                                icon = Icons.Rounded.SwipeRight,
+                                icon = FreeIcons.SwipeRight,
                                 confirmedValue = state.settings.floatHandleMaxCount,
                                 isUpdating = state.isUpdating,
                                 enabled = floatEnabled,
@@ -453,12 +438,12 @@ internal fun SystemEnhanceScreen(
                                 title = stringResource(R.string.predictive_back_enable_title),
                                 summary = stringResource(R.string.predictive_back_summary),
                                 enabled = enabled,
-                                startAction = { PreferenceIcon(Icons.Rounded.Gesture, enabled) },
+                                startAction = { PreferenceIcon(FreeIcons.Gesture, enabled) },
                             )
                             // 返回手势：模式 / 方向提示 / 滑动距离直接放在本页，不再单开二级页。
                             ListChoicePreference(
                                 title = stringResource(R.string.predictive_back_mode_title),
-                                icon = { PreferenceIcon(Icons.Rounded.SwapVert, gestureSub) },
+                                icon = { PreferenceIcon(FreeIcons.SwapVert, gestureSub) },
                                 selected = state.settings.predictiveBackMode,
                                 values = PredictiveBackMode.entries,
                                 valueText = { stringResource(predictiveBackModeLabelRes(it)) },
@@ -474,12 +459,12 @@ internal fun SystemEnhanceScreen(
                                 summary = stringResource(R.string.predictive_back_tilt_summary),
                                 enabled = gestureSub && swipeSub,
                                 startAction = {
-                                    PreferenceIcon(Icons.Rounded.SwapVert, gestureSub && swipeSub)
+                                    PreferenceIcon(FreeIcons.SwapVert, gestureSub && swipeSub)
                                 },
                             )
                             // 滑动距离只在返回手势开启时才有意义，关闭时置灰。
                             RemoteDpSliderPreference(
-                                icon = Icons.Rounded.SwipeDown,
+                                icon = FreeIcons.SwipeDown,
                                 confirmedValue = state.settings.predictiveBackSwipeDistanceDp,
                                 isUpdating = state.isUpdating,
                                 enabled = gestureSub && swipeSub,
@@ -499,7 +484,7 @@ internal fun SystemEnhanceScreen(
                                 title = stringResource(R.string.desktop_swipe_title),
                                 summary = stringResource(R.string.desktop_swipe_summary),
                                 enabled = gestureSub,
-                                startAction = { PreferenceIcon(Icons.Rounded.SwipeDown, gestureSub) },
+                                startAction = { PreferenceIcon(FreeIcons.SwipeDown, gestureSub) },
                             )
                         }
                     }

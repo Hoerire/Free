@@ -23,10 +23,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
@@ -95,14 +91,14 @@ private fun PageTopBar(
         ) {
             if (onBack != null) BackButton(onBack) else Spacer(Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
+                FreeText(
                     text = title,
                     style = if (large) FreeUI.textStyles.pageTitle else FreeUI.textStyles.barTitle,
                     color = FreeUI.colors.labelPrimary,
                     maxLines = 1,
                 )
                 if (!subtitle.isNullOrEmpty()) {
-                    Text(
+                    FreeText(
                         text = subtitle,
                         style = TextStyle(fontSize = 12.sp),
                         color = FreeUI.colors.labelSecondary,
@@ -276,9 +272,25 @@ internal fun SectionTitle(text: String) {
 
 /** 行首图标：用模块自己的矢量图，不依赖第三方图标字体。 */
 @Composable
-internal fun PreferenceIcon(imageVector: ImageVector, enabled: Boolean = true) {
-    Icon(
-        imageVector = imageVector,
+internal fun PreferenceIcon(icon: FreeIconSpec, enabled: Boolean = true) {
+    FreeIcon(
+        spec = icon,
+        contentDescription = null,
+        modifier = Modifier.size(22.dp),
+        tint =
+            if (enabled) {
+                FreeUI.colors.primary
+            } else {
+                FreeUI.colors.labelTertiary
+            },
+    )
+}
+
+/** 行首图标：随包分发的 drawable 版本。 */
+@Composable
+internal fun PreferenceVectorIcon(@androidx.annotation.DrawableRes resId: Int, enabled: Boolean = true) {
+    FreeVectorIcon(
+        resId = resId,
         contentDescription = null,
         modifier = Modifier.size(22.dp),
         tint =
@@ -294,8 +306,8 @@ internal fun PreferenceIcon(imageVector: ImageVector, enabled: Boolean = true) {
 @Composable
 internal fun BackButton(onBack: () -> Unit) {
     FreeIconButton(onClick = onBack) {
-        Icon(
-            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+        FreeIcon(
+            spec = FreeIcons.ArrowBack,
             contentDescription = stringResource(R.string.back_action),
             modifier = Modifier.size(22.dp),
             tint = FreeUI.colors.labelPrimary,

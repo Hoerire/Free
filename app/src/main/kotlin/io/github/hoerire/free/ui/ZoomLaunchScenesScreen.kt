@@ -1,12 +1,6 @@
 package io.github.hoerire.free.ui
 
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -19,6 +13,8 @@ import io.github.hoerire.free.ui.component.SectionTitle
 import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.component.SwitchPreference
 import io.github.hoerire.free.ui.component.PreferenceIcon
+import io.github.hoerire.free.ui.component.FreeIcons
+import io.github.hoerire.free.ui.component.PreferenceVectorIcon
 
 /**
  * 轻量打开 · 场景。
@@ -40,7 +36,7 @@ internal fun ZoomLaunchScenesScreen(
     val enabled = state.settingsEditable && state.settings.enabled &&
         state.settings.zoomInteractionEnabled
     val sub = enabled
-    val headsUpIcon = ImageVector.vectorResource(R.drawable.ic_heads_up_banner)
+    val headsUpIcon = R.drawable.ic_heads_up_banner
     val excludedCount = state.settings.zoomSceneExcluded.values.sumOf { it.size }
     SettingsPage(
         title = stringResource(R.string.zoom_interaction_title),
@@ -56,35 +52,35 @@ internal fun ZoomLaunchScenesScreen(
                     onCheckedChange = onZoomLaunchNoticeChange,
                     title = stringResource(R.string.zoom_launch_notice_title),
                     enabled = sub,
-                    startAction = { PreferenceIcon(Icons.Rounded.Notifications, sub) },
+                    startAction = { PreferenceIcon(FreeIcons.Notifications, sub) },
                 )
                 SwitchPreference(
                     checked = state.settings.zoomLaunchHeadsUp,
                     onCheckedChange = onZoomLaunchHeadsUpChange,
                     title = stringResource(R.string.zoom_launch_heads_up_title),
                     enabled = sub,
-                    startAction = { PreferenceIcon(headsUpIcon, sub) },
+                    startAction = { PreferenceVectorIcon(headsUpIcon, sub) },
                 )
                 SwitchPreference(
                     checked = state.settings.zoomLaunchControlCenter,
                     onCheckedChange = onZoomLaunchControlCenterChange,
                     title = stringResource(R.string.zoom_launch_control_center_title),
                     enabled = sub,
-                    startAction = { PreferenceIcon(Icons.Rounded.Tune, sub) },
+                    startAction = { PreferenceIcon(FreeIcons.Tune, sub) },
                 )
                 SwitchPreference(
                     checked = state.settings.zoomLaunchInterApp,
                     onCheckedChange = onZoomLaunchInterAppChange,
                     title = stringResource(R.string.zoom_launch_inter_app_title),
                     enabled = sub,
-                    startAction = { PreferenceIcon(Icons.Rounded.OpenInNew, sub) },
+                    startAction = { PreferenceIcon(FreeIcons.OpenInNew, sub) },
                 )
                 SwitchPreference(
                     checked = state.settings.zoomLaunchClipboard,
                     onCheckedChange = onZoomLaunchClipboardChange,
                     title = stringResource(R.string.zoom_launch_clipboard_title),
                     enabled = sub,
-                    startAction = { PreferenceIcon(Icons.Rounded.ContentPaste, sub) },
+                    startAction = { PreferenceIcon(FreeIcons.ContentPaste, sub) },
                 )
             }
         }
@@ -101,7 +97,7 @@ internal fun ZoomLaunchScenesScreen(
                         },
                     onClick = onNavigateToZoomSceneExcluded,
                     enabled = sub,
-                    startAction = { PreferenceIcon(Icons.Rounded.Block, sub) },
+                    startAction = { PreferenceIcon(FreeIcons.Block, sub) },
                 )
             }
         }

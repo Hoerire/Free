@@ -5,9 +5,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -30,6 +27,8 @@ import io.github.hoerire.free.ui.component.PreferenceIcon
 import io.github.hoerire.free.ui.component.SectionTitle
 import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.theme.FreeUI
+import io.github.hoerire.free.ui.component.FreeIcons
+import io.github.hoerire.free.ui.component.FreeText
 
 /**
  * 轻量打开的场景排除。
@@ -72,7 +71,7 @@ internal fun ZoomSceneExcludedScreen(
             SettingsGroup(modifier = Modifier.fillMaxWidth()) {
                 ListChoicePreference(
                     title = stringResource(R.string.zoom_scene_title),
-                    icon = { PreferenceIcon(Icons.Rounded.Block, enabled) },
+                    icon = { PreferenceIcon(FreeIcons.Block, enabled) },
                     selected = scenario,
                     values = ZoomScenario.entries,
                     valueText = { sceneName(it) },
@@ -114,7 +113,7 @@ internal fun ZoomSceneExcludedScreen(
                                 endActions =
                                     if (included) {
                                         {
-                                            Text(
+                                            FreeText(
                                                 text = stringResource(R.string.zoom_scene_excluded_added),
                                                 style = FreeUI.textStyles.bodyS,
                                                 color = FreeUI.colors.primary,

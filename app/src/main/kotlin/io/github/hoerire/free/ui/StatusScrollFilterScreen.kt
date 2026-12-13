@@ -7,10 +7,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -33,6 +29,9 @@ import io.github.hoerire.free.ui.component.BasicComponent
 import io.github.hoerire.free.ui.component.FreeTextField
 import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.theme.FreeUI
+import io.github.hoerire.free.ui.component.FreeIcon
+import io.github.hoerire.free.ui.component.FreeIcons
+import io.github.hoerire.free.ui.component.FreeText
 
 /**
  * 滚动通知的过滤列表：表内应用的通知不在状态栏滚动。
@@ -98,8 +97,8 @@ internal fun StatusScrollFilterScreen(
                                             },
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Remove,
+                                    FreeIcon(
+                                        spec = FreeIcons.Remove,
                                         contentDescription =
                                             stringResource(R.string.blacklist_remove_action),
                                         modifier = Modifier.size(20.dp),
@@ -191,7 +190,7 @@ internal fun StatusScrollFilterPickerScreen(
                                 startAction = { FilterRowIcon(entry.glyph) },
                                 endActions = if (entry.pkg in excluded) {
                                     {
-                                        Text(
+                                        FreeText(
                                             text = stringResource(R.string.blacklist_added),
                                             style = FreeUI.textStyles.bodyS,
                                             color = FreeUI.colors.primary,
@@ -210,7 +209,7 @@ internal fun StatusScrollFilterPickerScreen(
         }
         if (cloneCandidates.isNotEmpty() && !appsLoading) {
             item(key = "clone_intro") {
-                Text(
+                FreeText(
                     text = stringResource(R.string.bubble_clones_section),
                     modifier =
                         Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp)
@@ -233,7 +232,7 @@ internal fun StatusScrollFilterPickerScreen(
                             startAction = { FilterRowIcon(clone.icon) },
                             endActions = if (clone.key in excluded) {
                                 {
-                                    Text(
+                                    FreeText(
                                         text = stringResource(R.string.blacklist_added),
                                         style = FreeUI.textStyles.bodyS,
                                         color = FreeUI.colors.primary,

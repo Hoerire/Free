@@ -1,13 +1,6 @@
 package io.github.hoerire.free.ui
 
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BlurCircular
-import androidx.compose.material.icons.rounded.Flare
-import androidx.compose.material.icons.rounded.Opacity
-import androidx.compose.material.icons.rounded.SpaceBar
-import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.Straighten
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -17,6 +10,8 @@ import io.github.hoerire.free.config.RadialShimmer
 import io.github.hoerire.free.framework.FrameworkConnectionState
 import io.github.hoerire.free.ui.component.SectionTitle
 import io.github.hoerire.free.ui.component.SettingsGroup
+import io.github.hoerire.free.ui.component.FreeIcons
+import io.github.hoerire.free.ui.component.FreeIconSpec
 
 /**
  * 流光参数三级页：选中流光的六条滑杆。
@@ -44,7 +39,7 @@ internal fun RadialShimmerScreen(
                 ShimmerSlider(
                     title = stringResource(R.string.radial_shimmer_speed_title),
                     summary = stringResource(R.string.radial_shimmer_speed_summary),
-                    icon = Icons.Rounded.Speed,
+                    icon = FreeIcons.Speed,
                     value = shimmer.speedDegPerSecond,
                     range = RadialShimmer.SPEED_RANGE,
                     enabled = enabled,
@@ -54,7 +49,7 @@ internal fun RadialShimmerScreen(
                 ShimmerSlider(
                     title = stringResource(R.string.radial_shimmer_arc_width_title),
                     summary = stringResource(R.string.radial_shimmer_arc_width_summary),
-                    icon = Icons.Rounded.Straighten,
+                    icon = FreeIcons.Straighten,
                     value = shimmer.arcWidthPercent,
                     range = RadialShimmer.ARC_WIDTH_RANGE,
                     enabled = enabled,
@@ -64,7 +59,7 @@ internal fun RadialShimmerScreen(
                 ShimmerSlider(
                     title = stringResource(R.string.radial_shimmer_arc_alpha_title),
                     summary = stringResource(R.string.radial_shimmer_arc_alpha_summary),
-                    icon = Icons.Rounded.Opacity,
+                    icon = FreeIcons.Opacity,
                     value = shimmer.arcAlphaPercent,
                     range = RadialShimmer.PERCENT_RANGE,
                     enabled = enabled,
@@ -74,7 +69,7 @@ internal fun RadialShimmerScreen(
                 ShimmerSlider(
                     title = stringResource(R.string.radial_shimmer_arc_gap_title),
                     summary = stringResource(R.string.radial_shimmer_arc_gap_summary),
-                    icon = Icons.Rounded.SpaceBar,
+                    icon = FreeIcons.SpaceBar,
                     value = shimmer.arcGapPercent,
                     range = RadialShimmer.ARC_GAP_RANGE,
                     enabled = enabled,
@@ -84,7 +79,7 @@ internal fun RadialShimmerScreen(
                 ShimmerSlider(
                     title = stringResource(R.string.radial_shimmer_glow_alpha_title),
                     summary = stringResource(R.string.radial_shimmer_glow_alpha_summary),
-                    icon = Icons.Rounded.Flare,
+                    icon = FreeIcons.Flare,
                     value = shimmer.glowAlphaPercent,
                     range = RadialShimmer.PERCENT_RANGE,
                     enabled = enabled,
@@ -94,7 +89,7 @@ internal fun RadialShimmerScreen(
                 ShimmerSlider(
                     title = stringResource(R.string.radial_shimmer_glow_radius_title),
                     summary = stringResource(R.string.radial_shimmer_glow_radius_summary),
-                    icon = Icons.Rounded.BlurCircular,
+                    icon = FreeIcons.BlurCircular,
                     value = shimmer.glowRadiusPercent,
                     range = RadialShimmer.GLOW_RADIUS_RANGE,
                     enabled = enabled,
@@ -111,7 +106,7 @@ internal fun RadialShimmerScreen(
 private fun ShimmerSlider(
     title: String,
     summary: String,
-    icon: ImageVector,
+    icon: FreeIconSpec,
     value: Int,
     range: IntRange,
     enabled: Boolean,

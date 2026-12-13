@@ -7,16 +7,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material.icons.rounded.Lightbulb
-import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -42,6 +32,7 @@ import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.component.SwitchPreference
 import io.github.hoerire.free.ui.shell.LocalFreeTabBarVisibility
 import io.github.hoerire.free.ui.theme.FreeTokens
+import io.github.hoerire.free.ui.component.FreeIcons
 
 /**
  * 灵动通知：按域切成四片卡片——滚动通知 / 气泡通知 / 来电通知 / 状态图标，
@@ -140,12 +131,12 @@ internal fun NotificationsScreen(
                                 summary = stringResource(R.string.bubble_status_scroll_enabled_summary),
                                 enabled = masterEditable,
                                 startAction = {
-                                    PreferenceIcon(Icons.Rounded.Notifications, masterEditable)
+                                    PreferenceIcon(FreeIcons.Notifications, masterEditable)
                                 },
                             )
                             // 停留时长：只对不滚动的短通知生效，长通知滚完就收。
                             RemoteDpSliderPreference(
-                                icon = Icons.Rounded.Timer,
+                                icon = FreeIcons.Timer,
                                 confirmedValue = state.settings.statusTickerDwellSeconds,
                                 isUpdating = state.isUpdating,
                                 enabled = masterEditable && state.settings.statusScrollEnabled,
@@ -164,7 +155,7 @@ internal fun NotificationsScreen(
                                 valueUnitRes = R.string.bubble_status_scroll_dwell_value,
                             )
                             RemoteDpSliderPreference(
-                                icon = Icons.Rounded.Layers,
+                                icon = FreeIcons.Layers,
                                 confirmedValue = state.settings.statusScrollRounds,
                                 isUpdating = state.isUpdating,
                                 enabled = masterEditable && state.settings.statusScrollEnabled,
@@ -178,7 +169,7 @@ internal fun NotificationsScreen(
                                 showDpUnit = false,
                             )
                             RemoteDpSliderPreference(
-                                icon = Icons.Rounded.Speed,
+                                icon = FreeIcons.Speed,
                                 confirmedValue = state.settings.statusScrollSpeed,
                                 isUpdating = state.isUpdating,
                                 enabled = masterEditable && state.settings.statusScrollEnabled,
@@ -200,7 +191,7 @@ internal fun NotificationsScreen(
                                 summary = statusScrollFilterSummary(state),
                                 onClick = onNavigateToStatusScrollFilter,
                                 enabled = masterEditable,
-                                startAction = { PreferenceIcon(Icons.Rounded.Block, masterEditable) },
+                                startAction = { PreferenceIcon(FreeIcons.Block, masterEditable) },
                             )
                         }
                     }
@@ -216,7 +207,7 @@ internal fun NotificationsScreen(
                                 summary = stringResource(R.string.bubble_enabled_summary),
                                 enabled = masterEditable,
                                 startAction = {
-                                    PreferenceIcon(Icons.Rounded.Notifications, masterEditable)
+                                    PreferenceIcon(FreeIcons.Notifications, masterEditable)
                                 },
                             )
                             SwitchPreference(
@@ -229,7 +220,7 @@ internal fun NotificationsScreen(
                                 title = stringResource(R.string.bubble_suppress_banner_title),
                                 summary = stringResource(R.string.bubble_suppress_banner_summary),
                                 enabled = bubbleEditable,
-                                startAction = { PreferenceIcon(Icons.Rounded.Block, bubbleEditable) },
+                                startAction = { PreferenceIcon(FreeIcons.Block, bubbleEditable) },
                             )
                             ArrowPreference(
                                 title = stringResource(R.string.bubble_group_apps),
@@ -241,7 +232,7 @@ internal fun NotificationsScreen(
                                     ),
                                 onClick = { navigateTo(NotificationsPage.BubbleApps) },
                                 enabled = bubbleEditable,
-                                startAction = { PreferenceIcon(Icons.Rounded.Widgets, bubbleEditable) },
+                                startAction = { PreferenceIcon(FreeIcons.Widgets, bubbleEditable) },
                             )
                             ArrowPreference(
                                 title = stringResource(R.string.bubble_group_appearance),
@@ -253,7 +244,7 @@ internal fun NotificationsScreen(
                                     ),
                                 onClick = { navigateTo(NotificationsPage.BubbleAppearance) },
                                 enabled = bubbleEditable,
-                                startAction = { PreferenceIcon(Icons.Rounded.Layers, bubbleEditable) },
+                                startAction = { PreferenceIcon(FreeIcons.Layers, bubbleEditable) },
                             )
                             ArrowPreference(
                                 title = stringResource(R.string.bubble_group_timing),
@@ -261,7 +252,7 @@ internal fun NotificationsScreen(
                                 onClick = { navigateTo(NotificationsPage.BubbleTiming) },
                                 enabled = bubbleEditable,
                                 startAction = {
-                                    PreferenceIcon(Icons.Rounded.Timer, bubbleEditable)
+                                    PreferenceIcon(FreeIcons.Timer, bubbleEditable)
                                 },
                             )
                             ArrowPreference(
@@ -270,7 +261,7 @@ internal fun NotificationsScreen(
                                 onClick = { navigateTo(NotificationsPage.BubblePreview) },
                                 enabled = bubbleEditable,
                                 startAction = {
-                                    PreferenceIcon(Icons.Rounded.ContentCopy, bubbleEditable)
+                                    PreferenceIcon(FreeIcons.ContentCopy, bubbleEditable)
                                 },
                             )
                         }
@@ -290,7 +281,7 @@ internal fun NotificationsScreen(
                                 summary = stringResource(R.string.takeover_fullscreen_summary),
                                 enabled = masterEditable,
                                 startAction = {
-                                    PreferenceIcon(Icons.Rounded.Block, masterEditable)
+                                    PreferenceIcon(FreeIcons.Block, masterEditable)
                                 },
                             )
                             ArrowPreference(
@@ -306,7 +297,7 @@ internal fun NotificationsScreen(
                                 onClick = { navigateTo(NotificationsPage.BubbleSuggestions) },
                                 enabled = bubbleEditable,
                                 startAction = {
-                                    PreferenceIcon(Icons.Rounded.Lightbulb, bubbleEditable)
+                                    PreferenceIcon(FreeIcons.Lightbulb, bubbleEditable)
                                 },
                             )
                         }
@@ -319,7 +310,7 @@ internal fun NotificationsScreen(
                                 title = stringResource(R.string.bubble_status_scroll_icon_title),
                                 icon = {
                                     PreferenceIcon(
-                                        Icons.Rounded.Image,
+                                        FreeIcons.Image,
                                         masterEditable && state.settings.statusScrollEnabled,
                                     )
                                 },

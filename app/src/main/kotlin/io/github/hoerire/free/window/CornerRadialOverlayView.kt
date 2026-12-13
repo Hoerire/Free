@@ -36,7 +36,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -98,6 +97,7 @@ import kotlin.coroutines.resume
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import io.github.hoerire.free.ui.component.FreeText
 
 @SuppressLint("ViewConstructor")
 /**
@@ -1250,7 +1250,7 @@ internal class CornerRadialOverlayView(
                             )
                         }
                         Spacer(modifier = Modifier.height(labelGap))
-                        Text(
+                        FreeText(
                             text = entry.label,
                             modifier = Modifier.fillMaxWidth(),
                             color = labelColor,

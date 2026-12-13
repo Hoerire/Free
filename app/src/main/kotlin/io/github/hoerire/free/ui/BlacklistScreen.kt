@@ -6,10 +6,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,6 +24,9 @@ import io.github.hoerire.free.ui.component.BasicComponent
 import io.github.hoerire.free.ui.component.FreeTextField
 import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.theme.FreeUI
+import io.github.hoerire.free.ui.component.FreeIcon
+import io.github.hoerire.free.ui.component.FreeIcons
+import io.github.hoerire.free.ui.component.FreeText
 
 /**
  * 包名列表页：排除列表与「禁用浮窗」共用这一套骨架，只有文案与数据源不同。
@@ -94,8 +93,8 @@ internal fun PackageListScreen(
                                             },
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Remove,
+                                    FreeIcon(
+                                        spec = FreeIcons.Remove,
                                         contentDescription =
                                             stringResource(R.string.blacklist_remove_action),
                                         modifier = Modifier.size(20.dp),
@@ -225,7 +224,7 @@ internal fun PackagePickerScreen(
                             startAction = { EntryIcon(entry) },
                             endActions = {
                                 if (added) {
-                                    Text(
+                                    FreeText(
                                         text = addedLabel,
                                         style = FreeUI.textStyles.bodyS,
                                         color = FreeUI.colors.primary,

@@ -1,15 +1,10 @@
 package io.github.hoerire.free.ui.shell
 
 import androidx.annotation.StringRes
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Gesture
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.PictureInPicture
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.ui.graphics.vector.ImageVector
 import io.github.hoerire.free.R
 import io.github.hoerire.free.ui.AppRoute
+import io.github.hoerire.free.ui.component.FreeIconSpec
+import io.github.hoerire.free.ui.component.FreeIcons
 
 /**
  * 底部五个一级标签：首页、手势、小窗、通知、系统。
@@ -20,13 +15,13 @@ import io.github.hoerire.free.ui.AppRoute
 internal enum class FreeTab(
     val root: AppRoute,
     @StringRes val labelRes: Int,
-    val icon: ImageVector,
+    val icon: FreeIconSpec,
 ) {
-    Home(AppRoute.Settings, R.string.tab_home, Icons.Rounded.Home),
-    Gesture(AppRoute.RadialSettings, R.string.tab_gesture, Icons.Rounded.Gesture),
-    Zoom(AppRoute.ZoomOptions, R.string.tab_zoom, Icons.Rounded.PictureInPicture),
-    Notifications(AppRoute.Notifications, R.string.tab_notifications, Icons.Rounded.Notifications),
-    Enhance(AppRoute.SystemEnhance, R.string.tab_enhance, Icons.Rounded.Tune),
+    Home(AppRoute.Settings, R.string.tab_home, FreeIcons.Home),
+    Gesture(AppRoute.RadialSettings, R.string.tab_gesture, FreeIcons.Gesture),
+    Zoom(AppRoute.ZoomOptions, R.string.tab_zoom, FreeIcons.PictureInPicture),
+    Notifications(AppRoute.Notifications, R.string.tab_notifications, FreeIcons.Notifications),
+    Enhance(AppRoute.SystemEnhance, R.string.tab_enhance, FreeIcons.Tune),
     ;
 
     companion object {

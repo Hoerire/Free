@@ -3,18 +3,6 @@ package io.github.hoerire.free.ui
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Adjust
-import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.CenterFocusStrong
-import androidx.compose.material.icons.rounded.Keyboard
-import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.ScreenRotation
-import androidx.compose.material.icons.rounded.SportsEsports
-import androidx.compose.material.icons.rounded.Straighten
-import androidx.compose.material.icons.rounded.SwipeRight
-import androidx.compose.material.icons.rounded.TouchApp
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,6 +18,7 @@ import io.github.hoerire.free.ui.component.ListChoicePreference
 import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.component.SwitchPreference
 import io.github.hoerire.free.ui.component.PreferenceIcon
+import io.github.hoerire.free.ui.component.FreeIcons
 
 /**
  * 底角手势的二级页面。
@@ -99,7 +88,7 @@ internal fun RadialSettingsScreen(
                     title = stringResource(R.string.radial_interaction_title),
                     summary = stringResource(R.string.radial_interaction_summary),
                     enabled = enabled,
-                    startAction = { PreferenceIcon(Icons.Rounded.TouchApp, enabled) },
+                    startAction = { PreferenceIcon(FreeIcons.TouchApp, enabled) },
                 )
                 SwitchPreference(
                     checked = state.settings.radialKeepOpen,
@@ -107,14 +96,14 @@ internal fun RadialSettingsScreen(
                     title = stringResource(R.string.radial_keep_open_title),
                     summary = stringResource(R.string.radial_keep_open_summary),
                     enabled = rowEnabled,
-                    startAction = { PreferenceIcon(Icons.Rounded.PushPin, rowEnabled) },
+                    startAction = { PreferenceIcon(FreeIcons.PushPin, rowEnabled) },
                 )
                 ArrowPreference(
                     title = stringResource(R.string.radial_apps_title),
                     summary = appsSummary,
                     onClick = onNavigateToPinnedApps,
                     enabled = rowEnabled,
-                    startAction = { PreferenceIcon(Icons.Rounded.Apps, rowEnabled) },
+                    startAction = { PreferenceIcon(FreeIcons.Apps, rowEnabled) },
                 )
                 SwitchPreference(
                     checked = state.settings.radialHideMore,
@@ -122,11 +111,11 @@ internal fun RadialSettingsScreen(
                     title = stringResource(R.string.radial_hide_more_title),
                     summary = stringResource(R.string.radial_hide_more_summary),
                     enabled = rowEnabled,
-                    startAction = { PreferenceIcon(Icons.Rounded.VisibilityOff, rowEnabled) },
+                    startAction = { PreferenceIcon(FreeIcons.VisibilityOff, rowEnabled) },
                 )
                 ListChoicePreference(
                     title = stringResource(R.string.corner_trigger_side_title),
-                    icon = { PreferenceIcon(Icons.Rounded.SwipeRight, rowEnabled) },
+                    icon = { PreferenceIcon(FreeIcons.SwipeRight, rowEnabled) },
                     selected = sideIndex,
                     values = sideItems.indices.toList(),
                     valueText = { sideItems[it] },
@@ -140,7 +129,7 @@ internal fun RadialSettingsScreen(
                     enabled = rowEnabled,
                 )
                 RemoteDpSliderPreference(
-                    icon = Icons.Rounded.Straighten,
+                    icon = FreeIcons.Straighten,
                     confirmedValue = state.settings.cornerTriggerRangeDp,
                     isUpdating = state.isUpdating,
                     enabled = rowEnabled,
@@ -154,7 +143,7 @@ internal fun RadialSettingsScreen(
                 )
                 // 命中范围是判定参数，与触发范围是同一类：两者一起决定"能不能碰到、碰到了算不算"。
                 RemoteDpSliderPreference(
-                    icon = Icons.Rounded.Adjust,
+                    icon = FreeIcons.Adjust,
                     confirmedValue = state.settings.radialHitRangeDp,
                     isUpdating = state.isUpdating,
                     enabled = rowEnabled,
@@ -172,7 +161,7 @@ internal fun RadialSettingsScreen(
                     summary = stringResource(R.string.radial_size_entry_summary),
                     onClick = onNavigateToRadialSize,
                     enabled = rowEnabled,
-                    startAction = { PreferenceIcon(Icons.Rounded.CenterFocusStrong, rowEnabled) },
+                    startAction = { PreferenceIcon(FreeIcons.CenterFocusStrong, rowEnabled) },
                 )
                 SwitchPreference(
                     checked = state.settings.pauseInLandscape,
@@ -180,7 +169,7 @@ internal fun RadialSettingsScreen(
                     title = stringResource(R.string.pause_in_landscape_title),
                     summary = stringResource(R.string.pause_in_landscape_summary),
                     enabled = rowEnabled,
-                    startAction = { PreferenceIcon(Icons.Rounded.ScreenRotation, rowEnabled) },
+                    startAction = { PreferenceIcon(FreeIcons.ScreenRotation, rowEnabled) },
                 )
                 SwitchPreference(
                     checked = state.settings.pauseInGameMode,
@@ -188,7 +177,7 @@ internal fun RadialSettingsScreen(
                     title = stringResource(R.string.pause_in_game_mode_title),
                     summary = stringResource(R.string.pause_in_game_mode_summary),
                     enabled = rowEnabled,
-                    startAction = { PreferenceIcon(Icons.Rounded.SportsEsports, rowEnabled) },
+                    startAction = { PreferenceIcon(FreeIcons.SportsEsports, rowEnabled) },
                 )
                 SwitchPreference(
                     checked = state.settings.pauseInKeyboard,
@@ -196,7 +185,7 @@ internal fun RadialSettingsScreen(
                     title = stringResource(R.string.pause_in_keyboard_title),
                     summary = stringResource(R.string.pause_in_keyboard_summary),
                     enabled = rowEnabled,
-                    startAction = { PreferenceIcon(Icons.Rounded.Keyboard, rowEnabled) },
+                    startAction = { PreferenceIcon(FreeIcons.Keyboard, rowEnabled) },
                 )
             }
         }

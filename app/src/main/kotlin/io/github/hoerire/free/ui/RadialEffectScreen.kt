@@ -1,11 +1,6 @@
 package io.github.hoerire.free.ui
 
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CenterFocusStrong
-import androidx.compose.material.icons.rounded.OpenInFull
-import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -16,6 +11,7 @@ import io.github.hoerire.free.ui.component.ArrowPreference
 import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.component.SwitchPreference
 import io.github.hoerire.free.ui.component.PreferenceIcon
+import io.github.hoerire.free.ui.component.FreeIcons
 
 /**
  * 选中特效二级页。
@@ -40,7 +36,7 @@ internal fun RadialEffectScreen(
             SettingsGroup(modifier = Modifier.fillMaxWidth()) {
                 // 选中放大：默认 0（关闭），需要时自己调；只作用于选中的那一格。
                 RemoteDpSliderPreference(
-                    icon = Icons.Rounded.ZoomIn,
+                    icon = FreeIcons.ZoomIn,
                     confirmedValue = state.settings.radialShimmer.selectionScalePercent,
                     isUpdating = state.isUpdating,
                     enabled = enabled,
@@ -64,7 +60,7 @@ internal fun RadialEffectScreen(
                 )
                 // 选中外顶：选中格沿半径向外顶出的比例（图标直径的百分比）。
                 RemoteDpSliderPreference(
-                    icon = Icons.Rounded.OpenInFull,
+                    icon = FreeIcons.OpenInFull,
                     confirmedValue = state.settings.radialShimmer.selectedPushPercent,
                     isUpdating = state.isUpdating,
                     enabled = enabled,
@@ -92,14 +88,14 @@ internal fun RadialEffectScreen(
                     title = stringResource(R.string.radial_shimmer_enabled_title),
                     summary = stringResource(R.string.radial_shimmer_enabled_summary),
                     enabled = enabled,
-                    startAction = { PreferenceIcon(Icons.Rounded.AutoAwesome, enabled) },
+                    startAction = { PreferenceIcon(FreeIcons.AutoAwesome, enabled) },
                 )
                 ArrowPreference(
                     title = stringResource(R.string.radial_shimmer_title),
                     summary = stringResource(R.string.radial_shimmer_summary),
                     onClick = onNavigateToRadialShimmer,
                     enabled = enabled,
-                    startAction = { PreferenceIcon(Icons.Rounded.CenterFocusStrong, enabled) },
+                    startAction = { PreferenceIcon(FreeIcons.CenterFocusStrong, enabled) },
                 )
             }
         }

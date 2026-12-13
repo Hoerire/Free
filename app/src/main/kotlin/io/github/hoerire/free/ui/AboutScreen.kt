@@ -2,11 +2,6 @@ package io.github.hoerire.free.ui
 
 import android.content.ActivityNotFoundException
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.SystemUpdate
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,6 +23,8 @@ import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.component.SwitchPreference
 import io.github.hoerire.free.ui.component.SettingsPage
 import io.github.hoerire.free.ui.component.PreferenceIcon
+import io.github.hoerire.free.ui.component.FreeIcons
+import io.github.hoerire.free.ui.component.PreferenceVectorIcon
 
 /**
  * 关于页。
@@ -98,7 +95,7 @@ internal fun AboutSettings(
         title = stringResource(R.string.about_check_update_title),
         summary = updateSummary(update),
         onClick = onCheckUpdate,
-        startAction = { PreferenceIcon(Icons.Rounded.Refresh) },
+        startAction = { PreferenceIcon(FreeIcons.Refresh) },
     )
     if (available != null) {
         BasicComponent(
@@ -108,7 +105,7 @@ internal fun AboutSettings(
                     R.string.update_available_summary,
                     BuildConfig.VERSION_NAME,
                 ),
-            startAction = { PreferenceIcon(Icons.Rounded.SystemUpdate) },
+            startAction = { PreferenceIcon(FreeIcons.SystemUpdate) },
         )
         BasicComponent(
             title = stringResource(R.string.update_open_action),
@@ -138,14 +135,14 @@ internal fun AboutSettings(
             }
         },
         startAction = {
-            PreferenceIcon(ImageVector.vectorResource(R.drawable.ic_github))
+            PreferenceVectorIcon(R.drawable.ic_github)
         },
     )
     ArrowPreference(
         title = stringResource(R.string.about_licenses_title),
         summary = stringResource(R.string.about_licenses_summary),
         onClick = onNavigateToLicenses,
-        startAction = { PreferenceIcon(Icons.Rounded.Description) },
+        startAction = { PreferenceIcon(FreeIcons.Description) },
     )
     // 诊断与隐藏图标是排障/进阶项，固定放在关于页最下面。
     SwitchPreference(
@@ -154,9 +151,7 @@ internal fun AboutSettings(
         title = stringResource(R.string.verbose_log_title),
         summary = stringResource(R.string.verbose_log_summary),
         startAction = {
-            PreferenceIcon(
-                ImageVector.vectorResource(R.drawable.ic_log),
-            )
+            PreferenceVectorIcon(resId = R.drawable.ic_log)
         },
     )
     val context = LocalContext.current
@@ -170,7 +165,7 @@ internal fun AboutSettings(
         title = stringResource(R.string.hide_launcher_icon_title),
         summary = stringResource(R.string.hide_launcher_icon_summary),
         startAction = {
-            PreferenceIcon(Icons.Rounded.VisibilityOff)
+            PreferenceIcon(FreeIcons.VisibilityOff)
         },
     )
 }

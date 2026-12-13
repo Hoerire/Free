@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -23,6 +22,7 @@ import io.github.hoerire.free.ui.component.FreeAlertDialog
 import io.github.hoerire.free.ui.component.FreeDialogButtonBar
 import io.github.hoerire.free.ui.theme.FreeUI
 import io.github.hoerire.free.update.UpdateState
+import io.github.hoerire.free.ui.component.FreeText
 
 /**
  * 更新弹窗的统一入口。
@@ -65,7 +65,7 @@ internal fun UpdateOverlay(
         // 否则文字会贴着弹窗圆角边缘。按钮条已有自己的内边距，这里只补文字与按钮之间的间距。
         val notes = pending?.notes?.takeIf { it.isNotBlank() }
         if (notes != null) {
-            Text(
+            FreeText(
                 text = notes,
                 modifier =
                     Modifier

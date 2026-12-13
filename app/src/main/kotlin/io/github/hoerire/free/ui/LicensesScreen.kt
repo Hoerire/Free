@@ -2,7 +2,6 @@ package io.github.hoerire.free.ui
 
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -15,6 +14,7 @@ import io.github.hoerire.free.ui.component.SectionTitle
 import io.github.hoerire.free.ui.theme.FreeUI
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import io.github.hoerire.free.ui.component.FreeText
 
 /** 随 APK 分发的许可文本：本项目在前，其次直接依赖。 */
 private val LicenseAssets =
@@ -49,7 +49,7 @@ internal fun LicensesScreen(onBack: () -> Unit) {
         }
     SettingsPage(title = stringResource(R.string.licenses_title), onBack = onBack) {
         item(key = "intro") {
-            Text(
+            FreeText(
                 text = stringResource(R.string.licenses_intro),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 style = FreeUI.textStyles.bodyS,
@@ -72,7 +72,7 @@ internal fun LicensesScreen(onBack: () -> Unit) {
                 if (text.isNotEmpty()) {
                     item(key = "${label}_$index") {
                         SelectionContainer {
-                            Text(
+                            FreeText(
                                 text = text,
                                 modifier = Modifier.padding(horizontal = 16.dp),
                                 style = FreeUI.textStyles.bodyS,

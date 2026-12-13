@@ -13,26 +13,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DoNotDisturbOn
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material.icons.rounded.Lightbulb
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SportsEsports
-import androidx.compose.material.icons.rounded.SwipeRight
-import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Widgets
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -58,6 +38,9 @@ import io.github.hoerire.free.ui.component.PreferenceIcon
 import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.component.SwitchPreference
 import io.github.hoerire.free.ui.theme.FreeUI
+import io.github.hoerire.free.ui.component.FreeIcon
+import io.github.hoerire.free.ui.component.FreeIcons
+import io.github.hoerire.free.ui.component.FreeText
 
 /** 气泡设置的写入口：页面只描述“下一个快照长什么样”。 */
 internal typealias BubbleSettingsTransform = (ModuleSettingsSnapshot) -> ModuleSettingsSnapshot
@@ -93,7 +76,7 @@ internal fun BubbleAppsPage(
     val total = settings.bubbleWhitelist.size + settings.bubbleCloneWhitelist.size
     SettingsPage(title = stringResource(R.string.bubble_group_apps), onBack = onBack) {
         item(key = "skip_intro") {
-            Text(
+            FreeText(
                 text = stringResource(R.string.bubble_skip_title),
                 modifier =
                     Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp)
@@ -112,7 +95,7 @@ internal fun BubbleAppsPage(
                     title = stringResource(R.string.bubble_skip_foreground_title),
                     summary = stringResource(R.string.bubble_skip_foreground_summary),
                     enabled = bubbleEditable,
-                    startAction = { PreferenceIcon(Icons.Rounded.DoNotDisturbOn, bubbleEditable) },
+                    startAction = { PreferenceIcon(FreeIcons.DoNotDisturbOn, bubbleEditable) },
                 )
                 SwitchPreference(
                     checked = settings.bubbleSkipGame,
@@ -122,7 +105,7 @@ internal fun BubbleAppsPage(
                     title = stringResource(R.string.bubble_skip_game_title),
                     summary = stringResource(R.string.bubble_skip_game_summary),
                     enabled = bubbleEditable,
-                    startAction = { PreferenceIcon(Icons.Rounded.SportsEsports, bubbleEditable) },
+                    startAction = { PreferenceIcon(FreeIcons.SportsEsports, bubbleEditable) },
                 )
                 SwitchPreference(
                     checked = settings.bubbleSkipLocked,
@@ -132,12 +115,12 @@ internal fun BubbleAppsPage(
                     title = stringResource(R.string.bubble_skip_locked_title),
                     summary = stringResource(R.string.bubble_skip_locked_summary),
                     enabled = bubbleEditable,
-                    startAction = { PreferenceIcon(Icons.Rounded.Lock, bubbleEditable) },
+                    startAction = { PreferenceIcon(FreeIcons.Lock, bubbleEditable) },
                 )
             }
         }
         item(key = "apps_intro") {
-            Text(
+            FreeText(
                 text =
                     if (settings.bubbleCloneWhitelist.isEmpty()) {
                         stringResource(R.string.bubble_apps_title, total)
@@ -166,7 +149,7 @@ internal fun BubbleAppsPage(
                         } else {
                             stringResource(R.string.bubble_clones_available, clones.size)
                         },
-                    startAction = { PreferenceIcon(Icons.Rounded.Add, bubbleEditable) },
+                    startAction = { PreferenceIcon(FreeIcons.Add, bubbleEditable) },
                     onClick = onAdd,
                     enabled = bubbleEditable,
                 )
@@ -233,7 +216,7 @@ internal fun BubbleAppearancePage(
         item(key = "appearance") {
             SettingsGroup(modifier = Modifier.fillMaxWidth()) {
                 RemoteDpSliderPreference(
-                    icon = Icons.Rounded.Layers,
+                    icon = FreeIcons.Layers,
                     confirmedValue = settings.bubbleSizePercent,
                     isUpdating = state.isUpdating,
                     enabled = bubbleEditable,
@@ -254,7 +237,7 @@ internal fun BubbleAppearancePage(
                     showDpUnit = false,
                 )
                 RemoteDpSliderPreference(
-                    icon = Icons.Rounded.Notifications,
+                    icon = FreeIcons.Notifications,
                     confirmedValue = settings.bubbleIconPercent,
                     isUpdating = state.isUpdating,
                     enabled = bubbleEditable,
@@ -275,7 +258,7 @@ internal fun BubbleAppearancePage(
                     showDpUnit = false,
                 )
                 RemoteDpSliderPreference(
-                    icon = Icons.Rounded.ContentCopy,
+                    icon = FreeIcons.ContentCopy,
                     confirmedValue = settings.bubbleBadgePercent,
                     isUpdating = state.isUpdating,
                     enabled = bubbleEditable,
@@ -303,7 +286,7 @@ internal fun BubbleAppearancePage(
                     title = stringResource(R.string.bubble_motion_title),
                     summary = stringResource(R.string.bubble_motion_summary),
                     enabled = bubbleEditable,
-                    startAction = { PreferenceIcon(Icons.Rounded.Tune, bubbleEditable) },
+                    startAction = { PreferenceIcon(FreeIcons.Tune, bubbleEditable) },
                 )
             }
         }
@@ -335,10 +318,10 @@ internal fun BubbleTimingPage(
                     title = stringResource(R.string.bubble_auto_dismiss_title),
                     summary = stringResource(R.string.bubble_auto_dismiss_summary),
                     enabled = bubbleEditable,
-                    startAction = { PreferenceIcon(Icons.Rounded.Block, bubbleEditable) },
+                    startAction = { PreferenceIcon(FreeIcons.Block, bubbleEditable) },
                 )
                 RemoteDpSliderPreference(
-                    icon = Icons.Rounded.Timer,
+                    icon = FreeIcons.Timer,
                     confirmedValue = settings.bubbleTimeoutSeconds,
                     isUpdating = state.isUpdating,
                     enabled = timeoutEditable,
@@ -373,7 +356,7 @@ internal fun BubbleTimingPage(
                     title = stringResource(R.string.bubble_dim_title),
                     summary = stringResource(R.string.bubble_dim_summary),
                     enabled = endOfStayEditable,
-                    startAction = { PreferenceIcon(Icons.Rounded.Layers, bubbleEditable) },
+                    startAction = { PreferenceIcon(FreeIcons.Layers, bubbleEditable) },
                 )
                 SwitchPreference(
                     checked = settings.bubbleDismissOnTimeout,
@@ -389,7 +372,7 @@ internal fun BubbleTimingPage(
                     title = stringResource(R.string.bubble_dismiss_on_timeout_title),
                     summary = stringResource(R.string.bubble_dismiss_on_timeout_summary),
                     enabled = endOfStayEditable,
-                    startAction = { PreferenceIcon(Icons.Rounded.Block, bubbleEditable) },
+                    startAction = { PreferenceIcon(FreeIcons.Block, bubbleEditable) },
                 )
                 // 只通知：气泡不接收触摸，点按与拖动直接穿透到下层应用。
                 // 与上面三项各自独立——开启后到点一律直接消失，另两种到点处理不再参与。
@@ -401,7 +384,7 @@ internal fun BubbleTimingPage(
                     title = stringResource(R.string.bubble_notice_only_title),
                     summary = stringResource(R.string.bubble_notice_only_summary),
                     enabled = bubbleEditable,
-                    startAction = { PreferenceIcon(Icons.Rounded.Notifications, bubbleEditable) },
+                    startAction = { PreferenceIcon(FreeIcons.Notifications, bubbleEditable) },
                 )
             }
         }
@@ -427,7 +410,7 @@ internal fun BubblePreviewPage(
                     title = stringResource(R.string.bubble_preview_enabled_title),
                     summary = stringResource(R.string.bubble_preview_enabled_summary),
                     enabled = bubbleEditable,
-                    startAction = { PreferenceIcon(Icons.Rounded.Layers, bubbleEditable) },
+                    startAction = { PreferenceIcon(FreeIcons.Layers, bubbleEditable) },
                 )
                 SwitchPreference(
                     checked = settings.bubblePreviewEdgeOnly,
@@ -437,10 +420,10 @@ internal fun BubblePreviewPage(
                     title = stringResource(R.string.bubble_edge_only_title),
                     summary = stringResource(R.string.bubble_edge_only_summary),
                     enabled = bubbleEditable && settings.bubblePreviewEnabled,
-                    startAction = { PreferenceIcon(Icons.Rounded.Notifications, bubbleEditable) },
+                    startAction = { PreferenceIcon(FreeIcons.Notifications, bubbleEditable) },
                 )
                 RemoteDpSliderPreference(
-                    icon = Icons.Rounded.Layers,
+                    icon = FreeIcons.Layers,
                     confirmedValue = settings.bubblePreviewAlpha,
                     isUpdating = state.isUpdating,
                     enabled = bubbleEditable && settings.bubblePreviewEnabled,
@@ -484,7 +467,7 @@ internal fun BubbleSuggestionsPage(
                     title = stringResource(R.string.bubble_suggestion_master_title),
                     summary = stringResource(R.string.bubble_suggestion_master_summary),
                     enabled = bubbleEditable,
-                    startAction = { PreferenceIcon(Icons.Rounded.Lightbulb, bubbleEditable) },
+                    startAction = { PreferenceIcon(FreeIcons.Lightbulb, bubbleEditable) },
                 )
                 SwitchPreference(
                     checked = settings.suggestionFlashlight,
@@ -494,7 +477,7 @@ internal fun BubbleSuggestionsPage(
                     title = stringResource(R.string.bubble_suggestion_flashlight_title),
                     summary = stringResource(R.string.bubble_suggestion_flashlight_summary),
                     enabled = bubbleEditable && settings.suggestionsEnabled,
-                    startAction = { PreferenceIcon(Icons.Rounded.Lightbulb, bubbleEditable) },
+                    startAction = { PreferenceIcon(FreeIcons.Lightbulb, bubbleEditable) },
                 )
                 SwitchPreference(
                     checked = settings.suggestionMusic,
@@ -504,7 +487,7 @@ internal fun BubbleSuggestionsPage(
                     title = stringResource(R.string.bubble_suggestion_music_title),
                     summary = stringResource(R.string.bubble_suggestion_music_summary),
                     enabled = bubbleEditable && settings.suggestionsEnabled,
-                    startAction = { PreferenceIcon(Icons.Rounded.Notifications, bubbleEditable) },
+                    startAction = { PreferenceIcon(FreeIcons.Notifications, bubbleEditable) },
                 )
                 SwitchPreference(
                     checked = settings.suggestionAppInstall,
@@ -514,7 +497,7 @@ internal fun BubbleSuggestionsPage(
                     title = stringResource(R.string.bubble_suggestion_app_install_title),
                     summary = stringResource(R.string.bubble_suggestion_app_install_summary),
                     enabled = bubbleEditable && settings.suggestionsEnabled,
-                    startAction = { PreferenceIcon(Icons.Rounded.Widgets, bubbleEditable) },
+                    startAction = { PreferenceIcon(FreeIcons.Widgets, bubbleEditable) },
                 )
                 SwitchPreference(
                     checked = settings.suggestionClipboard,
@@ -524,7 +507,7 @@ internal fun BubbleSuggestionsPage(
                     title = stringResource(R.string.bubble_suggestion_clipboard_title),
                     summary = stringResource(R.string.bubble_suggestion_clipboard_summary),
                     enabled = bubbleEditable && settings.suggestionsEnabled,
-                    startAction = { PreferenceIcon(Icons.Rounded.ContentCopy, bubbleEditable) },
+                    startAction = { PreferenceIcon(FreeIcons.ContentCopy, bubbleEditable) },
                 )
                 SwitchPreference(
                     checked = settings.suggestionKeepAwake,
@@ -534,7 +517,7 @@ internal fun BubbleSuggestionsPage(
                     title = stringResource(R.string.bubble_suggestion_keep_awake_title),
                     summary = stringResource(R.string.bubble_suggestion_keep_awake_summary),
                     enabled = bubbleEditable && settings.suggestionsEnabled,
-                    startAction = { PreferenceIcon(Icons.Rounded.LightMode, bubbleEditable) },
+                    startAction = { PreferenceIcon(FreeIcons.LightMode, bubbleEditable) },
                 )
             }
         }
@@ -564,8 +547,8 @@ private fun BubbleAddedRow(
                         .clickable(enabled = enabled, onClick = onRemove),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Remove,
+                FreeIcon(
+                    spec = FreeIcons.Remove,
                     contentDescription = stringResource(R.string.bubble_remove_named, title),
                     modifier = Modifier.size(16.dp),
                     tint = Color.White,
@@ -594,7 +577,7 @@ private fun BubbleAppIcon(icon: android.graphics.Bitmap?, cloneNumber: Int) {
                         .background(FreeUI.colors.backgroundElevated),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
+                FreeText(
                     text = "?",
                     color = FreeUI.colors.labelSecondary,
                     style = FreeUI.textStyles.bodyM,
@@ -611,7 +594,7 @@ private fun BubbleAppIcon(icon: android.graphics.Bitmap?, cloneNumber: Int) {
                         .background(FreeUI.colors.primary),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
+                FreeText(
                     text = cloneNumber.toString(),
                     color = FreeUI.colors.onPrimary,
                     style = FreeUI.textStyles.bodyS,
@@ -654,8 +637,8 @@ internal fun BubblePickerSheet(
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
+                FreeIcon(
+                    spec = FreeIcons.Search,
                     contentDescription = null,
                     modifier = Modifier.padding(start = 16.dp, end = 4.dp).size(20.dp),
                     tint = FreeUI.colors.labelSecondary,
@@ -705,8 +688,8 @@ internal fun BubblePickerSheet(
                         },
                         endActions = if (checked) {
                             {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
+                                FreeIcon(
+                                    spec = FreeIcons.Check,
                                     contentDescription = null,
                                     modifier = Modifier.size(20.dp),
                                     tint = FreeUI.colors.primary,
@@ -720,7 +703,7 @@ internal fun BubblePickerSheet(
                 }
                 if (cloneCandidates.isNotEmpty()) {
                     item(key = "clone-divider") {
-                        Text(
+                        FreeText(
                             text = stringResource(R.string.bubble_clones_section),
                             modifier =
                                 Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp)
@@ -747,8 +730,8 @@ internal fun BubblePickerSheet(
                             },
                             endActions = if (checked) {
                                 {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
+                                    FreeIcon(
+                                        spec = FreeIcons.Check,
                                         contentDescription = null,
                                         modifier = Modifier.size(20.dp),
                                         tint = FreeUI.colors.primary,

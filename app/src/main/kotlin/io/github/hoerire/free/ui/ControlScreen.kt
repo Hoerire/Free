@@ -7,17 +7,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccountTree
-import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.Forum
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Inventory2
-import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material.icons.rounded.PowerSettingsNew
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -54,6 +43,9 @@ import io.github.hoerire.free.ui.component.SwitchPreference
 import io.github.hoerire.free.ui.theme.FreeUI
 import io.github.hoerire.free.update.UpdateState
 import kotlin.math.roundToInt
+import io.github.hoerire.free.ui.component.FreeText
+import io.github.hoerire.free.ui.component.FreeIcons
+import io.github.hoerire.free.ui.component.FreeIconSpec
 
 /**
  * 首页分组标题与状态卡文案。
@@ -171,12 +163,12 @@ internal fun ControlScreen(
                         summary = stringResource(R.string.blacklist_summary),
                         onClick = onNavigateToBlacklist,
                         enabled = featuresEnabled,
-                        startAction = { PreferenceIcon(Icons.Rounded.Block, featuresEnabled) },
+                        startAction = { PreferenceIcon(FreeIcons.Block, featuresEnabled) },
                     )
                     BasicComponent(
                         title = stringResource(R.string.about_feedback_title),
                         summary = stringResource(R.string.about_feedback_summary),
-                        startAction = { PreferenceIcon(Icons.Rounded.Forum) },
+                        startAction = { PreferenceIcon(FreeIcons.Forum) },
                         onClick = {
                             try {
                                 uriHandler.openUri(FEEDBACK_GROUP_URL)
@@ -188,23 +180,23 @@ internal fun ControlScreen(
                     BasicComponent(
                         title = stringResource(R.string.software_version_title),
                         summary = BuildConfig.VERSION_NAME,
-                        startAction = { PreferenceIcon(Icons.Rounded.Inventory2) },
+                        startAction = { PreferenceIcon(FreeIcons.Inventory2) },
                     )
                     BasicComponent(
                         title = stringResource(R.string.system_version_title),
                         summary = info.colorOs,
-                        startAction = { PreferenceIcon(Icons.Rounded.PhoneAndroid) },
+                        startAction = { PreferenceIcon(FreeIcons.PhoneAndroid) },
                     )
                     BasicComponent(
                         title = stringResource(R.string.kernel_version_title),
                         summary = info.kernel,
-                        startAction = { PreferenceIcon(Icons.Rounded.Memory) },
+                        startAction = { PreferenceIcon(FreeIcons.Memory) },
                     )
                     ArrowPreference(
                         title = stringResource(R.string.about_app_title),
                         summary = stringResource(R.string.about_entry_summary),
                         onClick = onNavigateToAbout,
-                        startAction = { PreferenceIcon(Icons.Rounded.Info) },
+                        startAction = { PreferenceIcon(FreeIcons.Info) },
                     )
                 }
             }
@@ -244,16 +236,16 @@ private fun RuntimeSettings(
         summary = moduleSummary,
         enabled = state.settingsEditable,
         startAction = {
-            PreferenceIcon(Icons.Rounded.PowerSettingsNew, state.settingsEditable)
+            PreferenceIcon(FreeIcons.PowerSettingsNew, state.settingsEditable)
         },
     )
     BasicComponent(
         title = stringResource(R.string.framework_service_title),
         summary = presentation.summary,
         onClick = null,
-        startAction = { PreferenceIcon(Icons.Rounded.Extension) },
+        startAction = { PreferenceIcon(FreeIcons.Extension) },
         endActions = {
-            Text(
+            FreeText(
                 text = presentation.label,
                 color = FreeUI.colors.labelSecondary,
                 style = FreeUI.textStyles.bodyS,
@@ -276,7 +268,7 @@ private fun RuntimeSettings(
                 },
             onClick = onRequestScopes,
             enabled = state.canRequestScope,
-            startAction = { PreferenceIcon(Icons.Rounded.AccountTree, state.canRequestScope) },
+            startAction = { PreferenceIcon(FreeIcons.AccountTree, state.canRequestScope) },
         )
     }
 }
@@ -290,7 +282,7 @@ private fun RuntimeSettings(
  */
 @Composable
 internal fun RemoteDpSliderPreference(
-    icon: ImageVector,
+    icon: FreeIconSpec,
     confirmedValue: Int,
     isUpdating: Boolean,
     enabled: Boolean,

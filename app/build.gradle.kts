@@ -92,9 +92,8 @@ java {
 dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
-    implementation(libs.androidx.compose.material.icons.extended)
-    // material3 之前是通过 Glasmio 传递进来的；不显式声明就没有库再带进来。
-    implementation(libs.androidx.compose.material3)
+    // 界面只依赖 Compose Foundation：文字、图标、弹层全部自研，不引入 Material 组件库。
+    implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.lifecycle.runtime.compose)
     compileOnly(libs.libxposed.api)
     // framework @hide 类的编译期源码桩（android.view.InputChannel / InputEventReceiver）。

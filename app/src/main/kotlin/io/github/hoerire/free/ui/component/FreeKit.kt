@@ -14,8 +14,10 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,14 +27,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -80,7 +74,7 @@ internal fun FreeCard(modifier: Modifier = Modifier, content: @Composable Column
 /** 分组小标题：贴在卡片上方的一行说明。 */
 @Composable
 internal fun FreeCategoryTitle(text: String) {
-    Text(
+    FreeText(
         text = text,
         style = FreeUI.textStyles.bodyS,
         color = FreeUI.colors.labelSecondary,
@@ -133,10 +127,10 @@ internal fun FreeRow(
             Spacer(Modifier.width(12.dp))
         }
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = FreeUI.textStyles.rowTitle, color = titleColor)
+            FreeText(text = title, style = FreeUI.textStyles.rowTitle, color = titleColor)
             if (!summary.isNullOrEmpty()) {
                 Spacer(Modifier.height(2.dp))
-                Text(text = summary, style = FreeUI.textStyles.bodyS, color = summaryColor)
+                FreeText(text = summary, style = FreeUI.textStyles.bodyS, color = summaryColor)
             }
         }
         if (endActions != null) {
@@ -148,8 +142,8 @@ internal fun FreeRow(
             }
         }
         if (showChevron) {
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
+            FreeIcon(
+                spec = FreeIcons.ChevronRight,
                 contentDescription = null,
                 modifier = Modifier.padding(start = 4.dp).size(20.dp),
                 tint = colors.labelTertiary,
@@ -243,14 +237,14 @@ internal fun FreeSliderRow(
                 Spacer(Modifier.width(12.dp))
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text(text = title, style = FreeUI.textStyles.rowTitle, color = titleColor)
+                FreeText(text = title, style = FreeUI.textStyles.rowTitle, color = titleColor)
                 if (!summary.isNullOrEmpty()) {
                     Spacer(Modifier.height(2.dp))
-                    Text(text = summary, style = FreeUI.textStyles.bodyS, color = summaryColor)
+                    FreeText(text = summary, style = FreeUI.textStyles.bodyS, color = summaryColor)
                 }
             }
             Box(modifier = Modifier.width(72.dp), contentAlignment = Alignment.CenterEnd) {
-                Text(
+                FreeText(
                     text = valueText,
                     style = FreeUI.textStyles.bodyS,
                     color = if (enabled) colors.labelSecondary else colors.disabledNeutral,
@@ -371,7 +365,7 @@ internal fun FreeListChoiceRow(
         enabled = enabled,
         showChevron = true,
         endActions = {
-            Text(
+            FreeText(
                 text = labels.getOrNull(selectedIndex).orEmpty(),
                 style = FreeUI.textStyles.bodyS,
                 color = if (enabled) colors.labelSecondary else colors.disabledNeutral,
@@ -395,8 +389,8 @@ internal fun FreeListChoiceRow(
                     },
                     startAction = if (selected) {
                         {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
+                            FreeIcon(
+                                spec = FreeIcons.Check,
                                 contentDescription = null,
                                 modifier = Modifier.size(20.dp),
                                 tint = colors.primary,
@@ -440,7 +434,7 @@ internal fun FreeTextField(
                 Box(modifier = Modifier.fillMaxWidth()) {
                     innerTextField()
                     if (value.isEmpty()) {
-                        Text(
+                        FreeText(
                             text = label,
                             style = FreeUI.textStyles.bodyM,
                             color = colors.labelSecondary,
@@ -454,7 +448,6 @@ internal fun FreeTextField(
 }
 
 /** 底部选择面板：标题 + 内容，顶部圆角，点击面板外关闭。 */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun FreeBottomSheet(
     show: Boolean,
@@ -464,31 +457,38 @@ internal fun FreeBottomSheet(
 ) {
     if (!show) return
     val colors = FreeUI.colors
-    ModalBottomSheet(
+    Dialog(
         onDismissRequest = onDismissRequest,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = colors.background,
-        contentColor = colors.labelPrimary,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-        dragHandle = {
-            Box(
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+            Column(
                 modifier =
                     Modifier
-                        .padding(top = 8.dp)
-                        .size(width = 40.dp, height = 4.dp)
-                        .clip(CircleShape)
-                        .background(colors.labelTertiary.copy(alpha = 0.4f)),
-            )
-        },
-    ) {
-        Text(
-            text = title,
-            style = FreeUI.textStyles.dialogTitle,
-            color = colors.labelPrimary,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
-        )
-        Column(modifier = Modifier.fillMaxWidth(), content = content)
-        Spacer(Modifier.height(24.dp))
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                        .background(colors.backgroundElevated)
+                        .navigationBarsPadding(),
+            ) {
+                Box(
+                    modifier =
+                        Modifier
+                            .padding(top = 8.dp)
+                            .align(Alignment.CenterHorizontally)
+                            .size(width = 40.dp, height = 4.dp)
+                            .clip(CircleShape)
+                            .background(colors.labelTertiary.copy(alpha = 0.4f)),
+                )
+                FreeText(
+                    text = title,
+                    style = FreeUI.textStyles.dialogTitle,
+                    color = colors.labelPrimary,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
+                )
+                content()
+                Spacer(Modifier.height(24.dp))
+            }
+        }
     }
 }
 
@@ -519,7 +519,7 @@ internal fun FreeAlertDialog(
                     .padding(vertical = 24.dp),
         ) {
             if (!title.isNullOrEmpty()) {
-                Text(
+                FreeText(
                     text = title,
                     style = FreeUI.textStyles.dialogTitle,
                     color = colors.labelPrimary,
@@ -575,6 +575,6 @@ private fun DialogButton(
                 .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text = text, style = FreeUI.textStyles.bodyM, color = color)
+        FreeText(text = text, style = FreeUI.textStyles.bodyM, color = color)
     }
 }

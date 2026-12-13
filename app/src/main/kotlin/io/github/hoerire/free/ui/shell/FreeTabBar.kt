@@ -13,8 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,6 +23,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.hoerire.free.ui.theme.FreeTokens
 import io.github.hoerire.free.ui.theme.FreeUI
+import io.github.hoerire.free.ui.component.FreeText
+import io.github.hoerire.free.ui.component.FreeIcon
 
 /** 底栏图标边长：图形尺寸，不是页面间距，所以不进 FreeTokens。 */
 private val TabIconSize = 22.dp
@@ -85,14 +85,14 @@ internal fun FreeTabBar(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Icon(
-                    imageVector = tab.icon,
+                FreeIcon(
+                    spec = tab.icon,
                     contentDescription = null,
                     modifier = Modifier.size(TabIconSize),
                     tint = tint,
                 )
                 Spacer(Modifier.height(TabIconTextGap))
-                Text(
+                FreeText(
                     text = stringResource(tab.labelRes),
                     style = FreeUI.textStyles.bodyS,
                     color = tint,

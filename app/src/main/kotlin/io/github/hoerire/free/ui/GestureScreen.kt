@@ -1,10 +1,6 @@
 package io.github.hoerire.free.ui
 
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.PictureInPicture
-import androidx.compose.material.icons.rounded.SwipeUp
-import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -15,6 +11,7 @@ import io.github.hoerire.free.ui.component.ListChoicePreference
 import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.component.SwitchPreference
 import io.github.hoerire.free.ui.component.PreferenceIcon
+import io.github.hoerire.free.ui.component.FreeIcons
 
 /**
  * 手势交互二级页：快速上滑、长按静音、关闭方式。
@@ -52,7 +49,7 @@ internal fun GestureScreen(
                     title = stringResource(R.string.handle_swipe_up_to_mini_title),
                     summary = stringResource(R.string.handle_swipe_up_to_mini_summary),
                     enabled = enabled,
-                    startAction = { PreferenceIcon(Icons.Rounded.SwipeUp, enabled) },
+                    startAction = { PreferenceIcon(FreeIcons.SwipeUp, enabled) },
                 )
                 SwitchPreference(
                     checked = state.settings.longPressMuteEnabled,
@@ -60,11 +57,11 @@ internal fun GestureScreen(
                     title = stringResource(R.string.mini_long_press_title),
                     summary = stringResource(R.string.mini_long_press_summary),
                     enabled = enabled,
-                    startAction = { PreferenceIcon(Icons.Rounded.PictureInPicture, enabled) },
+                    startAction = { PreferenceIcon(FreeIcons.PictureInPicture, enabled) },
                 )
                 ListChoicePreference(
                     title = stringResource(R.string.outside_tap_close_title),
-                    icon = { PreferenceIcon(Icons.Rounded.TouchApp, enabled) },
+                    icon = { PreferenceIcon(FreeIcons.TouchApp, enabled) },
                     selected =
                         outsideTapModes
                             .indexOf(state.settings.outsideTapCloseMode)

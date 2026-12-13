@@ -1,16 +1,6 @@
 package io.github.hoerire.free.ui
 
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.LockOpen
-import androidx.compose.material.icons.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.SwipeRight
-import androidx.compose.material.icons.rounded.SwipeUp
-import androidx.compose.material.icons.rounded.SwapVert
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -24,6 +14,7 @@ import io.github.hoerire.free.ui.component.PreferenceIcon
 import io.github.hoerire.free.ui.component.SectionTitle
 import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.component.SwitchPreference
+import io.github.hoerire.free.ui.component.FreeIcons
 
 /**
  * 灵动小窗。
@@ -85,7 +76,7 @@ internal fun ZoomOptionsScreen(
                     title = stringResource(R.string.zoom_interaction_master_title),
                     summary = stringResource(R.string.zoom_interaction_master_summary),
                     enabled = enabled,
-                    startAction = { PreferenceIcon(Icons.Rounded.LockOpen, enabled) },
+                    startAction = { PreferenceIcon(FreeIcons.LockOpen, enabled) },
                 )
                 ArrowPreference(
                     title = stringResource(R.string.zoom_interaction_title),
@@ -100,14 +91,14 @@ internal fun ZoomOptionsScreen(
                         ),
                     onClick = onNavigateToZoomLaunchScenes,
                     enabled = sub,
-                    startAction = { PreferenceIcon(Icons.Rounded.OpenInNew, sub) },
+                    startAction = { PreferenceIcon(FreeIcons.OpenInNew, sub) },
                 )
                 ArrowPreference(
                     title = stringResource(R.string.zoom_excluded_title),
                     summary = stringResource(R.string.zoom_excluded_summary),
                     onClick = onNavigateToZoomExcluded,
                     enabled = sub,
-                    startAction = { PreferenceIcon(Icons.Rounded.Block, sub) },
+                    startAction = { PreferenceIcon(FreeIcons.Block, sub) },
                 )
                 SwitchPreference(
                     checked = state.settings.zoomAllowAnyApp,
@@ -115,7 +106,7 @@ internal fun ZoomOptionsScreen(
                     title = stringResource(R.string.zoom_allow_any_app_title),
                     summary = stringResource(R.string.zoom_allow_any_app_summary),
                     enabled = sub,
-                    startAction = { PreferenceIcon(Icons.Rounded.LockOpen, sub) },
+                    startAction = { PreferenceIcon(FreeIcons.LockOpen, sub) },
                 )
                 SwitchPreference(
                     checked = state.settings.autoCloseWindow,
@@ -123,7 +114,7 @@ internal fun ZoomOptionsScreen(
                     title = stringResource(R.string.auto_close_window_title),
                     summary = stringResource(R.string.auto_close_window_summary),
                     enabled = sub,
-                    startAction = { PreferenceIcon(Icons.Rounded.DeleteSweep, sub) },
+                    startAction = { PreferenceIcon(FreeIcons.DeleteSweep, sub) },
                 )
                 // 隐藏卡片：紧跟「自动收窗」，两者都管窗口去留。
                 SwitchPreference(
@@ -132,7 +123,7 @@ internal fun ZoomOptionsScreen(
                     title = stringResource(R.string.hide_zoom_in_recents_title),
                     summary = stringResource(R.string.hide_zoom_in_recents_summary),
                     enabled = sub,
-                    startAction = { PreferenceIcon(Icons.Rounded.VisibilityOff, sub) },
+                    startAction = { PreferenceIcon(FreeIcons.VisibilityOff, sub) },
                 )
                 // 左右拖动：把窗口左右边向外拉一点、松手变全屏；属于小窗的形态操作。
                 SwitchPreference(
@@ -141,10 +132,10 @@ internal fun ZoomOptionsScreen(
                     title = stringResource(R.string.edge_drag_title),
                     summary = stringResource(R.string.edge_drag_summary),
                     enabled = sub,
-                    startAction = { PreferenceIcon(Icons.Rounded.SwipeRight, sub) },
+                    startAction = { PreferenceIcon(FreeIcons.SwipeRight, sub) },
                 )
                 RemoteDpSliderPreference(
-                    icon = Icons.Rounded.Layers,
+                    icon = FreeIcons.Layers,
                     confirmedValue = state.settings.zoomMaxWindowCount,
                     isUpdating = state.isUpdating,
                     enabled = sub,
@@ -159,7 +150,7 @@ internal fun ZoomOptionsScreen(
                 )
                 ListChoicePreference(
                     title = stringResource(R.string.zoom_landscape_side_title),
-                    icon = { PreferenceIcon(Icons.Rounded.SwapVert, sub) },
+                    icon = { PreferenceIcon(FreeIcons.SwapVert, sub) },
                     selected = state.settings.zoomLandscapeSide,
                     values = LandscapeZoomSide.entries,
                     valueText = { side ->
@@ -183,7 +174,7 @@ internal fun ZoomOptionsScreen(
                     summary = stringResource(R.string.zoom_gesture_entry_summary),
                     onClick = onNavigateToGesture,
                     enabled = sub,
-                    startAction = { PreferenceIcon(Icons.Rounded.SwipeUp, sub) },
+                    startAction = { PreferenceIcon(FreeIcons.SwipeUp, sub) },
                 )
             }
         }
