@@ -23,6 +23,7 @@ import io.github.hoerire.free.config.SettingsBridge
 import io.github.hoerire.free.config.ModuleSettingsSnapshot
 import io.github.hoerire.free.config.PinnedTarget
 import io.github.hoerire.free.config.PinnedTargetCodec
+import io.github.hoerire.free.config.RadialGroup
 import io.github.hoerire.free.gesture.AdaptiveCornerGestureConfig
 import io.github.hoerire.free.gesture.CornerGestureConfig
 import io.github.hoerire.free.gesture.CornerGestureEngine
@@ -237,6 +238,40 @@ internal class ColorOsFreeformCoordinator(
             }
         }
 
+    /**
+     * 设置页拖动「命中范围」时的实时预览通道。
+     *
+     * 预览只做视觉：窗口仍是 [createOverlayParams] 的 FLAG_NOT_TOUCHABLE 绘制窗，
+     * 不挂 [CornerTouchRegionView]，所以设置页的滑条拖动照常落在页面上。
+     * 每收到一个新值只更新半径；END 或超时才把浮层收起。
+     */
+    private val radialPreviewReceiver =
+        object : BroadcastReceiver() {
+            override fun onReceive(receiverContext: Context?, intent: Intent?) {
+                val action = intent?.action ?: return
+                if (action != ModulePreferences.ACTION_RADIAL_PREVIEW &&
+                    action != ModulePreferences.ACTION_RADIAL_PREVIEW_END
+                ) {
+                    return
+                }
+                // 与其它 ACTION_* 接收器同一套来源校验：只认模块应用自己发的广播。
+                if (sentFromUid != moduleUid()) return
+                if (action == ModulePreferences.ACTION_RADIAL_PREVIEW_END) {
+                    handler.post { endRadialPreview() }
+                    return
+                }
+                val hitRangeDp =
+                    intent.getIntExtra(
+                        ModulePreferences.EXTRA_RADIAL_HIT_RANGE_DP,
+                        lastSettings.radialHitRangeDp,
+                    )
+                handler.post { showRadialPreview(hitRangeDp) }
+            }
+        }
+
+    /** 预览超时：设置页崩溃或被切走时兜底收起，避免浮层长期挂在屏幕上。 */
+    private val radialPreviewTimeout = Runnable { endRadialPreview() }
+
     @Volatile
     private var sidebarUid = -2
 
@@ -336,6 +371,7 @@ internal class ColorOsFreeformCoordinator(
             registerPackageObserver()
             registerPinnedTargetsObserver()
             registerPredictiveBackObserver()
+            registerRadialPreviewObserver()
             configuration.observe {
                 handler.post { applySettings(configuration.snapshot) }
             }
@@ -441,7 +477,10 @@ internal class ColorOsFreeformCoordinator(
         trace("SYSTEM_SETTINGS_APPLIED_pkb" + settings.pauseInKeyboard)
         // 长按静音被关掉（或模块整体停用）时把还静着的应用恢复回去，否则会永久没声音。
         if (!settings.longPressMuteEffective) windowGestures.releaseAll()
-        overlay?.setBackdropAlpha(ModulePreferences.backdropShadeAlpha(settings.backdropLevel))
+        // 命中范围预览刻意不压暗设置页：设置推送不能在拖动期间把遮罩加回来。
+        if (overlay?.isPreviewMode() != true) {
+            overlay?.setBackdropAlpha(ModulePreferences.backdropShadeAlpha(settings.backdropLevel))
+        }
         overlay?.setHideMore(settings.radialHideMore)
         // monitor 的消费者不止底角菜单：桌面上下滑（system_server 输入通道）与迷你窗
         // 长按静音也挂在同一条流上。任一需要就保持注册；底角关掉时**不能**顺手拆掉，
@@ -1301,6 +1340,96 @@ internal class ColorOsFreeformCoordinator(
         logOverlayFailure(diagnosticCode, throwable)
     }
 
+    /** 预览从哪个下角出现：两侧都开时优先左侧，与「都开」时的常规触发一致。 */
+    private fun previewCornerSide(): CornerSide =
+        if (lastSettings.leftCornerEnabled) CornerSide.Left else CornerSide.Right
+
+    /**
+     * 命中范围预览：把菜单以「仅展示」的形态拉到当前界面底部角落。
+     *
+     * 与 [showOverlay] 的差别只在三处：不碰手势引擎、不挂触摸层、窗口背景不压暗；
+     * 图标、布局与绘制全部复用同一个 [CornerRadialOverlayView]。
+     * 已经存在预览时只更新命中半径，不重建窗口（拖动会以 ~60ms 的间隔连续送达）。
+     */
+    private fun showRadialPreview(hitRangeDp: Int) {
+        if (!lastSettings.enabled) return
+        val density = context.resources.displayMetrics.density
+        val hitRangePx = ModulePreferences.coerceRadialHitRangeDp(hitRangeDp) * density
+        val existing = overlay
+        if (existing != null) {
+            // 正在展示的是真手势菜单就不打扰它：预览只在没有浮层时接管。
+            if (!existing.isPreviewMode()) return
+            if (existing.isPreviewDismissing()) {
+                // 刚松手又立刻继续拖：换一份新的，不让淡出中的窗口吞掉这次拖动。
+                removeOverlay()
+            } else {
+                existing.updatePreviewHitRadius(hitRangePx)
+                scheduleRadialPreviewTimeout()
+                return
+            }
+        }
+        val side = previewCornerSide()
+        overlayAtLeft = side == CornerSide.Left
+        overlayWindowType = overlayTypeForCurrentIme()
+        val params = createOverlayParams()
+        val metrics = context.resources.displayMetrics
+        val anchorX = if (side == CornerSide.Left) 0f else metrics.widthPixels.toFloat()
+        val anchorY = metrics.heightPixels.toFloat()
+        var view: CornerRadialOverlayView? = null
+        try {
+            view = CornerRadialOverlayView(context, this, ::debug)
+            // 预览只是视觉参照：不压暗设置页，否则连滑条本身都看不清。
+            view.setBackdropAlpha(0f)
+            view.begin(
+                side = side,
+                // 预览固定用默认分组（Primary），不受「第二组生效位置」影响。
+                catalog = catalogSnapshot.forGroup(RadialGroup.Primary),
+                x = anchorX,
+                y = anchorY,
+                hitRangeDp = ModulePreferences.coerceRadialHitRangeDp(hitRangeDp),
+                iconSizeDp = lastSettings.radialIconSizeDp,
+                radiusPercent = lastSettings.radialRadiusPercent,
+                expandDurationMs = lastSettings.radialExpandDurationMs,
+                retractDurationMs = lastSettings.radialRetractDurationMs,
+                hideMore = lastSettings.radialHideMore,
+                shimmerEnabled = lastSettings.radialShimmerEnabled,
+                shimmer = lastSettings.radialShimmer,
+                breathingEnabled = lastSettings.radialBreathingEnabled,
+            )
+            // 预览模式下菜单直接是展开终态，且不挂手势超时。
+            view.showPreview(hitRangePx)
+            overlay = view
+            windowManager.addView(view, params)
+            overlayParams = params
+            // 预览期间绝不能有触摸层：它会把设置页的滑条拖动截走。
+            detachTouchRegion()
+            scheduleRadialPreviewTimeout()
+            trace(
+                "SYSTEM_RADIAL_PREVIEW_SHOWN_" + side.name + "_" + hitRangeDp + "DP_" +
+                    hitRangePx.toInt() + "PX",
+            )
+        } catch (error: LinkageError) {
+            handleOverlayFailure(view, "SYSTEM_RADIAL_PREVIEW_FAILED", error)
+        } catch (caught: RuntimeException) {
+            handleOverlayFailure(view, "SYSTEM_RADIAL_PREVIEW_FAILED", caught)
+        }
+    }
+
+    /** 每次更新都续一次超时：预览只在拖动期间存活，停手 5 秒内必然收起。 */
+    private fun scheduleRadialPreviewTimeout() {
+        handler.removeCallbacks(radialPreviewTimeout)
+        handler.postDelayed(radialPreviewTimeout, RADIAL_PREVIEW_TIMEOUT_MS)
+    }
+
+    /** 收到 END 或预览超时：走浮层自己的收起动画，动画结束再由 [removeOverlay] 移除窗口。 */
+    private fun endRadialPreview() {
+        handler.removeCallbacks(radialPreviewTimeout)
+        val view = overlay ?: return
+        if (!view.isPreviewMode()) return
+        debug("SYSTEM_RADIAL_PREVIEW_END")
+        view.dismissPreview()
+    }
+
     /** 详细日志里标注菜单为什么被拦下：暂停规则 / 关键系统界面在前台。 */
     private fun environmentRejectionReason(): String {
         val foreground = focusedWindowPackage()
@@ -2030,6 +2159,8 @@ internal class ColorOsFreeformCoordinator(
     }
 
     private fun removeOverlay() {
+        // 预览超时只属于预览窗口：窗口不管以哪条路径收场，都不该再留着这个回调。
+        handler.removeCallbacks(radialPreviewTimeout)
         val view = overlay ?: return
         // 不引入"最短可见时长"：把移除推迟到临界点可以规避闪烁，
         // 但会用延迟换取视觉稳定，代价是每次收起都要等待。
@@ -2304,6 +2435,28 @@ internal class ColorOsFreeformCoordinator(
             debug("SYSTEM_PANEL_ZOOM_OBSERVER_READY")
         } catch (caught: RuntimeException) {
             logger(Log.WARN, "SYSTEM_PANEL_ZOOM_OBSERVER_UNAVAILABLE", caught)
+        }
+    }
+
+    /**
+     * 命中范围预览的广播通道：设置页拖动滑条时发来，接收侧按 action + 发起方 uid 过滤。
+     *
+     * 与 [registerPredictiveBackObserver] 相同，Coordinator 与 system_server 同生共死，
+     * 注册只做一遍，成功后不注销。
+     */
+    private fun registerRadialPreviewObserver() {
+        try {
+            context.registerReceiver(
+                radialPreviewReceiver,
+                android.content.IntentFilter().apply {
+                    addAction(ModulePreferences.ACTION_RADIAL_PREVIEW)
+                    addAction(ModulePreferences.ACTION_RADIAL_PREVIEW_END)
+                },
+                Context.RECEIVER_EXPORTED,
+            )
+            debug("SYSTEM_RADIAL_PREVIEW_OBSERVER_READY")
+        } catch (caught: RuntimeException) {
+            logger(Log.WARN, "SYSTEM_RADIAL_PREVIEW_OBSERVER_UNAVAILABLE", caught)
         }
     }
 
@@ -2951,6 +3104,9 @@ internal class ColorOsFreeformCoordinator(
 
         /** 预热浮层的最长存活时间：超时没等到键盘就撤掉，不留空窗口。 */
         const val OVERLAY_PREWARM_LIFETIME_MS = 400L
+
+        /** 命中范围预览的无消息超时：设置页停止拖动后兜底收起浮层。 */
+        const val RADIAL_PREVIEW_TIMEOUT_MS = 5_000L
         // 窗口层级取值：APPLICATION_OVERLAY=111000，INPUT_METHOD=131000。
         // 用 APPLICATION_OVERLAY 时键盘一弹出就盖住菜单，故选输入法对话框层（141000），
         // 只压在键盘之上，仍低于状态栏等更高层系统窗口。被系统拒绝时回落到 APPLICATION_OVERLAY。

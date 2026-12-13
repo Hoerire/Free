@@ -7,6 +7,21 @@ internal object ModulePreferences {
         "io.github.hoerire.free.action.PINNED_TARGETS_CHANGED"
 
     /**
+     * 设置页拖动「命中范围」滑条时的实时预览。
+     *
+     * 载荷是命中半径（dp，int，见 [EXTRA_RADIAL_HIT_RANGE_DP]），system_server 里的浮层
+     * 协调器收到后把菜单以「仅展示」形态拉到当前界面底部角落，每格图标外再套一圈
+     * 命中范围的虚线圆。广播只在拖动期间存在，抬手后发 [ACTION_RADIAL_PREVIEW_END]。
+     */
+    const val ACTION_RADIAL_PREVIEW = "io.github.hoerire.free.RADIAL_PREVIEW"
+
+    /** 结束命中范围预览：浮层按现有的收起动画退场。 */
+    const val ACTION_RADIAL_PREVIEW_END = "io.github.hoerire.free.RADIAL_PREVIEW_END"
+
+    /** [ACTION_RADIAL_PREVIEW] 的载荷：命中半径（dp）。 */
+    const val EXTRA_RADIAL_HIT_RANGE_DP = "radial_preview_hit_range_dp"
+
+    /**
      * 启动标记：模块自己代发的启动（如更多面板里的快捷方式）不希望被改成小窗。
      *
      * 快捷方式指向应用内的具体页面，开成小窗会让流程变形；用显式标记而不是按组件猜，

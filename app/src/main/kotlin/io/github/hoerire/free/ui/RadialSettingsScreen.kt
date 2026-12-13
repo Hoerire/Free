@@ -1,14 +1,20 @@
 package io.github.hoerire.free.ui
 
+import android.app.BroadcastOptions
+import android.content.Context
+import android.content.Intent
+import android.os.SystemClock
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import io.github.hoerire.free.R
 import io.github.hoerire.free.config.ModulePreferences
@@ -26,7 +32,8 @@ import io.github.hoerire.free.ui.component.FreeIcons
  * 只放「怎么呼出、呼出后怎么用」：触发位置、保持挂起、应用入口、触发范围与各页入口。
  * 尺寸、时长和背景参数集中于「外观细节」页，「选中特效」也由该页进入，避免入口重复。
  *
- * 拖动触发范围的滑条时，通过 [CornerRangePreview] 叠加显示当前取值，只在拖动期间存在。
+ * 拖动触发范围的滑条时，通过 [CornerRangePreview] 叠加显示当前取值，只在拖动期间存在；
+ * 拖动命中范围的滑条时改为发广播，让模块把真实菜单浮层拉出来做预览（见 [RadialPreviewBroadcaster]）。
  */
 @Composable
 internal fun RadialSettingsScreen(
@@ -49,7 +56,13 @@ internal fun RadialSettingsScreen(
     // 「启用交互」关掉时整页其余项一起灰掉：参数都还在，重新打开就能继续调。
     val rowEnabled = enabled && state.settings.radialInteractionEnabled
     var cornerRangePreviewDp by remember { mutableStateOf<Int?>(null) }
-    var hitRangePreviewDp by remember { mutableStateOf<Int?>(null) }
+    // 命中范围的预览不走页面内叠图，而是让 system_server 把真实菜单浮层拉出来。
+    val context = LocalContext.current
+    val previewBroadcaster = remember(context) { RadialPreviewBroadcaster(context) }
+    // 拖动中离开页面/返回时补一条 END：否则浮层要等 5 秒超时才收起。
+    DisposableEffect(previewBroadcaster) {
+        onDispose { previewBroadcaster.end() }
+    }
     val left = state.settings.leftCornerEnabled
     val right = state.settings.rightCornerEnabled
     val sideIndex =
@@ -153,10 +166,16 @@ internal fun RadialSettingsScreen(
                     minDp = ModulePreferences.MIN_RADIAL_HIT_RANGE_DP,
                     maxDp = ModulePreferences.MAX_RADIAL_HIT_RANGE_DP,
                     coerceDp = ModulePreferences::coerceRadialHitRangeDp,
-                    // 拖动时用与触发范围相同的角区预览标出命中半径，松手即消失。
-                    onPreviewChange = { hitRangePreviewDp = it },
+                    // 拖动时让模块把真实菜单浮层拉出来，并在每格图标外画命中半径。
+                    onPreviewChange = { previewDp ->
+                        if (previewDp == null) {
+                            previewBroadcaster.end()
+                        } else {
+                            previewBroadcaster.preview(previewDp)
+                        }
+                    },
                     onCommit = {
-                        hitRangePreviewDp = null
+                        previewBroadcaster.end()
                         onRadialHitRangeChange(it)
                     },
                 )
@@ -201,13 +220,54 @@ internal fun RadialSettingsScreen(
             rightEnabled = right,
         )
     }
-    // 命中范围与触发范围共用同一套角区预览样式：只是半径按命中范围取值。
-    hitRangePreviewDp?.let { rangeDp ->
-        CornerRangePreview(
-            rangeDp = rangeDp,
-            leftEnabled = left,
-            rightEnabled = right,
-        )
-    }
     }
 }
+
+/**
+ * 「命中范围」拖动预览的广播发送器。
+ *
+ * 接收方是 system_server 里的浮层协调器（见 ColorOsFreeformCoordinator 的预览接收器），
+ * 它按 action 过滤并按发起方 uid 校验。定向包名不能写模块自己的包名：系统进程注册的
+ * 动态接收器属于 "android" 包，定向到 io.github.hoerire.free 的广播会被包过滤丢掉。
+ * 因此这里发不带包名的广播，并开启身份共享让接收侧能拿到 uid。
+ */
+private class RadialPreviewBroadcaster(
+    private val context: Context,
+) {
+    private val options =
+        BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle()
+
+    /** 上一帧预览广播的时间：滑动回调远密于 60ms，节流后避免刷屏。 */
+    private var lastPreviewAt = 0L
+
+    fun preview(hitRangeDp: Int) {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastPreviewAt < RADIAL_PREVIEW_BROADCAST_INTERVAL_MS) return
+        lastPreviewAt = now
+        runCatching {
+            context.sendBroadcast(
+                Intent(ModulePreferences.ACTION_RADIAL_PREVIEW)
+                    .putExtra(ModulePreferences.EXTRA_RADIAL_HIT_RANGE_DP, hitRangeDp)
+                    // 拖动期间要求立刻送达：走前台广播队列，不等后台调度。
+                    .addFlags(Intent.FLAG_RECEIVER_FOREGROUND),
+                null,
+                options,
+            )
+        }
+    }
+
+    fun end() {
+        lastPreviewAt = 0L
+        runCatching {
+            context.sendBroadcast(
+                Intent(ModulePreferences.ACTION_RADIAL_PREVIEW_END)
+                    .addFlags(Intent.FLAG_RECEIVER_FOREGROUND),
+                null,
+                options,
+            )
+        }
+    }
+}
+
+/** 拖动预览广播的最小间隔：约 60ms，肉眼连续、又不至于每帧一条广播。 */
+private const val RADIAL_PREVIEW_BROADCAST_INTERVAL_MS = 60L

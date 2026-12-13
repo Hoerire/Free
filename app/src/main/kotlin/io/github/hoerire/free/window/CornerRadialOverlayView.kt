@@ -55,6 +55,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -70,6 +71,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -150,6 +152,15 @@ internal class CornerRadialOverlayView(
     private val selectedIndexState = mutableIntStateOf(NO_SELECTION)
     private val panelModeState = mutableStateOf(false)
     private val backdropOnlyState = mutableStateOf(false)
+
+    /**
+     * 命中范围预览：拖动设置页滑条时的「仅展示」模式。
+     *
+     * 不接触摸、不参与选格、不压暗背板，只把菜单按展开终态常驻在底部角落，
+     * 并在每格图标外面画出命中半径；生命周期由宿主在 END/超时时结束。
+     */
+    private val previewModeState = mutableStateOf(false)
+    private val previewHitRadiusPxState = mutableFloatStateOf(0f)
 
     /** 遮罩浓度（0..1），由设置注入；0 表示完全透明。 */
     private val backdropAlphaState = mutableStateOf(BACKDROP_ALPHA)
@@ -339,6 +350,8 @@ internal class CornerRadialOverlayView(
         handoffMetricsState.value = null
         panelModeState.value = false
         backdropOnlyState.value = backdropOnly
+        previewModeState.value = false
+        previewHitRadiusPxState.floatValue = 0f
         dismissing = false
         dismissNotified = false
         retracting.value = false
@@ -362,6 +375,8 @@ internal class CornerRadialOverlayView(
     }
 
     fun updateGesture(x: Float, y: Float): Int? {
+        // 预览只展示：外部送进来的坐标一律不参与选格，避免出现选中光圈。
+        if (previewModeState.value) return null
         latestX = x
         latestY = y
         fingerX.floatValue = x
@@ -381,6 +396,41 @@ internal class CornerRadialOverlayView(
 
     /** 「保持挂起」：菜单停在屏幕上、等用户点选，而不是随抬手收起。 */
     fun isKeepOpen(): Boolean = keepOpen && !panelModeState.value && !dismissing
+
+    /**
+     * 进入命中范围预览：菜单直接以展开终态常驻，等 [dismissPreview] 收起。
+     *
+     * 预览的生命周期由宿主掌控（END 广播 / 预览超时），这里不挂手势超时；
+     * 同时清掉任何残留的选中状态，保证拖动期间不会出现「选中光圈」。
+     */
+    fun showPreview(hitRadiusPx: Float) {
+        if (disposed || dismissing) return
+        previewModeState.value = true
+        previewHitRadiusPxState.floatValue = hitRadiusPx.coerceAtLeast(0f)
+        removeCallbacks(timeout)
+        entrySettled = true
+        selectedIndex = null
+        selectedIndexState.intValue = NO_SELECTION
+    }
+
+    /** 拖动中只更新命中半径并重绘，窗口与图标一概不重建。 */
+    fun updatePreviewHitRadius(hitRadiusPx: Float) {
+        if (disposed || !previewModeState.value || dismissing) return
+        previewHitRadiusPxState.floatValue = hitRadiusPx.coerceAtLeast(0f)
+        removeCallbacks(timeout)
+    }
+
+    /** 收起预览：与取消手势共用同一条收起动画，动画结束后由宿主移除窗口。 */
+    fun dismissPreview() {
+        if (disposed || !previewModeState.value) return
+        dismissAnimated()
+    }
+
+    /** 当前是否为命中范围预览（含正在收起的预览）。 */
+    fun isPreviewMode(): Boolean = previewModeState.value
+
+    /** 预览是否已经进入收起动画：宿主据此决定是更新半径还是重建窗口。 */
+    fun isPreviewDismissing(): Boolean = previewModeState.value && (dismissing || retracting.value)
 
     fun finishGesture() {
         val selection = selectedIndex
@@ -506,7 +556,13 @@ internal class CornerRadialOverlayView(
             ) { "SYSTEM_ANIM_ENTRY_enabled_" + animationsEnabled + "_scale_" + motionScale }
         }
 
-        LaunchedEffect(panelModeState.value, backdropOnlyState.value) {
+        LaunchedEffect(panelModeState.value, backdropOnlyState.value, previewModeState.value) {
+            // 预览是静态参照，直接给展开终态：拖动时不可能等 380ms 的入场动画。
+            if (previewModeState.value) {
+                entryProgress.snapTo(1f)
+                entrySettled = true
+                return@LaunchedEffect
+            }
             if (panelModeState.value || backdropOnlyState.value) return@LaunchedEffect
             // 「更多」面板返回：入场早就演过了（那时窗口已经可见），直接给终态，
             // 否则会凭空多播一次展开。
@@ -788,6 +844,8 @@ internal class CornerRadialOverlayView(
                 }
             val entrySample = RadialEntryMotion.sample(
                 when {
+                    // 预览常驻展开终态；收起动画开始后交回 entryProgress，照常缩回底角。
+                    previewModeState.value && !retracting.value -> 1f
                     !animationsEnabled -> 1f
                     panelModeState.value -> handoffEntryProgress.floatValue
                     else -> entryProgress.value
@@ -811,6 +869,10 @@ internal class CornerRadialOverlayView(
             // 淡入只保留给背景遮罩（上面那行 backdropAlpha），面板切换时仍按 handoff 淡出。
             val alpha = if (panelModeState.value) visual.contentAlpha * handoffVisuals.contentAlpha else 1f
             if (alpha <= 0f) return@Canvas
+            // 命中范围预览：虚线圆画在图标之前，随后的图标会盖住圆心，淡填充不压暗图标。
+            if (previewModeState.value && !retracting.value) {
+                drawPreviewHitRanges(layout)
+            }
             drawRadialItems(
                 metrics = metrics,
                 layout = layout,
@@ -824,6 +886,24 @@ internal class CornerRadialOverlayView(
                 shimmerAngle = shimmerAngle.floatValue,
                 breathingPhase = breathingPhase.floatValue,
             )
+        }
+    }
+
+    /**
+     * 命中范围预览：每个图标外面一圈淡填充 + 虚线圆。
+     *
+     * 半径就是「命中范围 dp × density」，与手势判定里的 enterRadius 同一口径；
+     * dash 与设置页 CornerRangePreview 的虚线保持一致（7dp 实 / 5dp 空，线宽 2dp）。
+     */
+    private fun DrawScope.drawPreviewHitRanges(layout: RadialLayout) {
+        val radius = previewHitRadiusPxState.floatValue
+        if (radius <= 0f || layout.itemCenters.isEmpty()) return
+        val dash = PathEffect.dashPathEffect(floatArrayOf(7.dp.toPx(), 5.dp.toPx()))
+        val stroke = Stroke(width = 2.dp.toPx(), pathEffect = dash)
+        layout.itemCenters.forEach { center ->
+            val offset = Offset(center.x, center.y)
+            drawCircle(color = PREVIEW_HIT_FILL, radius = radius, center = offset)
+            drawCircle(color = PREVIEW_HIT_STROKE, radius = radius, center = offset, style = stroke)
         }
     }
 
@@ -850,7 +930,7 @@ internal class CornerRadialOverlayView(
         val fingerDistance = kotlin.math.hypot(fingerDx, fingerDy)
         val fingerAngle = kotlin.math.atan2(fingerDy, fingerDx)
         val proximity =
-            if (panelModeState.value) {
+            if (panelModeState.value || previewModeState.value) {
                 0f
             } else {
                 (1f - kotlin.math.abs(fingerDistance / ring - 1f) / STRETCH_FALLOFF)
@@ -860,7 +940,7 @@ internal class CornerRadialOverlayView(
         // Dock 隆起：以手指（弹簧平滑后的位置）为圆心，越近的图标抬得越高。
         val dockInfluence = metrics.iconDiameter * DOCK_REACH
         val dockGate =
-            if (panelModeState.value) {
+            if (panelModeState.value || previewModeState.value) {
                 0f
             } else {
                 ((motion.radialProgress - 0.85f) / 0.15f).coerceIn(0f, 1f)
@@ -1470,6 +1550,8 @@ internal class CornerRadialOverlayView(
     }
 
     private fun updateGestureFromLatestPoint() {
+        // 预览只展示，不参与选格，也不产生点按/震动反馈。
+        if (previewModeState.value) return
         val metrics = metricsState.value ?: return
         val layout = layoutState.value
         if (layout.itemCenters.isEmpty()) return
@@ -1794,6 +1876,10 @@ internal class CornerRadialOverlayView(
          * 压暗主要由窗口的背景模糊负责，这里仅用于把菜单和模糊后的背景拉开一点层次。
          */
         const val BACKDROP_ALPHA = 0.06f
+
+        /** 命中范围预览的圆环颜色：主色 #0080FF，虚线 82% 不透明，填充 10%。 */
+        val PREVIEW_HIT_STROKE = Color(0xFF0080FF).copy(alpha = 0.82f)
+        val PREVIEW_HIT_FILL = Color(0xFF0080FF).copy(alpha = 0.10f)
 
 
 
