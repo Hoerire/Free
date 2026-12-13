@@ -62,8 +62,8 @@ internal class ImmediateSuggestionController(
     private var browsers: Set<String>? = null
     private val activeTorchIds = HashSet<String>()
     private var lastClipboardText: String? = null
-    /** 上一次成功展示的剪贴板内容与时刻：两条来路共用的去重窗。 */
-    private var lastClipboardValue: String? = null
+    /** 上一次成功展示的那一批剪贴板结果与时刻：两条来路共用的去重窗。 */
+    private var lastClipboardSignature: String? = null
     private var lastClipboardAt = 0L
     private var pendingClipboardFallback: Runnable? = null
     private var started = false
@@ -308,8 +308,7 @@ internal class ImmediateSuggestionController(
             if (clip == null || clip.itemCount == 0) return
             // 复制文件 / 图片时剪贴板里是 URI，不该当成文本建议。
             if (ClipboardClassifier.isUriClip(clip)) return
-            val value: CharSequence? = clip.getItemAt(0).coerceToText(context)
-            val text = value?.toString()?.trim().orEmpty()
+            val text = ClipboardClassifier.textOf(clip, context)
             if (text.isEmpty() || text.length > 4096 || text == lastClipboardText) return
             if (ClipboardClassifier.isFileOrUriPayload(text)) return
             lastClipboardText = text
@@ -320,46 +319,88 @@ internal class ImmediateSuggestionController(
     }
 
     private fun classifyClipboard(text: String) {
-        val result = ClipboardClassifier.classifyAll(text).firstOrNull()
-        if (result == null) {
+        val results = ClipboardClassifier.classifyAll(text)
+        if (results.isEmpty()) {
             host.logSuggestion("clipboard: nothing actionable", null)
             return
         }
-        // 与 system_server 侧广播路径共用同一套 id，避免同一次复制出两颗气泡。
-        showClassifiedSuggestion(clipboardSuggestionId(result), result)
+        // 与 system_server 侧广播路径共用同一套整批去重。
+        showClassifiedSuggestions(results)
     }
 
-    private fun clipboardSuggestionId(result: ClipboardClassifier.Result): String =
-        TYPE_CLIPBOARD + ":" + ClipboardClassifier.kindTag(result.kind)
+    /**
+     * 一批剪贴板结果的去重签名。
+     *
+     * 两条来路（system_server 广播 / 本进程监听）拿到的是同一份文本、同一个分类器，
+     * 所以整批签名一定一致；只看第一条会把「一次复制多条链接」判错。
+     */
+    fun clipboardSignature(results: List<ClipboardClassifier.Result>): String =
+        results.asSequence()
+            .filter { it.value.isNotEmpty() }
+            .joinToString(separator = ";") { it.kind.toString() + "=" + it.value }
 
-    /** 这段内容是不是刚刚已经弹过（两条来路共用同一时间窗）。 */
-    fun isDuplicateClipboard(value: String): Boolean =
-        value == lastClipboardValue &&
+    /** 这一批是不是刚刚已经弹过（两条来路共用同一时间窗）。 */
+    fun isDuplicateClipboard(signature: String): Boolean =
+        signature.isNotEmpty() &&
+            signature == lastClipboardSignature &&
             SystemClock.elapsedRealtime() - lastClipboardAt < CLIPBOARD_DEDUPE_MS
 
     /**
-     * 为一条已分类的剪贴板内容构建气泡。进程内（很少送达的）剪贴板监听与
-     * system_server 侧的剪贴板钩子都走这里，保证两条路径行为一致。
+     * 一次复制的全部结果：整批去重后逐条建气泡。
+     *
+     * 每条结果的建议 id 不同（clipboard:link:1、clipboard:link:2…），
+     * 所以它们在气泡队列里并排存在，而不是后一条顶掉前一条；
+     * 复制三个链接就会有三颗建议气泡。
+     *
+     * 返回是否真的弹了：false 表示这一次复制已经由另一条来路弹过。
      */
-    fun showClassifiedSuggestion(result: ClipboardClassifier.Result) {
-        showClassifiedSuggestion(TYPE_CLIPBOARD, result)
+    fun showClassifiedSuggestions(results: List<ClipboardClassifier.Result>): Boolean {
+        if (!host.isSuggestionEnabled(TYPE_CLIPBOARD)) return false
+        val items = results.filter { it.value.isNotEmpty() }
+        if (items.isEmpty()) return false
+        val signature = clipboardSignature(items)
+        if (isDuplicateClipboard(signature)) {
+            host.logSuggestion("clipboard: duplicate ignored", null)
+            return false
+        }
+        lastClipboardSignature = signature
+        lastClipboardAt = SystemClock.elapsedRealtime()
+        val ids = clipboardSuggestionIds(items)
+        // 气泡队列是「后进在前」：逆序入队，第一条结果才会留在队首。
+        for (index in items.indices.reversed()) {
+            showClassifiedSuggestion(ids[index], items[index])
+        }
+        return true
     }
 
     /**
-     * 同 [showClassifiedSuggestion]，但可以指定建议 id，这样同一次复制的多条
-     * 剪贴板结果能在气泡队列里并排存在，而不是互相顶掉。
+     * 每条结果的建议 id。
+     *
+     * 同一个类目在一批里出现多次时（多个链接），按出现顺序编号，
+     * 这样它们各自占一个队列位，不会在 BubbleQueue 里互相顶掉。
+     */
+    private fun clipboardSuggestionIds(items: List<ClipboardClassifier.Result>): List<String> {
+        val totals = HashMap<Int, Int>()
+        for (item in items) totals[item.kind] = (totals[item.kind] ?: 0) + 1
+        val seen = HashMap<Int, Int>()
+        return items.map { item ->
+            val number = (seen[item.kind] ?: 0) + 1
+            seen[item.kind] = number
+            val base = TYPE_CLIPBOARD + ":" + ClipboardClassifier.kindTag(item.kind)
+            if ((totals[item.kind] ?: 1) > 1) base + ":" + number else base
+        }
+    }
+
+    /**
+     * 构建一条剪贴板建议气泡。进程内（很少送达的）剪贴板监听与
+     * system_server 侧的剪贴板钩子都走这里，保证两条路径行为一致。
+     *
+     * 去重在上层按整批做（showClassifiedSuggestions），这里只管渲染：
+     * 同一次复制里的多条结果本来就该各弹一颗。
      */
     fun showClassifiedSuggestion(suggestionId: String, result: ClipboardClassifier.Result) {
         if (result.value.isEmpty()) return
         if (!host.isSuggestionEnabled(TYPE_CLIPBOARD)) return
-        // 同一次复制会同时从两条路进来（system_server 广播 + 本进程监听），
-        // 按内容 + 时间窗去重，避免一次复制弹出两颗一样的气泡。
-        if (isDuplicateClipboard(result.value)) {
-            host.logSuggestion("clipboard: duplicate ignored", null)
-            return
-        }
-        lastClipboardValue = result.value
-        lastClipboardAt = SystemClock.elapsedRealtime()
         val id = if (suggestionId.isEmpty()) TYPE_CLIPBOARD else suggestionId
         host.logSuggestion("clipboard suggestion: " + ClipboardClassifier.kindTag(result.kind), null)
         when (result.kind) {
@@ -434,7 +475,11 @@ internal class ImmediateSuggestionController(
                 val shopping = result.kind == ClipboardClassifier.KIND_SHOPPING
                 val uri = Uri.parse(result.value)
                 val hostName = ClipboardClassifier.hostOf(result.value)
-                val body = hostName?.takeIf { it.isNotEmpty() } ?: result.value
+                // 正文带上路径：一次复制多条同域链接（三个微博分享）时，
+                // 只有路径能把它们区分开，光写域名会变成三颗一样的建议。
+                val body = result.display.takeIf { it.isNotEmpty() }
+                    ?: hostName?.takeIf { it.isNotEmpty() }
+                    ?: result.value
                 val target = appTargetFor(uri, result.appPackage)
                 val title: String
                 val intent: Intent

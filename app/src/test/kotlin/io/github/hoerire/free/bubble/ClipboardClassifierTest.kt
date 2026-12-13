@@ -110,6 +110,63 @@ class ClipboardClassifierTest {
     }
 
     @Test
+    fun multipleLinksBecomeSeparateSuggestions() {
+        // 一次复制两三条链接，每条都要各自成为一条建议（用户实测的诉求）。
+        val results = ClipboardClassifier.classifyAll(
+            "看看这几个 https://b23.tv/AbCdEf 和 https://v.douyin.com/iRNBho6/ 还有 https://m.tb.cn/h.abc",
+        )
+        assertEquals(3, results.size)
+        assertEquals(
+            listOf(
+                ClipboardClassifier.KIND_LINK,
+                ClipboardClassifier.KIND_LINK,
+                ClipboardClassifier.KIND_SHOPPING,
+            ),
+            results.map { it.kind },
+        )
+        assertEquals(
+            listOf(
+                "https://b23.tv/AbCdEf",
+                "https://v.douyin.com/iRNBho6/",
+                "https://m.tb.cn/h.abc",
+            ),
+            results.map { it.value },
+        )
+        assertEquals(
+            listOf("tv.danmaku.bili", "com.ss.android.ugc.aweme", "com.taobao.taobao"),
+            results.map { it.appPackage },
+        )
+    }
+
+    @Test
+    fun sameHostLinksStayDistinguishable() {
+        // 同域的多条链接只有气泡正文里的路径能区分，正文不能退化成同一个域名。
+        val results = ClipboardClassifier.classifyAll(
+            "https://weibo.com/a1 https://weibo.com/b2",
+        )
+        assertEquals(2, results.size)
+        assertEquals(listOf("weibo.com/a1", "weibo.com/b2"), results.map { it.display })
+    }
+
+    @Test
+    fun repeatedLinkIsOnlySuggestedOnce() {
+        val results = ClipboardClassifier.classifyAll(
+            "https://b23.tv/AbCdEf https://b23.tv/AbCdEf",
+        )
+        assertEquals(1, results.size)
+    }
+
+    @Test
+    fun linkSuggestionsAreCapped() {
+        val text = (1..(ClipboardClassifier.MAX_RESULTS + 2))
+            .joinToString(" ") { "https://example.com/" + it }
+        val links = ClipboardClassifier.classifyAll(text).count {
+            it.kind == ClipboardClassifier.KIND_LINK
+        }
+        assertEquals(ClipboardClassifier.MAX_RESULTS, links)
+    }
+
+    @Test
     fun deepLinksCarryTheirSchemeApp() {
         val coolapk = ClipboardClassifier.classifyAll("coolapk://feed/123")
             .first { it.kind == ClipboardClassifier.KIND_APP_LINK }

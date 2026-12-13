@@ -927,29 +927,28 @@ internal class BubbleCoordinator(
     ) {
         if (!settings.suggestionsActive || !settings.suggestionClipboard) return
         val controller = suggestions ?: return
-        // 同一次复制可能先由 SystemUI 自己的监听弹过一遍：这时不能再清掉它，
-        // 否则「先弹一颗 → 广播再来一条被判重复」= 气泡凭空消失。
-        val first = kinds.firstOrNull { it > 0 } ?: return
-        val firstValue = values.getOrNull(kinds.indexOf(first)) ?: return
-        if (controller.isDuplicateClipboard(firstValue)) {
-            log("BUBBLE_CLIPBOARD_SUGGESTION_DUPLICATE", null)
-            return
-        }
-        // 新的一次复制替换上一次的剪贴板建议。
-        queue.prune { !(it.suggestionId?.startsWith("clipboard:") == true) }
+        val results = ArrayList<ClipboardClassifier.Result>(kinds.size)
         kinds.forEachIndexed { index, kind ->
             if (kind <= 0 || index >= values.size) return@forEachIndexed
             val value = values[index]
             if (value.isEmpty()) return@forEachIndexed
             val display = displays?.getOrNull(index).orEmpty()
             val appPackage = apps?.getOrNull(index)?.takeIf { it.isNotEmpty() }
-            runCatching {
-                controller.showClassifiedSuggestion(
-                    "clipboard:" + ClipboardClassifier.kindTag(kind),
-                    ClipboardClassifier.Result(kind, value, display, appPackage),
-                )
-            }.onFailure { log("BUBBLE_CLIPBOARD_SUGGESTION_FAILED", it) }
+            results.add(ClipboardClassifier.Result(kind, value, display, appPackage))
         }
+        if (results.isEmpty()) return
+        // 同一次复制可能先由 SystemUI 自己的监听弹过一遍：这时不能再清掉它，
+        // 否则「先弹一颗 → 广播再来一批被判重复」= 气泡凭空消失。
+        // 去重按整批做：一次复制可能带着多条链接，只看第一条会判错。
+        if (controller.isDuplicateClipboard(controller.clipboardSignature(results))) {
+            log("BUBBLE_CLIPBOARD_SUGGESTION_DUPLICATE", null)
+            return
+        }
+        // 新的一次复制替换上一次的剪贴板建议。
+        queue.prune { !(it.suggestionId?.startsWith("clipboard:") == true) }
+        runCatching {
+            controller.showClassifiedSuggestions(results)
+        }.onFailure { log("BUBBLE_CLIPBOARD_SUGGESTION_FAILED", it) }
     }
 
     private fun enqueueSuggestion(suggestion: ImmediateSuggestionController.Suggestion) {

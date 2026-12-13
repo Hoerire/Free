@@ -65,6 +65,33 @@ internal object ClipboardClassifier {
             value.startsWith("storage/")
     }
 
+    /**
+     * 剪贴板里可以参与分类的文本。
+     *
+     * 多数应用把一次复制的内容塞进一个条目；有些应用（多段选中后批量复制）
+     * 会给出多个条目。全部条目都要参与分类，否则同样会漏掉第二条链接。
+     * system_server 钩子与 SystemUI 侧监听共用这一份实现。
+     */
+    fun textOf(clip: android.content.ClipData?, context: android.content.Context): String {
+        if (clip == null || clip.itemCount == 0) return ""
+        if (clip.itemCount == 1) {
+            return runCatching { clip.getItemAt(0).coerceToText(context)?.toString() }
+                .getOrNull()
+                .orEmpty()
+                .trim()
+        }
+        val parts = ArrayList<String>(clip.itemCount)
+        for (index in 0 until clip.itemCount) {
+            val part =
+                runCatching { clip.getItemAt(index).coerceToText(context)?.toString() }
+                    .getOrNull()
+                    .orEmpty()
+                    .trim()
+            if (part.isNotEmpty() && !parts.contains(part)) parts.add(part)
+        }
+        return parts.joinToString("\n")
+    }
+
     /** 剪贴板条目本身就是一条 URI（复制文件/图片）时，直接当文件处理。 */
     fun isUriClip(clip: android.content.ClipData?): Boolean {
         if (clip == null || clip.itemCount == 0) return false
@@ -262,6 +289,10 @@ internal object ClipboardClassifier {
     private val INTL_PHONE = Regex("^\\+\\d{8,15}$")
 
     // --- 链接 -------------------------------------------------------------------------
+
+    /** 链接建议正文（去掉 scheme 后）的最大长度：够区分同域的不同分享链接，又不会撑爆气泡。 */
+    private const val LINK_DISPLAY_MAX = 64
+
     private val HTTP_URL = Regex("(?i)https?://[^\\s<>\"'，。；、）】》〉」』]+")
     private val URL_TRAILING = Regex("[.,;:!?)\\]}>]+$")
     private val BARE_HOST = Regex(
@@ -353,17 +384,22 @@ internal object ClipboardClassifier {
             results.add(Result(KIND_COORDINATES, coords, display, null))
         }
 
-        val url = firstUrl(value)
-        if (url != null) {
-            val shopping = isShoppingUrl(url)
-            results.add(
-                Result(
-                    if (shopping) KIND_SHOPPING else KIND_LINK,
-                    url,
-                    display,
-                    appPackageForUrl(url),
-                ),
-            )
+        // 一次复制的文本里可能有多条链接（聊天记录、收藏夹、分享合集）。
+        // 每条链接各成一条建议，气泡队列里并排存在；只取第一条会让用户
+        // 复制三个链接却只看到一个「打开链接」。
+        val urls = allUrls(value)
+        if (urls.isNotEmpty()) {
+            for (url in urls) {
+                val shopping = isShoppingUrl(url)
+                results.add(
+                    Result(
+                        if (shopping) KIND_SHOPPING else KIND_LINK,
+                        url,
+                        linkDisplay(url),
+                        appPackageForUrl(url),
+                    ),
+                )
+            }
         } else {
             val deep = deepLink(value)
             if (deep != null) {
@@ -440,6 +476,43 @@ internal object ClipboardClassifier {
             return "https://" + stripTrailingUrlPunctuation(value)
         }
         return null
+    }
+
+    /**
+     * 文本里的每一条 http(s) 链接，按出现顺序、去掉重复。
+     *
+     * 复制聊天记录 / 收藏夹 / 分享合集时一次会有多条链接，每条都要能各自成一条建议；
+     * 没有链接时返回空列表（再由 [deepLink] 判断是不是 app 深链）。
+     */
+    private fun allUrls(text: String): List<String> {
+        val value = javaTrim(text)
+        val found = mutableListOf<String>()
+        for (match in HTTP_URL.findAll(value)) {
+            val url = stripTrailingUrlPunctuation(match.value)
+            if (url.isNotEmpty() && !found.contains(url)) found.add(url)
+            if (found.size >= MAX_RESULTS) break
+        }
+        if (found.isEmpty() && BARE_HOST.matches(value)) {
+            found.add("https://" + stripTrailingUrlPunctuation(value))
+        }
+        return found
+    }
+
+    /**
+     * 链接建议的气泡正文：去掉 scheme、保留域名与路径，过长截断。
+     *
+     * 多条链接同域时（三个微博分享链接）只有路径能区分它们，
+     * 所以正文不能只写域名。
+     */
+    private fun linkDisplay(url: String): String {
+        var value = url
+        val scheme = value.indexOf("://")
+        if (scheme >= 0) value = value.substring(scheme + 3)
+        return if (value.length <= LINK_DISPLAY_MAX) {
+            value
+        } else {
+            value.substring(0, LINK_DISPLAY_MAX - 1) + "…"
+        }
     }
 
     private fun isShoppingUrl(url: String?): Boolean {

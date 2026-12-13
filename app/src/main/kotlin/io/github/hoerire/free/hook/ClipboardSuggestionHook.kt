@@ -142,11 +142,8 @@ internal class ClipboardSuggestionHook(
         // 复制文件 / 图片时 ClipData 里是 URI，不是可执行文本，直接忽略。
         if (ClipboardClassifier.isUriClip(clip)) return
         val context = contextOf(service) ?: return
-        val text =
-            runCatching { clip.getItemAt(0).coerceToText(context)?.toString() }
-                .getOrNull()
-                ?.trim()
-                .orEmpty()
+        // 多个条目的复制（多段选中）也要全部参与分类，否则会漏掉后面的链接。
+        val text = ClipboardClassifier.textOf(clip, context)
         if (text.isEmpty()) return
         if (ClipboardClassifier.isFileOrUriPayload(text)) return
         val results = ClipboardClassifier.classifyAll(text)
