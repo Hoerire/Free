@@ -323,7 +323,8 @@ private fun FreeSliderBar(
     var widthPx by remember { mutableFloatStateOf(1f) }
     val haptics = LocalHapticFeedback.current
     var lastTick by remember { mutableIntStateOf(Int.MIN_VALUE) }
-    val fraction = if (max > min) ((value - min) / (max - min)).coerceIn(0f, 1f) else 0f
+    // 按「第几档 / 总档数」算比例：最小值也占一格，最大值正好铺满，不会出现空白尾巴。
+    val fraction = if (max > min) ((value - min + 1f) / (max - min + 1f)).coerceIn(0f, 1f) else 0f
 
     fun valueAt(x: Float): Float =
         if (max > min) (min + (max - min) * (x / widthPx).coerceIn(0f, 1f)) else min
@@ -364,25 +365,40 @@ private fun FreeSliderBar(
                 },
     ) {
         val centerY = size.height / 2f
-        // 纯轨道进度条：没有浮钮，填充长度就是当前值，手指可以直接拖整条。
+        // 纯轨道进度条：没有浮钮，填充就代表当前值，手指可以直接拖整条。
         val trackHeight = 18.dp.toPx()
         val trackRadius = trackHeight / 2f
-        val usable = (size.width - trackRadius * 2f).coerceAtLeast(1f)
-        val knobX = trackRadius + usable * fraction
-        drawRoundRect(
-            color = inactiveColor,
-            topLeft = Offset(0f, centerY - trackHeight / 2f),
-            size = Size(size.width, trackHeight),
-            cornerRadius = CornerRadius(trackRadius),
-        )
-        // 值为最小值时不画活动段，留一条完整空轨道。
-        if (fraction > 0f) {
+        // 整数区间且段数不多时画成等宽分段：1 就是第 1 段，不会是空条。
+        val span = max - min
+        val segmentCount = if (span >= 1f && span <= 19f) span.roundToInt() + 1 else 0
+        if (segmentCount > 1) {
+            val gap = 3.dp.toPx()
+            val segWidth = ((size.width - gap * (segmentCount - 1)) / segmentCount).coerceAtLeast(1f)
+            val filledCount = ((value - min).roundToInt() + 1).coerceIn(1, segmentCount)
+            for (index in 0 until segmentCount) {
+                drawRoundRect(
+                    color = if (index < filledCount) activeColor else inactiveColor,
+                    topLeft = Offset(index * (segWidth + gap), centerY - trackHeight / 2f),
+                    size = Size(segWidth, trackHeight),
+                    cornerRadius = CornerRadius(trackRadius),
+                )
+            }
+        } else {
             drawRoundRect(
-                color = activeColor,
+                color = inactiveColor,
                 topLeft = Offset(0f, centerY - trackHeight / 2f),
-                size = Size(knobX, trackHeight),
+                size = Size(size.width, trackHeight),
                 cornerRadius = CornerRadius(trackRadius),
             )
+            // 连续区间：填充比例就是数值比例，拉满时铺满整条。
+            if (fraction > 0f) {
+                drawRoundRect(
+                    color = activeColor,
+                    topLeft = Offset(0f, centerY - trackHeight / 2f),
+                    size = Size(size.width * fraction, trackHeight),
+                    cornerRadius = CornerRadius(trackRadius),
+                )
+            }
         }
     }
 }
@@ -472,6 +488,7 @@ internal fun FreeTextField(
     Box(
         modifier =
             modifier
+                .fillMaxWidth()
                 .height(44.dp)
                 .clip(RoundedCornerShape(10.dp))
                 .background(colors.separator),
@@ -513,7 +530,12 @@ internal fun FreeBottomSheet(
     val colors = FreeUI.colors
     Dialog(
         onDismissRequest = onDismissRequest,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties =
+            DialogProperties(
+                usePlatformDefaultWidth = false,
+                // 窗口铺到导航栏下面：否则面板底部会露出一条 Dialog 窗口的黑边。
+                decorFitsSystemWindows = false,
+            ),
     ) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
             Column(

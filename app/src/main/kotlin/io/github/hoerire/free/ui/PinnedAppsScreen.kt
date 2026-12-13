@@ -316,7 +316,7 @@ internal fun PinnedAppsScreen(
                 modifier = Modifier.fillMaxWidth().fillMaxHeight(0.85f),
             ) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp, end = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 FreeIcon(
