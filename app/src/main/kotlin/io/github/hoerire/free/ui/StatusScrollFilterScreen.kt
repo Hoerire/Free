@@ -30,9 +30,9 @@ import io.github.hoerire.free.bubble.CloneApp
 import io.github.hoerire.free.config.PinnedTarget
 import io.github.hoerire.free.framework.FrameworkConnectionState
 import io.github.hoerire.free.ui.component.BasicComponent
+import io.github.hoerire.free.ui.component.FreeTextField
 import io.github.hoerire.free.ui.component.SettingsGroup
-import io.github.suqi8.coui.kmp.basic.TextField
-import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.hoerire.free.ui.theme.FreeUI
 
 /**
  * 滚动通知的过滤列表：表内应用的通知不在状态栏滚动。
@@ -103,7 +103,7 @@ internal fun StatusScrollFilterScreen(
                                         contentDescription =
                                             stringResource(R.string.blacklist_remove_action),
                                         modifier = Modifier.size(20.dp),
-                                        tint = COUITheme.colorScheme.labelSecondary,
+                                        tint = FreeUI.colors.labelSecondary,
                                     )
                                 }
                             },
@@ -161,7 +161,7 @@ internal fun StatusScrollFilterPickerScreen(
         onBack = onBack,
     ) {
         item(key = "search") {
-            TextField(
+            FreeTextField(
                 value = query,
                 onValueChange = { query = it },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -193,8 +193,8 @@ internal fun StatusScrollFilterPickerScreen(
                                     {
                                         Text(
                                             text = stringResource(R.string.blacklist_added),
-                                            style = COUITheme.textStyles.bodyS,
-                                            color = COUITheme.colorScheme.primary,
+                                            style = FreeUI.textStyles.bodyS,
+                                            color = FreeUI.colors.primary,
                                         )
                                     }
                                 } else {
@@ -215,8 +215,8 @@ internal fun StatusScrollFilterPickerScreen(
                     modifier =
                         Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp)
                             .semantics { heading() },
-                    color = COUITheme.colorScheme.labelSecondary,
-                    style = COUITheme.textStyles.bodyS,
+                    color = FreeUI.colors.labelSecondary,
+                    style = FreeUI.textStyles.bodyS,
                 )
             }
             item(key = "clones") {
@@ -235,8 +235,8 @@ internal fun StatusScrollFilterPickerScreen(
                                 {
                                     Text(
                                         text = stringResource(R.string.blacklist_added),
-                                        style = COUITheme.textStyles.bodyS,
-                                        color = COUITheme.colorScheme.primary,
+                                        style = FreeUI.textStyles.bodyS,
+                                        color = FreeUI.colors.primary,
                                     )
                                 }
                             } else {

@@ -24,7 +24,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.hoerire.free.ui.theme.FreeTokens
-import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.hoerire.free.ui.theme.FreeUI
 
 /** 底栏图标边长：图形尺寸，不是页面间距，所以不进 FreeTokens。 */
 private val TabIconSize = 22.dp
@@ -61,16 +61,16 @@ internal fun FreeTabBar(
                     clip = false,
                 )
                 .clip(RoundedCornerShape(TabBarCorner))
-                .background(COUITheme.colorScheme.backgroundElevated)
+                .background(FreeUI.colors.backgroundElevated)
                 .height(FreeTokens.tabBarHeight),
     ) {
         FreeTab.entries.forEach { tab ->
             val active = tab == selected
             val tint =
                 if (active) {
-                    COUITheme.colorScheme.primary
+                    FreeUI.colors.primary
                 } else {
-                    COUITheme.colorScheme.labelSecondary
+                    FreeUI.colors.labelSecondary
                 }
             Column(
                 modifier =
@@ -94,7 +94,7 @@ internal fun FreeTabBar(
                 Spacer(Modifier.height(TabIconTextGap))
                 Text(
                     text = stringResource(tab.labelRes),
-                    style = COUITheme.textStyles.bodyS,
+                    style = FreeUI.textStyles.bodyS,
                     color = tint,
                 )
             }

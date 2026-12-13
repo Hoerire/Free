@@ -190,7 +190,6 @@ Free 是一个 LSPosed 模块：不修改系统分区，窗口、动画与模糊
 - [ColorOS-Enhance](https://github.com/Howard-Tse/ColorOS-Enhance)：状态栏图标隐藏的下拉进度与绘制层方案参考
 - [Flyme](https://www.flyme.com/)：小窗与手势的交互语义参考
 - [libxposed API](https://github.com/libxposed/api)：现代 Xposed API
-- [COUI](https://github.com/suqi8/coui)：ColorOS 17 风格组件库，设置页与弹层基于它实现
 - [DexKit](https://github.com/LuckyPray/DexKit)：在桌面与侧边栏 APK 中定位混淆成员
 
 第三方库许可声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

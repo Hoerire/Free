@@ -2,11 +2,10 @@
 
 ## 概览
 
-项目代码直接依赖的第三方库只有两个：
+项目代码直接依赖的第三方库只有 DexKit 一个，界面组件全部由本项目自行实现：
 
 | 库 | 用途 | 许可 |
 |---|---|---|
-| COUI 2.0.0（4 个模块：ui / preference / icons / blur） | 设置页与弹层的界面组件 | Apache-2.0 |
 | DexKit 2.3.0 | 在桌面与侧边栏 APK 里定位混淆成员 | Apache-2.0 / LGPL-3.0 |
 
 其余条目（FlatBuffers、libcxx-prefab）是 DexKit 的传递依赖，随构建传递进来，
@@ -30,12 +29,6 @@
 根据该版本发布配置，`Core/` 使用 LGPL-3.0，其余部分使用 Apache-2.0。部分源文件还保留 LGPL 声明，原始版权与许可声明以对应版本源码为准。完整源码可从上述版本链接取得；APK 的 `assets/licenses/` 附带 Apache-2.0、LGPL-3.0 与 GPL-3.0 文本。
 
 其传递依赖包括 [FlatBuffers](https://github.com/google/flatbuffers)（Apache-2.0）和 [libcxx Prefab](https://github.com/RikkaW/libcxx-prefab)（发布元数据声明 Apache-2.0）。
-
-## COUI
-
-界面层使用 suqi8 的 [COUI 2.0.0](https://github.com/suqi8/coui)（Apache-2.0），使用 Maven Central 发布的原始 AAR，未修改库源码。APK 的 `assets/licenses/coui-APACHE-2.0.txt` 附带完整许可文本。
-
-COUI 是 ColorOS 17 风格的 Compose Multiplatform 组件库，以 Apache-2.0 分发。当前使用的 2.0.0 版本自身不依赖 Miuix，APK 中也不包含 Miuix 代码。
 
 ## 应用图标
 

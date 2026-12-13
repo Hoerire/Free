@@ -6,7 +6,7 @@ Free 是面向 ColorOS 的独立实现，当前源码为本项目自行编写。
 本项目以 GNU General Public License v3.0 发布，完整协议文本见仓库根目录的 LICENSE。
 早期发布的版本按当时的 GPL-3.0 授权分发，其版权声明不因后续修改而失效。
 
-第三方组件（DexKit、COUI、BubbleNotify 等）的许可与版权声明见 THIRD_PARTY_NOTICES.md。
+第三方组件（DexKit 与 BubbleNotify 等）的许可与版权声明见 THIRD_PARTY_NOTICES.md。
 其中气泡通知的视觉与动效层转写自 BubbleNotify（GPL-3.0），因此本项目整体继续按 GPL-3.0 发布。
 
 本项目的实现代码为自行编写；为保持与系统及既有数据格式兼容，

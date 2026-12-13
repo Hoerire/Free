@@ -52,12 +52,12 @@ import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.config.ModuleSettingsSnapshot
 import io.github.hoerire.free.framework.FrameworkConnectionState
 import io.github.hoerire.free.ui.component.BasicComponent
+import io.github.hoerire.free.ui.component.FreeBottomSheet
+import io.github.hoerire.free.ui.component.FreeTextField
 import io.github.hoerire.free.ui.component.PreferenceIcon
 import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.component.SwitchPreference
-import io.github.suqi8.coui.kmp.basic.TextField
-import io.github.suqi8.coui.kmp.theme.COUITheme
-import io.github.suqi8.coui.kmp.window.WindowBottomSheet
+import io.github.hoerire.free.ui.theme.FreeUI
 
 /** 气泡设置的写入口：页面只描述“下一个快照长什么样”。 */
 internal typealias BubbleSettingsTransform = (ModuleSettingsSnapshot) -> ModuleSettingsSnapshot
@@ -98,8 +98,8 @@ internal fun BubbleAppsPage(
                 modifier =
                     Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp)
                         .semantics { heading() },
-                color = COUITheme.colorScheme.labelSecondary,
-                style = COUITheme.textStyles.bodyS,
+                color = FreeUI.colors.labelSecondary,
+                style = FreeUI.textStyles.bodyS,
             )
         }
         item(key = "skip") {
@@ -151,8 +151,8 @@ internal fun BubbleAppsPage(
                 modifier =
                     Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp)
                         .semantics { heading() },
-                color = COUITheme.colorScheme.labelSecondary,
-                style = COUITheme.textStyles.bodyS,
+                color = FreeUI.colors.labelSecondary,
+                style = FreeUI.textStyles.bodyS,
             )
         }
         item(key = "apps") {
@@ -560,7 +560,7 @@ private fun BubbleAddedRow(
                     Modifier
                         .size(26.dp)
                         .clip(RoundedCornerShape(13.dp))
-                        .background(COUITheme.colorScheme.error)
+                        .background(FreeUI.colors.error)
                         .clickable(enabled = enabled, onClick = onRemove),
                 contentAlignment = Alignment.Center,
             ) {
@@ -591,13 +591,13 @@ private fun BubbleAppIcon(icon: android.graphics.Bitmap?, cloneNumber: Int) {
                     Modifier
                         .matchParentSize()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(COUITheme.colorScheme.backgroundElevated),
+                        .background(FreeUI.colors.backgroundElevated),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = "?",
-                    color = COUITheme.colorScheme.labelSecondary,
-                    style = COUITheme.textStyles.bodyM,
+                    color = FreeUI.colors.labelSecondary,
+                    style = FreeUI.textStyles.bodyM,
                 )
             }
         }
@@ -608,13 +608,13 @@ private fun BubbleAppIcon(icon: android.graphics.Bitmap?, cloneNumber: Int) {
                         .align(Alignment.BottomEnd)
                         .size(18.dp)
                         .clip(RoundedCornerShape(9.dp))
-                        .background(COUITheme.colorScheme.primary),
+                        .background(FreeUI.colors.primary),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = cloneNumber.toString(),
-                    color = COUITheme.colorScheme.onPrimary,
-                    style = COUITheme.textStyles.bodyS,
+                    color = FreeUI.colors.onPrimary,
+                    style = FreeUI.textStyles.bodyS,
                 )
             }
         }
@@ -644,7 +644,7 @@ internal fun BubblePickerSheet(
                 }
                 .toMap()
         }
-    WindowBottomSheet(
+    FreeBottomSheet(
         show = true,
         title = stringResource(R.string.bubble_add_app),
         onDismissRequest = onDismiss,
@@ -658,9 +658,9 @@ internal fun BubblePickerSheet(
                     imageVector = Icons.Rounded.Search,
                     contentDescription = null,
                     modifier = Modifier.padding(start = 16.dp, end = 4.dp).size(20.dp),
-                    tint = COUITheme.colorScheme.labelSecondary,
+                    tint = FreeUI.colors.labelSecondary,
                 )
-                TextField(
+                FreeTextField(
                     value = query,
                     onValueChange = onQueryChange,
                     modifier = Modifier.weight(1f),
@@ -709,7 +709,7 @@ internal fun BubblePickerSheet(
                                     imageVector = Icons.Rounded.Check,
                                     contentDescription = null,
                                     modifier = Modifier.size(20.dp),
-                                    tint = COUITheme.colorScheme.primary,
+                                    tint = FreeUI.colors.primary,
                                 )
                             }
                         } else {
@@ -725,8 +725,8 @@ internal fun BubblePickerSheet(
                             modifier =
                                 Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp)
                                     .semantics { heading() },
-                            color = COUITheme.colorScheme.labelSecondary,
-                            style = COUITheme.textStyles.bodyS,
+                            color = FreeUI.colors.labelSecondary,
+                            style = FreeUI.textStyles.bodyS,
                         )
                     }
                     items(cloneCandidates, key = { "clone-pick:" + it.key }) { clone ->
@@ -751,7 +751,7 @@ internal fun BubblePickerSheet(
                                         imageVector = Icons.Rounded.Check,
                                         contentDescription = null,
                                         modifier = Modifier.size(20.dp),
-                                        tint = COUITheme.colorScheme.primary,
+                                        tint = FreeUI.colors.primary,
                                     )
                                 }
                             } else {

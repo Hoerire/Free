@@ -421,7 +421,7 @@ internal fun NotificationsScreen(
  * 一片分组 = 小标题 + 一张卡片，整体作为列表的一条。
  *
  * 标题和卡片绑在同一条里，滚动时不会出现标题还在上一屏、卡片已滑到下一屏的错位；
- * 片内的行距仍交给 COUI 卡片，片与片之间与普通卡片一样由列表骨架的 itemGap 拉开。
+ * 片内的行距交给自研卡片，片与片之间与普通卡片一样由列表骨架的 itemGap 拉开。
  */
 @Composable
 private fun SettingsSection(

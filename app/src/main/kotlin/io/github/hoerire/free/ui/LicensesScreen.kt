@@ -12,7 +12,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.hoerire.free.R
 import io.github.hoerire.free.ui.component.SectionTitle
-import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.hoerire.free.ui.theme.FreeUI
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -20,7 +20,6 @@ import kotlinx.coroutines.withContext
 private val LicenseAssets =
     listOf(
         "licenses/GPL-3.0.txt" to "GNU General Public License v3.0",
-        "licenses/coui-APACHE-2.0.txt" to "COUI · Apache License 2.0",
         "licenses/dexkit-APACHE-2.0.txt" to "DexKit · Apache License 2.0",
         "licenses/dexkit-LGPL-3.0.txt" to "DexKit Core · GNU LGPL v3.0",
         "licenses/coloros-enhance-MIT.txt" to "coloros-mod 参考 · MIT License",
@@ -53,8 +52,8 @@ internal fun LicensesScreen(onBack: () -> Unit) {
             Text(
                 text = stringResource(R.string.licenses_intro),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                style = COUITheme.textStyles.bodyS,
-                color = COUITheme.colorScheme.labelSecondary,
+                style = FreeUI.textStyles.bodyS,
+                color = FreeUI.colors.labelSecondary,
             )
         }
         licenses?.forEach { (label, body) ->
@@ -76,8 +75,8 @@ internal fun LicensesScreen(onBack: () -> Unit) {
                             Text(
                                 text = text,
                                 modifier = Modifier.padding(horizontal = 16.dp),
-                                style = COUITheme.textStyles.bodyS,
-                                color = COUITheme.colorScheme.labelPrimary,
+                                style = FreeUI.textStyles.bodyS,
+                                color = FreeUI.colors.labelPrimary,
                             )
                         }
                     }

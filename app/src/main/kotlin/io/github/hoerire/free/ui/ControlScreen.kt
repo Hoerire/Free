@@ -51,8 +51,8 @@ import io.github.hoerire.free.ui.component.PreferenceIcon
 import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.component.SliderRow
 import io.github.hoerire.free.ui.component.SwitchPreference
+import io.github.hoerire.free.ui.theme.FreeUI
 import io.github.hoerire.free.update.UpdateState
-import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlin.math.roundToInt
 
 /**
@@ -255,8 +255,8 @@ private fun RuntimeSettings(
         endActions = {
             Text(
                 text = presentation.label,
-                color = COUITheme.colorScheme.labelSecondary,
-                style = COUITheme.textStyles.bodyS,
+                color = FreeUI.colors.labelSecondary,
+                style = FreeUI.textStyles.bodyS,
             )
         },
 
@@ -376,8 +376,8 @@ internal fun CornerRangePreview(
     leftEnabled: Boolean,
     rightEnabled: Boolean,
 ) {
-    val activeColor = COUITheme.colorScheme.primary
-    val inactiveColor = COUITheme.colorScheme.labelSecondary
+    val activeColor = FreeUI.colors.primary
+    val inactiveColor = FreeUI.colors.labelSecondary
     Canvas(modifier = Modifier.fillMaxSize()) {
         val radius = rangeDp.dp.toPx()
         val arcSize = Size(radius * 2f, radius * 2f)

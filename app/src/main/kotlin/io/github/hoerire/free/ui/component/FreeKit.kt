@@ -1,0 +1,580 @@
+package io.github.hoerire.free.ui.component
+
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import io.github.hoerire.free.ui.theme.FreeUI
+
+/**
+ * 自研界面组件集。
+ *
+ * 设置页、弹层与输入框都在这里实现，不依赖任何第三方 UI 库：
+ * 颜色与字号全部取自 [FreeUI]，组件自身只负责布局与交互。
+ * 行与行之间不画分隔线——分组靠卡片底色表达（产品约定）。
+ */
+
+/** 圆角卡片：分组容器。 */
+@Composable
+internal fun FreeCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(FreeUI.colors.backgroundElevated),
+        content = content,
+    )
+}
+
+/** 分组小标题：贴在卡片上方的一行说明。 */
+@Composable
+internal fun FreeCategoryTitle(text: String) {
+    Text(
+        text = text,
+        style = FreeUI.textStyles.bodyS,
+        color = FreeUI.colors.labelSecondary,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 28.dp, top = 16.dp, bottom = 8.dp),
+    )
+}
+
+/**
+ * 通用设置行：左侧图标、标题与说明，右侧自定义内容或箭头。
+ *
+ * [onClick] 为空时整行不可点（只读信息行）；[showChevron] 只在可点行上画箭头。
+ */
+@Composable
+internal fun FreeRow(
+    title: String,
+    summary: String? = null,
+    startAction: (@Composable () -> Unit)? = null,
+    endActions: (@Composable RowScope.() -> Unit)? = null,
+    onClick: (() -> Unit)? = null,
+    enabled: Boolean = true,
+    showChevron: Boolean = false,
+) {
+    val colors = FreeUI.colors
+    val titleColor = if (enabled) colors.labelPrimary else colors.disabledNeutral
+    val summaryColor = if (enabled) colors.labelSecondary else colors.disabledNeutral
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .then(
+                    if (onClick != null && enabled) {
+                        Modifier.clickable { onClick() }
+                    } else {
+                        Modifier
+                    },
+                )
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (startAction != null) {
+            Box(
+                modifier = Modifier.size(width = 32.dp, height = 38.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                startAction()
+            }
+            Spacer(Modifier.width(12.dp))
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, style = FreeUI.textStyles.rowTitle, color = titleColor)
+            if (!summary.isNullOrEmpty()) {
+                Spacer(Modifier.height(2.dp))
+                Text(text = summary, style = FreeUI.textStyles.bodyS, color = summaryColor)
+            }
+        }
+        if (endActions != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                endActions()
+            }
+        }
+        if (showChevron) {
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                modifier = Modifier.padding(start = 4.dp).size(20.dp),
+                tint = colors.labelTertiary,
+            )
+        }
+    }
+}
+
+/** 开关：52dp 胶囊 + 白色圆钮。 */
+@Composable
+internal fun FreeSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
+) {
+    val colors = FreeUI.colors
+    // 禁用但处于打开态时保留一点主色，让人看得出「本来是开着的」。
+    val trackColor =
+        when {
+            checked && enabled -> colors.primary
+            checked -> colors.primary.copy(alpha = 0.35f)
+            else -> colors.switchOff
+        }
+    val knobOffset by animateDpAsState(targetValue = if (checked) 20.dp else 0.dp, label = "free-switch")
+    Box(
+        modifier =
+            Modifier
+                .size(width = 52.dp, height = 32.dp)
+                .clip(CircleShape)
+                .background(trackColor)
+                .then(
+                    if (enabled) {
+                        Modifier.clickable { onCheckedChange(!checked) }
+                    } else {
+                        Modifier
+                    },
+                )
+                .padding(2.dp),
+    ) {
+        Box(
+            modifier =
+                Modifier
+                    .offset(x = knobOffset)
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(Color.White),
+        )
+    }
+}
+
+/** 圆形图标按钮：返回箭头等。 */
+@Composable
+internal fun FreeIconButton(onClick: () -> Unit, content: @Composable BoxScope.() -> Unit) {
+    Box(
+        modifier = Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+        content = content,
+    )
+}
+
+/**
+ * 数值滑条行：标题与说明在上，滑条在下，右侧固定宽度显示当前值。
+ *
+ * 数值区固定 72dp：值的字符串长度会变（「9 dp」与「200 dp」），交给标题列自适应会让
+ * 说明文字来回折行、整页高度跳动。
+ */
+@Composable
+internal fun FreeSliderRow(
+    title: String,
+    summary: String? = null,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+    valueText: String,
+    startAction: (@Composable () -> Unit)? = null,
+    enabled: Boolean = true,
+) {
+    val colors = FreeUI.colors
+    val titleColor = if (enabled) colors.labelPrimary else colors.disabledNeutral
+    val summaryColor = if (enabled) colors.labelSecondary else colors.disabledNeutral
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (startAction != null) {
+                Box(
+                    modifier = Modifier.size(width = 32.dp, height = 38.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    startAction()
+                }
+                Spacer(Modifier.width(12.dp))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = title, style = FreeUI.textStyles.rowTitle, color = titleColor)
+                if (!summary.isNullOrEmpty()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(text = summary, style = FreeUI.textStyles.bodyS, color = summaryColor)
+                }
+            }
+            Box(modifier = Modifier.width(72.dp), contentAlignment = Alignment.CenterEnd) {
+                Text(
+                    text = valueText,
+                    style = FreeUI.textStyles.bodyS,
+                    color = if (enabled) colors.labelSecondary else colors.disabledNeutral,
+                    maxLines = 1,
+                    textAlign = TextAlign.End,
+                )
+            }
+        }
+        FreeSliderBar(
+            value = value,
+            valueRange = valueRange,
+            onValueChange = onValueChange,
+            onValueChangeFinished = onValueChangeFinished,
+            enabled = enabled,
+        )
+    }
+}
+
+/**
+ * 自绘滑条：细轨道 + 圆形把手。
+ *
+ * 不直接用 Material3 的 Slider：新版把把手画成竖条、轨道中间留缝，和设置页的观感对不上。
+ * 这里轨道 4dp、把手 18dp，点按与拖动都能改值，禁用态整条转灰。
+ */
+@Composable
+private fun FreeSliderBar(
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+    enabled: Boolean,
+) {
+    val colors = FreeUI.colors
+    val activeColor = if (enabled) colors.primary else colors.disabledNeutral
+    val inactiveColor = colors.switchOff
+    val min = valueRange.start
+    val max = valueRange.endInclusive
+    var widthPx by remember { mutableFloatStateOf(1f) }
+    val fraction = if (max > min) ((value - min) / (max - min)).coerceIn(0f, 1f) else 0f
+
+    fun valueAt(x: Float): Float =
+        if (max > min) (min + (max - min) * (x / widthPx).coerceIn(0f, 1f)) else min
+
+    Canvas(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .height(40.dp)
+                .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
+                .pointerInput(enabled, min, max) {
+                    if (!enabled) return@pointerInput
+                    detectTapGestures { offset -> onValueChange(valueAt(offset.x)) }
+                }
+                .pointerInput(enabled, min, max) {
+                    if (!enabled) return@pointerInput
+                    detectDragGestures(
+                        onDragStart = { offset -> onValueChange(valueAt(offset.x)) },
+                        onDrag = { change, _ ->
+                            change.consume()
+                            onValueChange(valueAt(change.position.x))
+                        },
+                        onDragEnd = { onValueChangeFinished() },
+                        onDragCancel = { onValueChangeFinished() },
+                    )
+                },
+    ) {
+        val centerY = size.height / 2f
+        val trackHeight = 4.dp.toPx()
+        val knobRadius = 9.dp.toPx()
+        val usable = (size.width - knobRadius * 2f).coerceAtLeast(1f)
+        val knobX = knobRadius + usable * fraction
+        drawRoundRect(
+            color = inactiveColor,
+            topLeft = Offset(knobRadius, centerY - trackHeight / 2f),
+            size = Size(usable, trackHeight),
+            cornerRadius = CornerRadius(trackHeight / 2f),
+        )
+        drawRoundRect(
+            color = activeColor,
+            topLeft = Offset(knobRadius, centerY - trackHeight / 2f),
+            size = Size(usable * fraction, trackHeight),
+            cornerRadius = CornerRadius(trackHeight / 2f),
+        )
+        drawCircle(color = Color.White, radius = knobRadius, center = Offset(knobX, centerY))
+        drawCircle(
+            color = activeColor,
+            radius = knobRadius,
+            center = Offset(knobX, centerY),
+            style = Stroke(width = 2.dp.toPx()),
+        )
+    }
+}
+
+/**
+ * 选项行：右侧显示当前值，点击弹出底部单选面板。
+ */
+@Composable
+internal fun FreeListChoiceRow(
+    title: String,
+    summary: String?,
+    labels: List<String>,
+    selectedIndex: Int,
+    startAction: (@Composable () -> Unit)? = null,
+    onSelected: (Int) -> Unit,
+    enabled: Boolean = true,
+) {
+    var sheetOpen by remember { mutableStateOf(false) }
+    val colors = FreeUI.colors
+    FreeRow(
+        title = title,
+        summary = summary,
+        startAction = startAction,
+        onClick = if (enabled) {
+            { sheetOpen = true }
+        } else {
+            null
+        },
+        enabled = enabled,
+        showChevron = true,
+        endActions = {
+            Text(
+                text = labels.getOrNull(selectedIndex).orEmpty(),
+                style = FreeUI.textStyles.bodyS,
+                color = if (enabled) colors.labelSecondary else colors.disabledNeutral,
+                maxLines = 1,
+            )
+        },
+    )
+    FreeBottomSheet(
+        show = sheetOpen,
+        title = title,
+        onDismissRequest = { sheetOpen = false },
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+            labels.forEachIndexed { index, label ->
+                val selected = index == selectedIndex
+                FreeRow(
+                    title = label,
+                    onClick = {
+                        sheetOpen = false
+                        onSelected(index)
+                    },
+                    startAction = if (selected) {
+                        {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                                tint = colors.primary,
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** 搜索 / 文本输入框：圆角浅底，空值时显示占位文字。 */
+@Composable
+internal fun FreeTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    singleLine: Boolean = true,
+) {
+    val colors = FreeUI.colors
+    Box(
+        modifier =
+            modifier
+                .height(44.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(colors.separator),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = singleLine,
+            textStyle = FreeUI.textStyles.bodyM.copy(color = colors.labelPrimary),
+            cursorBrush = SolidColor(colors.primary),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            decorationBox = { innerTextField ->
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    innerTextField()
+                    if (value.isEmpty()) {
+                        Text(
+                            text = label,
+                            style = FreeUI.textStyles.bodyM,
+                            color = colors.labelSecondary,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            },
+        )
+    }
+}
+
+/** 底部选择面板：标题 + 内容，顶部圆角，点击面板外关闭。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun FreeBottomSheet(
+    show: Boolean,
+    title: String,
+    onDismissRequest: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    if (!show) return
+    val colors = FreeUI.colors
+    ModalBottomSheet(
+        onDismissRequest = onDismissRequest,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = colors.background,
+        contentColor = colors.labelPrimary,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        dragHandle = {
+            Box(
+                modifier =
+                    Modifier
+                        .padding(top = 8.dp)
+                        .size(width = 40.dp, height = 4.dp)
+                        .clip(CircleShape)
+                        .background(colors.labelTertiary.copy(alpha = 0.4f)),
+            )
+        },
+    ) {
+        Text(
+            text = title,
+            style = FreeUI.textStyles.dialogTitle,
+            color = colors.labelPrimary,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
+        )
+        Column(modifier = Modifier.fillMaxWidth(), content = content)
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+/**
+ * 提示对话框：标题 + 内容 + 按钮条。
+ *
+ * 内容槽不带水平内边距（与调用方约定一致），标题自带左右 24dp。
+ */
+@Composable
+internal fun FreeAlertDialog(
+    show: Boolean,
+    title: String?,
+    onDismissRequest: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    if (!show) return
+    val colors = FreeUI.colors
+    Dialog(
+        onDismissRequest = onDismissRequest,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth(0.9f)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(colors.backgroundElevated)
+                    .padding(vertical = 24.dp),
+        ) {
+            if (!title.isNullOrEmpty()) {
+                Text(
+                    text = title,
+                    style = FreeUI.textStyles.dialogTitle,
+                    color = colors.labelPrimary,
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                )
+                Spacer(Modifier.height(16.dp))
+            }
+            content()
+        }
+    }
+}
+
+/** 对话框底部按钮条：左负右正，等宽。 */
+@Composable
+internal fun FreeDialogButtonBar(
+    negativeText: String,
+    onNegative: () -> Unit,
+    positiveText: String,
+    onPositive: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        DialogButton(
+            text = negativeText,
+            color = FreeUI.colors.labelSecondary,
+            onClick = onNegative,
+            modifier = Modifier.weight(1f),
+        )
+        DialogButton(
+            text = positiveText,
+            color = FreeUI.colors.primary,
+            onClick = onPositive,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+/** 单个对话框按钮。 */
+@Composable
+private fun DialogButton(
+    text: String,
+    color: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier =
+            modifier
+                .height(44.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text = text, style = FreeUI.textStyles.bodyM, color = color)
+    }
+}

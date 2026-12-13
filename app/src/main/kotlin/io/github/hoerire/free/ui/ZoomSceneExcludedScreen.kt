@@ -24,12 +24,12 @@ import io.github.hoerire.free.config.PinnedTarget
 import io.github.hoerire.free.config.ZoomScenario
 import io.github.hoerire.free.framework.FrameworkConnectionState
 import io.github.hoerire.free.ui.component.BasicComponent
+import io.github.hoerire.free.ui.component.FreeTextField
 import io.github.hoerire.free.ui.component.ListChoicePreference
 import io.github.hoerire.free.ui.component.PreferenceIcon
 import io.github.hoerire.free.ui.component.SectionTitle
 import io.github.hoerire.free.ui.component.SettingsGroup
-import io.github.suqi8.coui.kmp.basic.TextField
-import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.hoerire.free.ui.theme.FreeUI
 
 /**
  * 轻量打开的场景排除。
@@ -83,7 +83,7 @@ internal fun ZoomSceneExcludedScreen(
             }
         }
         item(key = "search") {
-            TextField(
+            FreeTextField(
                 value = query,
                 onValueChange = { query = it },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -116,8 +116,8 @@ internal fun ZoomSceneExcludedScreen(
                                         {
                                             Text(
                                                 text = stringResource(R.string.zoom_scene_excluded_added),
-                                                style = COUITheme.textStyles.bodyS,
-                                                color = COUITheme.colorScheme.primary,
+                                                style = FreeUI.textStyles.bodyS,
+                                                color = FreeUI.colors.primary,
                                             )
                                         }
                                     } else {

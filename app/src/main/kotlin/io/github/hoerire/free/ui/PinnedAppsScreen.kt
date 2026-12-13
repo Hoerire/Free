@@ -65,12 +65,12 @@ import io.github.hoerire.free.config.RadialGroup
 import io.github.hoerire.free.config.RadialGroupSide
 import io.github.hoerire.free.framework.FrameworkConnectionState
 import io.github.hoerire.free.ui.component.BasicComponent
+import io.github.hoerire.free.ui.component.FreeBottomSheet
+import io.github.hoerire.free.ui.component.FreeTextField
 import io.github.hoerire.free.ui.component.ListChoicePreference
-import io.github.hoerire.free.ui.component.SettingsGroup
-import io.github.suqi8.coui.kmp.basic.TextField
-import io.github.suqi8.coui.kmp.theme.COUITheme
-import io.github.suqi8.coui.kmp.window.WindowBottomSheet
 import io.github.hoerire.free.ui.component.PreferenceIcon
+import io.github.hoerire.free.ui.component.SettingsGroup
+import io.github.hoerire.free.ui.theme.FreeUI
 
 @Composable
 internal fun PinnedAppsScreen(
@@ -131,7 +131,7 @@ internal fun PinnedAppsScreen(
             title = title,
             onBack = onBack,
         ) {
-            // 说明放在页面顶部而不是顶栏副标题：COUI 的副标题只有单行，长文案会被截断。
+            // 说明放在页面顶部而不是顶栏副标题：顶栏副标题只有单行，长文案会被截断。
             item(key = "intro") {
                 Text(
                     text =
@@ -143,8 +143,8 @@ internal fun PinnedAppsScreen(
                             },
                         ),
                     modifier = Modifier.padding(start = 32.dp, end = 16.dp, top = 2.dp, bottom = 2.dp),
-                    style = COUITheme.textStyles.bodyS,
-                    color = COUITheme.colorScheme.labelSecondary,
+                    style = FreeUI.textStyles.bodyS,
+                    color = FreeUI.colors.labelSecondary,
                 )
             }
             item(key = "radial_options") {
@@ -201,8 +201,8 @@ internal fun PinnedAppsScreen(
                         Modifier
                             .padding(start = 16.dp, bottom = 8.dp)
                             .semantics { heading() },
-                    color = COUITheme.colorScheme.labelSecondary,
-                    style = COUITheme.textStyles.bodyS,
+                    color = FreeUI.colors.labelSecondary,
+                    style = FreeUI.textStyles.bodyS,
                 )
             }
             item(key = "added") {
@@ -312,7 +312,7 @@ internal fun PinnedAppsScreen(
             ).filter { it.second.isNotEmpty() }
         }
         val sheetTitle = stringResource(R.string.select_apps_action)
-        WindowBottomSheet(
+        FreeBottomSheet(
             show = pickerOpen,
             title = sheetTitle,
             onDismissRequest = { pickerOpen = false },
@@ -328,9 +328,9 @@ internal fun PinnedAppsScreen(
                     imageVector = Icons.Rounded.Search,
                     contentDescription = null,
                     modifier = Modifier.padding(start = 16.dp, end = 4.dp).size(20.dp),
-                    tint = COUITheme.colorScheme.labelSecondary,
+                    tint = FreeUI.colors.labelSecondary,
                 )
-                TextField(
+                FreeTextField(
                     value = pickerQuery,
                     onValueChange = { pickerQuery = it },
                     modifier = Modifier.weight(1f),
@@ -371,8 +371,8 @@ internal fun PinnedAppsScreen(
                             Text(
                                 text = stringResource(groupTitle),
                                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp).semantics { heading() },
-                                style = COUITheme.textStyles.bodyS,
-                                color = COUITheme.colorScheme.labelSecondary,
+                                style = FreeUI.textStyles.bodyS,
+                                color = FreeUI.colors.labelSecondary,
                             )
                         }
                         items(entries, key = { PinnedTargetCodec.encode(it.pinned) }) { app ->
@@ -398,7 +398,7 @@ internal fun PinnedAppsScreen(
                                                 imageVector = Icons.Rounded.Check,
                                                 contentDescription = null,
                                                 modifier = Modifier.size(20.dp),
-                                                tint = COUITheme.colorScheme.primary,
+                                                tint = FreeUI.colors.primary,
                                             )
                                         }
                                     } else {
@@ -503,13 +503,13 @@ private fun AddedAppRow(
                             Modifier
                                 .size(44.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(COUITheme.colorScheme.backgroundElevated),
+                                .background(FreeUI.colors.backgroundElevated),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = "?",
-                            color = COUITheme.colorScheme.labelSecondary,
-                            style = COUITheme.textStyles.bodyM,
+                            color = FreeUI.colors.labelSecondary,
+                            style = FreeUI.textStyles.bodyM,
                         )
                     }
                 }
@@ -520,7 +520,7 @@ private fun AddedAppRow(
                         Modifier
                             .size(26.dp)
                             .clip(RoundedCornerShape(13.dp))
-                            .background(COUITheme.colorScheme.error)
+                            .background(FreeUI.colors.error)
                             .clickable(enabled = enabled, onClick = onRemove),
                     contentAlignment = Alignment.Center,
                 ) {

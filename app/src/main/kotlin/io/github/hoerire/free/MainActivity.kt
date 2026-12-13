@@ -9,7 +9,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.collectAsState
 import io.github.hoerire.free.ui.FreeNavHost
 import io.github.hoerire.free.ui.theme.FreeTheme
-import io.github.suqi8.coui.kmp.utils.COUIPopupUtils
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -134,10 +133,6 @@ class MainActivity : ComponentActivity() {
                     onCheckUpdate = { updateChecker.check(force = true) },
                     onDismissUpdate = updateChecker::dismiss,
                 )
-                // COUI 的弹层（ListPreference 的底部单选面板等）都登记在
-                // LocalDialogStates 里，必须有一个 COUIPopupHost 把它们渲染出来。
-                // 重写页面骨架后不再经过 COUI 的 Scaffold，这个 host 要自己挂。
-                COUIPopupUtils.COUIPopupHost()
             }
         }
     }

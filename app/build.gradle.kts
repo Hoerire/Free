@@ -42,7 +42,7 @@ android {
         compose = true
     }
 
-    // 只保留会显示的语言：其余 84 个 locale 全是 AndroidX / COUI 带进来的翻译，界面从不显示，
+    // 只保留会显示的语言：其余 84 个 locale 全是 AndroidX 带进来的翻译，界面从不显示，
     // 却让 resources.arsc 的 string 类型按 locale 各存一份条目偏移表（每条文案 × 86 份）。
     androidResources {
         localeFilters += listOf("zh", "en")
@@ -93,7 +93,7 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material.icons.extended)
-    // material3 之前是通过 Glasmio 传递进来的；迁移到 COUI 后必须显式声明。
+    // material3 之前是通过 Glasmio 传递进来的；不显式声明就没有库再带进来。
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.lifecycle.runtime.compose)
     compileOnly(libs.libxposed.api)
@@ -102,9 +102,5 @@ dependencies {
     compileOnly(project(":hidden-stubs"))
     implementation(libs.dexkit)
     implementation(libs.libxposed.service)
-    implementation(libs.coui.ui)
-    implementation(libs.coui.preference)
-    implementation(libs.coui.icons)
-    implementation(libs.coui.blur)
     testImplementation(libs.junit)
 }

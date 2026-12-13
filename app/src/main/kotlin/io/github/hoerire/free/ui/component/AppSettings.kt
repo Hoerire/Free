@@ -1,17 +1,24 @@
 package io.github.hoerire.free.ui.component
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -19,6 +26,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
@@ -27,40 +35,29 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.hoerire.free.R
+import io.github.hoerire.free.ui.component.FreeCard
+import io.github.hoerire.free.ui.component.FreeCategoryTitle
+import io.github.hoerire.free.ui.component.FreeIconButton
+import io.github.hoerire.free.ui.component.FreeListChoiceRow
+import io.github.hoerire.free.ui.component.FreeRow
+import io.github.hoerire.free.ui.component.FreeSliderRow
+import io.github.hoerire.free.ui.component.FreeSwitch
 import io.github.hoerire.free.ui.shell.LocalFreeTabBarVisibility
 import io.github.hoerire.free.ui.theme.FreeTokens
-import io.github.suqi8.coui.kmp.basic.Card
-import io.github.suqi8.coui.kmp.basic.IconButton
-import io.github.suqi8.coui.kmp.preference.ArrowPreference as CouiArrowPreference
-import io.github.suqi8.coui.kmp.basic.BasicComponent as CouiBasicComponent
-import io.github.suqi8.coui.kmp.preference.ListPreference as CouiListPreference
-import io.github.suqi8.coui.kmp.preference.ListPreferenceEntry
-import io.github.suqi8.coui.kmp.preference.PreferenceCategory
-import io.github.suqi8.coui.kmp.preference.SliderPreference as CouiSliderPreference
-import io.github.suqi8.coui.kmp.preference.SwitchPreference as CouiSwitchPreference
-import io.github.suqi8.coui.kmp.theme.COUITheme
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.material3.Text
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
+import io.github.hoerire.free.ui.theme.FreeUI
 
 /**
- * 设置界面的公共部件，全部落在 COUI（ColorOS 17 风格）的语义上。
+ * 设置界面的公共部件，全部落在自研组件（FreeKit）与主题令牌（[FreeUI]）的语义上。
  *
  * 页面骨架、分组、行与控件在这里一次性定义，各页面只组合这些部件；
  * 换外观或调间距时不必逐页修改。
  *
- * **列表一律不画分割线**（产品要求）：分组用 `Card` + 普通 `Column`，
- * 不使用 COUI 的 `CardListGroup`（它会自行绘制行间分隔线），
+ * **列表一律不画分割线**（产品要求）：分组用 [FreeCard] + 普通 `Column`，
+ * 不使用会自动绘制行间分隔线的列表组件，
  * 各行之间的界面区隔靠卡片底色与行内边距表达。
  */
 
@@ -88,7 +85,7 @@ private fun PageTopBar(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .background(COUITheme.colorScheme.background)
+                .background(FreeUI.colors.background)
                 .statusBarsPadding()
                 .height(height),
     ) {
@@ -100,20 +97,15 @@ private fun PageTopBar(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    style =
-                        if (large) {
-                            TextStyle(fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
-                        } else {
-                            TextStyle(fontSize = 18.sp, fontWeight = FontWeight.Medium)
-                        },
-                    color = COUITheme.colorScheme.labelPrimary,
+                    style = if (large) FreeUI.textStyles.pageTitle else FreeUI.textStyles.barTitle,
+                    color = FreeUI.colors.labelPrimary,
                     maxLines = 1,
                 )
                 if (!subtitle.isNullOrEmpty()) {
                     Text(
                         text = subtitle,
                         style = TextStyle(fontSize = 12.sp),
-                        color = COUITheme.colorScheme.labelSecondary,
+                        color = FreeUI.colors.labelSecondary,
                         maxLines = 1,
                     )
                 }
@@ -137,7 +129,7 @@ private fun PageScaffold(
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val listState = rememberLazyListState()
     AutoHideTabBarOnScroll(listState)
-    Box(modifier = Modifier.fillMaxSize().background(COUITheme.colorScheme.background)) {
+    Box(modifier = Modifier.fillMaxSize().background(FreeUI.colors.background)) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -268,7 +260,7 @@ internal fun SettingsGroup(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (framed) {
-        Card(modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        FreeCard(modifier = modifier.fillMaxWidth().padding(horizontal = FreeTokens.pageHorizontal)) {
             Column { content() }
         }
     } else {
@@ -279,7 +271,7 @@ internal fun SettingsGroup(
 /** 分组标题。 */
 @Composable
 internal fun SectionTitle(text: String) {
-    PreferenceCategory(title = text)
+    FreeCategoryTitle(text = text)
 }
 
 /** 行首图标：用模块自己的矢量图，不依赖第三方图标字体。 */
@@ -291,9 +283,9 @@ internal fun PreferenceIcon(imageVector: ImageVector, enabled: Boolean = true) {
         modifier = Modifier.size(22.dp),
         tint =
             if (enabled) {
-                COUITheme.colorScheme.primary
+                FreeUI.colors.primary
             } else {
-                COUITheme.colorScheme.labelTertiary
+                FreeUI.colors.labelTertiary
             },
     )
 }
@@ -301,12 +293,12 @@ internal fun PreferenceIcon(imageVector: ImageVector, enabled: Boolean = true) {
 /** 返回按钮。 */
 @Composable
 internal fun BackButton(onBack: () -> Unit) {
-    IconButton(onClick = onBack) {
+    FreeIconButton(onClick = onBack) {
         Icon(
             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
             contentDescription = stringResource(R.string.back_action),
             modifier = Modifier.size(22.dp),
-            tint = COUITheme.colorScheme.labelPrimary,
+            tint = FreeUI.colors.labelPrimary,
         )
     }
 }
@@ -320,16 +312,21 @@ internal fun SwitchPreference(
     summary: String? = null,
     enabled: Boolean = true,
     startAction: (@Composable () -> Unit)? = null,
-    /** 保留参数：COUI 版列表不再画行间分割线，值被忽略。 */
+    /** 保留参数：自研列表不画行间分割线，值被忽略。 */
     @Suppress("UNUSED_PARAMETER") showTopSeparator: Boolean = false,
 ) {
-    CouiSwitchPreference(
+    FreeRow(
         title = title,
         summary = summary,
-        checked = checked,
-        onCheckedChange = onCheckedChange,
-        enabled = enabled,
         startAction = startAction,
+        enabled = enabled,
+        endActions = {
+            FreeSwitch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                enabled = enabled,
+            )
+        },
     )
 }
 
@@ -341,15 +338,16 @@ internal fun ArrowPreference(
     onClick: () -> Unit,
     enabled: Boolean = true,
     startAction: (@Composable () -> Unit)? = null,
-    /** 保留参数：COUI 版列表不再画行间分割线，值被忽略。 */
+    /** 保留参数：自研列表不画行间分割线，值被忽略。 */
     @Suppress("UNUSED_PARAMETER") showTopSeparator: Boolean = false,
 ) {
-    CouiArrowPreference(
+    FreeRow(
         title = title,
         summary = summary,
+        startAction = startAction,
         onClick = onClick,
         enabled = enabled,
-        startAction = startAction,
+        showChevron = true,
     )
 }
 
@@ -362,14 +360,14 @@ internal fun BasicComponent(
     endActions: (@Composable androidx.compose.foundation.layout.RowScope.() -> Unit)? = null,
     onClick: (() -> Unit)? = null,
     enabled: Boolean = true,
-    /** 保留参数：COUI 版列表不再画行间分割线，值被忽略。 */
+    /** 保留参数：自研列表不画行间分割线，值被忽略。 */
     @Suppress("UNUSED_PARAMETER") showTopSeparator: Boolean = false,
 ) {
-    CouiBasicComponent(
+    FreeRow(
         title = title,
         summary = summary,
         startAction = startAction,
-        endActions = endActions,
+        endActions = { endActions?.invoke(this) },
         onClick = onClick,
         enabled = enabled,
     )
@@ -387,46 +385,26 @@ internal fun SliderRow(
     valueText: String,
     icon: (@Composable () -> Unit)? = null,
     enabled: Boolean = true,
-    /** 保留参数：COUI 版列表不再画行间分割线，值被忽略。 */
+    /** 保留参数：自研列表不画行间分割线，值被忽略。 */
     @Suppress("UNUSED_PARAMETER") showTopSeparator: Boolean = false,
 ) {
-    CouiSliderPreference(
-        value = value,
-        onValueChange = onValueChange,
+    // 数值交给组件的 valueText：自研滑条行按固定宽度排版行尾数值，
+    // 拖动时列宽不再随「9 dp」与「200 dp」的宽度差变化，标题列不会重新折行、行高也不会跳。
+    FreeSliderRow(
         title = title,
         summary = summary,
-        startAction = icon,
-        // 数值区改用固定宽度的 endActions：值本身是可变宽字符串（「9 dp」与「200 dp」差一大截），
-        // 交给 COUI 的 valueText 会随数值改变占宽，标题列可用宽度随之变化、说明文字重新折行，
-        // 行高跟着变，整页在拖动时上下跳。固定宽度后行高与列宽都不再受数值影响。
-        valueText = null,
-        endActions = {
-            Box(Modifier.width(SLIDER_VALUE_WIDTH), contentAlignment = Alignment.CenterEnd) {
-                androidx.compose.material3.Text(
-                    text = valueText,
-                    style = COUITheme.textStyles.bodyS,
-                    color =
-                        if (enabled) {
-                            COUITheme.colorScheme.labelSecondary
-                        } else {
-                            COUITheme.colorScheme.disabledNeutral
-                        },
-                    maxLines = 1,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.End,
-                )
-            }
-        },
+        value = value,
         valueRange = valueRange,
+        onValueChange = onValueChange,
         onValueChangeFinished = onValueChangeFinished,
+        valueText = valueText,
+        startAction = icon,
         enabled = enabled,
     )
 }
 
-/** 滑条数值区固定宽度：容纳「200 dp」「1000 ms」这类最长取值，避免拖动时列宽变化。 */
-private val SLIDER_VALUE_WIDTH = 72.dp
-
 /**
- * 选项行：点击后由 COUI 弹出底部单选面板。
+ * 选项行：点击后由自研组件弹出底部单选面板。
  *
  * 副标题固定显示当前选中的选项，而不是泛泛的说明文字：
  * 这类行的用途是随时看清"现在选的是哪个"，说明文字在需要时进列表即可看到。
@@ -453,21 +431,18 @@ internal fun <T> ListChoicePreference(
      * 用于"这一行到底是干什么的"需要展开解释的场景，例如手势类选项。
      */
     description: String? = null,
-    /** 保留参数：COUI 版列表不再画行间分割线，值被忽略。 */
+    /** 保留参数：自研列表不画行间分割线，值被忽略。 */
     @Suppress("UNUSED_PARAMETER") showTopSeparator: Boolean = false,
 ) {
     val labels = values.map { valueText(it) }
     val selectedIndex = values.indexOf(selected)
-    CouiListPreference(
-        entries = labels.map { ListPreferenceEntry(text = it) },
-        selectedIndex = selectedIndex,
-        onSelectedIndexChange = { index ->
-            values.getOrNull(index)?.let(onSelected)
-        },
+    FreeListChoiceRow(
         title = title,
         summary = description ?: if (showSummary) labels.getOrNull(selectedIndex) else null,
+        labels = labels,
+        selectedIndex = selectedIndex,
         startAction = icon,
-        cancelButtonText = stringResource(R.string.cancel),
+        onSelected = { index -> values.getOrNull(index)?.let(onSelected) },
         enabled = enabled,
     )
 }

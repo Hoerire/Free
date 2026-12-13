@@ -6,7 +6,6 @@ composeBom = "2026.09.00"
 kotlin = "2.4.21"
 libxposedApi = "102.0.0"
 libxposedService = "102.0.0"
-coui = "2.0.0"
 junit = "4.13.2"
 dexkit = "2.3.0"
 
@@ -18,10 +17,6 @@ androidx-compose-material3 = { group = "androidx.compose.material3", name = "mat
 androidx-lifecycle-runtime-compose = { group = "androidx.lifecycle", name = "lifecycle-runtime-compose", version.ref = "androidxLifecycle" }
 libxposed-api = { group = "io.github.libxposed", name = "api", version.ref = "libxposedApi" }
 libxposed-service = { group = "io.github.libxposed", name = "service", version.ref = "libxposedService" }
-coui-ui = { group = "io.github.suqi8.coui.kmp", name = "coui-ui-android", version.ref = "coui" }
-coui-preference = { group = "io.github.suqi8.coui.kmp", name = "coui-preference-android", version.ref = "coui" }
-coui-icons = { group = "io.github.suqi8.coui.kmp", name = "coui-icons-android", version.ref = "coui" }
-coui-blur = { group = "io.github.suqi8.coui.kmp", name = "coui-blur-android", version.ref = "coui" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 dexkit = { group = "org.luckypray", name = "dexkit", version.ref = "dexkit" }
 

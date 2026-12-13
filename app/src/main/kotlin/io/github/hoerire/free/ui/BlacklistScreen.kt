@@ -25,9 +25,9 @@ import io.github.hoerire.free.apps.SelectableEntry
 import io.github.hoerire.free.config.PinnedTarget
 import io.github.hoerire.free.framework.FrameworkConnectionState
 import io.github.hoerire.free.ui.component.BasicComponent
+import io.github.hoerire.free.ui.component.FreeTextField
 import io.github.hoerire.free.ui.component.SettingsGroup
-import io.github.suqi8.coui.kmp.basic.TextField
-import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.hoerire.free.ui.theme.FreeUI
 
 /**
  * 包名列表页：排除列表与「禁用浮窗」共用这一套骨架，只有文案与数据源不同。
@@ -99,7 +99,7 @@ internal fun PackageListScreen(
                                         contentDescription =
                                             stringResource(R.string.blacklist_remove_action),
                                         modifier = Modifier.size(20.dp),
-                                        tint = COUITheme.colorScheme.labelSecondary,
+                                        tint = FreeUI.colors.labelSecondary,
                                     )
                                 }
                             },
@@ -195,7 +195,7 @@ internal fun PackagePickerScreen(
         onBack = onBack,
     ) {
         item(key = "search") {
-            TextField(
+            FreeTextField(
                 value = query,
                 onValueChange = { query = it },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -227,8 +227,8 @@ internal fun PackagePickerScreen(
                                 if (added) {
                                     Text(
                                         text = addedLabel,
-                                        style = COUITheme.textStyles.bodyS,
-                                        color = COUITheme.colorScheme.primary,
+                                        style = FreeUI.textStyles.bodyS,
+                                        color = FreeUI.colors.primary,
                                     )
                                 }
                             },
