@@ -499,7 +499,6 @@ internal fun FreeNavHost(
                             RadialEffectScreen(
                                 state = state,
                                 onBack = popBackStack,
-                                onRadialShimmerEnabledChange = onRadialShimmerEnabledChange,
                                 onRadialShimmerChange = onRadialShimmerChange,
                                 onNavigateToRadialShimmer = navigateToRadialShimmer,
                             )
@@ -507,6 +506,7 @@ internal fun FreeNavHost(
                             RadialShimmerScreen(
                                 state = state,
                                 onBack = popBackStack,
+                                onRadialShimmerEnabledChange = onRadialShimmerEnabledChange,
                                 onRadialShimmerChange = onRadialShimmerChange,
                             )
                         AppRoute.RadialSize ->

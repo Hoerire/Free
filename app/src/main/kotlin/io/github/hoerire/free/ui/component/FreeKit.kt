@@ -65,17 +65,15 @@ import kotlin.math.roundToInt
  * 行与行之间不画分隔线——分组靠卡片底色表达（产品约定）。
  */
 
-/** 圆角卡片：分组容器。 */
+/**
+ * 分组容器：只管纵向排列，不画卡片底色。
+ *
+ * 卡片底色在浅色主题下与页面同色、在深色主题下又明显分层，两套观感不一致；
+ * 干脆去掉底色，分组只靠间距与行距区分，页面左右留白仍由调用方给。
+ */
 @Composable
 internal fun FreeCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(FreeUI.colors.backgroundElevated),
-        content = content,
-    )
+    Column(modifier = modifier.fillMaxWidth(), content = content)
 }
 
 /** 分组小标题：贴在卡片上方的一行说明。 */

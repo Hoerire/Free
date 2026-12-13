@@ -9,7 +9,6 @@ import io.github.hoerire.free.config.RadialShimmer
 import io.github.hoerire.free.framework.FrameworkConnectionState
 import io.github.hoerire.free.ui.component.ArrowPreference
 import io.github.hoerire.free.ui.component.SettingsGroup
-import io.github.hoerire.free.ui.component.SwitchPreference
 import io.github.hoerire.free.ui.component.PreferenceIcon
 import io.github.hoerire.free.ui.component.FreeIcons
 
@@ -23,7 +22,6 @@ import io.github.hoerire.free.ui.component.FreeIcons
 internal fun RadialEffectScreen(
     state: FrameworkConnectionState,
     onBack: () -> Unit,
-    onRadialShimmerEnabledChange: (Boolean) -> Unit,
     onRadialShimmerChange: (RadialShimmer) -> Unit,
     onNavigateToRadialShimmer: () -> Unit,
 ) {
@@ -82,20 +80,13 @@ internal fun RadialEffectScreen(
                     },
                     showDpUnit = false,
                 )
-                SwitchPreference(
-                    checked = state.settings.radialShimmerEnabled,
-                    onCheckedChange = onRadialShimmerEnabledChange,
-                    title = stringResource(R.string.radial_shimmer_enabled_title),
-                    summary = stringResource(R.string.radial_shimmer_enabled_summary),
-                    enabled = enabled,
-                    startAction = { PreferenceIcon(FreeIcons.AutoAwesome, enabled) },
-                )
+                // 流光特效（总开关 + 参数）收进二级页：启用前参数灰掉，避免"调了没效果"。
                 ArrowPreference(
                     title = stringResource(R.string.radial_shimmer_title),
                     summary = stringResource(R.string.radial_shimmer_summary),
                     onClick = onNavigateToRadialShimmer,
                     enabled = enabled,
-                    startAction = { PreferenceIcon(FreeIcons.CenterFocusStrong, enabled) },
+                    startAction = { PreferenceIcon(FreeIcons.AutoAwesome, enabled) },
                 )
             }
         }

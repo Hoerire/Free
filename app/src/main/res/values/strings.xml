@@ -131,9 +131,9 @@
     <string name="radial_effect_entry_summary">流光特效 · 选中放大 · 选中外顶</string>
     <string name="radial_size_page_title">外观细节</string>
     <string name="radial_size_entry_summary">图标大小 · 菜单大小 · 背景遮罩 · 时长 · 选中特效</string>
-    <string name="radial_shimmer_enabled_title">流光特效</string>
+    <string name="radial_shimmer_enabled_title">启用特效</string>
     <string name="radial_shimmer_enabled_summary">选中项外沿的常亮光圈、星头与运动轨迹</string>
-    <string name="radial_shimmer_title">流光参数</string>
+    <string name="radial_shimmer_title">流光特效</string>
     <string name="radial_shimmer_summary">扫速 · 宽度 · 亮度 · 间隙 · 发光范围</string>
     <string name="radial_shimmer_speed_title">扫掠速度</string>
     <string name="radial_shimmer_speed_summary">高光绕图标旋转的速度，单位度/秒，0 为不旋转</string>

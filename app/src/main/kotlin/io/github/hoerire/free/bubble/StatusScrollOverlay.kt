@@ -301,9 +301,10 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             if (clipWidth <= 0f) return null
             if (!HorizontalTickerMotion.shouldScroll(textWidth, clipWidth)) return null
             val maxFade = dp(STATUS_TICKER_EDGE_FADE_DP).toFloat()
-            val leftFade = HorizontalTickerMotion.leftFadeWidth(offsetX, clipWidth, maxFade)
-            val rightFade =
-                HorizontalTickerMotion.rightFadeWidth(offsetX, clipWidth, textWidth, maxFade)
+            // 渐隐宽度不再跟着位移连续变化：只要"已经滚出一段 / 右边还有余量"就取最大值。
+            // Shader 因此只会在滚动开始与结束时各重建一次，逐帧不再分配。
+            val leftFade = if (offsetX < 0f) maxFade else 0f
+            val rightFade = if (textWidth + offsetX > clipWidth) maxFade else 0f
             if (leftFade <= 0f && rightFade <= 0f) return null
             val color = paint.color
             // 渐隐宽度是逐帧连续变化的，按像素级相等判断会导致每帧都重建 Shader。
@@ -867,6 +868,26 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
 
     /** 从状态栏时钟复制字体与颜色；找不到时钟时退回到状态栏前景色。 */
     private fun copyClockStyle() {
+        // 每帧都会走这里：先用最便宜的属性比较挡掉绝大多数调用，
+        // 避免逐帧去解析主题前景色。时钟样式真正变化时再走完整路径。
+        val quickClock = clockView
+        if (quickClock != null) {
+            val quickColor = quickClock.currentTextColor
+            val rawSize = quickClock.textSize
+            val quickSize =
+                if (rawSize > 0f) {
+                    Math.max(dp(9f).toFloat(), Math.min(dp(12f).toFloat(), rawSize))
+                } else {
+                    styleSize
+                }
+            if (Color.alpha(quickColor) != 0 &&
+                quickColor == styleColor && quickSize == styleSize &&
+                quickClock.typeface === styleTypeface
+            ) {
+                refreshTickerIconIfNeeded()
+                return
+            }
+        }
         var color = statusForeground()
         var size = TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_SP,

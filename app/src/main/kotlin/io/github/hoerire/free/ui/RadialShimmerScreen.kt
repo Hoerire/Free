@@ -8,33 +8,42 @@ import androidx.compose.ui.res.stringResource
 import io.github.hoerire.free.R
 import io.github.hoerire.free.config.RadialShimmer
 import io.github.hoerire.free.framework.FrameworkConnectionState
-import io.github.hoerire.free.ui.component.SectionTitle
 import io.github.hoerire.free.ui.component.SettingsGroup
+import io.github.hoerire.free.ui.component.SwitchPreference
+import io.github.hoerire.free.ui.component.PreferenceIcon
 import io.github.hoerire.free.ui.component.FreeIcons
 import io.github.hoerire.free.ui.component.FreeIconSpec
 
 /**
- * 流光参数三级页：选中流光的六条滑杆。
+ * 流光特效页：总开关 + 六条参数滑杆。
  *
- * 入口在「选中特效」二级页；独立成页的依据是七条同类滑杆内联展开会把所在分组撑得很长，
- * 且展开/收起各多一次交互。
+ * 总开关放最上面；没有启用时下面的参数整组置灰，避免"调了半天没效果"。
+ * 默认关闭（见 ModulePreferences.DEFAULT_RADIAL_SHIMMER_ENABLED）。
  */
 @Composable
 internal fun RadialShimmerScreen(
     state: FrameworkConnectionState,
     onBack: () -> Unit,
+    onRadialShimmerEnabledChange: (Boolean) -> Unit,
     onRadialShimmerChange: (RadialShimmer) -> Unit,
 ) {
     val enabled = state.settingsEditable && state.settings.enabled
+    val shimmerEnabled = state.settings.radialShimmerEnabled
+    val paramsEnabled = enabled && shimmerEnabled
     SettingsPage(
         title = stringResource(R.string.radial_shimmer_title),
         onBack = onBack,
     ) {
-        item(key = "shimmerParams_title") {
-            SectionTitle(text = stringResource(R.string.radial_shimmer_title))
-        }
         item(key = "shimmerParams") {
             SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+                SwitchPreference(
+                    checked = shimmerEnabled,
+                    onCheckedChange = onRadialShimmerEnabledChange,
+                    title = stringResource(R.string.radial_shimmer_enabled_title),
+                    summary = stringResource(R.string.radial_shimmer_enabled_summary),
+                    enabled = paramsEnabled,
+                    startAction = { PreferenceIcon(FreeIcons.AutoAwesome, enabled) },
+                )
                 val shimmer = state.settings.radialShimmer
                 ShimmerSlider(
                     title = stringResource(R.string.radial_shimmer_speed_title),
@@ -42,7 +51,7 @@ internal fun RadialShimmerScreen(
                     icon = FreeIcons.Speed,
                     value = shimmer.speedDegPerSecond,
                     range = RadialShimmer.SPEED_RANGE,
-                    enabled = enabled,
+                    enabled = paramsEnabled,
                     isUpdating = state.isUpdating,
                     onCommit = { onRadialShimmerChange(shimmer.copy(speedDegPerSecond = it)) },
                 )
@@ -52,7 +61,7 @@ internal fun RadialShimmerScreen(
                     icon = FreeIcons.Straighten,
                     value = shimmer.arcWidthPercent,
                     range = RadialShimmer.ARC_WIDTH_RANGE,
-                    enabled = enabled,
+                    enabled = paramsEnabled,
                     isUpdating = state.isUpdating,
                     onCommit = { onRadialShimmerChange(shimmer.copy(arcWidthPercent = it)) },
                 )
@@ -62,7 +71,7 @@ internal fun RadialShimmerScreen(
                     icon = FreeIcons.Opacity,
                     value = shimmer.arcAlphaPercent,
                     range = RadialShimmer.PERCENT_RANGE,
-                    enabled = enabled,
+                    enabled = paramsEnabled,
                     isUpdating = state.isUpdating,
                     onCommit = { onRadialShimmerChange(shimmer.copy(arcAlphaPercent = it)) },
                 )
@@ -72,7 +81,7 @@ internal fun RadialShimmerScreen(
                     icon = FreeIcons.SpaceBar,
                     value = shimmer.arcGapPercent,
                     range = RadialShimmer.ARC_GAP_RANGE,
-                    enabled = enabled,
+                    enabled = paramsEnabled,
                     isUpdating = state.isUpdating,
                     onCommit = { onRadialShimmerChange(shimmer.copy(arcGapPercent = it)) },
                 )
@@ -82,7 +91,7 @@ internal fun RadialShimmerScreen(
                     icon = FreeIcons.Flare,
                     value = shimmer.glowAlphaPercent,
                     range = RadialShimmer.PERCENT_RANGE,
-                    enabled = enabled,
+                    enabled = paramsEnabled,
                     isUpdating = state.isUpdating,
                     onCommit = { onRadialShimmerChange(shimmer.copy(glowAlphaPercent = it)) },
                 )
@@ -92,7 +101,7 @@ internal fun RadialShimmerScreen(
                     icon = FreeIcons.BlurCircular,
                     value = shimmer.glowRadiusPercent,
                     range = RadialShimmer.GLOW_RADIUS_RANGE,
-                    enabled = enabled,
+                    enabled = paramsEnabled,
                     isUpdating = state.isUpdating,
                     onCommit = { onRadialShimmerChange(shimmer.copy(glowRadiusPercent = it)) },
                 )
