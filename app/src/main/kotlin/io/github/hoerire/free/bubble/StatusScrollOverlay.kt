@@ -311,9 +311,15 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
                 resetWidthIndex()
                 return
             }
+            val lazy = text.length >= LAZY_WIDTH_MIN_CHARS
+            // 宽度只由「文本 + 字号 + 字体」决定：状态栏的着色在换应用/面板动画时每帧都会变，
+            // 那不该把宽度表重建一遍（每帧重新量 256 字，比原来整条量一次还糟）。
+            val sameShape = lazy == lazyWidths && widthSource == text &&
+                widthTextSize == paint.textSize && widthTypeface === paint.typeface
+            if (sameShape) return
             // 长通知不再整条 measureText：那一趟字形排版在主线程上是几毫秒到十几毫秒，
             // 正好压在挂载滚动条、隐藏邻居的同一帧上。改为按需测量，见 ensureWidthsCovering。
-            lazyWidths = text.length >= LAZY_WIDTH_MIN_CHARS
+            lazyWidths = lazy
             resetWidthIndex()
             if (lazyWidths) {
                 primeWidths()
