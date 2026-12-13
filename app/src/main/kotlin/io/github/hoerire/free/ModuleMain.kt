@@ -1,0 +1,276 @@
+package io.github.hoerire.free
+
+import android.util.Log
+import io.github.libxposed.api.XposedInterface
+import io.github.libxposed.api.XposedModule
+import io.github.libxposed.api.XposedModuleInterface
+import io.github.hoerire.free.hook.LauncherHookInstaller
+import io.github.hoerire.free.hook.ProcessConfiguration
+import io.github.hoerire.free.hook.SettingsHookInstaller
+import io.github.hoerire.free.hook.SidebarHookInstaller
+import io.github.hoerire.free.platform.coloros.ColorOsSidebarTarget
+import io.github.hoerire.free.hook.SystemServerHookInstaller
+import io.github.hoerire.free.hook.SystemUiHookInstaller
+import io.github.hoerire.free.log.InstallReport
+
+/** libxposed API 102 的入口点；手势、窗口与厂商接口各有专门实现，这里只做装配。 */
+class ModuleMain : XposedModule() {
+    private var hooksInstalled = false
+    private var configuration: ProcessConfiguration? = null
+    private var processName: String? = null
+
+    override fun onModuleLoaded(param: XposedModuleInterface.ModuleLoadedParam) {
+        processName = param.processName
+        if (!isExpectedProcess(param)) {
+            // 侧边栏会派生 edgepanel 等子进程，它们不在作用域内；跳过属于预期行为，
+            // 因此按调试级别记录进程名，避免在日志里造成「出错」的错觉。
+            bail("MODULE_SKIPPED_UNEXPECTED_PROCESS_" + LogTag.of(param.processName), Log.DEBUG)
+            return
+        }
+
+        val properties = getFrameworkProperties()
+        if (properties and XposedInterface.PROP_CAP_REMOTE == 0L) {
+            bail("MODULE_CONFIG_REMOTE_UNAVAILABLE", Log.WARN)
+            return
+        }
+        if (param.isSystemServer && properties and XposedInterface.PROP_CAP_SYSTEM == 0L) {
+            bail("MODULE_SYSTEM_CAPABILITY_UNAVAILABLE", Log.WARN)
+            return
+        }
+
+        // 所有作用域进程统一接管诊断日志出口。仅在 system_server 与侧边栏进程 attach 时，
+        // 其余进程的 ModuleLog 只写 logcat，排障时看不到记录。
+        io.github.hoerire.free.log.ModuleLog.attach { priority, code, throwable ->
+            log(priority, TAG, code, throwable)
+        }
+        io.github.hoerire.free.settings.ModuleRuntime.module = this
+        io.github.hoerire.free.log.ModuleLog.debug("Free") {
+            "MODULE_LOG_ATTACHED_" + LogTag.of(param.processName)
+        }
+
+        try {
+            val processConfiguration =
+                ProcessConfiguration(
+                    log = { priority, code, throwable -> log(priority, TAG, code, throwable) },
+                )
+            val preferences =
+                getRemotePreferences(
+                    io.github.hoerire.free.config.ModulePreferences.GROUP,
+                )
+            processConfiguration.start(preferences)
+            configuration = processConfiguration
+        } catch (caught: RuntimeException) {
+            val code = when (caught) {
+                is UnsupportedOperationException -> "MODULE_CONFIG_UNSUPPORTED"
+                is SecurityException -> "MODULE_CONFIG_ACCESS_DENIED"
+                is IllegalStateException -> "MODULE_CONFIG_NOT_READY"
+                else -> "MODULE_CONFIG_FAILURE"
+            }
+            disableForConfigurationFailure(code, caught)
+        }
+        configuration?.snapshot?.let { settings ->
+            // 配置摘要仅在详细日志开启时输出，
+            // 每个进程只留一条安装汇总（见 InstallReport）。
+            io.github.hoerire.free.log.ModuleLog.debug("Free") {
+                "MODULE_CONFIG_READY_" + LogTag.of(processName) +
+                    "_en" + settings.enabled +
+                    "_zcount" + settings.zoomMaxWindowCount +
+                    "_zapp" + settings.zoomAllowAnyApp +
+                    // 小窗跳转各场景 + 手势，逐个列出来：
+                    // 哪个功能不生效时，先看这一行就知道是开关没开还是 hook 没装上。
+                    "_scnN" + settings.zoomLaunchNotice +
+                    "_scnH" + settings.zoomLaunchHeadsUp +
+                    "_scnC" + settings.zoomLaunchControlCenter +
+                    "_scnI" + settings.zoomLaunchInterApp +
+                    "_scnClip" + settings.zoomLaunchClipboard +
+                    "_scnAc" + settings.autoCloseWindow +
+                    "_scnSu" + settings.handleSwipeUpToMiniEnabled +
+                    // 横条沉浸：小窗横条与三点、手势指示条，排查时先看这一位是否随设置变化。
+                    "_exth" + settings.externalHandleEnabled +
+                    // 网速刷新：接管状态栏网速的数值来源与刷新频率（SystemUI 侧每秒 ticker）。
+                    "_netSpeed" + settings.netSpeedRefreshEffective +
+                    // 通知图标单色：跟随系统通知图标颜色，压掉应用彩色小图标。
+                    "_notifstyle" + settings.notificationIconStyleEffective.storedValue +
+                    // 息屏显示：AOD 图标行的显示方式，与状态栏那条独立。
+                    "_aodstyle" + settings.aodIconStyleEffective.storedValue +
+                    // 隐藏解锁：锁屏顶部锁标识是否隐藏。
+                    "_hideLock" + settings.hideLockIconEffective +
+                    // 隐藏状态：锁屏下整条状态栏是否隐藏。
+                    "_hideKgsb" + settings.hideKeyguardStatusBarEffective +
+                    // 隐藏图标：收起状态栏时隐藏的图标个数（0 = 不隐藏）。
+                    "_hideIcons" + settings.hiddenStatusIcons.size +
+                    // 底角手势总闸：关掉后抢流/防穿透/桌面接管都不参与，排查时先看这一位。
+                    "_radial" + settings.cornerInteractionActive +
+                    // 灵动小窗总闸：关掉时整组小窗改写不参与，排查冲突先看这一位。
+                    "_zoom" + settings.zoomInteractionActive +
+                    // 左右拖动：拖动小窗左右边变全屏（灵动小窗 → 左右拖动）。
+                    "_edgeDrag" + settings.edgeDragFullScreenActive +
+                    // 内容拖拽：只给名单里的应用补通用拖拽白名单（条数为 0 即关闭）。
+                    "_drag" + settings.dragUnlockActive +
+                    "_dragN" + settings.dragUnlockPackages.size +
+                    "_keep" + settings.radialKeepOpen +
+                    "_tap" + settings.outsideTapCloseMode.storedValue +
+                    "_vlog" + settings.verboseLogEnabled +
+                    "_pins" + settings.pinnedTargets.size +
+                    "_bl" + settings.blacklistPackages.size +
+                    // 「禁用浮窗」的条目数。
+                    "_zx" + settings.zoomExcludedPackages.size +
+                    // 按场景排除的条目总数（各场景相加）；为 0 即默认不排除。
+                    "_sx" + settings.zoomSceneExcluded.values.sumOf { it.size } +
+                    // 返回手势·侧滑：页面总开关、侧滑链路开关与滑动距离（dp）。
+                    "_pb" + settings.predictiveBackEffective +
+                    "_pbSwipe" + settings.predictiveBackSwipeActive +
+                    "_pbDp" + settings.predictiveBackSwipeDistanceDpEffective +
+                    // 侧滑手势（0 上滑切窗+下滑更多 / 3 上滑更多+下滑切窗 / 4 关闭）。
+                    "_pbMode" + settings.predictiveBackMode.storedValue +
+                    // 气泡「只通知模式」：开启后气泡不接收触摸、到点直接消失。
+                    "_noti" + settings.bubbleNoticeOnly +
+                    // 接管全屏：SystemUI 侧拦截解锁时的全屏拉起，改用气泡呈现。
+                    "_fsi" + settings.takeoverFullscreenActive +
+                    // 滚动通知的过滤列表条数：为 0 时表内应用照常滚，排查过滤不生效先看这一位。
+                    "_ssf" + settings.statusScrollExcluded.size +
+                    // 自动贴边：开关（名单非空即开）与名单条数。
+                    "_ad" + settings.autoDockActive +
+                    "_adN" + settings.autoDockPackages.size +
+                    // 贴边白条：只换浮标收起态外观，排查时先看这一位是否随设置变化。
+                    "_fwb" + settings.floatHandleWhiteBarActive +
+                    // 白条透明程度（0–100，100 完全透明）：与上面一位配合看。
+                    "_fwbA" + settings.floatHandleWhiteBarAlphaEffective +
+                    // 横屏小窗位置：0 跟随系统 / 1 靠左 / 2 靠右。
+                    "_zside" + settings.zoomLandscapeSide.storedValue
+            }
+        }
+        // 从这里开始进入安装阶段：关闭详细日志时，每一步安装只累计数量，结束时汇总一行；
+        // 失败项不受开关影响，始终带项目名与异常单独输出。见 [InstallReport]。
+        InstallReport.begin(processName)
+    }
+
+    override fun onSystemServerStarting(param: XposedModuleInterface.SystemServerStartingParam) {
+        val settings = configuration ?: return
+        if (hooksInstalled) return
+        hooksInstalled = true
+        SystemServerHookInstaller(
+            module = this,
+            configuration = settings,
+        ).install(param.classLoader)
+        finishInstall()
+    }
+
+    override fun onPackageReady(param: XposedModuleInterface.PackageReadyParam) {
+        val settings = configuration ?: return
+        if (hooksInstalled) return
+        val installed = installFor(param, settings)
+        if (installed) {
+            hooksInstalled = true
+            finishInstall()
+        }
+    }
+
+    /**
+     * 安装阶段收尾：**只在一个时间点汇总一次**。
+     *
+     * 同步装上的项与随后几秒异步挂上的 hook（桌面 dex 解析、气泡管线重试、
+     * system_server 的 systemReady）合并成一个数字，避免 `ok32 → ok5 → ok3`
+     * 这种前后打架的分段汇总。
+     * 汇总后立刻结束安装阶段：之后的运行期日志既不计入数量，
+     * 也不会被误当成「安装失败」写进汇总行（失败本身仍会单独打 WARN）。
+     */
+    private fun finishInstall() {
+        val settle =
+            Runnable {
+                InstallReport.flush()
+                InstallReport.end()
+            }
+        try {
+            android.os.Handler(android.os.Looper.getMainLooper())
+                .postDelayed(settle, INSTALL_REPORT_SETTLE_MS)
+        } catch (_: RuntimeException) {
+            // 主线程消息循环不可用时同步收尾，避免安装阶段永远不结束。
+            settle.run()
+        }
+    }
+
+    override fun onHotReloading(param: XposedModuleInterface.HotReloadingParam): Boolean =
+        false.also { log(Log.WARN, TAG, "HOT_RELOAD_REJECTED_RESTART_REQUIRED") }
+
+    private fun isExpectedProcess(param: XposedModuleInterface.ModuleLoadedParam): Boolean = when {
+        param.isSystemServer -> true
+        param.processName == PROCESS_SYSTEM_UI -> true
+        param.processName == PROCESS_LAUNCHER -> true
+        param.processName.startsWith(PROCESS_ZOOM_SETTINGS) -> true
+        else -> isSidebarProcess(param.processName)
+    }
+
+    /** 按进程类型只装一组 hook；返回值表示是否命中。 */
+    private fun installFor(
+        param: XposedModuleInterface.PackageReadyParam,
+        settings: ProcessConfiguration,
+    ): Boolean =
+        when {
+            param.packageName == ColorOsSidebarTarget.PACKAGE_NAME && isSidebarProcess(processName) -> {
+                SidebarHookInstaller(this, settings).install(param.classLoader, param.applicationInfo)
+                true
+            }
+            param.packageName == PROCESS_SYSTEM_UI && processName == PROCESS_SYSTEM_UI -> {
+                SystemUiHookInstaller(this, settings).install(param.classLoader)
+                true
+            }
+            param.packageName == PROCESS_LAUNCHER && processName == PROCESS_LAUNCHER -> {
+                LauncherHookInstaller(this, settings).install(param.classLoader, param.applicationInfo)
+                true
+            }
+            // SettingActivity 配置了 android:process，页面跑在 ":FlexibleAppControlService" 子进程；
+            // 按 packageName 匹配，主进程与子进程都挂 hook（主进程没有偏好页，装了也无害）。
+            param.packageName == PROCESS_ZOOM_SETTINGS -> {
+                SettingsHookInstaller(this, settings).install(param.classLoader)
+                true
+            }
+            else -> false
+        }
+
+    /**
+     * 是否侧边栏应用的进程。
+     *
+     * 不写死 `:ui`：不同机型/版本把面板服务放在哪个子进程并不一致（主进程、`:ui`
+     * 或其它后缀）。按包名前缀匹配，具体是不是那个服务由安装时能否找到
+     * `UIService` 决定 —— 找不到就当普通进程跳过，不会误挂。
+     */
+    private fun isSidebarProcess(name: String?): Boolean =
+        name != null &&
+            (
+                name == ColorOsSidebarTarget.PACKAGE_NAME ||
+                    name.startsWith(ColorOsSidebarTarget.PACKAGE_NAME + ":")
+            )
+
+    private fun bail(code: String, priority: Int) {
+        log(priority, TAG, code)
+        detach()
+    }
+
+    private fun disableForConfigurationFailure(reason: String, cause: RuntimeException) {
+        configuration = null
+        log(Log.ERROR, TAG, reason, cause)
+        detach()
+    }
+
+    private companion object {
+        const val TAG = "Free"
+        const val PROCESS_SYSTEM_UI = "com.android.systemui"
+        const val PROCESS_LAUNCHER = "com.android.launcher"
+
+        /**
+         * 自由浮窗的设置页独立成包（辅助与关怀 > 自由浮窗 的宿主），
+         * 入口注入与偏好树转储都挂在这个进程，不再依赖设置应用。
+         */
+        const val PROCESS_ZOOM_SETTINGS = "com.oplus.pscanvas"
+
+        /** 安装收尾的汇总点：等异步安装（dex 解析、systemReady 等）落定后再统计。 */
+        const val INSTALL_REPORT_SETTLE_MS = 10_000L
+    }
+
+    /** 进程名转成日志里可安全拼接的短标记。 */
+    private object LogTag {
+        fun of(name: String?): String =
+            (name ?: "unknown").replace(':', '_').replace('.', '_')
+    }
+}

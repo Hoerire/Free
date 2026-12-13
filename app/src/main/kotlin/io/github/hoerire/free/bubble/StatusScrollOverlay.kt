@@ -1,0 +1,1419 @@
+package io.github.hoerire.free.bubble
+
+import android.content.Context
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import android.graphics.drawable.Drawable
+import android.text.TextPaint
+import io.github.hoerire.free.config.ModulePreferences
+import io.github.hoerire.free.config.StatusTickerIconMode
+import io.github.hoerire.free.hook.ShadePanelState
+import io.github.hoerire.free.log.ModuleLog
+import android.util.TypedValue
+import android.view.Choreographer
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewTreeObserver
+import android.widget.LinearLayout
+import android.widget.TextView
+import java.util.Locale
+
+/** 滚动条左右两端渐隐的宽度（dp）：窄屏上按可视宽度的 1/2 再收。 */
+private const val STATUS_TICKER_EDGE_FADE_DP = 10f
+
+/** 旋转/宿主尺寸变化后，等布局动画落定再重开滚动条。 */
+private const val HOST_RELAYOUT_RESTART_MS = 320L
+
+/** 滚动通知的默认停留时长：短文本整条显示这么久；长文本滚完后也至少停到这么久。 */
+private const val STATUS_TICKER_DWELL_MS = 5_000L
+
+/** 图标位图的栅格分辨率（绘制时会缩到行高，取大一点保证清晰）。 */
+private const val ICON_RASTER_PX = 72
+
+/**
+ * 融入状态栏的滚动通知组件（类似 lyricon 的状态栏歌词）。
+ * 不创建独立浮层，而是直接以子视图插入状态栏通知区，并替换时钟位置：
+ * 使用状态栏时钟本身的字体与颜色，随时钟随状态栏着色而联动变化。
+ */
+internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
+    private val handler = Handler(Looper.getMainLooper())
+    private val ticker: TickerView = TickerView(context)
+    private var hasText = false
+    private var host: ViewGroup? = null
+
+    /** 时钟最后一次可见时的纵向几何（显示滚动条时时钟会被藏起来，必须提前记住）。 */
+    private var clockTopPx = -1
+    private var clockHeightPx = 0
+
+    /** 宿主尺寸监听：旋转/分辨率变化时重排（滚动中旋转会沿用旧宽度，右半截被裁）。 */
+    private var hostLayoutOwner: View? = null
+    private var hostLayoutListener: View.OnLayoutChangeListener? = null
+    private var lastHostWidth = 0
+    private var lastHostHeight = 0
+    private var overlayAttached = false
+    private var clockView: TextView? = null
+
+    /** 时钟着色/字号缓存：状态栏每帧 preDraw 都同步样式，但值没变时不该重排文字。 */
+    private var styledClock: TextView? = null
+    private var styleColor = Int.MIN_VALUE
+    private var styleSize = -1f
+    private var styleTypeface: Typeface? = null
+
+    /** 通知图标组缓存，避免 180ms 保活时反复扫整棵状态栏。 */
+    private var notificationIconsView: View? = null
+
+    /**
+     * 面板（通知中心/控制中心）展开期间为 true。
+     *
+     * 收到比例回调时**同步**置位：即使清理还没跑到，面板动画的第一帧也不再画滚动条。
+     */
+    @Volatile
+    private var panelSuspended = false
+
+    /** 宿主几何变化后的延迟重启；面板展开/手动停止时必须能取消。 */
+    private var hostRestart: Runnable? = null
+    private var exclusivityRegistered = false
+
+    /** 保活计数：隔几拍完整重找一次时钟/图标，兜住被 SystemUI 换掉的实例。 */
+    private var keepAliveTicks = 0
+
+    private var pendingText: String? = null
+    private var pendingIcon: Drawable? = null
+    private var pendingIconMode: StatusTickerIconMode = StatusTickerIconMode.FollowSystem
+    private var pendingIconPkg: String? = null
+
+    /** 短消息停留时长（毫秒）：长通知滚完即收，不看这个值。 */
+    private var dwellMillis = STATUS_TICKER_DWELL_MS
+    private var hasPending = false
+
+    /** 滚动条左侧固定显示的通知图标（不参与滚动）。 */
+    private var tickerIconDrawable: Drawable? = null
+    /** 这条图标的样式：跟随系统 / 单色 / 跟随主题（后两者都走「单色通知」的取图）。 */
+    private var tickerIconMode: StatusTickerIconMode = StatusTickerIconMode.FollowSystem
+    private var tickerIconPkg: String? = null
+    /** 当前 [TickerView.icon] 位图用的上色；换色后必须重新出图（Int.MIN_VALUE = 未上色）。 */
+    private var tickerIconTint = Int.MIN_VALUE
+    /** 滚动期间被临时隐藏的邻居（时钟 / 通知图标组）及其原始状态。 */
+    private val hiddenPeers = ArrayList<HiddenPeer>()
+    private val removeAction = Runnable { removeImmediately() }
+    private val scrollFrame = Choreographer.FrameCallback { stepScroll() }
+    private val overlayKeepAliveAction = Runnable { keepOverlayAlive() }
+
+    /** attach 后的补布局；面板展开时跳过，避免和面板动画抢帧。 */
+    private val relayoutAction = Runnable {
+        if (!overlayAttached || panelSuspended || ShadePanelState.isExpanded) return@Runnable
+        relayoutOverlay()
+    }
+
+    private val panelCleanupAction = Runnable {
+        if (ShadePanelState.isExpanded) suspendForPanel()
+    }
+
+    /**
+     * 每一帧状态栏绘制前复核一次「时钟可见 ⇔ 滚动条不可见」。
+     *
+     * 时钟被 SystemUI 重新点亮（面板收起、状态栏重建）时，这里立刻再藏回去；
+     * 面板一展开，先把滚动条置为不画，再在主线程空闲时做完整清理。
+     */
+    private val exclusivityListener = ViewTreeObserver.OnPreDrawListener {
+        enforceTickerExclusivity()
+        true
+    }
+
+    /** 时钟颜色/字号只在变化时才同步，避免逐帧 measureText。 */
+    private val clockPreDrawListener = ViewTreeObserver.OnPreDrawListener {
+        if (hasText && !panelSuspended && !ShadePanelState.isExpanded) copyClockStyle()
+        true
+    }
+
+    /** 面板收起回调丢失时的兜底：不能让时钟永远停在被隐藏的状态。 */
+    private val panelRestoreCheck: Runnable = Runnable {
+        if (!panelSuspended) return@Runnable
+        if (ShadePanelState.isExpanded) {
+            handler.postDelayed(panelRestoreCheck, 1_000L)
+        } else {
+            resumeAfterPanel()
+        }
+    }
+
+    private val metricsAction = Runnable {
+        if (panelSuspended || ShadePanelState.isExpanded) return@Runnable
+        updateScrollMetrics()
+        startOrContinueScroll()
+    }
+
+    private var contentWidth = 0
+    private var viewportWidth = 1
+    private var viewportHeight = 1
+    private var measuredTextWidth = 0f
+    private var scrollOffset = 0f
+    private var scrollActive = false
+    private var scrollPxPerSecond = ModulePreferences.DEFAULT_STATUS_SCROLL_SPEED.toFloat()
+    private var lastScrollStepAt = 0L
+    private var fullText = ""
+    private var shownAt = 0L
+    private var displayRounds = 1
+    private var completedRounds = 0
+    private var finishedAction: (() -> Unit)? = null
+
+    init {
+        orientation = LinearLayout.HORIZONTAL
+        setGravity(Gravity.CENTER_VERTICAL)
+        val pad = dp(5f)
+        // 起点对齐时钟左沿：左侧不留内边距，文字只靠 ticker 自己的 2dp 留白。
+        setPadding(0, 0, pad, 0)
+        setClipToPadding(true)
+        // 横向滚动靠 translationX 把整条文字移出容器，超出的部分由本容器的
+        // 内边距裁剪挡住，避免画到摄像头挖孔与系统图标上。
+        setClipChildren(true)
+        setBackgroundColor(Color.TRANSPARENT)
+        visibility = View.VISIBLE
+        alpha = 0f
+
+
+        ticker.paint.textSize = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_SP,
+            11f,
+            resources.displayMetrics,
+        )
+        ticker.paint.color = Color.WHITE
+        ticker.setPadding(dp(2f), 0, dp(4f), 0)
+        addView(ticker, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.MATCH_PARENT,
+        ))
+    }
+
+    /**
+     * 纯文本滚动条：自己算基线、自己裁可视区，不经过 TextView 的排版。
+     *
+     * TextView 在宽度被父级反复改动时会把 Layout 建在旧宽度上，于是出现
+     * 换行、文字被顶到顶部、只显示一截。这里直接 drawText：基线固定垂直居中、
+     * 横向位移由 [offsetX] 控制，几何完全可控。
+     */
+    private inner class TickerView(context: Context) : View(context) {
+        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+        var text: String = ""
+            set(value) {
+                field = value
+                refreshWidth()
+                invalidate()
+            }
+        var textWidth: Float = 0f
+            private set
+
+        /** 左侧固定图标（通知图标），不参与滚动。 */
+        var icon: Bitmap? = null
+            set(value) {
+                field = value
+                invalidate()
+            }
+
+        private val iconPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+
+        /** 图标占用的横向宽度（图标 + 与文字的间距）；没有图标时为 0。 */
+        fun iconSlot(): Int = if (icon == null) 0 else iconSize() + dp(4f)
+
+        /** 图标与时钟字号同高（paint.textSize 由时钟样式同步过来）。 */
+        private fun iconSize(): Int = paint.textSize.toInt().coerceAtLeast(1)
+        var offsetX: Float = 0f
+            set(value) {
+                if (field == value) return
+                field = value
+                invalidate()
+            }
+
+        fun refreshWidth() {
+            textWidth = if (text.isEmpty()) 0f else paint.measureText(text)
+        }
+
+        /** 渐隐遮罩缓存：只在宽度/两端渐隐宽度/文字颜色变化时重建。 */
+        private var fadeShader: Shader? = null
+        private var fadeShaderViewWidth = -1
+        private var fadeShaderLeft = -1f
+        private var fadeShaderRight = -1f
+        private var fadeShaderColor = 0
+
+        override fun onDraw(canvas: Canvas) {
+            // 面板展开的那一帧起就不再画：清理动作可能排到下一个主线程消息，
+            // 这里兜住「两帧之间滚动条压在面板/时钟上」的窗口。
+            if (panelSuspended || ShadePanelState.isExpanded) return
+            val slot = iconSlot()
+            icon?.let { bitmap ->
+                val size = iconSize()
+                val top = (height - size) / 2f
+                canvas.drawBitmap(
+                    bitmap,
+                    null,
+                    RectF(paddingLeft.toFloat(), top, paddingLeft + size.toFloat(), top + size),
+                    iconPaint,
+                )
+            }
+            if (text.isEmpty()) return
+            val textLeft = paddingLeft + slot
+            val metrics = paint.fontMetrics
+            val baseline = height / 2f - (metrics.ascent + metrics.descent) / 2f
+            canvas.save()
+            canvas.clipRect(
+                textLeft.toFloat(),
+                0f,
+                (width - paddingRight).toFloat(),
+                height.toFloat(),
+            )
+            // 两端渐隐只加在文字本身：文字从右缘淡入、向左缘淡出，
+            // 到了边界不再被硬切一刀。
+            val shader = edgeFadeShader()
+            if (shader != null) paint.shader = shader
+            canvas.drawText(text, textLeft + offsetX, baseline, paint)
+            if (shader != null) paint.shader = null
+            canvas.restore()
+        }
+
+        /**
+         * 两端渐隐遮罩：只在文字真的比可视区宽（也就是要滚）时才生效，
+         * 不滚的短通知保持原样，左对齐地整条显示。
+         *
+         * 用 paint 的 shader 而不是 saveLayer + DST_IN：省掉每帧一层离屏。
+         * 逐帧滚动是状态栏里的常驻动画，那一层开销不值得。
+         * 渐隐宽度全部来自 [HorizontalTickerMotion] 的纯数值计算（有 JVM 单测）：
+         * 左端随「已经滚出去多少」长出来，右端随「还剩多少伸出右界」收回去，
+         * 所以进场第一帧左端不淡、滚到最后一段右端也不淡。
+         */
+        private fun edgeFadeShader(): Shader? {
+            val left = (paddingLeft + iconSlot()).toFloat()
+            val right = (width - paddingRight).toFloat()
+            val clipWidth = right - left
+            if (clipWidth <= 0f) return null
+            if (!HorizontalTickerMotion.shouldScroll(textWidth, clipWidth)) return null
+            val maxFade = dp(STATUS_TICKER_EDGE_FADE_DP).toFloat()
+            val leftFade = HorizontalTickerMotion.leftFadeWidth(offsetX, clipWidth, maxFade)
+            val rightFade =
+                HorizontalTickerMotion.rightFadeWidth(offsetX, clipWidth, textWidth, maxFade)
+            if (leftFade <= 0f && rightFade <= 0f) return null
+            val color = paint.color
+            if (fadeShader != null && fadeShaderViewWidth == width &&
+                fadeShaderLeft == leftFade && fadeShaderRight == rightFade &&
+                fadeShaderColor == color
+            ) {
+                return fadeShader
+            }
+            // 同色透明：渐隐只改透明度，不改文字颜色（时钟颜色变化时会重建）。
+            val clear = color and 0x00FFFFFF
+            val colors = intArrayOf(
+                if (leftFade > 0f) clear else color,
+                color,
+                color,
+                if (rightFade > 0f) clear else color,
+            )
+            val shader = LinearGradient(
+                left,
+                0f,
+                right,
+                0f,
+                colors,
+                HorizontalTickerMotion.fadeStopOffsets(clipWidth, leftFade, rightFade),
+                Shader.TileMode.CLAMP,
+            )
+            fadeShader = shader
+            fadeShaderViewWidth = width
+            fadeShaderLeft = leftFade
+            fadeShaderRight = rightFade
+            fadeShaderColor = color
+            return shader
+        }
+    }
+
+    /** 把组件插入状态栏容器，定位到状态栏时钟所在位置。 */
+    fun attachTo(parent: ViewGroup) {
+        if (ShadePanelState.isExpanded) {
+            // 面板展开期间状态栏本身在动画：此时挂载/藏邻居只会和它抢帧。
+            // 收起后不会凭旧状态重现，新通知会走 show() → attachTo 重新挂上。
+            if (hasText) suspendForPanel()
+            return
+        }
+        var discoveredClock: View? = findClockView(parent)
+        if (discoveredClock !is TextView) {
+            // 被测量的 status_bar_contents / start-side 宿主可能是时钟的兄弟节点，
+            // 需要遍历整个 SystemUI 装饰树才能拿到时钟真实的纵向位置。
+            val root = parent.rootView
+            if (root is ViewGroup && root !== parent) {
+                discoveredClock = findClockView(root)
+            }
+        }
+        val clock = discoveredClock as? TextView
+        if (clock != null) {
+            clockView = clock
+        }
+        if (host === parent && overlayAttached) return
+        detachOverlay()
+        host = parent
+        captureClockGeometry()
+        installHostLayoutListener(parent)
+        // 时钟可能在宿主之外（status_bar_contents 的兄弟节点）：用刚找到的实例绑定，
+        // 不要只在 parent 子树里再找一次。
+        if (clock != null) bindClock(clock) else attachClockStyle(parent)
+        // 画在时钟与图标子视图之上，但不参与 ColorOS 容器的
+        // 测量与子视图顺序规则。
+        parent.overlay.add(this)
+        overlayAttached = true
+        val left = clockOffsetInHost(false)
+        val height = tickerRowHeight()
+        val top = centeredTopInHost(height)
+        val right = tickerRightBoundary(parent)
+        val width = Math.max(1, right - left)
+        ModuleLog.debug("BubbleNotify") {
+            "STATUS_TICKER_ATTACH host=" + parent.javaClass.simpleName +
+                " h=" + parent.height + " mh=" + parent.measuredHeight +
+                " sbh=" + statusBarHeight() +
+                " clockH=" + (clock?.height ?: -1) +
+                " clockTop=" + clockOffsetInHost(true) +
+                " tickerH=" + height + " top=" + top +
+                " l=" + left + " r=" + right
+        }
+        val textWidth = Math.max(1, width - paddingLeft - paddingRight)
+        contentWidth = Math.max(
+            1,
+            textWidth - ticker.paddingLeft - ticker.paddingRight - ticker.iconSlot(),
+        )
+        ticker.visibility = View.VISIBLE
+        applyLayout(left, top, width, height)
+        visibility = View.VISIBLE
+        if (!hasText) alpha = 0f
+        if (hasPending) {
+            val text = pendingText ?: ""
+            val icon = pendingIcon
+            val mode = pendingIconMode
+            val pkg = pendingIconPkg
+            hasPending = false
+            pendingText = null
+            pendingIcon = null
+            pendingIconMode = StatusTickerIconMode.FollowSystem
+            pendingIconPkg = null
+            show(text, icon, iconMode = mode, pkg = pkg, dwellSeconds = (dwellMillis / 1000L).toInt())
+        }
+        registerExclusivityListener()
+        // SystemUI 可能晚一帧才量完状态栏宿主：那时再布局一次，用上真实宿主边界。
+        post(relayoutAction)
+        postDelayed(relayoutAction, 90L)
+        postDelayed(relayoutAction, 260L)
+        if (hasText) {
+            // 淡入动画可能在 detach 时被取消，alpha 停在 0：重挂后先补满，
+            // 否则邻居被藏了起来、滚动条却画不出来，状态栏就是一片空白。
+            ticker.animate().cancel()
+            ticker.alpha = 1f
+            // 重新挂到新的状态栏宿主后，旧时钟引用可能已经失效。立刻按新树
+            // 重新隐藏邻居，而不是等 180ms 保活——那段时间正是
+            // 「时钟和滚动条叠在一起」的可见窗口。
+            hideStatusBarPeers(parent, verify = true)
+            copyClockStyle()
+            scheduleOverlayKeepAlive()
+        }
+    }
+
+    private fun scheduleOverlayKeepAlive() {
+        handler.removeCallbacks(overlayKeepAliveAction)
+        if (overlayAttached && hasText) {
+            handler.postDelayed(overlayKeepAliveAction, 180L)
+        }
+    }
+
+    private fun keepOverlayAlive() {
+        val currentHost = host
+        if (!overlayAttached || !hasText || currentHost == null) return
+        if (ShadePanelState.isExpanded) {
+            // 面板动画期间不要碰宿主视图树：结束本轮，收起后也不会复活。
+            suspendForPanel()
+            return
+        }
+        try {
+            // 只在真的掉出宿主 overlay 时补挂。旧实现每 180ms remove+add 一次，
+            // 会让整条状态栏反复重绘——滚动本身掉帧主要就来自这里。
+            if (parent == null) currentHost.overlay.add(this)
+            if (parent == null) {
+                // 挂不回宿主就画不出来：先把时钟/图标还回去，不能留一条空白状态栏。
+                clearDisplay(restorePeerViews = true)
+                return
+            }
+            // 滚动中可能有新的通知图标插入、时钟也可能被 SystemUI 换实例。
+            // 缓存失效会自动重找；每 4 拍（约 720ms）再做一次完整核对，
+            // 既不漏掉换实例，也不会像原来每 180ms 扫树那样周期性顿一下。
+            keepAliveTicks++
+            hideStatusBarPeers(currentHost, verify = keepAliveTicks % 4 == 0)
+            // 滚动进行中不做周期性重排；静态显示也只在几何真的变化时重排，
+            // 避免每 180ms 一次 measure/layout。
+            if (!scrollActive) relayoutOverlayIfGeometryChanged()
+        } catch (ignored: Throwable) {
+        }
+        scheduleOverlayKeepAlive()
+    }
+
+    /** 按当前时钟与宿主几何重排滚动条；返回 false 表示宿主还没量好。 */
+    private fun applyTickerBounds(): Boolean {
+        if (!overlayAttached) return false
+        val currentHost = host ?: return false
+        val clock = clockView
+        if (clock == null || clock.parent == null) {
+            val found = findClockView(currentHost)
+            if (found is TextView) attachClockStyle(currentHost)
+        }
+        if (currentHost.measuredWidth <= 0) return false
+        captureClockGeometry()
+        val left = clockOffsetInHost(false)
+        val height = tickerRowHeight()
+        val top = centeredTopInHost(height)
+        val right = tickerRightBoundary(currentHost)
+        val width = Math.max(1, right - left)
+        val textWidth = Math.max(1, width - paddingLeft - paddingRight)
+        contentWidth = Math.max(
+            1,
+            textWidth - ticker.paddingLeft - ticker.paddingRight - ticker.iconSlot(),
+        )
+        // 几何没变就不 measure/layout：滚动期间只走路位移，
+        // 面板动画期间也不会因为无关的保活调用触发重排。
+        if (left == this.left && top == this.top && width == viewportWidth &&
+            height == viewportHeight
+        ) {
+            return true
+        }
+        ModuleLog.debug("BubbleNotify") {
+            "STATUS_TICKER_BOUNDS l=" + left + " r=" + right + " w=" + width +
+                " t=" + top + " h=" + height + " cw=" + contentWidth +
+                " clockTop=" + clockTopPx + " clockH=" + clockHeightPx +
+                " hostW=" + currentHost.width
+        }
+        applyLayout(left, top, width, height)
+        return true
+    }
+
+    private fun relayoutOverlay() {
+        if (!overlayAttached) return
+        val currentHost = host ?: return
+        // 折叠状态下的状态栏层级可能先暴露宿主、后挂上它的
+        // 时钟子视图：一旦出现就重新绑定，不必等
+        // 用户手动刷新状态栏。
+        val clock = clockView
+        if (clock == null || clock.parent == null) {
+            val found = findClockView(currentHost)
+            if (found is TextView) attachClockStyle(currentHost)
+        }
+        if (!applyTickerBounds()) return
+        if (hasText) {
+            hideStatusBarPeers(currentHost)
+            copyClockStyle()
+            // 可视宽度可能变了：按新边界重算文本宽度，并在原进度上继续滚，
+            // 避免打字、旋屏、SystemUI 重建之后位移越界或被清零。
+            updateScrollMetrics()
+            startOrContinueScroll()
+        }
+    }
+
+    /**
+     * 只在几何真的变化时重排。
+     *
+     * 保活循环以前每 180ms 无条件 relayoutOverlay()：即使滚动条一动不动，
+     * 也会触发一次 measure/layout + 邻居遍历，和面板/滚动动画抢主线程。
+     */
+    private fun relayoutOverlayIfGeometryChanged() {
+        if (!overlayAttached) return
+        val currentHost = host ?: return
+        if (currentHost.measuredWidth <= 0) return
+        captureClockGeometry()
+        val left = clockOffsetInHost(false)
+        val height = tickerRowHeight()
+        val top = centeredTopInHost(height)
+        val right = tickerRightBoundary(currentHost)
+        val width = Math.max(1, right - left)
+        if (left == this.left && top == this.top && width == viewportWidth &&
+            height == viewportHeight
+        ) {
+            return
+        }
+        relayoutOverlay()
+    }
+
+    /**
+     * 宿主重排（打字、旋屏、SystemUI 重建、挖孔避让变化）后同步可视宽度。
+     *
+     * 保活循环在滚动期间不再周期性 relayout（那会让逐帧位移一顿一顿），
+     * 几何变化就靠这里补算，滚动进度不丢。
+     */
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        super.onLayout(changed, l, t, r, b)
+        // 宿主 ViewGroupOverlay 的布局坐标可能不同于按时钟计算的位置。
+        // 此处只同步可视宽度，位置由 applyLayout 负责。
+        // 不在 onLayout 中调用 layout() 或修改 LayoutParams，以免触发宿主重排到 (0,0)。
+        val newContentWidth = Math.max(
+            1,
+            (r - l) - paddingLeft - paddingRight - ticker.paddingLeft - ticker.paddingRight -
+                ticker.iconSlot(),
+        )
+        if (newContentWidth == contentWidth) return
+        contentWidth = newContentWidth
+        if (!hasText) return
+        handler.removeCallbacks(metricsAction)
+        post(metricsAction)
+    }
+
+    /** 统一测量与布局：记录可视区几何，再按精确宽度摆放。 */
+    private fun applyLayout(left: Int, top: Int, width: Int, height: Int) {
+        viewportWidth = Math.max(1, width)
+        viewportHeight = Math.max(1, height)
+        measure(
+            View.MeasureSpec.makeMeasureSpec(viewportWidth, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(viewportHeight, View.MeasureSpec.EXACTLY),
+        )
+        layout(left, top, left + viewportWidth, top + viewportHeight)
+    }
+
+    /** 查找状态栏时钟，并让本组件实时跟随其着色变化。 */
+    private fun attachClockStyle(root: ViewGroup) {
+        val found = findClockView(root)
+        if (found is TextView) bindClock(found)
+    }
+
+    /**
+     * 绑定时钟视图（同一个实例只挂一次 preDraw）。
+     *
+     * 旧实现每次 attach/relayout 都 addOnPreDrawListener：SystemUI 重建几次后，
+     * 同一个时钟上会叠好几个监听器，每个都做一次 measureText。
+     */
+    private fun bindClock(found: TextView) {
+        clockView = found
+        if (styledClock === found) return
+        unregisterClockStyleListener()
+        styledClock = found
+        runCatching { found.viewTreeObserver.addOnPreDrawListener(clockPreDrawListener) }
+    }
+
+    private fun unregisterClockStyleListener() {
+        val clock = styledClock ?: return
+        styledClock = null
+        runCatching { clock.viewTreeObserver.removeOnPreDrawListener(clockPreDrawListener) }
+    }
+
+    /**
+     * 取当前真正在状态栏里的时钟。
+     *
+     * 缓存引用可能指向 SystemUI 重建前的旧视图：旧视图已脱离或重新被点亮时，
+     * 必须按当前树重新定位，否则会把旧时钟藏起来、新时钟照常显示
+     * （截屏里「时钟和滚动条叠在一起」就是这么来的）。
+     */
+    private fun refreshClockBinding(parent: ViewGroup, verify: Boolean = false): TextView? {
+        val cached = clockView
+        val needSearch = verify || cached == null || cached.parent == null ||
+            cached.visibility == View.VISIBLE
+        if (!needSearch) return cached
+        var found = findClockView(parent)
+        if (found !is TextView) {
+            val root = parent.rootView
+            if (root is ViewGroup && root !== parent) found = findClockView(root)
+        }
+        if (found is TextView) {
+            bindClock(found)
+            return found
+        }
+        return cached
+    }
+
+    /**
+     * 顶栏邻居（时钟、通知图标组）在滚动期间直接原地隐藏，不做上移/回位动画。
+     *
+     * 旧实现把时钟 translationY 顶到屏幕外再淡出，回位要靠 160ms 属性动画；
+     * 回位动画被 SystemUI 重建、属性动画取消或宿主重排打断时，translationY 会停在负值，
+     * 表现就是「时间卡在上面，下一次滚动才掉下来」。这里改成只改可见性：
+     * 布局位置不动、没有动画、恢复是同步的，不存在动画中途被打断的中间态。
+     * 用 INVISIBLE 而不是 GONE：保留时钟/通知区占位，避免状态栏重排后滚动条锚点漂移。
+     */
+    private fun hideStatusBarPeers(parent: ViewGroup, verify: Boolean = false) {
+        val clock = refreshClockBinding(parent, verify)
+        // 时钟只要又被 SystemUI 点亮，就重新藏回去：这是「时钟可见 ⇔ 滚动条不可见」
+        // 的兜底，不依赖隐藏动作只发生在 show() 那一刻。
+        if (clock != null && isPeerVisible(clock)) hidePeerInPlace(clock)
+        val icons = findNotificationIcons(parent, verify)
+        if (icons != null && icons !== this && icons !== clock && isPeerVisible(icons)) {
+            hidePeerInPlace(icons)
+        }
+    }
+
+    private fun isPeerVisible(view: View): Boolean =
+        view.visibility == View.VISIBLE && view.alpha > 0.01f
+
+    private fun isPeerHidden(view: View): Boolean = hiddenPeers.any { it.view === view }
+
+    private fun hidePeerInPlace(view: View) {
+        // 同一个视图被 SystemUI 重新点亮时，不能重复记录原始状态（会记成隐藏后的值）。
+        if (!isPeerHidden(view)) hiddenPeers.add(HiddenPeer(view, view.visibility))
+        view.animate().cancel()
+        // 清掉历史版本可能残留的上移，避免旧状态继续显示成「卡在上面」。
+        view.translationY = 0f
+        view.alpha = 0f
+        view.visibility = View.INVISIBLE
+    }
+
+    private fun restorePeers() {
+        if (hiddenPeers.isEmpty()) return
+        for (peer in hiddenPeers) {
+            val view = peer.view
+            view.animate().cancel()
+            view.translationY = 0f
+            // 隐藏期间可能有 SystemUI 自己的淡入淡出；恢复时直接给满 alpha，
+            // 保证时钟/通知区回来就是完整可见，不依赖被打断的动画继续跑。
+            view.alpha = 1f
+            view.visibility = peer.visibility
+        }
+        hiddenPeers.clear()
+    }
+
+    private class HiddenPeer(val view: View, val visibility: Int)
+
+    private fun findNotificationIcons(view: View?, verify: Boolean = false): View? {
+        if (verify) notificationIconsView = null
+        val cached = notificationIconsView
+        if (cached != null && cached.parent != null) return cached
+        notificationIconsView = null
+        val found = searchNotificationIcons(view)
+        if (found != null) notificationIconsView = found
+        return found
+    }
+
+    private fun searchNotificationIcons(view: View?): View? {
+        if (view == null || view === this || view === clockView) return null
+        try {
+            if (view.id != View.NO_ID) {
+                val idName = view.resources.getResourceEntryName(view.id)
+                if (idName == "notificationIcons" ||
+                    idName.contains("notification_icon_area")
+                ) {
+                    return view
+                }
+            }
+        } catch (ignored: Throwable) {
+        }
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                val found = searchNotificationIcons(view.getChildAt(i))
+                if (found != null) return found
+            }
+        }
+        return null
+    }
+
+    private fun clockOffsetInHost(vertical: Boolean): Int {
+        val clock = clockView ?: return 0
+        val currentHost = host ?: return 0
+        try {
+            val clockLocation = IntArray(2)
+            val parentLocation = IntArray(2)
+            clock.getLocationInWindow(clockLocation)
+            currentHost.getLocationInWindow(parentLocation)
+            return Math.max(
+                0,
+                if (vertical) {
+                    clockLocation[1] - parentLocation[1]
+                } else {
+                    clockLocation[0] - parentLocation[0]
+                },
+            )
+        } catch (ignored: Throwable) {
+            return if (vertical) clock.top else clock.left
+        }
+    }
+
+    private fun installHostLayoutListener(view: View) {
+        if (hostLayoutOwner === view) return
+        removeHostLayoutListener()
+        lastHostWidth = view.width
+        lastHostHeight = view.height
+        val listener =
+            View.OnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
+                val w = r - l
+                val h = b - t
+                val changed =
+                    kotlin.math.abs(w - lastHostWidth) >= dp(24f) ||
+                        kotlin.math.abs(h - lastHostHeight) >= dp(8f)
+                lastHostWidth = w
+                lastHostHeight = h
+                if (changed) onHostGeometryChanged()
+            }
+        hostLayoutOwner = view
+        hostLayoutListener = listener
+        view.addOnLayoutChangeListener(listener)
+    }
+
+    private fun removeHostLayoutListener() {
+        val owner = hostLayoutOwner
+        val listener = hostLayoutListener
+        if (owner != null && listener != null) {
+            runCatching { owner.removeOnLayoutChangeListener(listener) }
+        }
+        hostLayoutOwner = null
+        hostLayoutListener = null
+    }
+
+    /**
+     * 宿主宽高变了（旋转/分辨率）：滚动条还按旧方向的宽度画，右侧会被屏幕边缘裁掉。
+     * 时钟此刻被我们藏着、量不到新位置，所以先收起、等宿主完成布局，再按新几何重开这一条。
+     */
+    private fun onHostGeometryChanged() {
+        if (!hasText) return
+        if (ShadePanelState.isExpanded) {
+            // 面板展开时宿主经常跟着重建：这时重启滚动只会和面板动画抢帧，
+            // 而且收起后会出现「旧滚动条压在时钟上」。
+            suspendForPanel()
+            return
+        }
+        val text = fullText
+        val rounds = displayRounds
+        val speed = scrollPxPerSecond.toInt()
+        val icon = tickerIconDrawable
+        val mode = tickerIconMode
+        val pkg = tickerIconPkg
+        val callback = finishedAction
+        finishedAction = null
+        cancelPendingRestart()
+        clearDisplay(restorePeerViews = true)
+        finishedAction = callback
+        val restart = Runnable {
+            hostRestart = null
+            if (!hasText && !ShadePanelState.isExpanded) {
+                runCatching {
+                    show(text, icon, rounds, speed, mode, pkg, (dwellMillis / 1000L).toInt())
+                }
+            }
+        }
+        hostRestart = restart
+        handler.postDelayed(restart, HOST_RELAYOUT_RESTART_MS)
+    }
+
+    /** 记住时钟的纵向位置与高度；必须在 hideStatusBarPeers 之前调用。 */
+    private fun captureClockGeometry() {
+        val clock = clockView ?: return
+        // 旧版本用上移+淡出隐藏时钟，回位动画期间 translationY 为负、alpha 未满，
+        // 读到的是屏幕外位置。现在恢复是同步的，这里仍保留防护：只采信完全可见的时钟。
+        if (clock.visibility != View.VISIBLE) return
+        if (clock.translationY != 0f || clock.alpha < 0.99f) return
+        val h = clock.height
+        if (h <= 0) return
+        clockTopPx = clockOffsetInHost(true)
+        clockHeightPx = h
+    }
+
+    private fun tickerRowHeight(): Int {
+        // 优先用时钟高度：滚动条要和时钟同高同中心，而不是和宿主容器中心对齐。
+        if (clockHeightPx > 0) {
+            return Math.max(dp(18f), Math.min(statusBarHeight(), clockHeightPx))
+        }
+        val currentHost = host
+        var hostHeight = currentHost?.height ?: 0
+        if (hostHeight <= 0 && currentHost != null) hostHeight = currentHost.measuredHeight
+        val clockHeight = clockView?.height ?: 0
+        val base = if (hostHeight > 0) {
+            hostHeight
+        } else {
+            if (clockHeight > 0) clockHeight else statusBarHeight()
+        }
+        return Math.max(dp(18f), Math.min(statusBarHeight(), base))
+    }
+
+    private fun centeredTopInHost(height: Int): Int {
+        // 与时钟中心对齐：top + height/2 == clockTop + clockHeight/2。
+        if (clockTopPx >= 0 && clockHeightPx > 0) {
+            val aligned = clockTopPx + (clockHeightPx - height) / 2
+            if (aligned >= 0) return aligned
+        }
+        val currentHost = host
+        var hostHeight = currentHost?.height ?: 0
+        if (hostHeight <= 0 && currentHost != null) hostHeight = currentHost.measuredHeight
+        if (hostHeight > 0) {
+            return Math.max(0, (hostHeight - height) / 2 + dp(4f))
+        }
+        // 首次布局前先把这一行放在状态栏原点，
+        // 等宿主有了高度，再由延后的一次布局把它居中。
+        return dp(4f)
+    }
+
+    /** 右界固定为屏幕顶部中点，再换算到完整状态栏宿主坐标。 */
+    private fun tickerRightBoundary(parent: ViewGroup): Int {
+        val root = parent.rootView
+        val rootLocation = IntArray(2)
+        val hostLocation = IntArray(2)
+        root.getLocationOnScreen(rootLocation)
+        parent.getLocationOnScreen(hostLocation)
+        val screenWidth = root.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        return StatusTickerBounds.rightBoundary(
+            screenLeft = rootLocation[0],
+            screenWidth = screenWidth,
+            hostLeft = hostLocation[0],
+        )
+    }
+
+    /** 从状态栏时钟复制字体与颜色；找不到时钟时退回到状态栏前景色。 */
+    private fun copyClockStyle() {
+        var color = statusForeground()
+        var size = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_SP,
+            11f,
+            resources.displayMetrics,
+        )
+        var face = ticker.paint.typeface
+        val clock = clockView
+        if (clock != null) {
+            color = clock.currentTextColor
+            val clockSize = clock.textSize
+            if (clockSize > 0f) {
+                size = Math.max(dp(9f).toFloat(), Math.min(dp(12f).toFloat(), clockSize))
+            }
+            face = clock.typeface
+        }
+        if (Color.alpha(color) == 0) color = statusForeground()
+        // 单色图标跟着状态栏文字色走：图标和文字必须同源同色，否则会出现
+        // 「文字变白、图标还是黑的」。这里放在样式早退之前：颜色没变也可能
+        // 刚换上一条通知（图标还没按当前颜色出过图）。
+        refreshTickerIconIfNeeded()
+        // 状态栏每帧都会走这个 preDraw；值没变就别重设 paint、也别 measureText。
+        if (color == styleColor && size == styleSize && face === styleTypeface) return
+        styleColor = color
+        styleSize = size
+        styleTypeface = face
+        ticker.paint.color = color
+        ticker.paint.textSize = size
+        ticker.paint.typeface = face
+        // 字号/字体变了，文本宽度要重新量。
+        ticker.refreshWidth()
+    }
+
+    /**
+     * 单色图标重新上色（只在颜色真的变了才重画）。
+     *
+     * 状态栏每帧都会走一次 preDraw，每次都重出位图会明显吃掉滚动帧率，
+     * 所以用 [tickerIconTint] 记住当前位图用的颜色，相同就直接返回。
+     */
+    private fun refreshTickerIconIfNeeded() {
+        if (tickerIconMode == StatusTickerIconMode.FollowSystem) return
+        val drawable = tickerIconDrawable ?: return
+        if (tickerForeground() == tickerIconTint) return
+        ticker.icon = bitmapForIcon(drawable, tickerIconMode, tickerIconPkg)
+    }
+
+    fun show(
+        text: String,
+        icon: Drawable? = null,
+        rounds: Int = 1,
+        speedPxPerSecond: Int = ModulePreferences.DEFAULT_STATUS_SCROLL_SPEED,
+        /** 通知图标：跟随系统 / 单色图标。 */
+        iconMode: StatusTickerIconMode = StatusTickerIconMode.FollowSystem,
+        /** 图标所属包名：单色取图要用它找自适应图标的前景层。 */
+        pkg: String? = null,
+        /** 短消息停留时长（秒）：只在不滚动时生效。 */
+        dwellSeconds: Int = ModulePreferences.DEFAULT_STATUS_TICKER_DWELL_SECONDS,
+    ) {
+        // 面板展开时绝不启动：通知可能在面板里刚被阅读过，收起后更不该凭旧状态冒出来。
+        if (ShadePanelState.isExpanded) {
+            ModuleLog.debug("BubbleNotify") { "STATUS_TICKER_SUPPRESSED_PANEL" }
+            return
+        }
+        cancelPendingRestart()
+        panelSuspended = false
+        keepAliveTicks = 0
+        val currentHost = host
+        if (currentHost == null) {
+            pendingText = text
+            pendingIcon = icon
+            pendingIconMode = iconMode
+            pendingIconPkg = pkg
+            hasPending = true
+            return
+        }
+        if (!overlayAttached) attachTo(currentHost)
+        // 面板恰好在这一帧展开时，attachTo 会拒绝挂载；此时不要继续布置。
+        if (!overlayAttached) return
+        handler.removeCallbacks(panelRestoreCheck)
+        // 左侧图标（不滚）：先换好，后面的可视宽度计算要把它的槽位扣掉。
+        tickerIconDrawable = icon
+        tickerIconMode = iconMode
+        tickerIconPkg = pkg
+        ticker.icon = icon?.let { bitmapForIcon(it, iconMode, pkg) }
+        dwellMillis =
+            ModulePreferences.coerceStatusTickerDwellSeconds(dwellSeconds) * 1000L
+        // 分辨率/密度/宿主尺寸可能在两条滚动之间变过：每次显示都按当前几何重排一次，
+        // 不能沿用上一条留下的 top/height（改分辨率后时钟位置和状态栏高度都会变）。
+        applyTickerBounds()
+        visibility = View.VISIBLE
+        animate().cancel()
+        alpha = 1f
+        shownAt = SystemClock.uptimeMillis()
+        displayRounds = ModulePreferences.coerceStatusScrollRounds(rounds)
+        scrollPxPerSecond =
+            ModulePreferences.coerceStatusScrollSpeed(speedPxPerSecond).toFloat()
+        completedRounds = 0
+        captureClockGeometry()
+        hideStatusBarPeers(currentHost, verify = true)
+        copyClockStyle()
+        fullText = text
+        stopScroll()
+        ticker.text = text
+        hasText = true
+        updateScrollMetrics()
+        // 一进场就铺满可见：位移从 0 开始，不做"从右缘滑入"，
+        // 否则开头那段会留一大片空白。
+        ticker.offsetX = 0f
+        scrollOffset = 0f
+        ticker.alpha = 0f
+        ticker.animate().alpha(1f).setDuration(170L).start()
+        startOrContinueScroll()
+        handler.removeCallbacks(removeAction)
+        if (!scrollActive) {
+            // 短通知没有滚动结束回调，需要单独安排可见时长和移除。
+            handler.postDelayed(removeAction, dwellMillis)
+        }
+        scheduleOverlayKeepAlive()
+    }
+
+    /**
+     * 图标 → 位图：单色模式走 [NotificationIconMonoHook] 的取图，其余情况直接铺满。
+     *
+     * 单色取图与「单色通知」的开关无关：那边关掉，这里照样出单色。
+     * 取图失败（例如 SystemUI 里没有实例）就退回原图，不让滚动条因为一个图标空掉。
+     */
+    private fun bitmapForIcon(drawable: Drawable, mode: StatusTickerIconMode, pkg: String?): Bitmap {
+        if (mode != StatusTickerIconMode.FollowSystem) {
+            val tint = tickerForeground()
+            val renderer = io.github.hoerire.free.hook.NotificationIconMonoHook.shared
+            if (renderer != null) {
+                val rendered =
+                    runCatching {
+                        renderer.renderMonoIcon(
+                            context,
+                            drawable,
+                            pkg,
+                            tint,
+                            ICON_RASTER_PX,
+                        )
+                    }.getOrNull()
+                if (rendered != null) {
+                    tickerIconTint = tint
+                    ModuleLog.debug("BubbleNotify") {
+                        "STATUS_TICKER_ICON pkg=" + pkg +
+                            " tint=#" + Integer.toHexString(tint) +
+                            " clock=#" + Integer.toHexString(clockView?.currentTextColor ?: 0) +
+                            " bar=#" + Integer.toHexString(
+                            io.github.hoerire.free.hook.NotificationIconMonoHook.shared
+                                ?.lastStatusBarColor ?: 0,
+                        ) +
+                            " night=" + nightMode()
+                    }
+                    return rendered
+                }
+            }
+        }
+        // 退回原图（没有单色上色可言）：记成无效色，字幕一换色就再试一次单色取图。
+        tickerIconTint = Int.MIN_VALUE
+        return rasterizeIcon(drawable)
+    }
+
+    /** 通知图标 → 小位图（按最长边等比铺满，绘制时再按行高缩放）。 */
+    private fun rasterizeIcon(drawable: Drawable): Bitmap {
+        val size = ICON_RASTER_PX
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val oldBounds = drawable.copyBounds()
+        val intrinsicWidth = drawable.intrinsicWidth.takeIf { it > 0 } ?: size
+        val intrinsicHeight = drawable.intrinsicHeight.takeIf { it > 0 } ?: size
+        val scale = size.toFloat() / maxOf(intrinsicWidth, intrinsicHeight)
+        val width = (intrinsicWidth * scale).toInt().coerceIn(1, size)
+        val height = (intrinsicHeight * scale).toInt().coerceIn(1, size)
+        val left = (size - width) / 2
+        val top = (size - height) / 2
+        runCatching {
+            drawable.setBounds(left, top, left + width, top + height)
+            drawable.draw(canvas)
+        }
+        drawable.bounds = oldBounds
+        return bitmap
+    }
+
+    fun setFinishedAction(action: (() -> Unit)?) {
+        finishedAction = action
+    }
+
+    fun isShowing(): Boolean {
+        return hasText
+    }
+
+    fun finishCurrentRoundSoon() {
+        if (!hasText) return
+        displayRounds = Math.min(displayRounds, completedRounds + 1)
+    }
+
+    fun removeImmediately(force: Boolean = false) {
+        val elapsed = SystemClock.uptimeMillis() - shownAt
+        if (!force && hasText && elapsed >= 0L && elapsed < 1_500L && isScreenInteractive()) {
+            // 防止滚动条首帧遇到 SystemUI/状态栏重建而误走公共清理路径；
+            // 真正息屏时的清理仍会执行，因为那时显示已经不可交互。
+            handler.removeCallbacks(removeAction)
+            handler.postDelayed(removeAction, 1_500L - elapsed)
+            scheduleOverlayKeepAlive()
+            ModuleLog.debug("BubbleNotify") { "状态滚动提前移除已推迟" }
+            return
+        }
+        cancelPendingRestart()
+        // 保持透明宿主挂载：否则 ColorOS 会重建左侧状态栏分组，
+        // 让时钟与图标的显隐和这里抢时序。
+        clearDisplay(restorePeerViews = true)
+        val callback = finishedAction
+        if (callback != null) handler.post { callback() }
+    }
+
+    /** 面板展开的第一帧就同步置位：清理消息还没跑到时，onDraw 也不会再画。 */
+    fun setPanelSuspended(suspended: Boolean) {
+        panelSuspended = suspended
+        if (!suspended) return
+        // 进场 alpha 动画没跑完时会被属性动画重新拉回 1：先取消再清零。
+        ticker.animate().cancel()
+        alpha = 0f
+        ticker.alpha = 0f
+        ticker.invalidate()
+    }
+
+    /**
+     * 面板（通知中心/控制中心）开始展开：立刻结束本轮滚动。
+     *
+     * 不恢复时钟/图标：面板展开期间状态栏自己在处理它们，马上写回可见性会打架；
+     * 收起时由 [resumeAfterPanel] 统一还给宿主。
+     */
+    fun suspendForPanel() {
+        panelSuspended = true
+        cancelPendingRestart()
+        clearDisplay(restorePeerViews = false)
+        // 收起回调若因为 SystemUI 重建/监听丢失没到，至少别让时钟永远被藏着。
+        handler.removeCallbacks(panelRestoreCheck)
+        handler.postDelayed(panelRestoreCheck, 1_000L)
+    }
+
+    /**
+     * 面板收起：只恢复邻居，绝不让旧滚动重新出现。
+     *
+     * 新通知必须重新走 show()（且要等面板彻底收起），这样才不会出现
+     * 「收起后滚动条压在时钟上」。
+     */
+    fun resumeAfterPanel() {
+        // 收起回调可能比新的一条滚动更晚到：此时滚动条已经重新开始，
+        // 不能被这条迟到的恢复清掉。
+        if (!panelSuspended && hasText) return
+        panelSuspended = false
+        cancelPendingRestart()
+        clearDisplay(restorePeerViews = true)
+    }
+
+    private fun clearDisplay(restorePeerViews: Boolean) {
+        handler.removeCallbacks(removeAction)
+        handler.removeCallbacks(overlayKeepAliveAction)
+        handler.removeCallbacks(panelRestoreCheck)
+        hasText = false
+        completedRounds = 0
+        // 先把滚动条藏掉，再恢复时钟：任何一帧都不能出现两者同时可见。
+        animate().cancel()
+        ticker.animate().cancel()
+        alpha = 0f
+        ticker.alpha = 0f
+        stopScroll()
+        ticker.offsetX = 0f
+        ticker.text = ""
+        ticker.icon = null
+        tickerIconDrawable = null
+        tickerIconTint = Int.MIN_VALUE
+        fullText = ""
+        measuredTextWidth = 0f
+        scrollOffset = 0f
+        shownAt = 0L
+        if (restorePeerViews) restorePeers()
+    }
+
+    private fun cancelPendingRestart() {
+        val restart = hostRestart ?: return
+        hostRestart = null
+        handler.removeCallbacks(restart)
+    }
+
+    /**
+     * 状态栏每次绘制前复核「时钟可见 ⇔ 滚动条不可见」。
+     *
+     * 不依赖隐藏动作只发生在 show() 那一刻：SystemUI 收起面板/重建状态栏时
+     * 会把时钟重新点亮，这里当帧就把它藏回去。
+     */
+    private fun enforceTickerExclusivity() {
+        if (!hasText) {
+            // 反向约束：滚动条没在显示时，时钟/图标不能被留在隐藏状态，
+            // 否则就是「状态栏空白」。面板暂停期间例外（收起时统一恢复）。
+            if (!panelSuspended && !ShadePanelState.isExpanded && hiddenPeers.isNotEmpty()) {
+                restorePeers()
+            }
+            return
+        }
+        val currentHost = host ?: return
+        if (ShadePanelState.isExpanded) {
+            setPanelSuspended(true)
+            handler.removeCallbacks(panelCleanupAction)
+            handler.post(panelCleanupAction)
+            return
+        }
+        hideStatusBarPeers(currentHost)
+    }
+
+    private fun registerExclusivityListener() {
+        if (exclusivityRegistered) return
+        runCatching {
+            viewTreeObserver.addOnPreDrawListener(exclusivityListener)
+            exclusivityRegistered = true
+        }
+    }
+
+    private fun unregisterExclusivityListener() {
+        if (!exclusivityRegistered) return
+        exclusivityRegistered = false
+        runCatching { viewTreeObserver.removeOnPreDrawListener(exclusivityListener) }
+    }
+
+    private fun isScreenInteractive(): Boolean {
+        return try {
+            val power = context.getSystemService(PowerManager::class.java)
+            power == null || power.isInteractive
+        } catch (ignored: Throwable) {
+            true
+        }
+    }
+
+    /**
+     * 按当前可视宽度重算整条文本的测量宽度，并把已有位移夹回合法区间。
+     *
+     * 每次重排都调用：可视宽度变了（打字、旋屏、挖孔避让、SystemUI 重建）时，
+     * 滚动要接着走而不是被打回起点。
+     */
+    private fun updateScrollMetrics() {
+        if (!hasText || fullText.isEmpty()) return
+        // 文本宽度以 paint 的测量值为准，并带上 ticker 自身的左右留白：
+        // 这个值同时是"滚动距离"和"ticker 的布局宽度"，两者必须一致，
+        // 否则要么末尾断字，要么滚过头留白。
+        // 文本宽度直接由 paint 量，带上 ticker 自己的左右留白。
+        // 不经过 TextView 的测量，就不会被上一条通知的宽度带偏。
+        measuredTextWidth = if (contentWidth <= 0) {
+            0f
+        } else {
+            ticker.textWidth + ticker.paddingLeft + ticker.paddingRight
+        }
+        if (scrollActive) {
+            scrollOffset = HorizontalTickerMotion.clampOffset(scrollOffset, measuredTextWidth)
+            ticker.offsetX = scrollOffset
+        }
+    }
+
+    /** 文本超出可视宽度才滚；短文本保持左对齐静态显示。 */
+    private fun startOrContinueScroll() {
+        if (!hasText || fullText.isEmpty()) {
+            stopScroll()
+            return
+        }
+        // 面板展开/暂停期间绝不重新起帧：逐帧 invalidate 正是面板动画掉帧的来源。
+        if (panelSuspended || ShadePanelState.isExpanded) {
+            stopScroll()
+            return
+        }
+        if (!HorizontalTickerMotion.shouldScroll(measuredTextWidth, contentWidth.toFloat())) {
+            stopScroll()
+            ticker.offsetX = 0f
+            return
+        }
+        if (!scrollActive) {
+            scrollActive = true
+            ModuleLog.debug("BubbleNotify") {
+                "STATUS_TICKER_SCROLL_START textW=" + measuredTextWidth.toInt() +
+                    " contentW=" + contentWidth + " px/s=" + scrollPxPerSecond +
+                    " rounds=" + displayRounds
+            }
+            // 进场即滚：停留会看起来像掉了一帧。
+            scrollOffset = HorizontalTickerMotion.clampOffset(ticker.offsetX, measuredTextWidth)
+            lastScrollStepAt = SystemClock.uptimeMillis()
+        }
+        scrollOffset = HorizontalTickerMotion.clampOffset(scrollOffset, measuredTextWidth)
+        ticker.offsetX = scrollOffset
+        scheduleScrollStep(0L)
+    }
+
+    private fun stopScroll() {
+        scrollActive = false
+        Choreographer.getInstance().removeFrameCallback(scrollFrame)
+    }
+
+    /** 逐帧回调对齐 vsync：比 postDelayed(16) 少一次唤醒抖动。 */
+    private fun scheduleScrollStep(delayMs: Long) {
+        val choreographer = Choreographer.getInstance()
+        choreographer.removeFrameCallback(scrollFrame)
+        if (!scrollActive) return
+        if (panelSuspended || ShadePanelState.isExpanded) {
+            scrollActive = false
+            return
+        }
+        if (delayMs > 0L) {
+            handler.postDelayed({ if (scrollActive) choreographer.postFrameCallback(scrollFrame) }, delayMs)
+        } else {
+            choreographer.postFrameCallback(scrollFrame)
+        }
+    }
+
+    private fun stepScroll() {
+        if (!hasText || !scrollActive) return
+        if (panelSuspended || ShadePanelState.isExpanded) {
+            stopScroll()
+            return
+        }
+        val timestamp = SystemClock.uptimeMillis()
+        // 用真实时间差算位移：任一步被 SystemUI 主线程拖慢时，
+        // 下一拍用累计时长补回来，速度仍是恒定的像素/秒。
+        val elapsed = Math.max(1L, timestamp - lastScrollStepAt)
+        lastScrollStepAt = timestamp
+        scrollOffset = HorizontalTickerMotion.advanceOffset(
+            offset = scrollOffset,
+            elapsedMs = elapsed,
+            pxPerSecond = scrollPxPerSecond,
+            textWidth = measuredTextWidth,
+        )
+        if (scrollOffset <= -measuredTextWidth) {
+            // 一整遍滚完：这里才是"完成一轮"。
+            completedRounds++
+            if (HorizontalTickerMotion.isFinished(completedRounds, displayRounds)) {
+                // 文本已经全部滚出可视区，立即收回。
+                // 「停留 5 秒」只服务短文本（show 里 !scrollActive 的分支）；
+                // 滚动完再停会让状态栏只剩左边一个孤立图标，文字什么都看不到。
+                removeImmediately(force = true)
+                return
+            }
+            scrollOffset = 0f
+        }
+        ticker.offsetX = scrollOffset
+        scheduleScrollStep(0L)
+    }
+
+    private fun detachOverlay() {
+        handler.removeCallbacks(overlayKeepAliveAction)
+        handler.removeCallbacks(panelRestoreCheck)
+        cancelPendingRestart()
+        removeHostLayoutListener()
+        unregisterExclusivityListener()
+        unregisterClockStyleListener()
+        restorePeers()
+        val currentHost = host
+        if (currentHost != null && overlayAttached) {
+            try {
+                currentHost.overlay.remove(this)
+            } catch (ignored: Throwable) {
+            }
+        }
+        overlayAttached = false
+    }
+
+    /**
+     * 状态栏此刻真正在用的前景色（文字与单色图标共用这一条来源）。
+     *
+     * **不能只看 `uiMode`**：状态栏明暗由当前窗口/壁纸决定（深色应用、深色壁纸会把
+     * 时钟和图标刷成白色），跟系统夜间模式不一定同步。之前按 `uiMode` 取色，
+     * 就出现「文字是白的、滚动通知的图标还是黑的」。
+     * 顺序：时钟当前文字色 → 上次同步的样式色 → 状态栏图标色（SystemUI 下发同源）→ uiMode 猜。
+     */
+    private fun tickerForeground(): Int {
+        val clock = clockView
+        if (clock != null) {
+            val color = clock.currentTextColor
+            if (Color.alpha(color) != 0) return color
+        }
+        if (styleColor != Int.MIN_VALUE && Color.alpha(styleColor) != 0) return styleColor
+        val shared = io.github.hoerire.free.hook.NotificationIconMonoHook.shared
+        val bar = shared?.lastStatusBarColor ?: Int.MIN_VALUE
+        if (bar != Int.MIN_VALUE && Color.alpha(bar) != 0) return bar
+        return statusForeground()
+    }
+
+    private fun nightMode(): Boolean =
+        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+
+    /** 最后的兜底：时钟和状态栏图标色都拿不到时，按系统夜间模式猜一个。 */
+    private fun statusForeground(): Int = if (nightMode()) Color.WHITE else Color.BLACK
+
+    private fun findClockView(root: ViewGroup): View? {
+        // 优先按 id 查找状态栏时钟
+        var clockId = resources.getIdentifier("status_bar_clock", "id", "android")
+        if (clockId == 0) {
+            clockId = resources.getIdentifier("clock", "id", "com.android.systemui")
+        }
+        if (clockId == 0) {
+            clockId = resources.getIdentifier("status_bar_clock", "id", "com.android.systemui")
+        }
+        if (clockId == 0) {
+            clockId = resources.getIdentifier("status_bar_elapsed_time", "id", "android")
+        }
+        if (clockId != 0) {
+            val match = root.findViewById<View>(clockId)
+            if (match is TextView) return match
+        }
+        val byClass = findClockByClass(root)
+        return byClass ?: findClockByResourceName(root)
+    }
+
+    private fun findClockByClass(view: View): View? {
+        if (view is TextView) {
+            val name = view.javaClass.name
+            if (name.endsWith("Clock") || name.contains(".ClockController")) return view
+        }
+        if (view !is ViewGroup) return null
+        for (i in 0 until view.childCount) {
+            val found = findClockByClass(view.getChildAt(i))
+            if (found != null) return found
+        }
+        return null
+    }
+
+    private fun findClockByResourceName(view: View?): View? {
+        if (view == null) return null
+        try {
+            if (view.id != View.NO_ID) {
+                val name = view.resources.getResourceEntryName(view.id)
+                if (name != null && name.lowercase(Locale.ROOT).contains("clock") &&
+                    view is TextView
+                ) {
+                    return view
+                }
+            }
+        } catch (ignored: Throwable) {
+        }
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                val found = findClockByResourceName(view.getChildAt(i))
+                if (found != null) return found
+            }
+        }
+        return null
+    }
+
+    private fun dp(value: Float): Int {
+        return Math.round(value * resources.displayMetrics.density)
+    }
+
+    private fun statusBarHeight(): Int {
+        val id = resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (id == 0) dp(24f) else resources.getDimensionPixelSize(id)
+    }
+
+
+}
