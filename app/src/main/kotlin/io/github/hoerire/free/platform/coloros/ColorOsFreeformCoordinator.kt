@@ -1340,9 +1340,9 @@ internal class ColorOsFreeformCoordinator(
         logOverlayFailure(diagnosticCode, throwable)
     }
 
-    /** 预览从哪个下角出现：两侧都开时优先左侧，与「都开」时的常规触发一致。 */
+    /** 预览从哪个下角出现：两侧都开时优先右侧——右侧在设置页里不压住滑条，观感更自然。 */
     private fun previewCornerSide(): CornerSide =
-        if (lastSettings.leftCornerEnabled) CornerSide.Left else CornerSide.Right
+        if (lastSettings.rightCornerEnabled) CornerSide.Right else CornerSide.Left
 
     /**
      * 命中范围预览：把菜单以「仅展示」的形态拉到当前界面底部角落。
