@@ -49,6 +49,7 @@ internal fun RadialSettingsScreen(
     // 「启用交互」关掉时整页其余项一起灰掉：参数都还在，重新打开就能继续调。
     val rowEnabled = enabled && state.settings.radialInteractionEnabled
     var cornerRangePreviewDp by remember { mutableStateOf<Int?>(null) }
+    var hitRangePreviewDp by remember { mutableStateOf<Int?>(null) }
     val left = state.settings.leftCornerEnabled
     val right = state.settings.rightCornerEnabled
     val sideIndex =
@@ -152,9 +153,12 @@ internal fun RadialSettingsScreen(
                     minDp = ModulePreferences.MIN_RADIAL_HIT_RANGE_DP,
                     maxDp = ModulePreferences.MAX_RADIAL_HIT_RANGE_DP,
                     coerceDp = ModulePreferences::coerceRadialHitRangeDp,
-                    // 没有屏幕叠加预览：命中范围直接在菜单里生效。
-                    onPreviewChange = {},
-                    onCommit = onRadialHitRangeChange,
+                    // 拖动时用与触发范围相同的角区预览标出命中半径，松手即消失。
+                    onPreviewChange = { hitRangePreviewDp = it },
+                    onCommit = {
+                        hitRangePreviewDp = null
+                        onRadialHitRangeChange(it)
+                    },
                 )
                 ArrowPreference(
                     title = stringResource(R.string.radial_size_page_title),
@@ -191,6 +195,14 @@ internal fun RadialSettingsScreen(
         }
     }
     cornerRangePreviewDp?.let { rangeDp ->
+        CornerRangePreview(
+            rangeDp = rangeDp,
+            leftEnabled = left,
+            rightEnabled = right,
+        )
+    }
+    // 命中范围与触发范围共用同一套角区预览样式：只是半径按命中范围取值。
+    hitRangePreviewDp?.let { rangeDp ->
         CornerRangePreview(
             rangeDp = rangeDp,
             leftEnabled = left,

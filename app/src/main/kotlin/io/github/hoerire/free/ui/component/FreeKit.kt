@@ -439,8 +439,9 @@ internal fun FreeListChoiceRow(
                         sheetOpen = false
                         onSelected(index)
                     },
-                    startAction = if (selected) {
-                        {
+                    // 勾选放右侧：选项文字左对齐，选中项也不会把标题挤到一边。
+                    endActions = {
+                        if (selected) {
                             FreeIcon(
                                 spec = FreeIcons.Check,
                                 contentDescription = null,
@@ -448,8 +449,6 @@ internal fun FreeListChoiceRow(
                                 tint = colors.primary,
                             )
                         }
-                    } else {
-                        null
                     },
                 )
             }

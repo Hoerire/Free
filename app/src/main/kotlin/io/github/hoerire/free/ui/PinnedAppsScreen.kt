@@ -290,20 +290,31 @@ internal fun PinnedAppsScreen(
                     }
                 }
             }
-        val groups = remember(candidates) {
+        val groups = remember(candidates, addedSet) {
+            // 已选中的排在本组最前：弹层一打开就能看到自己选了哪些，不用往下翻。
+            fun List<SelectableEntry>.selectedFirst(): List<SelectableEntry> =
+                sortedBy { it.pinned !in addedSet }
             listOf(
-                R.string.entry_group_tools to candidates.filter { (it.pinned as? PinnedTarget.Sidebar)?.kind == PinnedTarget.Kind.Tool },
-                R.string.entry_group_shortcuts to candidates.filter {
-                    val kind = (it.pinned as? PinnedTarget.Sidebar)?.kind
-                    kind == PinnedTarget.Kind.Shortcut || kind == PinnedTarget.Kind.AppEntry
-                },
-                R.string.entry_group_cloned_apps to candidates.filter {
-                    (it.pinned as? PinnedTarget.Sidebar)?.kind == PinnedTarget.Kind.CloneApp
-                },
+                R.string.entry_group_tools to
+                    candidates
+                        .filter { (it.pinned as? PinnedTarget.Sidebar)?.kind == PinnedTarget.Kind.Tool }
+                        .selectedFirst(),
+                R.string.entry_group_shortcuts to
+                    candidates
+                        .filter {
+                            val kind = (it.pinned as? PinnedTarget.Sidebar)?.kind
+                            kind == PinnedTarget.Kind.Shortcut || kind == PinnedTarget.Kind.AppEntry
+                        }
+                        .selectedFirst(),
+                R.string.entry_group_cloned_apps to
+                    candidates
+                        .filter { (it.pinned as? PinnedTarget.Sidebar)?.kind == PinnedTarget.Kind.CloneApp }
+                        .selectedFirst(),
                 // 只列可启动的应用：系统服务在豁免/黑名单里可选，但没有启动入口，不能进菜单。
-            R.string.entry_group_apps to candidates.filter {
-                (it.pinned as? PinnedTarget.App)?.className?.isNotEmpty() == true
-            },
+                R.string.entry_group_apps to
+                    candidates
+                        .filter { (it.pinned as? PinnedTarget.App)?.className?.isNotEmpty() == true }
+                        .selectedFirst(),
             ).filter { it.second.isNotEmpty() }
         }
         val sheetTitle = stringResource(R.string.select_apps_action)

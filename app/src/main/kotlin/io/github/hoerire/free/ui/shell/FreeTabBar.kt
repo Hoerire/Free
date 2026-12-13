@@ -72,11 +72,12 @@ internal fun FreeTabBar(
     ) {
         FreeTab.entries.forEach { tab ->
             val active = tab == selected
+            // 未选中用黑色而不是灰：灰色在悬浮底栏上发脏；选中才变蓝。
             val tint =
                 if (active) {
                     FreeUI.colors.primary
                 } else {
-                    FreeUI.colors.labelSecondary
+                    FreeUI.colors.labelPrimary
                 }
             val interaction = remember { MutableInteractionSource() }
             val pressed by interaction.collectIsPressedAsState()
