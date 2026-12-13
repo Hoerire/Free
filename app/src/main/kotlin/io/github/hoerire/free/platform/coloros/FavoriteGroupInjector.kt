@@ -28,7 +28,7 @@ import java.io.File
 internal object FavoriteGroupInjector {
     private const val TAG = "FFFAV"
 
-    /** 排障日志由设置里的「详细日志」实时控制；关闭时消息构造一并跳过。 */
+    /** 排障日志由设置里的「诊断模式」实时控制；关闭时消息构造一并跳过。 */
     private fun d(throwable: Throwable? = null, message: () -> String) {
         io.github.hoerire.free.log.ModuleLog.debug(TAG, throwable, message)
     }

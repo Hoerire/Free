@@ -475,7 +475,7 @@ internal class ColorOsFreeformCoordinator(
         val panelResumed =
             settings.morePanelTriggerActive && !previous.morePanelTriggerActive
         lastSettings = settings
-        // 「屏蔽键盘」是否真的到了本进程：设置推送/落地的诊断（详细日志）。
+        // 「屏蔽键盘」是否真的到了本进程：设置推送/落地的诊断（诊断模式）。
         trace("SYSTEM_SETTINGS_APPLIED_pkb" + settings.pauseInKeyboard)
         // 长按静音被关掉（或模块整体停用）时把还静着的应用恢复回去，否则会永久没声音。
         if (!settings.longPressMuteEffective) windowGestures.releaseAll()
@@ -737,7 +737,7 @@ internal class ColorOsFreeformCoordinator(
             register.invoke(windowManagerService, listener, Display.DEFAULT_DISPLAY)
             pointerListener = listener
             pointerRegistered = true
-            // 每次重新注册都会走到这里，事件级信息，交给详细日志。
+            // 每次重新注册都会走到这里，事件级信息，交给诊断模式。
             debug("SYSTEM_POINTER_LISTENER_REGISTERED")
         } catch (caught: RuntimeException) {
             logger(Log.WARN, "SYSTEM_POINTER_LISTENER_FAILED", caught)
@@ -1024,7 +1024,7 @@ internal class ColorOsFreeformCoordinator(
             pilferLoggedThisGesture = false
             // 把「屏蔽键盘」的两个输入也打出来：设置值 + 当前 IME 可见性，
             // 排查「开关开了但菜单照出」时一眼能看出是哪一环没到。
-            // isInputMethodVisible 走 WMS 反射链，先确认详细日志开着再求值，
+            // isInputMethodVisible 走 WMS 反射链，先确认诊断模式开着再求值，
             // 否则每个 DOWN 都在为一条不会输出的日志付整条反射。
             if (io.github.hoerire.free.log.VerboseLog.enabled) {
                 trace(
@@ -1430,7 +1430,7 @@ internal class ColorOsFreeformCoordinator(
         view.dismissPreview()
     }
 
-    /** 详细日志里标注菜单为什么被拦下：暂停规则 / 关键系统界面在前台。 */
+    /** 诊断模式里标注菜单为什么被拦下：暂停规则 / 关键系统界面在前台。 */
     private fun environmentRejectionReason(): String {
         val foreground = focusedWindowPackage()
         return when {
@@ -1441,16 +1441,16 @@ internal class ColorOsFreeformCoordinator(
         }
     }
 
-    /** 手势生命周期事件：受「详细日志」控制。 */
+    /** 手势生命周期事件：受「诊断模式」控制。 */
     private fun trace(code: String) {
-        // 同样受「详细日志」控制：关掉之后连这些状态点也不输出，
+        // 同样受「诊断模式」控制：关掉之后连这些状态点也不输出，
         // 否则一次手势仍会刷出十几行（DOWN/REJECTED/ACTIVATE/SHOWN/COMMIT…）。
         if (io.github.hoerire.free.log.VerboseLog.enabled) {
             logger(Log.DEBUG, code, null)
         }
     }
 
-    /** 高频/细节日志，仍受设置里的详细日志开关控制（MOVE、启动细节、通知等）。 */
+    /** 高频/细节日志，仍受设置里的诊断模式开关控制（MOVE、启动细节、通知等）。 */
     private fun debug(code: String) {
         if (io.github.hoerire.free.log.VerboseLog.enabled) logger(Log.DEBUG, code, null)
     }
@@ -1514,7 +1514,7 @@ internal class ColorOsFreeformCoordinator(
     }
 
     private fun launchCommittedEntry(entry: RadialEntry) {
-        // 诊断：菜单提交后进入启动流程的落点（受「详细日志」控制）。
+        // 诊断：菜单提交后进入启动流程的落点（受「诊断模式」控制）。
         debug(
             "SYSTEM_LAUNCH_ENTER_" + entry.target.javaClass.simpleName + "_" +
                 ((entry.target as? PinnedTarget.Sidebar)?.alias ?: ""),
@@ -1596,7 +1596,7 @@ internal class ColorOsFreeformCoordinator(
         }
         debug("SYSTEM_LAUNCH_APP_" + target.packageName + "_LEFT_" + overlayAtLeft)
         // 迷你窗和贴边任务优先通过下方的系统恢复入口展开，避免新建任务或沿用错误比例。
-        // 诊断（详细日志）：把这次决策看到的真实状态打出来——每个该包的任务
+        // 诊断（诊断模式）：把这次决策看到的真实状态打出来——每个该包的任务
         // 编号、是否可见、是否浮动场景、系统 zoomState，以及最终判定。
         runCatching {
             val candidates = tasks?.filter { packageOfTask(it) == target.packageName } ?: emptyList()

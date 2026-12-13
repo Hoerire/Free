@@ -80,7 +80,7 @@ internal class CenterZoomWindowHook(
         // layoutLaunchBounds* 也会给出默认（靠右）落点，这里一并接管。
         val layout = installLayoutHooks(target)
         ModuleLog.info("ZOOM_CENTER_INSTALLED_avoid" + avoid + "_calc" + calc + "_layout" + layout)
-        // 安装数量是 info，详细日志关闭时会被安装汇总吞掉；缺方法必须留一条 WARN，
+        // 安装数量是 info，诊断模式关闭时会被安装汇总吞掉；缺方法必须留一条 WARN，
         // 否则用户只看到「居中失效」而日志里什么都没有。
         if (avoid == 0) ModuleLog.warn("ZOOM_CENTER_NO_AVOID_METHOD")
         if (calc == 0) ModuleLog.warn("ZOOM_CENTER_NO_CALC_METHOD")
@@ -299,7 +299,7 @@ internal class CenterZoomWindowHook(
         if (!centerEnabled()) return
         if (ZoomCenterGeometry.isSideFlag(flag)) {
             // 明确要求靠边（13/14/22/31）时不接管。这条早退以前完全静默，
-            // 「通知点击后不居中」排查时看不到任何痕迹，这里补一条详细日志。
+            // 「通知点击后不居中」排查时看不到任何痕迹，这里补一条诊断模式。
             if (VerboseLog.enabled) {
                 ModuleLog.debug(TAG) { "ZOOM_CENTER_SKIP_SIDE_flag" + flag }
             }
@@ -314,7 +314,7 @@ internal class CenterZoomWindowHook(
         val oldLeft = rect.left
         rect.left = left
         rect.right = right
-        // 前几条留 INFO，方便非详细日志用户反馈「有没有生效」；之后降为 debug。
+        // 前几条留 INFO，方便非诊断模式用户反馈「有没有生效」；之后降为 debug。
         val index = applied.incrementAndGet()
         if (index <= APPLIED_INFO_LIMIT) {
             ModuleLog.info(

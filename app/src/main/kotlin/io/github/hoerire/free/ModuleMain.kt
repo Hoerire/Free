@@ -69,7 +69,7 @@ class ModuleMain : XposedModule() {
             disableForConfigurationFailure(code, caught)
         }
         configuration?.snapshot?.let { settings ->
-            // 配置摘要仅在详细日志开启时输出，
+            // 配置摘要仅在诊断模式开启时输出，
             // 每个进程只留一条安装汇总（见 InstallReport）。
             io.github.hoerire.free.log.ModuleLog.debug("Free") {
                 "MODULE_CONFIG_READY_" + LogTag.of(processName) +
@@ -140,7 +140,7 @@ class ModuleMain : XposedModule() {
                     "_zside" + settings.zoomLandscapeSide.storedValue
             }
         }
-        // 从这里开始进入安装阶段：关闭详细日志时，每一步安装只累计数量，结束时汇总一行；
+        // 从这里开始进入安装阶段：关闭诊断模式时，每一步安装只累计数量，结束时汇总一行；
         // 失败项不受开关影响，始终带项目名与异常单独输出。见 [InstallReport]。
         InstallReport.begin(processName)
     }

@@ -1708,7 +1708,7 @@ internal class StatusIconHider(
         applyComposeAlpha()
         if (mainBar) applyTypeText(root, collapsed)
         // 每 200ms 每个窗口都打一行会把日志刷到 60+ 行/秒（实测 5 分钟 1.9 万行），
-        // 详细日志打开时本身就会掉帧；只在状态变化时打。
+        // 诊断模式打开时本身就会掉帧；只在状态变化时打。
         if (mainBar && reportedSlots.isNotEmpty() &&
             (hidden.size != lastApplyHiddenCount || collapsed != lastApplyCollapsed)
         ) {

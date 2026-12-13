@@ -6,7 +6,7 @@ import android.util.Log
  * 模块日志出口。
  *
  * Hook 进程在安装时通过 [attach] 注入框架的日志实现，所有诊断日志随之写入
- * LSPosed 的 `/data/adb/lspd/log/modules_*.log`（设置里的「详细日志」可在 LSPosed 中导出）。
+ * LSPosed 的 `/data/adb/lspd/log/modules_*.log`（设置里的「诊断模式」可在 LSPosed 中导出）。
  * 未注入（例如纯应用进程）时退回 android.util.Log。
  *
  * 输出受 [VerboseLog] 控制：开关关闭时不产生诊断日志。
@@ -25,7 +25,7 @@ internal object ModuleLog {
     }
 
     /**
-     * 诊断日志：仅「详细日志」开启时求值并输出。
+     * 诊断日志：仅「诊断模式」开启时求值并输出。
      *
      * 消息以 lambda 形式传入，开关关闭时连字符串拼接与状态读取一并跳过，
      * 不留任何诊断开销。
@@ -41,8 +41,8 @@ internal object ModuleLog {
     /**
      * 安装/初始化成功的一步。
      *
-     * 安装阶段并入 [InstallReport] 汇总（关闭详细日志时只累计数量），
-     * 详细日志打开时同时逐条输出；安装阶段之外的调用只在详细日志打开时输出。
+     * 安装阶段并入 [InstallReport] 汇总（关闭诊断模式时只累计数量），
+     * 诊断模式打开时同时逐条输出；安装阶段之外的调用只在诊断模式打开时输出。
      */
     fun install(code: String) = InstallReport.mark(code)
 
@@ -53,9 +53,9 @@ internal object ModuleLog {
     }
 
     /**
-     * 状态日志：受「详细日志」控制。
+     * 状态日志：受「诊断模式」控制。
      *
-     * 关闭详细日志时模块应当完全静默——一次操作里会打出十几行状态点
+     * 关闭诊断模式时模块应当完全静默——一次操作里会打出十几行状态点
      * （挖角、启动判定、浮层起落、手势生命周期），逐条判断哪条"重要"必然遗漏，
      * 所以统一收口：只有异常（[warn]）无条件输出。
      * 安装阶段例外：这一步按安装项计数，交给 [InstallReport] 汇总。
@@ -75,8 +75,8 @@ internal object ModuleLog {
     /**
      * 转交框架日志级别的一步（INFO 算安装成功，WARN 及以上算失败并保留细节）。
      *
-     * 安装器统一走这里而不是直接调 `module.log(...)`：后者会绕过「详细日志」开关，
-     * 关闭详细日志时只剩安装汇总与失败项。
+     * 安装器统一走这里而不是直接调 `module.log(...)`：后者会绕过「诊断模式」开关，
+     * 关闭诊断模式时只剩安装汇总与失败项。
      */
     fun forward(priority: Int, code: String, throwable: Throwable? = null) {
         if (throwable != null || priority >= Log.WARN) {

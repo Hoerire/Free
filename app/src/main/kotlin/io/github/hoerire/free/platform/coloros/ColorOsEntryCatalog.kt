@@ -289,7 +289,7 @@ internal class ColorOsEntryCatalog(
         }.onFailure { log(Log.WARN, "ENTRY_CLONE_USER_START_FAILED", it) }
     }
 
-    /** 成功路径/细节诊断：只在「详细日志」打开时输出，避免每次点击刷 WARN。 */
+    /** 成功路径/细节诊断：只在「诊断模式」打开时输出，避免每次点击刷 WARN。 */
     private fun debug(code: String) {
         if (io.github.hoerire.free.log.VerboseLog.enabled) log(Log.DEBUG, code, null)
     }

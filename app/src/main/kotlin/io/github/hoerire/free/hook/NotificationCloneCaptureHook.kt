@@ -80,7 +80,7 @@ internal class NotificationCloneCaptureHook(
         val packageName = sbn.packageName ?: return
         if (!configuration.snapshot.acceptsBubble(packageName, userId)) {
             // 只有「气泡应用范围」里的分身才需要这条通道：其余分身通知按原样放行，
-            // 不写设置也就不占用设置项。详细日志下留一行，便于确认是闸门还是钩子没上。
+            // 不写设置也就不占用设置项。诊断模式下留一行，便于确认是闸门还是钩子没上。
             ModuleLog.debug(TAG) { "CLONE_DEEPLINK_SKIP_GATE_" + packageName + "_u" + userId }
             return
         }

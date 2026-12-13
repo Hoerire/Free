@@ -45,7 +45,7 @@ internal class ColorOsFreeformLauncher(
     /** 只保留一个小窗时不要指定出现方向，交给系统自己决定落点。 */
     private val centerPlacement: () -> Boolean = { false },
 ) {
-    /** 详细日志：仅在「详细日志」开启时输出，与其他模块日志同一出口。 */
+    /** 诊断模式：仅在「诊断模式」开启时输出，与其他模块日志同一出口。 */
     private fun debug(code: String) {
         io.github.hoerire.free.log.ModuleLog.debug("Free") { code }
     }

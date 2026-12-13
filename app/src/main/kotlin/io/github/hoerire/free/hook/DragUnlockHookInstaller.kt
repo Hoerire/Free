@@ -72,7 +72,7 @@ internal class DragUnlockHookInstaller(
         if (installed == 0) {
             ModuleLog.warn("DRAG_UNLOCK_NO_METHOD")
         } else {
-            // 唯一一条常开日志：hook 注入成功。详细日志关闭时其余诊断全部静默，
+            // 唯一一条常开日志：hook 注入成功。诊断模式关闭时其余诊断全部静默，
             // 这条走框架日志出口（不经 ModuleLog 的开关），用于确认注入发生过。
             ModuleLog.install("DRAG_UNLOCK_INSTALLED_" + installed)
         }
@@ -99,7 +99,7 @@ internal class DragUnlockHookInstaller(
                     if (!isSelected(packageName)) return@intercept proceeded
                     runCatching { withGenericEntry(packageName as String, proceeded) }
                         .getOrElse { exception ->
-                            // 逐次调用的诊断，只在详细日志开启时输出，避免刷屏。
+                            // 逐次调用的诊断，只在诊断模式开启时输出，避免刷屏。
                             ModuleLog.debug(TAG, exception) { "DRAG_UNLOCK_BUILD_FAILED" }
                             proceeded
                         }

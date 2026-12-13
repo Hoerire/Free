@@ -133,7 +133,7 @@ internal class ModuleEnvironmentState(
         get() = running && hasDisplay && gameModeOn
 
     /**
-     * 手势被拦截的具体原因，供详细日志使用；返回 null 表示允许。
+     * 手势被拦截的具体原因，供诊断模式使用；返回 null 表示允许。
      *
      * 与 [isGestureAllowed] 判定顺序一致，只是把布尔结果拆成可读原因：
      * 可能取值：MODULE_OFF / ENV_UNAVAILABLE / NO_DISPLAY / GESTURE_NAV_OFF / KEYGUARD /

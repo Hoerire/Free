@@ -168,7 +168,7 @@ internal class ColorOsWindowGestures(
             ModuleLog.info("MINI_LONG_PRESS_ARMED_api" + apiSaysMini + "_zoom" + state + "_" + size)
             return task
         }
-        // 普通小窗上的长按要留给系统的「缩成迷你窗」，这里只记录被放过（详细日志才输出）。
+        // 普通小窗上的长按要留给系统的「缩成迷你窗」，这里只记录被放过（诊断模式才输出）。
         ModuleLog.info(
             "MINI_LONG_PRESS_IGNORED_api" + apiSaysMini + "_zoom" + state + "_" + size + "_" +
                 (OemReflection.call(task, "getBasePackageName") as? String),

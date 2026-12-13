@@ -171,6 +171,12 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
     private var scrollActive = false
     private var scrollPxPerSecond = ModulePreferences.DEFAULT_STATUS_SCROLL_SPEED.toFloat()
     private var lastScrollStepAt = 0L
+
+    /** 本轮滚动的帧间隔统计：用来确认卡顿是自家绘制还是主线程被别处占住。 */
+    private var scrollFrameCount = 0
+    private var scrollFrameSumMs = 0L
+    private var scrollFrameMaxMs = 0L
+    private var scrollFrameSlow = 0
     private var fullText = ""
     private var shownAt = 0L
     private var displayRounds = 1
@@ -1476,6 +1482,10 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             // 进场即滚：停留会看起来像掉了一帧。
             scrollOffset = HorizontalTickerMotion.clampOffset(ticker.offsetX, measuredTextWidth)
             lastScrollStepAt = SystemClock.uptimeMillis()
+            scrollFrameCount = 0
+            scrollFrameSumMs = 0L
+            scrollFrameMaxMs = 0L
+            scrollFrameSlow = 0
         }
         scrollOffset = HorizontalTickerMotion.clampOffset(scrollOffset, measuredTextWidth)
         ticker.offsetX = scrollOffset
@@ -1485,6 +1495,27 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
     private fun stopScroll() {
         scrollActive = false
         Choreographer.getInstance().removeFrameCallback(scrollFrame)
+        logScrollFrameStats()
+    }
+
+    /**
+     * 本轮滚动的帧间隔统计（诊断模式开启时输出）。
+     *
+     * 用来区分「我们自己画得慢」和「SystemUI 主线程被别处占住」：
+     * 平均/最大值都接近 vsync 间隔 → 卡顿不在这条滚动链路里。
+     */
+    private fun logScrollFrameStats() {
+        val count = scrollFrameCount
+        if (count <= 0) return
+        val avg = scrollFrameSumMs / count
+        ModuleLog.debug("BubbleNotify") {
+            "STATUS_TICKER_FRAME_STATS_n" + count + "_avg" + avg +
+                "_max" + scrollFrameMaxMs + "_over20_" + scrollFrameSlow
+        }
+        scrollFrameCount = 0
+        scrollFrameSumMs = 0L
+        scrollFrameMaxMs = 0L
+        scrollFrameSlow = 0
     }
 
     /** 逐帧回调对齐 vsync：比 postDelayed(16) 少一次唤醒抖动。 */
@@ -1512,6 +1543,10 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         val timestamp = SystemClock.uptimeMillis()
         val elapsed = Math.max(1L, timestamp - lastScrollStepAt)
         lastScrollStepAt = timestamp
+        scrollFrameCount++
+        scrollFrameSumMs += elapsed
+        if (elapsed > scrollFrameMaxMs) scrollFrameMaxMs = elapsed
+        if (elapsed > 20L) scrollFrameSlow++
         // 卡顿后不追帧：按固定帧预算推进。真实间隔超过预算时宁可整体慢一点，
         // 也不要在恢复的第一帧把积压的位移一次性推过去（那一跳比慢一帧更刺眼）。
         if (elapsed > STALL_LOG_MS) {

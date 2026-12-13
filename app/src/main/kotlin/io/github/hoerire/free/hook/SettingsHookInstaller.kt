@@ -210,7 +210,7 @@ internal class SettingsHookInstaller(
 
     private fun handleFragment(fragment: Any?) {
         val fragmentName = fragment?.javaClass?.name ?: return
-        // 偏好树只在详细日志开启时展开：正常使用时不在设置进程里产生诊断输出。
+        // 偏好树只在诊断模式开启时展开：正常使用时不在设置进程里产生诊断输出。
         if (configuration.snapshot.verboseLogEnabled && dumped.add(fragmentName)) {
             dumpTree(fragment)
         }

@@ -44,7 +44,7 @@ internal class FlexibleWindowLimitHook(
         total += installOn(classLoader, UTILS_CLASS)
         val cached = installCachedLimitSync(classLoader)
         val ceiling = installEvictionCeilingRelief(classLoader)
-        // 用 ModuleLog.install：不受「详细日志」开关影响，开机每个进程只留这一行，
+        // 用 ModuleLog.install：不受「诊断模式」开关影响，开机每个进程只留这一行，
         // 厂商改了接口名也能从这里看出来。
         ModuleLog.install("ZOOM_LIMIT_INSTALLED_" + total + "_cache" + cached + "_ceiling" + ceiling)
         // 开机那行常常随缓冲区轮转丢掉，第一次开小窗时再补一份完整小结。

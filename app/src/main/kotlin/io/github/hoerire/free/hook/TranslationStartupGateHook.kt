@@ -64,7 +64,7 @@ internal class TranslationStartupGateHook(
         }
     }
 
-    /** 放行本身属于成功路径：只在「详细日志」打开时输出，避免每次翻译都刷 WARN。 */
+    /** 放行本身属于成功路径：只在「诊断模式」打开时输出，避免每次翻译都刷 WARN。 */
     private fun verbose(code: String) {
         if (io.github.hoerire.free.log.VerboseLog.enabled) logger(Log.DEBUG, code, null)
     }

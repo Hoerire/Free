@@ -138,7 +138,7 @@ internal class SystemServerGestureMonitor(
      */
     private fun dispatch(event: MotionEvent, pilferMethod: Method): Boolean {
         val startedAt = android.os.SystemClock.uptimeMillis()
-        // 诊断计数器：只累加，不输出。真正要看时再开「详细日志」。
+        // 诊断计数器：只累加，不输出。真正要看时再开「诊断模式」。
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> downCount++
             MotionEvent.ACTION_MOVE -> moveCount++

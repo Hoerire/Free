@@ -210,7 +210,7 @@ internal class ColorOsAllAppsContent(loader: ClassLoader, target: ColorOsSidebar
                         val aligned =
                             index != null && item != null && list != null &&
                                 index in list.indices && list[index] === item
-                        // 详细日志：还原一次点击的完整上下文。搜索后索引与 currentDataList
+                        // 诊断模式：还原一次点击的完整上下文。搜索后索引与 currentDataList
                         // 对不上时按索引分发会打开错误条目（点搜索结果却打开收藏组第一条），
                         // 这里把 index / 实际条目 / 是否对齐 / 当前搜索词全部打出来。
                         val query = currentQuery()
@@ -455,7 +455,7 @@ internal class ColorOsAllAppsContent(loader: ClassLoader, target: ColorOsSidebar
         }
     }
 
-    /** 详细日志：面板里的工具/快捷方式启动结果。 */
+    /** 诊断模式：面板里的工具/快捷方式启动结果。 */
     private fun panelLog(code: String) {
         io.github.hoerire.free.log.ModuleLog.debug("FFLAUNCH") { code }
     }

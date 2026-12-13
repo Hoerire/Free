@@ -544,7 +544,7 @@ internal class CornerRadialOverlayView(
                 label = "dockY",
             )
         androidx.compose.runtime.SideEffect { exitAnimationsEnabled = animationsEnabled }
-        // 诊断：进场动画是否真的在跑（仅详细日志时输出）。
+        // 诊断：进场动画是否真的在跑（仅诊断模式时输出）。
         remember(animationsEnabled, motionScale) {
             io.github.hoerire.free.log.ModuleLog.debug(
                 "ANIM",

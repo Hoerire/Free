@@ -409,7 +409,7 @@ internal class OutsideTapCloseHookInstaller(
                 if (!floatExit) {
                     WindowMuteEvents.windowClosed(taskIdOfStrategy(strategy))
                 }
-                // ColorOS 17 收贴边时交来的策略类偶尔不是浮动策略，只在详细日志里留痕。
+                // ColorOS 17 收贴边时交来的策略类偶尔不是浮动策略，只在诊断模式里留痕。
                 if (strategy != null && !floatExit && VerboseLog.enabled) {
                     ModuleLog.debug { "ZOOM_EXIT_NOT_FLOAT_" + strategy.javaClass.simpleName }
                 }
@@ -700,7 +700,7 @@ private class OutsideTapRuntime(
      * 计算本次要写回系统的触摸区。
      *
      * 返回值里的 region 已经包含原触摸区与「窗外区域」的并集；返回 null 表示这次不改写。
-     * 每个放弃分支都带一个原因码，排障时能从详细日志直接看出是哪道闸门挡下的。
+     * 每个放弃分支都带一个原因码，排障时能从诊断模式直接看出是哪道闸门挡下的。
      */
     fun planRegion(
         caption: Any,
@@ -749,7 +749,7 @@ private class OutsideTapRuntime(
         return TouchPlan(task, combined)
     }
 
-    /** 放弃这次保护：清掉任务标记，并留下放弃原因（仅详细日志）。 */
+    /** 放弃这次保护：清掉任务标记，并留下放弃原因（仅诊断模式）。 */
     private fun abandon(caption: Any, reason: String = ""): TouchPlan? {
         if (reason.isNotEmpty()) diag { "REGION_FAIL_" + reason }
         val task = members.captionTask.get(caption)
@@ -812,7 +812,7 @@ private class OutsideTapRuntime(
             .onFailure { failure -> onFailure("OUTSIDE_TAP_REFRESH_FAILED", failure) }
     }
 
-    /** 排障日志：详细日志关闭时，连字符串拼接一起跳过。 */
+    /** 排障日志：诊断模式关闭时，连字符串拼接一起跳过。 */
     private fun diag(message: () -> String) {
         ModuleLog.debug(DIAG_TAG, message)
     }

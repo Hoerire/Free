@@ -324,7 +324,7 @@ internal class ActivityStarterZoomInjector(
     }
 
     /**
-     * 启动来源探针：只读，不改写任何字段，仅在「详细日志」开启时输出一行。
+     * 启动来源探针：只读，不改写任何字段，仅在「诊断模式」开启时输出一行。
      *
      * 记录发起包、uid、解析出的目标、action、PendingIntent/resultTo/grants 标志与 intent flags，
      * 排障时据此判断某次启动是否应当被接管。
