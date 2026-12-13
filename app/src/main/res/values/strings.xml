@@ -103,7 +103,6 @@
     <string name="blacklist_empty_title">还没有添加应用</string>
     <string name="blacklist_empty_summary">加入排除列表的应用，在前台时停用模块全部功能，包括菜单与灵动小窗改写</string>
     <string name="blacklist_remove_action">移除</string>
-    <string name="blacklist_added">已加入</string>
     <string name="zoom_excluded_title">禁用浮窗</string>
     <string name="zoom_excluded_summary">列表内应用不会被浮窗打开</string>
     <string name="zoom_excluded_screen_title">禁用浮窗</string>
@@ -181,7 +180,6 @@
     <string name="zoom_scene_control_center">控制中心</string>
     <string name="zoom_scene_inter_app">应用跳转</string>
     <string name="zoom_scene_clipboard">复制链接</string>
-    <string name="zoom_scene_excluded_added">已排除</string>
     <string name="hide_zoom_in_recents_title">隐藏卡片</string>
     <string name="hide_zoom_in_recents_summary">隐藏小窗的多任务卡片</string>
     <string name="auto_close_window_title">自动收窗</string>

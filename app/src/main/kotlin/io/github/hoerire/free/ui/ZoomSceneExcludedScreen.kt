@@ -1,10 +1,7 @@
 package io.github.hoerire.free.ui
 
-import android.graphics.Bitmap
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -12,7 +9,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.hoerire.free.R
@@ -20,15 +16,14 @@ import io.github.hoerire.free.apps.SelectableEntry
 import io.github.hoerire.free.config.PinnedTarget
 import io.github.hoerire.free.config.ZoomScenario
 import io.github.hoerire.free.framework.FrameworkConnectionState
+import io.github.hoerire.free.ui.component.AppEntryRow
 import io.github.hoerire.free.ui.component.BasicComponent
 import io.github.hoerire.free.ui.component.FreeTextField
 import io.github.hoerire.free.ui.component.ListChoicePreference
 import io.github.hoerire.free.ui.component.PreferenceIcon
 import io.github.hoerire.free.ui.component.SectionTitle
 import io.github.hoerire.free.ui.component.SettingsGroup
-import io.github.hoerire.free.ui.theme.FreeUI
 import io.github.hoerire.free.ui.component.FreeIcons
-import io.github.hoerire.free.ui.component.FreeText
 
 /**
  * 轻量打开的场景排除。
@@ -106,22 +101,12 @@ internal fun ZoomSceneExcludedScreen(
                     else ->
                         candidates.forEach { entry ->
                             val included = entry.pkg in excluded
-                            BasicComponent(
+                            AppEntryRow(
                                 title = entry.title,
-                                summary = entry.pkg,
-                                startAction = { SceneRowIcon(entry.glyph) },
-                                endActions =
-                                    if (included) {
-                                        {
-                                            FreeText(
-                                                text = stringResource(R.string.zoom_scene_excluded_added),
-                                                style = FreeUI.textStyles.bodyS,
-                                                color = FreeUI.colors.primary,
-                                            )
-                                        }
-                                    } else {
-                                        null
-                                    },
+                                packageName = entry.pkg,
+                                entry = entry,
+                                added = included,
+                                enabled = enabled,
                                 onClick = {
                                     if (enabled) {
                                         onZoomSceneExcludedChange(
@@ -155,12 +140,3 @@ private fun sceneName(scenario: ZoomScenario): String =
         },
     )
 
-@Composable
-private fun SceneRowIcon(icon: Bitmap?) {
-    if (icon == null) return
-    Image(
-        bitmap = icon.asImageBitmap(),
-        contentDescription = null,
-        modifier = Modifier.padding(end = 6.dp).size(32.dp),
-    )
-}

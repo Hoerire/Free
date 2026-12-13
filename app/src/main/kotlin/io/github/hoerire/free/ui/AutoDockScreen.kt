@@ -52,6 +52,5 @@ internal fun AutoDockPickerScreen(
         packages = state.settings.autoDockPackages,
         onChange = onAutoDockPackagesChange,
         title = stringResource(R.string.auto_dock_add_action),
-        addedLabel = stringResource(R.string.blacklist_added),
     )
 }

@@ -56,6 +56,7 @@ import io.github.hoerire.free.config.PinnedTargetCodec
 import io.github.hoerire.free.config.RadialGroup
 import io.github.hoerire.free.config.RadialGroupSide
 import io.github.hoerire.free.framework.FrameworkConnectionState
+import io.github.hoerire.free.ui.component.AppEntryRow
 import io.github.hoerire.free.ui.component.BasicComponent
 import io.github.hoerire.free.ui.component.FreeBottomSheet
 import io.github.hoerire.free.ui.component.FreeTextField
@@ -385,9 +386,9 @@ internal fun PinnedAppsScreen(
                             val added = app.pinned in addedSet
                             // 同一个应用/工具只能属于一组：另一组已有的条目在这里直接拦住。
                             val conflict = !added && app.pinned in otherSet
-                            BasicComponent(
+                            AppEntryRow(
                                 title = app.title,
-                                summary =
+                                packageName =
                                     if (conflict) {
                                         stringResource(
                                             R.string.pinned_in_other_group,
@@ -396,20 +397,8 @@ internal fun PinnedAppsScreen(
                                     } else {
                                         app.pkg
                                     },
-                                startAction = { AppIcon(app) },
-                                endActions =
-                                    if (added) {
-                                        {
-                                            FreeIcon(
-                                                spec = FreeIcons.Check,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(20.dp),
-                                                tint = FreeUI.colors.primary,
-                                            )
-                                        }
-                                    } else {
-                                        null
-                                    },
+                                icon = { AppIcon(app) },
+                                added = added,
                                 onClick = {
                                     val updated =
                                         if (added) {

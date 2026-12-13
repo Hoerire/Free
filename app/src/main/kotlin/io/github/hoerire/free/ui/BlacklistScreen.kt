@@ -1,6 +1,5 @@
 package io.github.hoerire.free.ui
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -14,20 +13,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.hoerire.free.R
 import io.github.hoerire.free.apps.SelectableEntry
 import io.github.hoerire.free.config.PinnedTarget
 import io.github.hoerire.free.framework.FrameworkConnectionState
+import io.github.hoerire.free.ui.component.AppEntryRow
 import io.github.hoerire.free.ui.component.BasicComponent
 import io.github.hoerire.free.ui.component.FreeTextField
 import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.theme.FreeUI
 import io.github.hoerire.free.ui.component.FreeIcon
 import io.github.hoerire.free.ui.component.FreeIcons
-import io.github.hoerire.free.ui.component.FreeText
 
 /**
  * 包名列表页：排除列表与「禁用浮窗」共用这一套骨架，只有文案与数据源不同。
@@ -80,11 +78,12 @@ internal fun PackageListScreen(
                 } else {
                     blacklist.forEach { pkg ->
                         val entry = byPackage[pkg]
-                        BasicComponent(
+                        AppEntryRow(
                             title = entry?.title ?: pkg,
-                            summary = pkg,
-                            startAction = { EntryIcon(entry) },
-                            endActions = {
+                            packageName = pkg,
+                            entry = entry,
+                            enabled = enabled,
+                            trailing = {
                                 Box(
                                     modifier =
                                         Modifier
@@ -173,7 +172,6 @@ internal fun PackagePickerScreen(
     packages: List<String>,
     onChange: (List<String>) -> Unit,
     title: String,
-    addedLabel: String,
 ) {
     val blacklist = packages
     val enabled = state.settingsEditable
@@ -219,21 +217,13 @@ internal fun PackagePickerScreen(
                 } else {
                     candidates.forEach { entry ->
                         val added = entry.pkg in blacklist
-                        BasicComponent(
+                        AppEntryRow(
                             title = entry.title,
-                            summary = entry.pkg,
-                            startAction = { EntryIcon(entry) },
-                            endActions = {
-                                if (added) {
-                                    FreeText(
-                                        text = addedLabel,
-                                        style = FreeUI.textStyles.bodyS,
-                                        color = FreeUI.colors.primary,
-                                    )
-                                }
-                            },
+                            packageName = entry.pkg,
+                            entry = entry,
+                            added = added,
+                            enabled = enabled,
                             onClick = {
-                                if (!enabled) return@BasicComponent
                                 onChange(
                                     if (added) {
                                         blacklist - entry.pkg
@@ -267,7 +257,6 @@ internal fun BlacklistPickerScreen(
         packages = state.settings.blacklistPackages,
         onChange = onBlacklistChange,
         title = stringResource(R.string.blacklist_add_action),
-        addedLabel = stringResource(R.string.blacklist_added),
     )
 }
 
@@ -288,17 +277,6 @@ internal fun ZoomExcludedPickerScreen(
         packages = state.settings.zoomExcludedPackages,
         onChange = onZoomExcludedChange,
         title = stringResource(R.string.zoom_excluded_add_action),
-        addedLabel = stringResource(R.string.blacklist_added),
-    )
-}
-
-@Composable
-private fun EntryIcon(entry: SelectableEntry?) {
-    if (entry == null) return
-    Image(
-        bitmap = entry.glyph.asImageBitmap(),
-        contentDescription = null,
-        modifier = Modifier.padding(end = 6.dp).size(32.dp),
     )
 }
 
@@ -343,7 +321,6 @@ internal fun PanelHiddenPickerScreen(
         packages = state.settings.panelHiddenPackages,
         onChange = onPanelHiddenChange,
         title = stringResource(R.string.panel_hidden_add_action),
-        addedLabel = stringResource(R.string.blacklist_added),
     )
 }
 

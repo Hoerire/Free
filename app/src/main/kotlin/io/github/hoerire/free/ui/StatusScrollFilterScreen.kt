@@ -1,7 +1,5 @@
 package io.github.hoerire.free.ui
 
-import android.graphics.Bitmap
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -16,7 +14,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -26,6 +23,8 @@ import io.github.hoerire.free.apps.SelectableEntry
 import io.github.hoerire.free.bubble.CloneApp
 import io.github.hoerire.free.config.PinnedTarget
 import io.github.hoerire.free.framework.FrameworkConnectionState
+import io.github.hoerire.free.ui.component.AppEntryBitmapIcon
+import io.github.hoerire.free.ui.component.AppEntryRow
 import io.github.hoerire.free.ui.component.BasicComponent
 import io.github.hoerire.free.ui.component.FreeTextField
 import io.github.hoerire.free.ui.component.SettingsGroup
@@ -82,13 +81,14 @@ internal fun StatusScrollFilterScreen(
                     )
                 } else {
                     excluded.forEach { key ->
-                        val icon =
-                            cloneByKey[key]?.icon ?: appByPackage[key.substringBefore('#')]?.glyph
-                        BasicComponent(
+                        val clone = cloneByKey[key]
+                        AppEntryRow(
                             title = rowTitle(key, appByPackage, cloneByKey, cloneIndexByKey),
-                            summary = key,
-                            startAction = { FilterRowIcon(icon) },
-                            endActions = {
+                            packageName = key,
+                            entry = if (clone == null) appByPackage[key.substringBefore('#')] else null,
+                            icon = clone?.let { { AppEntryBitmapIcon(it.icon) } },
+                            enabled = enabled,
+                            trailing = {
                                 Box(
                                     modifier =
                                         Modifier
@@ -185,24 +185,13 @@ internal fun StatusScrollFilterPickerScreen(
                         )
                     else ->
                         mainCandidates.forEach { entry ->
-                            BasicComponent(
+                            AppEntryRow(
                                 title = entry.title,
-                                summary = entry.pkg,
-                                startAction = { FilterRowIcon(entry.glyph) },
-                                endActions = if (entry.pkg in excluded) {
-                                    {
-                                        FreeText(
-                                            text = stringResource(R.string.blacklist_added),
-                                            style = FreeUI.textStyles.bodyS,
-                                            color = FreeUI.colors.primary,
-                                        )
-                                    }
-                                } else {
-                                    null
-                                },
-                                onClick = {
-                                    if (enabled) toggle(entry.pkg)
-                                },
+                                packageName = entry.pkg,
+                                entry = entry,
+                                added = entry.pkg in excluded,
+                                enabled = enabled,
+                                onClick = { if (enabled) toggle(entry.pkg) },
                             )
                         }
                 }
@@ -222,29 +211,18 @@ internal fun StatusScrollFilterPickerScreen(
             item(key = "clones") {
                 SettingsGroup(modifier = Modifier.fillMaxWidth()) {
                     cloneCandidates.forEach { clone ->
-                        BasicComponent(
+                        AppEntryRow(
                             title =
                                 stringResource(
                                     R.string.bubble_clone_label,
                                     clone.label,
                                     cloneIndexByKey[clone.key] ?: 1,
                                 ),
-                            summary = clone.key,
-                            startAction = { FilterRowIcon(clone.icon) },
-                            endActions = if (clone.key in excluded) {
-                                {
-                                    FreeText(
-                                        text = stringResource(R.string.blacklist_added),
-                                        style = FreeUI.textStyles.bodyS,
-                                        color = FreeUI.colors.primary,
-                                    )
-                                }
-                            } else {
-                                null
-                            },
-                            onClick = {
-                                if (enabled) toggle(clone.key)
-                            },
+                            packageName = clone.key,
+                            icon = { AppEntryBitmapIcon(clone.icon) },
+                            added = clone.key in excluded,
+                            enabled = enabled,
+                            onClick = { if (enabled) toggle(clone.key) },
                         )
                     }
                 }
@@ -276,12 +254,3 @@ private fun cloneIndexes(clones: List<CloneApp>): Map<String, Int> =
         }
         .toMap()
 
-@Composable
-private fun FilterRowIcon(icon: Bitmap?) {
-    if (icon == null) return
-    Image(
-        bitmap = icon.asImageBitmap(),
-        contentDescription = null,
-        modifier = Modifier.padding(end = 6.dp).size(32.dp),
-    )
-}

@@ -32,6 +32,7 @@ import io.github.hoerire.free.bubble.CloneApp
 import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.config.ModuleSettingsSnapshot
 import io.github.hoerire.free.framework.FrameworkConnectionState
+import io.github.hoerire.free.ui.component.AppEntryRow
 import io.github.hoerire.free.ui.component.BasicComponent
 import io.github.hoerire.free.ui.component.FreeBottomSheet
 import io.github.hoerire.free.ui.component.FreeTextField
@@ -676,29 +677,11 @@ internal fun BubblePickerSheet(
                 }
             LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 12.dp)) {
                 items(mainCandidates, key = { "pick:" + it.pkg }) { entry ->
-                    val checked = entry.pkg in selectedMain
-                    BasicComponent(
+                    AppEntryRow(
                         title = entry.title,
-                        summary = entry.pkg,
-                        startAction = {
-                            Image(
-                                bitmap = entry.glyph.asImageBitmap(),
-                                contentDescription = null,
-                                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)),
-                            )
-                        },
-                        endActions = if (checked) {
-                            {
-                                FreeIcon(
-                                    spec = FreeIcons.Check,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp),
-                                    tint = FreeUI.colors.primary,
-                                )
-                            }
-                        } else {
-                            null
-                        },
+                        packageName = entry.pkg,
+                        entry = entry,
+                        added = entry.pkg in selectedMain,
                         onClick = { onToggleMain(entry.pkg) },
                     )
                 }
@@ -714,33 +697,21 @@ internal fun BubblePickerSheet(
                         )
                     }
                     items(cloneCandidates, key = { "clone-pick:" + it.key }) { clone ->
-                        val checked = clone.key in selectedClones
-                        BasicComponent(
+                        AppEntryRow(
                             title =
                                 stringResource(
                                     R.string.bubble_clone_label,
                                     clone.label,
                                     cloneIndexByKey[clone.key] ?: 1,
                                 ),
-                            summary = clone.key,
-                            startAction = {
+                            packageName = clone.key,
+                            icon = {
                                 BubbleAppIcon(
                                     icon = clone.icon,
                                     cloneNumber = cloneIndexByKey[clone.key] ?: 1,
                                 )
                             },
-                            endActions = if (checked) {
-                                {
-                                    FreeIcon(
-                                        spec = FreeIcons.Check,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(20.dp),
-                                        tint = FreeUI.colors.primary,
-                                    )
-                                }
-                            } else {
-                                null
-                            },
+                            added = clone.key in selectedClones,
                             onClick = { onToggleClone(clone.key) },
                         )
                     }

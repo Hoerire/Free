@@ -53,6 +53,5 @@ internal fun DragUnlockPickerScreen(
         packages = state.settings.dragUnlockPackages,
         onChange = onDragUnlockPackagesChange,
         title = stringResource(R.string.drag_unlock_add_action),
-        addedLabel = stringResource(R.string.blacklist_added),
     )
 }
