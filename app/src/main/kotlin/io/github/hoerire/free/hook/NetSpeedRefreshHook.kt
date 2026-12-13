@@ -81,17 +81,22 @@ internal class NetSpeedRefreshHook(
     private val visibleFields = HashMap<Class<*>, Cached<Field>>()
 
     private var applyFailureLogged = false
+
+    /** 上一轮刷新的耗时（毫秒）：和滚动停顿对时间戳用。 */
+    private var tickCostMs = 0L
     private var noViewLogged = false
 
     private val tick =
         object : Runnable {
             override fun run() {
                 if (!enabled) return
+                val started = SystemClock.uptimeMillis()
                 runCatching {
                     if (sample()) repaint()
                 }.onFailure {
                     ModuleLog.warn("NET_SPEED_TICK_FAILED", it)
                 }
+                tickCostMs = SystemClock.uptimeMillis() - started
                 handler.postDelayed(this, INTERVAL_MS)
             }
         }
@@ -329,7 +334,7 @@ internal class NetSpeedRefreshHook(
             "NET_SPEED_TICK_s" + speedBps + "_n" + views.size + "_a" + applied +
                 "_sh" + visibleCount() +
                 "_v" + views.keys.count { it.visibility == View.VISIBLE } +
-                "_w" + maxCellWidth
+                "_w" + maxCellWidth + "_ms" + tickCostMs
         }
     }
 

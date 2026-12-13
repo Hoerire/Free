@@ -1555,6 +1555,10 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         scrollFrameSumMs += elapsed
         if (elapsed > scrollFrameMaxMs) scrollFrameMaxMs = elapsed
         if (elapsed > 20L) scrollFrameSlow++
+        if (elapsed >= 30L) {
+            // 记下每一次明显的停顿：和别的周期任务（例如网速刷新）对时间戳就能定位来源。
+            ModuleLog.debug("BubbleNotify") { "STATUS_TICKER_SLOW_FRAME_" + elapsed }
+        }
         // 卡顿后不追帧：按固定帧预算推进。真实间隔超过预算时宁可整体慢一点，
         // 也不要在恢复的第一帧把积压的位移一次性推过去（那一跳比慢一帧更刺眼）。
         if (elapsed > STALL_LOG_MS) {
