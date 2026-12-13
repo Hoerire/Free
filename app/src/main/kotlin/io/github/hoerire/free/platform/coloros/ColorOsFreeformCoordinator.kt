@@ -1681,9 +1681,42 @@ internal class ColorOsFreeformCoordinator(
         debug("SYSTEM_PANEL_FOCUS_" + (packageName ?: "none") + "#" + userId)
     }
 
-    /** 任务所属用户：分身任务在独立用户下，包名与主应用相同。 */
-    private fun userIdOf(task: Any): Int =
-        runCatching { task.javaClass.getField("userId").getInt(task) }.getOrDefault(0)
+    /**
+     * 任务所属用户：分身任务在独立用户下，包名与主应用相同。
+     *
+     * WM 的 Task 没有公开的 userId 字段（那是 TaskInfo 的），早先只读 `userId` 会一直拿到 0，
+     * 于是分身被当成主用户：主应用全屏时能认出分身（用户来自面板条目 key），
+     * 分身全屏时点主应用却会把分身切成小窗。这里按 Task → ActivityRecord 的顺序找。
+     */
+    /** 主用户之外的每个用户占用一段 uid 区间（UserHandle.PER_USER_RANGE）。 */
+    private val perUserOffset = 100_000
+
+    /** 从 Task 上取顶层 ActivityRecord 的入口，按可靠性排序。 */
+    private val activityOfTask =
+        listOf("getTopActivity", "getRootActivity", "topRunningActivity", "getTopNonFinishingActivity")
+
+    private fun userIdOf(task: Any): Int {
+        runCatching { task.javaClass.getField("userId").getInt(task) }
+            .getOrNull()
+            ?.let { return it }
+        (OemReflection.readField(task, "mUserId") as? Int)?.let { return it }
+        for (name in activityOfTask) {
+            val record =
+                runCatching { OemReflection.requireMethod(task.javaClass, name, 0).invoke(task) }
+                    .getOrNull()
+                    ?: continue
+            (OemReflection.readField(record, "mUserId") as? Int)?.let { return it }
+            val info =
+                OemReflection.readField(record, "info")
+                    ?: OemReflection.readField(record, "mActivityInfo")
+            val appInfo = info?.let { OemReflection.readField(it, "applicationInfo") }
+            val uid = appInfo?.let { OemReflection.readField(it, "uid") as? Int } ?: continue
+            // uid → 用户：UserHandle.getUserId 是隐藏 API，直接按每用户区间折算。
+            return uid / perUserOffset
+        }
+        return 0
+    }
+
 
     override fun onMorePanelRequested() {
         debug("SYSTEM_MORE_PANEL_REQUESTED")

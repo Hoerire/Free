@@ -48,6 +48,9 @@ private const val ICON_RASTER_PX = 72
 /** 帧间隔超过这么久才记一条卡顿诊断：60/120Hz 的正常间隔不会刷屏。 */
 private const val STALL_LOG_MS = 80L
 
+/** 量字符宽度的分块大小：一次交给系统一整块，避免逐字调用。 */
+private const val WIDTH_CHUNK = 256
+
 /**
  * 融入状态栏的滚动通知组件（类似 lyricon 的状态栏歌词）。
  * 不创建独立浮层，而是直接以子视图插入状态栏通知区，并替换时钟位置：
@@ -238,12 +241,18 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
 
         // 文字预渲染成位图切片：滚动时每帧只对可见的一两片做 drawBitmap，
         // 不再逐帧走字形排版；超长文本切成多片，不会退回逐帧 drawText。
-        private var textTiles: Array<Bitmap> = emptyArray()
+        private var textTiles: Array<Bitmap?> = emptyArray()
         private var rasterSource: String = ""
         private var rasterTextSize = -1f
         private var rasterColor = 0
         private var rasterHeight = -1
         private var rasterTypeface: Typeface? = null
+
+        // 位图切片放不下的超长文本：只画与视口相交的那一段字符，每帧成本与总长无关。
+        private var charWidths: FloatArray? = null
+        private var widthsSource: String = ""
+        private var widthsTextSize = -1f
+        private var widthsTypeface: Typeface? = null
 
         /** 图标占用的横向宽度（图标 + 与文字的间距）；没有图标时为 0。 */
         fun iconSlot(): Int = if (icon == null) 0 else iconSize() + dp(4f)
@@ -259,23 +268,24 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
 
         fun refreshWidth() {
             textWidth = if (text.isEmpty()) 0f else paint.measureText(text)
-            // 文本或字号变了就丢掉旧位图，下次绘制时重建。
+            // 文本或字号变了就丢掉旧位图与宽度表，下次绘制时重建。
             recycleTiles()
+            charWidths = null
         }
 
         /** 丢掉已预渲染的文字切片（文本/字号/颜色/高度/字体变化时调用）。 */
         private fun recycleTiles() {
-            for (tile in textTiles) runCatching { tile.recycle() }
+            for (tile in textTiles) tile?.let { runCatching { it.recycle() } }
             textTiles = emptyArray()
         }
 
         /**
-         * 把整条文字预渲染成若干位图切片（按当前颜色/字号/高度）。
+         * 准备切片槽位（不分配位图）：文本/字号/颜色/高度/字体一变就丢掉旧切片。
          *
-         * 滚动时每帧只对可见的那一两片做绘制；超长文本切成多片，
-         * 不再退回逐帧的字形排版——那正是超长通知偶发卡顿的来源。
+         * 真正的位图在 [tileAt] 里按需生成——超长文本一次铺满二十多张位图，
+         * 会在主线程上造成一次可见的停顿（滚着滚着顿一下）。
          */
-        private fun ensureTextTiles(): Boolean {
+        private fun prepareTiles(): Boolean {
             val valid =
                 textTiles.isNotEmpty() && rasterSource == text &&
                     rasterTextSize == paint.textSize && rasterColor == paint.color &&
@@ -285,6 +295,26 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             if (text.isEmpty() || height <= 0 || textWidth <= 0f) return false
             val count = TextRasterTiles.tileCount(textWidth)
             if (count <= 0) return false
+            textTiles = arrayOfNulls(count)
+            rasterSource = text
+            rasterTextSize = paint.textSize
+            rasterColor = paint.color
+            rasterHeight = height
+            rasterTypeface = paint.typeface
+            return true
+        }
+
+        /** 第 [index] 片：用到才生成，之后复用。 */
+        private fun tileAt(index: Int): Bitmap? {
+            textTiles.getOrNull(index)?.let { return it }
+            if (index < 0 || index >= textTiles.size) return null
+            val width = TextRasterTiles.tileWidth(textWidth, index)
+            if (width <= 0) return null
+            val started = SystemClock.uptimeMillis()
+            val bmp =
+                runCatching { Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888) }
+                    .getOrNull()
+                    ?: return null
             val rasterPaint =
                 Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = paint.color
@@ -292,33 +322,20 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
                     typeface = paint.typeface
                 }
             val metrics = rasterPaint.fontMetrics
-            val baseline = height / 2f - (metrics.ascent + metrics.descent) / 2f
-            val tiles = ArrayList<Bitmap>(count)
-            for (index in 0 until count) {
-                val width = TextRasterTiles.tileWidth(textWidth, index)
-                if (width <= 0) break
-                val bmp =
-                    runCatching {
-                        Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                    }.getOrNull()
-                if (bmp == null) {
-                    // 分配失败：全部丢掉，退回逐帧绘制，保证文字不消失。
-                    for (tile in tiles) runCatching { tile.recycle() }
-                    return false
-                }
-                // 每片只负责自己那一段：把画布左移切片起点，再整条画上去。
-                val canvas = Canvas(bmp)
-                canvas.translate(-(index * TextRasterTiles.TILE_PX).toFloat(), 0f)
-                canvas.drawText(text, 1f, baseline, rasterPaint)
-                tiles.add(bmp)
+            val canvas = Canvas(bmp)
+            canvas.translate(-(index * TextRasterTiles.TILE_PX).toFloat(), 0f)
+            canvas.drawText(
+                text,
+                1f,
+                height / 2f - (metrics.ascent + metrics.descent) / 2f,
+                rasterPaint,
+            )
+            textTiles[index] = bmp
+            ModuleLog.debug("BubbleNotify") {
+                "STATUS_TICKER_RASTER_TILE_" + index +
+                    "_" + (SystemClock.uptimeMillis() - started) + "ms"
             }
-            textTiles = tiles.toTypedArray()
-            rasterSource = text
-            rasterTextSize = paint.textSize
-            rasterColor = paint.color
-            rasterHeight = height
-            rasterTypeface = paint.typeface
-            return textTiles.isNotEmpty()
+            return bmp
         }
 
         /** 渐隐遮罩缓存：只在宽度/两端渐隐宽度/文字颜色变化时重建。 */
@@ -341,7 +358,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             }
             if (text.isEmpty()) return
             val textLeft = paddingLeft + slot
-            val tiled = ensureTextTiles()
+            val tiled = prepareTiles()
             canvas.save()
             canvas.clipRect(
                 textLeft.toFloat(),
@@ -363,26 +380,113 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
                         width.toFloat(),
                         textTiles.size,
                     )
-                for (index in visible) {
-                    canvas.drawBitmap(
-                        textTiles[index],
-                        baseX + index * TextRasterTiles.TILE_PX,
-                        0f,
-                        paint,
-                    )
+                if (!visible.isEmpty()) {
+                    var ready = true
+                    for (index in visible) {
+                        if (tileAt(index) == null) {
+                            ready = false
+                            break
+                        }
+                    }
+                    if (ready) {
+                        for (index in visible) {
+                            canvas.drawBitmap(
+                                textTiles[index]!!,
+                                baseX + index * TextRasterTiles.TILE_PX,
+                                0f,
+                                paint,
+                            )
+                        }
+                    } else {
+                        drawDirectText(canvas, textLeft)
+                    }
                 }
             } else {
-                // 极端情况（超长文本或位图分配失败）退回直接绘制，保证文字不消失。
-                if (baselineHeight != height || baselineTextSize != paint.textSize) {
-                    val metrics = paint.fontMetrics
-                    baselineY = height / 2f - (metrics.ascent + metrics.descent) / 2f
-                    baselineHeight = height
-                    baselineTextSize = paint.textSize
-                }
-                canvas.drawText(text, textLeft + offsetX, baselineY, paint)
+                drawWideText(canvas, textLeft)
             }
             if (shader != null) paint.shader = null
             canvas.restore()
+        }
+
+        /** 每个字符左缘的累计宽度；与切片缓存同一套失效条件。 */
+        private fun ensureCharWidths(): FloatArray? {
+            val cached = charWidths
+            if (cached != null && widthsSource == text && widthsTextSize == paint.textSize &&
+                widthsTypeface === paint.typeface
+            ) {
+                return cached
+            }
+            charWidths = null
+            if (text.isEmpty()) return null
+            val value = text
+            val widths = FloatArray(value.length + 1)
+            val chunk = FloatArray(WIDTH_CHUNK)
+            var index = 0
+            var total = 0f
+            while (index < value.length) {
+                val count = minOf(WIDTH_CHUNK, value.length - index)
+                paint.getTextWidths(value, index, index + count, chunk)
+                for (offset in 0 until count) {
+                    total += chunk[offset]
+                    widths[index + offset + 1] = total
+                }
+                index += count
+            }
+            charWidths = widths
+            widthsSource = value
+            widthsTextSize = paint.textSize
+            widthsTypeface = paint.typeface
+            ModuleLog.debug("BubbleNotify") {
+                "STATUS_TICKER_WIDE_TEXT_" + value.length + "chars"
+            }
+            return widths
+        }
+
+        /**
+         * 位图切片放不下的超长文字：只把与视口相交的那几十个字交给画布。
+         *
+         * 整条逐帧 drawText 会做整段字形排版——33k px 的通知就是这么「顿一下」的；
+         * 这里按累计宽度二分出可见字符范围，每帧成本与文本总长无关。
+         */
+        private fun drawWideText(canvas: Canvas, textLeft: Int) {
+            val widths = ensureCharWidths()
+            if (widths == null || widths.size < 2) {
+                drawDirectText(canvas, textLeft)
+                return
+            }
+            updateBaseline()
+            val viewLeft = -offsetX
+            val viewRight = viewLeft + (width - textLeft)
+            val range = TickerTextRange.visible(widths, viewLeft, viewRight)
+            if (range.isEmpty()) return
+            var start = range.first
+            var end = range.last + 1
+            // 别从 emoji 这种代理对中间切：切开了画出来就是半个方块。
+            if (start > 0 && Character.isLowSurrogate(text[start])) start--
+            if (end < text.length && Character.isHighSurrogate(text[end - 1])) end++
+            canvas.drawText(
+                text,
+                start,
+                end,
+                textLeft + offsetX + widths[start],
+                baselineY,
+                paint,
+            )
+        }
+
+        private fun updateBaseline() {
+            if (baselineHeight != height || baselineTextSize != paint.textSize) {
+                val metrics = paint.fontMetrics
+                baselineY = height / 2f - (metrics.ascent + metrics.descent) / 2f
+                baselineHeight = height
+                baselineTextSize = paint.textSize
+            }
+        }
+
+        /** 兜底：逐帧绘制整条文字（位图分配失败时用，保证文字不消失）。 */
+        private fun drawDirectText(canvas: Canvas, textLeft: Int) {
+            updateBaseline()
+            canvas.drawText(text, textLeft + offsetX, baselineY, paint)
         }
 
         /**
