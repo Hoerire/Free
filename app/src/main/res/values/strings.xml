@@ -294,6 +294,7 @@
     <string name="back_action">返回</string>
     <string name="cancel">取消</string>
 
+    <string name="about_title">关于</string>
     <string name="about_check_update_title">检查更新</string>
     <string name="about_check_update_summary_idle">从 GitHub 获取最新版本</string>
     <string name="about_check_update_summary_checking">正在检查</string>

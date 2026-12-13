@@ -12,8 +12,8 @@ internal object FreeTokens {
     /** 页面左右留白，与 COUI 卡片的外边距保持一致。 */
     val pageHorizontal = 16.dp
 
-    /** 同一分组内相邻卡片/行之间的间距。 */
-    val itemGap = 8.dp
+    /** 列表里相邻卡片之间的间距：卡片底色浅，靠间距分段，8dp 在浅色主题下几乎看不出来。 */
+    val itemGap = 12.dp
 
     /** 两个分组之间的间距：比 itemGap 大一档，形成视觉分段。 */
     val sectionGap = 16.dp

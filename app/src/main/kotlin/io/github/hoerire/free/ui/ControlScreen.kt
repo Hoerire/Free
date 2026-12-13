@@ -153,8 +153,12 @@ internal fun ControlScreen(
                 )
             },
         ) {
-            // 模块开关、框架服务与排除列表合成一张卡；连接状态在「框架服务」行里显示。
-            item(key = "module") {
+            // 首页整页只有一张卡：模块状态、排除列表与版本信息并在一起，
+            // 不再拆成两张卡——两张卡之间那道间距在浅色主题下只会显得突兀。
+            // 连接状态在「框架服务」行里显示。
+            item(key = "home") {
+                val info = remember { versionInfo() }
+                val uriHandler = LocalUriHandler.current
                 SettingsGroup(modifier = Modifier.fillMaxWidth()) {
                     RuntimeSettings(
                         state = state,
@@ -169,13 +173,6 @@ internal fun ControlScreen(
                         enabled = featuresEnabled,
                         startAction = { PreferenceIcon(Icons.Rounded.Block, featuresEnabled) },
                     )
-                }
-            }
-            item(key = "about") {
-                val info = remember { versionInfo() }
-                val uriHandler = LocalUriHandler.current
-                // 版本信息不再单起分组标题：内容本身就是一列只读信息，标题只占高度。
-                SettingsGroup(modifier = Modifier.fillMaxWidth()) {
                     BasicComponent(
                         title = stringResource(R.string.about_feedback_title),
                         summary = stringResource(R.string.about_feedback_summary),

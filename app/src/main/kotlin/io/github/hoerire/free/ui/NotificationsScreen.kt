@@ -132,7 +132,6 @@ internal fun NotificationsScreen(
                     item(key = "status_scroll") {
                         SettingsSection(
                             title = stringResource(R.string.status_scroll_title),
-                            first = true,
                         ) {
                             SwitchPreference(
                                 checked = state.settings.statusScrollEnabled,
@@ -419,31 +418,17 @@ internal fun NotificationsScreen(
 }
 
 /**
- * 两片之间的额外空白。
- *
- * 列表骨架已按 itemGap 排放条目，这里只补到 sectionGap，避免分片再写一个 dp 常量。
- */
-private val SectionExtraGap = FreeTokens.sectionGap - FreeTokens.itemGap
-
-/**
  * 一片分组 = 小标题 + 一张卡片，整体作为列表的一条。
  *
  * 标题和卡片绑在同一条里，滚动时不会出现标题还在上一屏、卡片已滑到下一屏的错位；
- * 片内的行距仍交给 COUI 卡片，片与片之间靠 sectionGap 拉开档位。
+ * 片内的行距仍交给 COUI 卡片，片与片之间与普通卡片一样由列表骨架的 itemGap 拉开。
  */
 @Composable
 private fun SettingsSection(
     title: String,
-    /** 首片贴列表顶部，其余各片前面补上分段间距。 */
-    first: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .then(if (first) Modifier else Modifier.padding(top = SectionExtraGap)),
-    ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
         SectionTitle(text = title)
         Spacer(Modifier.height(FreeTokens.itemGap))
         SettingsGroup(modifier = Modifier.fillMaxWidth(), content = content)

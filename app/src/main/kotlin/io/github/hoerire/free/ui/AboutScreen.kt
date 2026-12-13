@@ -26,7 +26,7 @@ import io.github.hoerire.free.ui.component.ArrowPreference
 import io.github.hoerire.free.ui.component.BasicComponent
 import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.component.SwitchPreference
-import io.github.hoerire.free.ui.component.BackOnlyScaffold
+import io.github.hoerire.free.ui.component.SettingsPage
 import io.github.hoerire.free.ui.component.PreferenceIcon
 
 /**
@@ -45,7 +45,8 @@ internal fun AboutScreen(
     onDismissUpdate: (String) -> Unit,
     onNavigateToLicenses: () -> Unit,
 ) {
-    BackOnlyScaffold(
+    SettingsPage(
+        title = stringResource(R.string.about_title),
         onBack = onBack,
         overlay = {
             UpdateOverlay(

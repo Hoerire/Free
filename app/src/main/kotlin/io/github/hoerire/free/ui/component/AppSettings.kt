@@ -150,7 +150,7 @@ private fun PageScaffold(
                             FreeTokens.bottomPadding +
                             navBottom,
                 ),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(FreeTokens.itemGap),
         ) {
             content()
         }
@@ -228,6 +228,8 @@ internal fun SettingsPage(
     /** 一级标签的根页没有上级：不显示返回箭头。 */
     showBack: Boolean = true,
     subtitle: String? = null,
+    /** 压在列表上方的浮层（例如首页的更新提示）：默认没有。 */
+    overlay: @Composable () -> Unit = {},
     content: LazyListScope.() -> Unit,
 ) {
     PageScaffold(
@@ -235,7 +237,7 @@ internal fun SettingsPage(
         subtitle = subtitle,
         onBack = if (showBack) onBack else null,
         large = false,
-        overlay = {},
+        overlay = overlay,
         content = content,
     )
 }
@@ -252,23 +254,6 @@ internal fun HomeScaffold(
         subtitle = null,
         onBack = null,
         large = true,
-        overlay = overlay,
-        content = content,
-    )
-}
-
-/** 只有返回按钮、没有标题的页面骨架。 */
-@Composable
-internal fun BackOnlyScaffold(
-    onBack: () -> Unit,
-    overlay: @Composable () -> Unit = {},
-    content: LazyListScope.() -> Unit,
-) {
-    PageScaffold(
-        title = "",
-        subtitle = null,
-        onBack = onBack,
-        large = false,
         overlay = overlay,
         content = content,
     )

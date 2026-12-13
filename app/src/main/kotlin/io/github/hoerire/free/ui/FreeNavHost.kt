@@ -672,9 +672,7 @@ internal fun FreeNavHost(
                 }
             }
             }
-            // TODO(横屏): NavigationRail 本轮不做。接入点就在这一行：宽屏（>= 600dp）时
-            // 把 FreeTabBar 挪到左侧竖排（同一份 FreeTab 数据），Column 改成 Row 即可。
-            // 二级页占满整屏：进入时收起底栏，回到标签根页再出现。
+            // 底栏只在标签根页出现：二级页占满整屏，回到标签根页再放出来。
             AnimatedVisibility(
                 visible =
                     stack.size == 1 &&
