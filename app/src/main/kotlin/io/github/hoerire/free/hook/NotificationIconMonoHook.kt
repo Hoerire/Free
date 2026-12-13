@@ -55,6 +55,14 @@ internal class NotificationIconMonoHook(
          */
         val FORCE_FOREGROUND_PACKAGES: Set<String> = emptySet()
 
+        /**
+         * 通知小图标本身已经是"带细节的剪影"的应用。
+         *
+         * 京东的小狗在抠图链路里只剩一个头形，五官全丢；这类包名直接给原图上色，
+         * 不做背景分割与字形简化。
+         */
+        val DETAIL_ICON_PACKAGES: Set<String> = setOf("com.jingdong.app.mall")
+
         /** 位图渲染的超采样倍数：出图放大 N 倍，交给系统缩回，边缘更锐。 */
         const val SUPERSAMPLE = 3
 
@@ -768,6 +776,17 @@ internal class NotificationIconMonoHook(
             if (gray != null && hasVisiblePixels(gray)) {
                 replace(view, source, color, gray)
                 report("MONO_ICON_GRAYSCALE")
+                return
+            }
+        }
+        // 京东：通知小图标本身就是带五官的小狗剪影，走任何"抠图/简化"都会把它抹成一块。
+        // 这里直接原样上色，保留原始细节；小图标缺失或是实心块时才继续走下面的通用链路。
+        val detailPkg = packageOf(view)
+        if (detailPkg != null && detailPkg in DETAIL_ICON_PACKAGES) {
+            val detail = runCatching { smallIconBitmap(view, canvas, color) }.getOrNull()
+            if (detail != null && hasVisiblePixels(detail) && !isSolidBlock(detail)) {
+                replace(view, source, color, detail)
+                report("MONO_ICON_DETAIL")
                 return
             }
         }

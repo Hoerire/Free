@@ -73,8 +73,13 @@ internal class ColorOsAutoDock(
         )
     }
 
-    /** 回到后台后调用（主线程）：按包名找到那个应用的全屏任务并收成浮标。 */
-    fun dockInBackground(packageName: String) {
+    /**
+     * 回到后台后调用（主线程）：找到那个应用的全屏任务并收成浮标。
+     *
+     * [taskId] 是前台记录里的任务号：主应用与分身包名相同，只按包名会收到另一个实例，
+     * 传了任务号就优先精确匹配；取不到时退回到按包名找。
+     */
+    fun dockInBackground(packageName: String, taskId: Int = 0) {
         val tasks = tasksOfFocusedDisplay()
         if (tasks == null) {
             logOnce("AUTO_DOCK_NO_TASKS")
@@ -85,8 +90,13 @@ internal class ColorOsAutoDock(
             logOnce("AUTO_DOCK_NO_TASK_" + packageName + "_" + describe(tasks))
             return
         }
+        val exact = if (taskId > 0) mine.firstOrNull { taskIdOf(it) == taskId } else null
+        if (exact == null && taskId > 0) {
+            // 记录里的任务号在任务表里找不到（任务已被合并/重建）：记一笔再按包名兜底。
+            logger("AUTO_DOCK_TASK_ID_MISS_" + packageName + "_" + taskId, null)
+        }
         val task =
-            mine.firstOrNull { !isFlexibleScenario(it) }
+            (exact ?: mine.firstOrNull { !isFlexibleScenario(it) })
                 ?: run {
                     logger("AUTO_DOCK_SKIP_WINDOW_" + packageName, null)
                     null

@@ -47,8 +47,16 @@ internal class AutoDockHook(
     /** 上一个真实前台包名：临时界面不覆盖它，判定「谁回到后台」以它为准。 */
     @Volatile private var lastRealForeground: String? = null
 
-    /** 一条待执行的收窗：挂起时刻 + 代次（防旧触发在新触发后仍然收窗）。 */
-    private data class Pending(val at: Long, val generation: Long)
+    /**
+     * 上一个真实前台所在的任务号。
+     *
+     * 主应用与分身共用同一个包名，只按包名找任务会收到「先找到的那一个」；
+     * 记下前台那一刻的任务号，收窗时就能精确命中真正退回后台的那个实例。
+     */
+    @Volatile private var lastRealForegroundTaskId: Int = 0
+
+    /** 一条待执行的收窗：挂起时刻 + 代次（防旧触发在新触发后仍然收窗）+ 目标任务号。 */
+    private data class Pending(val at: Long, val generation: Long, val taskId: Int)
 
     private val pendingLock = Any()
 
@@ -107,7 +115,7 @@ internal class AutoDockHook(
      * 前台切换：名单里的应用被另一个真实界面盖住（回到后台）时，先挂起，
      * 等切换转场结束再收。临时界面不判定、也不覆盖上一个真实前台。
      */
-    fun onForeground(packageName: String?) {
+    fun onForeground(record: Any?, packageName: String?) {
         // 转场期间偶发 null 包名：不要用它覆盖前台判断，否则会误判/误取消 pending。
         val newForeground = packageName ?: return
         currentForeground = newForeground
@@ -117,7 +125,9 @@ internal class AutoDockHook(
         cancelPending(newForeground, "returned_foreground")
 
         val previous = lastRealForeground
+        val previousTaskId = lastRealForegroundTaskId
         lastRealForeground = newForeground
+        lastRealForegroundTaskId = taskIdOf(record)
         if (previous == null || previous == newForeground) return
 
         val snapshot = configuration.snapshot
@@ -142,7 +152,7 @@ internal class AutoDockHook(
             .onFailure { ModuleLog.warn("AUTO_DOCK_ORIENT_RECORD_FAILED", it) }
 
         synchronized(pendingLock) {
-            pending[previous] = Pending(SystemClock.uptimeMillis(), ++generationCounter)
+            pending[previous] = Pending(SystemClock.uptimeMillis(), ++generationCounter, previousTaskId)
         }
         // 转场里目标应用会先被暂停/停止；浮标要等转场结束才建，先挂上标记让保活守卫兜住。
         PendingAutoDock.arm(previous)
@@ -156,14 +166,14 @@ internal class AutoDockHook(
             synchronized(pendingLock) {
                 pending.entries
                     .filter { (target, _) -> target != currentForeground }
-                    .associate { (target, entry) -> target to entry.generation }
+                    .associate { (target, entry) -> target to entry }
             }
         if (ready.isEmpty()) return
         ModuleLog.info("AUTO_DOCK_TRANSITION_FINISHED_" + ready.keys.joinToString(","))
         handler.postDelayed(
             {
                 // 这一帧里目标可能又回到前台（或被重新挂起）：按代次对账后再收。
-                claimPending(ready).forEach(::executeDockAndClear)
+                claimPending(ready).forEach { (target, entry) -> executeDockAndClear(target, entry) }
             },
             POST_FINISH_SETTLE_MS,
         )
@@ -179,41 +189,41 @@ internal class AutoDockHook(
             synchronized(pendingLock) {
                 pending.entries
                     .filter { (_, entry) -> now - entry.at >= TRANSITION_TIMEOUT_MS }
-                    .associate { (target, entry) -> target to entry.generation }
+                    .associate { (target, entry) -> target to entry }
             }
         if (expired.isNotEmpty()) {
             ModuleLog.info("AUTO_DOCK_TRANSITION_TIMEOUT_" + expired.keys.joinToString(","))
-            claimPending(expired).forEach(::executeDockAndClear)
+            claimPending(expired).forEach { (target, entry) -> executeDockAndClear(target, entry) }
         }
         scheduleTimeout()
     }
 
     /** 按代次认领 pending：已被取消或被新触发覆盖的条目不再执行。 */
-    private fun claimPending(expected: Map<String, Long>): List<String> {
+    private fun claimPending(expected: Map<String, Pending>): List<Pair<String, Pending>> {
         val claimed =
             synchronized(pendingLock) {
-                expected.entries.mapNotNull { (target, generation) ->
+                expected.mapNotNull { (target, expectedEntry) ->
                     val entry = pending[target]
-                    if (entry == null || entry.generation != generation) {
+                    if (entry == null || entry.generation != expectedEntry.generation) {
                         null
                     } else {
                         pending.remove(target)
-                        target
+                        target to entry
                     }
                 }
             }
         scheduleTimeout()
         // 认领后、执行前目标又回到前台的，直接放弃（它已经不在后台）。
-        return claimed.filter { target ->
+        return claimed.filter { (target, _) ->
             val stillBackground = target != currentForeground && target != lastRealForeground
             if (!stillBackground) PendingAutoDock.clear(target)
             stillBackground
         }
     }
 
-    private fun executeDockAndClear(packageName: String) {
+    private fun executeDockAndClear(packageName: String, entry: Pending) {
         try {
-            executeDock(packageName)
+            executeDock(packageName, entry.taskId)
         } finally {
             if (configuration.snapshot.floatKeepAliveEffective) {
                 // 收窗后浮标列表可能还没跟上，保活守卫先靠标记多兜一会儿；
@@ -225,7 +235,7 @@ internal class AutoDockHook(
         }
     }
 
-    private fun executeDock(packageName: String) {
+    private fun executeDock(packageName: String, taskId: Int) {
         val snapshot = configuration.snapshot
         if (!snapshot.enabled || packageName !in snapshot.autoDockPackages) return
         val ready = executor
@@ -233,7 +243,7 @@ internal class AutoDockHook(
             if (notReady.compareAndSet(false, true)) ModuleLog.warn("AUTO_DOCK_NOT_READY", null)
             return
         }
-        runCatching { ready.dockInBackground(packageName) }
+        runCatching { ready.dockInBackground(packageName, taskId) }
             .onFailure { ModuleLog.warn("AUTO_DOCK_THROWN", it as? RuntimeException) }
     }
 
@@ -256,6 +266,18 @@ internal class AutoDockHook(
         val delay =
             (earliestAt + TRANSITION_TIMEOUT_MS - SystemClock.uptimeMillis()).coerceAtLeast(0L)
         handler.postDelayed(pendingTimeout, delay)
+    }
+
+    /** ActivityRecord 所在任务号：取不到时返回 0，退回到按包名匹配。 */
+    private fun taskIdOf(record: Any?): Int {
+        if (record == null) return 0
+        val task =
+            OemReflection.readField(record, "task")
+                ?: OemReflection.readField(record, "mTask")
+                ?: return 0
+        return (OemReflection.readField(task, "mTaskId") as? Int)
+            ?: (OemReflection.readField(task, "taskId") as? Int)
+            ?: 0
     }
 
     private fun logDeferred(code: String, error: Throwable? = null) {

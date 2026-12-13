@@ -150,7 +150,7 @@ internal class SystemServerHookInstaller(
                         environment.updateForeground(foregroundPackage, component?.className)
                         // 自动贴边：名单里的应用回到后台（被桌面/最近任务/别的应用盖住）就收；
                         // 临时界面与上一个真实前台的判定都在 AutoDockHook 内部。
-                        autoDock.onForeground(foregroundPackage)
+                        autoDock.onForeground(record, foregroundPackage)
                         // 名单应用不经浮标回前台时，给保活守卫打开可见性放行窗，避免黑屏。
                         floatKeepAlive.onForeground(record, foregroundPackage)
                     }
