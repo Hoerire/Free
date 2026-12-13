@@ -106,13 +106,16 @@ internal class BubbleStackOverlay(
     private var statusTopInset = 0
     private var attached = false
     private var collapsing = false
-    /** 已经被用户点掉的那几颗：变暗、不再响应点击；这一排不因为点选而收起。 */
-    private val taken = HashSet<Int>()
-
-    /** 标记某一颗已被选中（协调器在气泡真正被打开后调用）。 */
-    fun markTaken(index: Int) {
+    /**
+     * 某一颗已经被打开：直接把它从这一排里拿掉。
+     *
+     * 被打开的那颗本来就该消失；留着变暗反而像没处理掉。剩下的几颗重新排位，
+     * 这一排继续留着，用户还能接着点下一颗。
+     */
+    fun removeItem(index: Int) {
         if (index < 0 || index >= icons.size) return
-        if (!taken.add(index)) return
+        icons.removeAt(index)
+        if (index < badges.size) badges.removeAt(index)
         pressedIndex = -1
         invalidate()
     }
@@ -258,14 +261,12 @@ internal class BubbleStackOverlay(
         val bounce = bounceFrame(index)
         val y = lerp(anchorY, slotY(index), elastic(p)) + (bounce?.translationY ?: 0f)
         val pressed = index == pressedIndex
-        // 已经点开的这一颗留个"已读"的淡影：它不再响应点击，用户还能接着挑下一颗。
-        val takenAlpha = if (index in taken) 0.35f else 1f
         val layer = canvas.saveLayerAlpha(
             0f,
             0f,
             width.toFloat(),
             height.toFloat(),
-            Math.round(255f * minOf(1f, p * 1.4f) * takenAlpha),
+            Math.round(255f * minOf(1f, p * 1.4f)),
         )
         val checkpoint = canvas.save()
         val pressScale = if (pressed) 0.94f else 1f
@@ -418,7 +419,6 @@ internal class BubbleStackOverlay(
         if (progress < 0.85f) return -1
         val radius = bubbleRadius() + dp(4f)
         for (index in 0 until icons.size) {
-            if (index in taken) continue
             val dx = x - slotX(index)
             val dy = y - slotY(index)
             if (dx * dx + dy * dy <= radius * radius) return index

@@ -577,15 +577,16 @@ internal class BubbleCoordinator(
         }
     }
 
-    private fun openStackItem(items: List<BubbleItem>, index: Int) {
+    private fun openStackItem(items: MutableList<BubbleItem>, index: Int) {
         val item = items.getOrNull(index) ?: return
         val bubble = windows.bubble
         queue.remove(item.notificationKey)
         syncForegroundPolling()
         runItemAction(item)
         updateChildren()
-        val head = queue.head
-        if (head == null) {
+        // 打开的那颗本来就不该继续挂在这一排上：列表与队列各删一条，剩下的重新排位。
+        items.removeAt(index)
+        if (queue.head == null) {
             // 全挑完了：这一排没有内容了，收回去并把气泡也收掉。
             windows.dismissStack()
             shownItem = null
@@ -597,9 +598,8 @@ internal class BubbleCoordinator(
             return
         }
         // 只挑走一颗：这一排保持展开，用户可以接着点下一颗。
-        // 收起动画本身会掉帧、也会把展开中的特效打断，所以干脆不收起；
-        // 被点走的那一颗变暗、不再响应点击。闲置超时/点空白仍会正常收回。
-        windows.markStackItemTaken(index)
+        // 收起动画本身会掉帧、也会把展开中的特效打断，所以挑一颗不触发收起。
+        windows.removeStackItem(index)
     }
 
     private fun onStackCollapsed() {
