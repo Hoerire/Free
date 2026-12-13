@@ -1872,7 +1872,6 @@ internal class CornerRadialOverlayView(
         /** 选中项放大幅度：1f → 1.2f，与每格 0→1 的进度动画相乘。 */
 
         const val FULL_TURN_DEGREES = 360f
-        const val FULL_TURN_RADIANS = 2f * PI.toFloat()
         const val NANOS_PER_SECOND = 1_000_000_000f
 
         /** 流星尾迹扫过的角度与分段数：分段换成宽度/亮度渐变的近似，足够平滑。 */
