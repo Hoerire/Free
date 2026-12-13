@@ -52,6 +52,17 @@ private const val STALL_LOG_MS = 80L
 private const val WIDTH_CHUNK = 256
 
 /**
+ * 超过这么多字的通知改为懒测量（不整条 measureText，也不整条铺位图切片）。
+ *
+ * 短通知整条测量只要几十微秒，懒测量反而多一层索引；长通知每多量一次都是
+ * 主线程上的字形排版，越大越明显。
+ */
+private const val LAZY_WIDTH_MIN_CHARS = 256
+
+/** 淡入（170ms）结束后再起滚：挂载、藏邻居、首帧测量都不和逐帧滚动挤在一起。 */
+private const val SCROLL_START_DELAY_MS = 170L
+
+/**
  * 融入状态栏的滚动通知组件（类似 lyricon 的状态栏歌词）。
  * 不创建独立浮层，而是直接以子视图插入状态栏通知区，并替换时钟位置：
  * 使用状态栏时钟本身的字体与颜色，随时钟随状态栏着色而联动变化。
@@ -117,6 +128,17 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
     /** 滚动期间被临时隐藏的邻居（时钟 / 通知图标组）及其原始状态。 */
     private val hiddenPeers = ArrayList<HiddenPeer>()
     private val removeAction = Runnable { removeImmediately() }
+
+    /** 淡入结束后再起滚；面板展开/清理时要能取消（见 [scheduleScrollStart]）。 */
+    private val scrollStartAction = Runnable {
+        startOrContinueScroll()
+        if (!scrollActive && hasText) {
+            // 起滚前判过"要滚"，到这里又滚不了（可视宽度在淡入期间变了）：
+            // 补上短通知的停留与移除，否则这条会一直挂在状态栏上。
+            handler.removeCallbacks(removeAction)
+            handler.postDelayed(removeAction, dwellMillis)
+        }
+    }
     private val scrollFrame = Choreographer.FrameCallback { stepScroll() }
     private val overlayKeepAliveAction = Runnable { keepOverlayAlive() }
 
@@ -255,10 +277,20 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         private var rasterTypeface: Typeface? = null
 
         // 位图切片放不下的超长文本：只画与视口相交的那一段字符，每帧成本与总长无关。
-        private var charWidths: FloatArray? = null
-        private var widthsSource: String = ""
-        private var widthsTextSize = -1f
-        private var widthsTypeface: Typeface? = null
+        //
+        // 宽度表按需扩展（懒测量）：起滚那一帧只量可视区需要的头几十个字，剩下的
+        // 随滚动逐块补上。旧实现一次把整条量完（1027 字的通知约 33k px），
+        // 那一张表正好压在和挂载/隐藏邻居同一帧上，就是"刚开始滚时卡一下"。
+        private var widthIndex: FloatArray? = null
+
+        /** [widthIndex] 里已经量过的字符数（有效下标是 0..widthIndexed）。 */
+        private var widthIndexed = 0
+        private var widthSource: String = ""
+        private var widthTextSize = -1f
+        private var widthTypeface: Typeface? = null
+
+        /** 这条文本是否走懒测量：长通知不整条 measureText。 */
+        private var lazyWidths = false
 
         /** 图标占用的横向宽度（图标 + 与文字的间距）；没有图标时为 0。 */
         fun iconSlot(): Int = if (icon == null) 0 else iconSize() + dp(4f)
@@ -273,10 +305,114 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             }
 
         fun refreshWidth() {
-            textWidth = if (text.isEmpty()) 0f else paint.measureText(text)
+            if (text.isEmpty()) {
+                textWidth = 0f
+                lazyWidths = false
+                resetWidthIndex()
+                return
+            }
+            // 长通知不再整条 measureText：那一趟字形排版在主线程上是几毫秒到十几毫秒，
+            // 正好压在挂载滚动条、隐藏邻居的同一帧上。改为按需测量，见 ensureWidthsCovering。
+            lazyWidths = text.length >= LAZY_WIDTH_MIN_CHARS
+            resetWidthIndex()
+            if (lazyWidths) {
+                primeWidths()
+            } else {
+                textWidth = paint.measureText(text)
+            }
             // 这里不主动清缓存：切片与宽度表各自按「文本 + 字号 + 颜色 + 字体」校验，
             // 状态栏每秒十几次的样式回调会把它们清掉再重建一遍（超长文本尤其明显）。
             // 真正变化时下次绘制会命中校验失败并自行回收重建。
+        }
+
+        /** 丢掉懒测量索引（文本/字号/字体变化时）。 */
+        private fun resetWidthIndex() {
+            if (widthIndex != null) {
+                // 只在「已有缓存却被判失效」时留痕：能直接看出是文本、字号还是字体变了。
+                ModuleLog.debug("BubbleNotify") {
+                    "STATUS_TICKER_WIDE_INVALID_src" + (widthSource == text) +
+                        "_sz" + (widthTextSize == paint.textSize) +
+                        "_tf" + (widthTypeface === paint.typeface)
+                }
+            }
+            widthIndex = null
+            widthIndexed = 0
+            widthSource = text
+            widthTextSize = paint.textSize
+            widthTypeface = paint.typeface
+        }
+
+        /** 先量一小块：让 [textWidth] 立刻有个可用的前缀宽度（判断要不要滚就够了）。 */
+        private fun primeWidths() {
+            val widths = ensureWidthsCovering(0f) ?: return
+            textWidth = widths[widthIndexed]
+            ModuleLog.debug("BubbleNotify") {
+                "STATUS_TICKER_WIDE_TEXT_" + text.length + "chars_indexed_" + widthIndexed
+            }
+        }
+
+        /**
+         * 把累计宽度表补齐到能覆盖文本坐标 [x] 为止，返回可用的前缀。
+         *
+         * 只在主线程绘制时调用；每块最多 [WIDTH_CHUNK] 个字，单帧成本有上限，
+         * 与文本总长无关。返回值里有效的是下标 0..[widthIndexed]。
+         */
+        private fun ensureWidthsCovering(x: Float): FloatArray? {
+            if (text.isEmpty()) return null
+            var table = currentOrNewWidthIndex()
+            // 至少量完第一块：判定「要不要滚」和首帧绘制都需要一个前缀宽度。
+            while (widthIndexed == 0 || (widthIndexed < text.length && table[widthIndexed] < x)) {
+                val need = minOf(WIDTH_CHUNK, text.length - widthIndexed)
+                if (table.size < widthIndexed + need + 1) {
+                    table = table.copyOf(maxOf(table.size * 2, widthIndexed + need + 1))
+                    widthIndex = table
+                }
+                val chunk = FloatArray(need)
+                paint.getTextWidths(text, widthIndexed, widthIndexed + need, chunk)
+                var total = table[widthIndexed]
+                for (offset in 0 until need) {
+                    total += chunk[offset]
+                    table[widthIndexed + offset + 1] = total
+                }
+                widthIndexed += need
+            }
+            return table
+        }
+
+        /** 取当前宽度索引；文本/字号/字体变了就换一张新的（稍后按需补齐）。 */
+        private fun currentOrNewWidthIndex(): FloatArray {
+            val existing = widthIndex
+            if (existing != null && widthSource == text && widthTextSize == paint.textSize &&
+                widthTypeface === paint.typeface
+            ) {
+                return existing
+            }
+            resetWidthIndex()
+            val fresh = FloatArray(minOf(text.length + 1, WIDTH_CHUNK + 1))
+            widthIndex = fresh
+            return fresh
+        }
+
+        /**
+         * 整条文本的总宽度；懒测量模式下还没量完时返回 null。
+         *
+         * 滚动到末尾的判定用得到它：没量完就不能断定"已经滚到底"。
+         */
+        fun totalWidth(): Float? {
+            if (!lazyWidths) return textWidth
+            val widths = widthIndex ?: return null
+            if (widthIndexed < text.length) return null
+            return widths[widthIndexed]
+        }
+
+        /**
+         * 把懒测量的宽度表补齐到文本坐标 [textX]。
+         *
+         * 滚动推进方也要能补：否则窗口不重绘（息屏、状态栏不刷新）时宽度表不前进，
+         * 「滚到底」就永远判不出来。
+         */
+        fun prepareWidthsUpTo(textX: Float) {
+            ensureWidthsCovering(textX)
         }
 
         /** 丢掉已预渲染的文字切片（文本/字号/颜色/高度/字体变化时调用）。 */
@@ -292,6 +428,12 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
          * 会在主线程上造成一次可见的停顿（滚着滚着顿一下）。
          */
         private fun prepareTiles(): Boolean {
+            // 长通知走懒测量 + 只画可视段（drawWideText）：整条预渲染成位图
+            // 反而要在首帧一次铺二十多张，正是起滚那一下的卡顿来源。
+            if (lazyWidths) {
+                if (textTiles.isNotEmpty()) recycleTiles()
+                return false
+            }
             val valid =
                 textTiles.isNotEmpty() && rasterSource == text &&
                     rasterTextSize == paint.textSize && rasterColor == paint.color &&
@@ -414,64 +556,23 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             canvas.restore()
         }
 
-        /** 每个字符左缘的累计宽度；与切片缓存同一套失效条件。 */
-        private fun ensureCharWidths(): FloatArray? {
-            val cached = charWidths
-            if (cached != null && widthsSource == text && widthsTextSize == paint.textSize &&
-                widthsTypeface === paint.typeface
-            ) {
-                return cached
-            }
-            if (cached != null) {
-                // 只在「已有缓存却被判失效」时留痕：能直接看出是文本、字号还是字体变了。
-                ModuleLog.debug("BubbleNotify") {
-                    "STATUS_TICKER_WIDE_INVALID_src" + (widthsSource == text) +
-                        "_sz" + (widthsTextSize == paint.textSize) +
-                        "_tf" + (widthsTypeface === paint.typeface)
-                }
-            }
-            charWidths = null
-            if (text.isEmpty()) return null
-            val value = text
-            val widths = FloatArray(value.length + 1)
-            val chunk = FloatArray(WIDTH_CHUNK)
-            var index = 0
-            var total = 0f
-            while (index < value.length) {
-                val count = minOf(WIDTH_CHUNK, value.length - index)
-                paint.getTextWidths(value, index, index + count, chunk)
-                for (offset in 0 until count) {
-                    total += chunk[offset]
-                    widths[index + offset + 1] = total
-                }
-                index += count
-            }
-            charWidths = widths
-            widthsSource = value
-            widthsTextSize = paint.textSize
-            widthsTypeface = paint.typeface
-            ModuleLog.debug("BubbleNotify") {
-                "STATUS_TICKER_WIDE_TEXT_" + value.length + "chars"
-            }
-            return widths
-        }
-
         /**
-         * 位图切片放不下的超长文字：只把与视口相交的那几十个字交给画布。
+         * 位图切片放不下的超长文字（以及懒测量的长通知）：只把与视口相交的
+         * 那几十个字交给画布，每帧成本与文本总长无关。
          *
-         * 整条逐帧 drawText 会做整段字形排版——33k px 的通知就是这么「顿一下」的；
-         * 这里按累计宽度二分出可见字符范围，每帧成本与文本总长无关。
+         * 整条逐帧 drawText 会做整段字形排版——33k px 的通知就是这么「顿一下」的。
+         * 宽度表由 [ensureWidthsCovering] 按需补齐：起滚那帧只量可视区需要的部分。
          */
         private fun drawWideText(canvas: Canvas, textLeft: Int) {
-            val widths = ensureCharWidths()
-            if (widths == null || widths.size < 2) {
+            val viewLeft = -offsetX
+            val viewRight = viewLeft + (width - textLeft)
+            val widths = ensureWidthsCovering(viewRight)
+            if (widths == null || widthIndexed <= 0) {
                 drawDirectText(canvas, textLeft)
                 return
             }
             updateBaseline()
-            val viewLeft = -offsetX
-            val viewRight = viewLeft + (width - textLeft)
-            val range = TickerTextRange.visible(widths, viewLeft, viewRight)
+            val range = TickerTextRange.visible(widths, widthIndexed, viewLeft, viewRight)
             if (range.isEmpty()) return
             var start = range.first
             var end = range.last + 1
@@ -518,12 +619,15 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             val right = width.toFloat()
             val clipWidth = right - left
             if (clipWidth <= 0f) return null
-            if (!HorizontalTickerMotion.shouldScroll(textWidth, clipWidth)) return null
+            // 懒测量的长通知：整条宽度还没量完时按"后面还有字"处理，
+            // 否则右端渐隐会在滚到已量前缀之外时突然消失，右缘变成硬切。
+            val fullWidth = totalWidth() ?: Float.MAX_VALUE
+            if (!HorizontalTickerMotion.shouldScroll(fullWidth, clipWidth)) return null
             val maxFade = dp(STATUS_TICKER_EDGE_FADE_DP).toFloat()
             // 渐隐宽度不再跟着位移连续变化：只要"已经滚出一段 / 右边还有余量"就取最大值。
             // Shader 因此只会在滚动开始与结束时各重建一次，逐帧不再分配。
             val leftFade = if (offsetX < 0f) maxFade else 0f
-            val rightFade = if (textWidth + offsetX > clipWidth) maxFade else 0f
+            val rightFade = if (fullWidth + offsetX > clipWidth) maxFade else 0f
             if (leftFade <= 0f && rightFade <= 0f) return null
             val color = paint.color
             // 渐隐宽度是逐帧连续变化的，按像素级相等判断会导致每帧都重建 Shader。
@@ -1134,7 +1238,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         ticker.refreshWidth()
         updateScrollMetrics()
         if (scrollActive) {
-            scrollOffset = HorizontalTickerMotion.clampOffset(scrollOffset, measuredTextWidth)
+            scrollOffset = HorizontalTickerMotion.clampOffset(scrollOffset, scrollLimitWidth())
             ticker.offsetX = scrollOffset
         }
     }
@@ -1217,9 +1321,11 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         scrollOffset = 0f
         ticker.alpha = 0f
         ticker.animate().alpha(1f).setDuration(170L).start()
-        startOrContinueScroll()
         handler.removeCallbacks(removeAction)
-        if (!scrollActive) {
+        // 起滚等淡入结束：挂载、藏邻居、首帧按需测量都落在这 170ms 里。
+        if (HorizontalTickerMotion.shouldScroll(measuredTextWidth, contentWidth.toFloat())) {
+            scheduleScrollStart()
+        } else {
             // 短通知没有滚动结束回调，需要单独安排可见时长和移除。
             handler.postDelayed(removeAction, dwellMillis)
         }
@@ -1340,6 +1446,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
      */
     fun suspendForPanel() {
         panelSuspended = true
+        handler.removeCallbacks(scrollStartAction)
         cancelPendingRestart()
         clearDisplay(restorePeerViews = false)
         // 收起回调若因为 SystemUI 重建/监听丢失没到，至少别让时钟永远被藏着。
@@ -1364,6 +1471,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
 
     private fun clearDisplay(restorePeerViews: Boolean) {
         handler.removeCallbacks(removeAction)
+        handler.removeCallbacks(scrollStartAction)
         handler.removeCallbacks(overlayKeepAliveAction)
         handler.removeCallbacks(panelRestoreCheck)
         hasText = false
@@ -1459,9 +1567,27 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             ticker.textWidth + ticker.paddingLeft + ticker.paddingRight
         }
         if (scrollActive) {
-            scrollOffset = HorizontalTickerMotion.clampOffset(scrollOffset, measuredTextWidth)
+            scrollOffset = HorizontalTickerMotion.clampOffset(scrollOffset, scrollLimitWidth())
             ticker.offsetX = scrollOffset
         }
+    }
+
+    /**
+     * 位移能走到多远：懒测量模式下整条宽度还没量完，此时不能拿"已量的前缀"
+     * 当终点（会把长通知提前判成滚完），只能用"未知"。
+     */
+    private fun scrollLimitWidth(): Float = ticker.totalWidth() ?: Float.MAX_VALUE
+
+    /**
+     * 等淡入动画（170ms）结束再起滚。
+     *
+     * 旧实现 show() 里直接起滚：第一帧同时要做"把滚动条挂进状态栏、藏掉时钟与
+     * 通知图标、按需测量文本、推进位移"四件事，于是刚开始滚的那一两帧会明显掉一下。
+     * 淡入期间文字本来就在原地渐显，晚 170ms 再走完全看不出来。
+     */
+    private fun scheduleScrollStart() {
+        handler.removeCallbacks(scrollStartAction)
+        handler.postDelayed(scrollStartAction, SCROLL_START_DELAY_MS)
     }
 
     /** 文本超出可视宽度才滚；短文本保持左对齐静态显示。 */
@@ -1488,14 +1614,14 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
                     " rounds=" + displayRounds
             }
             // 进场即滚：停留会看起来像掉了一帧。
-            scrollOffset = HorizontalTickerMotion.clampOffset(ticker.offsetX, measuredTextWidth)
+            scrollOffset = HorizontalTickerMotion.clampOffset(ticker.offsetX, scrollLimitWidth())
             lastScrollStepAt = SystemClock.uptimeMillis()
             scrollFrameCount = 0
             scrollFrameSumMs = 0L
             scrollFrameMaxMs = 0L
             scrollFrameSlow = 0
         }
-        scrollOffset = HorizontalTickerMotion.clampOffset(scrollOffset, measuredTextWidth)
+        scrollOffset = HorizontalTickerMotion.clampOffset(scrollOffset, scrollLimitWidth())
         ticker.offsetX = scrollOffset
         scheduleScrollStep(0L)
     }
@@ -1567,13 +1693,21 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
                     (elapsed - HorizontalTickerMotion.MAX_STEP_MS)
             }
         }
+        // 懒测量模式下整条宽度可能还没量完：此时不能拿前缀宽度当终点
+        // （会提前判成"滚完"）。这里先把宽度表补到可视区右缘，量完了才拿总宽做终点；
+        // 还没量完就按"未知"推进，绝不提前收场。
+        // 只有懒测量（还没量完）的长通知才需要补表：短通知早就整条量好了。
+        if (ticker.totalWidth() == null) {
+            ticker.prepareWidthsUpTo(-scrollOffset + viewportWidth.toFloat())
+        }
+        val totalWidth = ticker.totalWidth()
         scrollOffset = HorizontalTickerMotion.advanceOffset(
             offset = scrollOffset,
             elapsedMs = HorizontalTickerMotion.stepBudgetMs(elapsed),
             pxPerSecond = scrollPxPerSecond,
-            textWidth = measuredTextWidth,
+            textWidth = totalWidth ?: Float.MAX_VALUE,
         )
-        if (scrollOffset <= -measuredTextWidth) {
+        if (totalWidth != null && scrollOffset <= -totalWidth) {
             // 一整遍滚完：这里才是"完成一轮"。
             completedRounds++
             if (HorizontalTickerMotion.isFinished(completedRounds, displayRounds)) {

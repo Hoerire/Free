@@ -33,6 +33,19 @@ class TickerTextRangeTest {
     }
 
     @Test
+    fun partialWidthTableOnlyUsesIndexedPrefix() {
+        // 懒测量：数组容量比已量的前缀大，后面几格还是 0。
+        // 只量了前 2 个字符（前缀宽 20），后面 30/40 还没算出来。
+        val partial = floatArrayOf(0f, 10f, 20f, 0f, 0f)
+        assertEquals(0..1, TickerTextRange.visible(partial, 2, 0f, 15f))
+        assertEquals(1..1, TickerTextRange.visible(partial, 2, 15f, 1000f))
+        // 视口已经完全滚到已量前缀之外：这一帧没东西可画，绝不能把
+        // 还没量到的字符（宽度记作 0）当成"文字到此为止"。
+        assertTrue(TickerTextRange.visible(partial, 2, 25f, 1000f).isEmpty())
+        assertTrue(TickerTextRange.visible(partial, 0, 0f, 10f).isEmpty())
+    }
+
+    @Test
     fun degenerateInputIsEmpty() {
         assertTrue(TickerTextRange.visible(FloatArray(0), 0f, 10f).isEmpty())
         assertTrue(TickerTextRange.visible(floatArrayOf(0f), 0f, 10f).isEmpty())
