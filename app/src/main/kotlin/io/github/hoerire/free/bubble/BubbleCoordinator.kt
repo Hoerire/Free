@@ -582,24 +582,24 @@ internal class BubbleCoordinator(
         val bubble = windows.bubble
         queue.remove(item.notificationKey)
         syncForegroundPolling()
-        windows.dismissStack()
-        bubble?.let {
-            it.setStackExpanded(false)
-            it.visibility = View.VISIBLE
-        }
         runItemAction(item)
-        val head = queue.head
         updateChildren()
+        val head = queue.head
         if (head == null) {
+            // 全挑完了：这一排没有内容了，收回去并把气泡也收掉。
+            windows.dismissStack()
             shownItem = null
-            bubble?.dismiss()
+            bubble?.let {
+                it.setStackExpanded(false)
+                it.visibility = View.VISIBLE
+                it.dismiss()
+            }
             return
         }
-        // 挑走的正是原来的队首时，剩下的新队首必须马上顶上来：
-        // 否则气泡还画着已经打开的那一条，到点自动收起时又会把新队首当成旧的扣掉。
-        if (bubble != null && shownItem?.identity != head.identity) {
-            promoteInPlace(bubble, head)
-        }
+        // 只挑走一颗：这一排保持展开，用户可以接着点下一颗。
+        // 收起动画本身会掉帧、也会把展开中的特效打断，所以干脆不收起；
+        // 被点走的那一颗变暗、不再响应点击。闲置超时/点空白仍会正常收回。
+        windows.markStackItemTaken(index)
     }
 
     private fun onStackCollapsed() {

@@ -55,6 +55,11 @@ internal class BubbleWindowHost(private val logger: (code: String, throwable: Th
         return shown
     }
 
+    /** 展开列表里被点掉的那一颗：变暗、不再响应点击，这一排继续留着。 */
+    fun markStackItemTaken(index: Int) {
+        stackView?.markTaken(index)
+    }
+
     fun dismissStack() {
         val overlay = stackView ?: return
         stackView = null
