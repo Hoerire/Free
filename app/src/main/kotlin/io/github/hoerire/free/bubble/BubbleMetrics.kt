@@ -31,6 +31,23 @@ internal interface BubbleVisualConfig {
     fun continuousMotion(): Boolean
 }
 
+/**
+ * 展开列表的外观：直接取自当前气泡设置。
+ *
+ * 展开后的每一颗与屏幕上的气泡用同一套比例绘制——用户改了气泡大小 / 图标大小 /
+ * 角标大小或动效常驻，展开列表跟着变。
+ */
+internal data class BubbleStackAppearance(
+    /** 整颗气泡缩放（0.6–1.4）。 */
+    val bubbleScale: Float,
+    /** 通知图标缩放（0.6–1.5）。 */
+    val iconScale: Float,
+    /** 应用角标缩放（0.5–1.8）。 */
+    val badgeScale: Float,
+    /** 是否播放「跳动」动效（跟随「动效常驻」开关）。 */
+    val animate: Boolean,
+)
+
 /** 视觉层共用的数值基准；单位一律 dp，绘制时再乘密度。 */
 internal object BubbleMetrics {
     const val DEFAULT_PORTRAIT_X = 88

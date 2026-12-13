@@ -560,7 +560,12 @@ internal class BubbleCoordinator(
                 context,
                 icons,
                 badges,
-                settings.badgePercent / 100f,
+                BubbleStackAppearance(
+                    bubbleScale = settings.sizePercent / 100f,
+                    iconScale = settings.iconPercent / 100f,
+                    badgeScale = settings.badgePercent / 100f,
+                    animate = settings.continuousMotion,
+                ),
                 bubble.getCoreBounds(),
                 bubble.alpha,
                 { index -> openStackItem(items, index) },

@@ -15,7 +15,6 @@ import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
-import android.graphics.SweepGradient
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.os.Handler
@@ -41,17 +40,11 @@ internal class BubbleSurfaceView(
 ) : View(context) {
 
     private val windowManager: WindowManager? = context.getSystemService(WindowManager::class.java)
+    /** 玻璃壳体：与展开列表共用同一份绘制实现。 */
+    private val glass = BubbleGlass(context)
     private val params: WindowManager.LayoutParams
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val corePaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val burstPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val refractionPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    // 静态色散描边用来近似玻璃色散：既不采样浮层背后的画面，
-    // 也不跑实时模糊效果。
-    private val dispersionPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val badgeShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val badgeCorePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val badgeRingPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -60,7 +53,6 @@ internal class BubbleSurfaceView(
     private val appBadgePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val appBadgeRingPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val iconBounds = Rect()
-    private val highlightArc = RectF()
     private val iconClip = Path()
     private val coreClip = Path()
     private val mainAnimationContinuous: Boolean
@@ -97,9 +89,6 @@ internal class BubbleSurfaceView(
     private var attached = false
     private var dismissing = false
     private var bursting = false
-    private var shadowGradient: RadialGradient? = null
-    private var coreGradient: RadialGradient? = null
-    private var glassEdgeGradient: SweepGradient? = null
     private var shownError: Throwable? = null
     private var viewSize = 0
 
@@ -176,14 +165,14 @@ internal class BubbleSurfaceView(
         iconScale = clampIconPercent(visual.iconSizePercent()) / 100f
         badgeSizeScale = clampBadgePercent(visual.badgeSizePercent()) / 100f
         bubbleScale = clampBubblePercent(visual.bubbleSizePercent()) / 100f
-        designSize = dp(VIEW_DP)
+        designSize = dp(BubbleGeometry.VIEW_DP)
         viewSize = Math.round(designSize * bubbleScale)
         isClickable = true
         isFocusable = false
         contentDescription = "打开通知小窗"
         setLayerType(View.LAYER_TYPE_HARDWARE, null)
 
-        viewSize = dp(VIEW_DP)
+        viewSize = dp(BubbleGeometry.VIEW_DP)
         touchSlop = ViewConfiguration.get(context).scaledTouchSlop
         params = WindowManager.LayoutParams(
             viewSize,
@@ -204,16 +193,6 @@ internal class BubbleSurfaceView(
         params.setTitle("Bubble notification#" + bubbleScale)
         resolvePosition(visual)
 
-        ringPaint.style = Paint.Style.STROKE
-        ringPaint.strokeWidth = dp(1.5f).toFloat()
-        ringPaint.color = if (darkMode) {
-            Color.argb(190, 154, 193, 214)
-        } else {
-            Color.argb(185, 224, 244, 255)
-        }
-        highlightPaint.style = Paint.Style.STROKE
-        highlightPaint.strokeWidth = dp(1.2f).toFloat()
-        highlightPaint.strokeCap = Paint.Cap.ROUND
         badgeRingPaint.style = Paint.Style.STROKE
         badgeRingPaint.strokeWidth = dp(1f).toFloat()
         badgeRingPaint.color = Color.argb(215, 255, 255, 255)
@@ -449,7 +428,7 @@ internal class BubbleSurfaceView(
 
     /** 可见主体气泡的边界（不含浮层的透明内边距）。 */
     fun getCoreBounds(): Rect {
-        val radius = Math.round(dp(CORE_RADIUS_DP) * bubbleScale)
+        val radius = Math.round(dp(BubbleGeometry.CORE_RADIUS_DP) * bubbleScale)
         val centerX = params.x + viewSize / 2
         val centerY = params.y + viewSize / 2
         return Rect(centerX - radius, centerY - radius, centerX + radius, centerY + radius)
@@ -460,7 +439,7 @@ internal class BubbleSurfaceView(
         if (!isLaidOut || !isAttachedToWindow) return getCoreBounds()
         val location = IntArray(2)
         getLocationOnScreen(location)
-        val radius = dp(CORE_RADIUS_DP) * bubbleScale
+        val radius = dp(BubbleGeometry.CORE_RADIUS_DP) * bubbleScale
         val center = designSize * bubbleScale / 2f
         val circle = RectF(
             center - radius, center - radius,
@@ -874,18 +853,18 @@ internal class BubbleSurfaceView(
     private fun drawAppBadge(canvas: Canvas, cx: Float, cy: Float) {
         val badge = appBadgeIcon
         if (badge == null || appBadgeScale <= 0.001f) return
-        val size = dp(BADGE_BASE_DP) * badgeSizeScale
+        val size = dp(BubbleGeometry.BADGE_BASE_DP) * badgeSizeScale
         val half = size / 2f
         // 角标的圆心正好落在气泡边缘上，而不是浮在玻璃里。
         // 对角线偏移沿用历史上的取值并做归一化，
         // 使任何角标尺寸下都有一半露在圆外。
-        val rim = dp(CORE_RADIUS_DP).toFloat()
+        val rim = dp(BubbleGeometry.CORE_RADIUS_DP).toFloat()
         val dirLength = Math.hypot(
-            BADGE_CENTER_X_DP.toDouble(),
-            BADGE_CENTER_Y_DP.toDouble(),
+            BubbleGeometry.BADGE_CENTER_X_DP.toDouble(),
+            BubbleGeometry.BADGE_CENTER_Y_DP.toDouble(),
         ).toFloat()
-        val dirX = BADGE_CENTER_X_DP / dirLength
-        val dirY = BADGE_CENTER_Y_DP / dirLength
+        val dirX = BubbleGeometry.BADGE_CENTER_X_DP / dirLength
+        val dirY = BubbleGeometry.BADGE_CENTER_Y_DP / dirLength
         val x = if (dockedEdge > 0) cx - rim * dirX else cx + rim * dirX
         val y = cy + rim * dirY
         canvas.save()
@@ -936,18 +915,9 @@ internal class BubbleSurfaceView(
         designSize / 2f + (if (dockedEdge > 0) -dp(22f) else dp(22f))
 
     private fun drawMainBubble(canvas: Canvas, cx: Float, cy: Float) {
-        val coreRadius = dp(CORE_RADIUS_DP).toFloat()
-
-        shadowPaint.shader = shadowGradient
-        canvas.drawCircle(cx, cy + dp(3f), coreRadius + dp(7f), shadowPaint)
-
-        // 半透明玻璃核心：径向渐变让气泡保持通透。
-        corePaint.shader = coreGradient
-        canvas.drawCircle(cx, cy, coreRadius, corePaint)
-        canvas.drawCircle(cx, cy, coreRadius - dp(1f), ringPaint)
-
-        // 磨砂折射与边缘高光，这一层读起来才像玻璃。
-        drawBackgroundRefraction(canvas, cx, cy, coreRadius)
+        val coreRadius = dp(BubbleGeometry.CORE_RADIUS_DP).toFloat()
+        // 壳体与展开列表共用同一份绘制：玻璃核心、描边、磨砂折射、边缘色散。
+        glass.drawShell(canvas, cx, cy, coreRadius)
 
         // 图标可能被配置得比玻璃核心更大（最高 150%）；裁剪到核心范围，
         // 满幅图标就不会画到边缘之外。
@@ -958,44 +928,7 @@ internal class BubbleSurfaceView(
         drawIcon(canvas, cx, cy)
         canvas.restoreToCount(iconSave)
 
-        highlightPaint.color = Color.argb(145, 255, 255, 255)
-        canvas.drawArc(highlightArc, 205f, 74f, false, highlightPaint)
-    }
-
-    /** 画在半透明核心之上的磨砂折射与边缘色散。 */
-    private fun drawBackgroundRefraction(canvas: Canvas, cx: Float, cy: Float, radius: Float) {
-        val checkpoint = canvas.save()
-        iconClip.reset()
-        iconClip.addCircle(cx, cy, radius - dp(2f), Path.Direction.CW)
-        canvas.clipPath(iconClip)
-        val bulge = 1.13f
-        canvas.translate(-dp(3.2f).toFloat(), -dp(2.4f).toFloat())
-        canvas.scale(bulge, 0.91f, cx, cy)
-        refractionPaint.shader = RadialGradient(
-            cx - dp(9f), cy - dp(11f), radius * 1.28f,
-            Color.argb(66, 255, 255, 255), Color.argb(18, 176, 216, 238),
-            Shader.TileMode.CLAMP,
-        )
-        canvas.drawCircle(cx, cy, radius, refractionPaint)
-        refractionPaint.style = Paint.Style.STROKE
-        refractionPaint.strokeWidth = dp(3.2f).toFloat()
-        refractionPaint.shader = null
-        refractionPaint.color = Color.argb(34, 255, 255, 255)
-        canvas.drawOval(
-            cx - radius * 0.78f, cy - radius * 0.68f,
-            cx + radius * 0.82f, cy + radius * 0.72f, refractionPaint,
-        )
-        refractionPaint.style = Paint.Style.FILL
-        dispersionPaint.style = Paint.Style.STROKE
-        dispersionPaint.strokeWidth = dp(1.55f).toFloat()
-        dispersionPaint.strokeCap = Paint.Cap.ROUND
-        dispersionPaint.isAntiAlias = true
-        dispersionPaint.shader = glassEdgeGradient
-        dispersionPaint.color = Color.WHITE
-        dispersionPaint.strokeWidth = dp(1.15f).toFloat()
-        canvas.drawCircle(cx, cy, radius - dp(0.7f), dispersionPaint)
-        dispersionPaint.shader = null
-        canvas.restoreToCount(checkpoint)
+        glass.drawHighlight(canvas, cx, cy, coreRadius)
     }
 
     private fun drawBurstFragments(canvas: Canvas, cx: Float, cy: Float) {
@@ -1011,41 +944,8 @@ internal class BubbleSurfaceView(
         }
     }
 
-    override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
-        super.onSizeChanged(width, height, oldWidth, oldHeight)
-        // Shader 都在设计空间里；onDraw 对画布施加 bubbleScale。
-        val cx = designSize / 2f
-        val cy = designSize / 2f
-        val coreRadius = dp(CORE_RADIUS_DP).toFloat()
-        shadowGradient = RadialGradient(
-            cx, cy + dp(3f), coreRadius + dp(7f),
-            if (darkMode) Color.argb(105, 0, 0, 0) else Color.argb(76, 0, 0, 0),
-            Color.TRANSPARENT, Shader.TileMode.CLAMP,
-        )
-        coreGradient = RadialGradient(
-            cx - dp(7f), cy - dp(8f), coreRadius * 1.35f,
-            if (darkMode) Color.argb(125, 133, 171, 194) else Color.argb(122, 255, 255, 255),
-            if (darkMode) Color.argb(90, 45, 65, 79) else Color.argb(68, 226, 234, 242),
-            Shader.TileMode.CLAMP,
-        )
-        highlightArc.set(
-            cx - coreRadius + dp(4f), cy - coreRadius + dp(4f),
-            cx + coreRadius - dp(4f), cy + coreRadius - dp(4f),
-        )
-        glassEdgeGradient = SweepGradient(
-            cx, cy,
-            intArrayOf(
-                Color.argb(if (darkMode) 110 else 135, 255, 255, 255),
-                Color.argb(if (darkMode) 72 else 92, 170, 220, 242),
-                Color.argb(if (darkMode) 58 else 78, 225, 192, 220),
-                Color.argb(if (darkMode) 110 else 135, 255, 255, 255),
-            ),
-            null,
-        )
-    }
-
     private fun drawIcon(canvas: Canvas, cx: Float, cy: Float) {
-        val radius = dp(ICON_RADIUS_DP) * iconScale
+        val radius = dp(BubbleGeometry.ICON_RADIUS_DP) * iconScale
         if (incomingIcon == null || outgoingIcon == null) {
             val icon = notificationIcon
             if (icon != null) {
@@ -1181,41 +1081,10 @@ internal class BubbleSurfaceView(
     }
 
     private fun applyBounceFrame(progress: Float, amplitude: Float) {
-        if (progress < 0.16f) {
-            val local = smooth(progress / 0.16f)
-            translationY = lerp(0f, dp(0.8f) * bubbleScale * amplitude, local)
-            scaleX = lerp(1f, deform(1.035f, amplitude), local)
-            scaleY = lerp(1f, deform(0.965f, amplitude), local)
-        } else if (progress < 0.46f) {
-            val local = smooth((progress - 0.16f) / 0.30f)
-            translationY = lerp(
-                dp(0.8f) * bubbleScale * amplitude,
-                -dp(4f) * bubbleScale * amplitude, local,
-            )
-            scaleX = lerp(deform(1.035f, amplitude), deform(0.975f, amplitude), local)
-            scaleY = lerp(deform(0.965f, amplitude), deform(1.04f, amplitude), local)
-        } else if (progress < 0.72f) {
-            val local = smooth((progress - 0.46f) / 0.26f)
-            translationY = lerp(
-                -dp(4f) * bubbleScale * amplitude,
-                dp(2f) * bubbleScale * amplitude, local,
-            )
-            scaleX = lerp(deform(0.975f, amplitude), deform(1.075f, amplitude), local)
-            scaleY = lerp(deform(1.04f, amplitude), deform(0.92f, amplitude), local)
-        } else if (progress < 0.88f) {
-            val local = smooth((progress - 0.72f) / 0.16f)
-            translationY = lerp(
-                dp(2f) * bubbleScale * amplitude,
-                -dp(0.8f) * bubbleScale * amplitude, local,
-            )
-            scaleX = lerp(deform(1.075f, amplitude), deform(0.99f, amplitude), local)
-            scaleY = lerp(deform(0.92f, amplitude), deform(1.015f, amplitude), local)
-        } else {
-            val local = smooth((progress - 0.88f) / 0.12f)
-            translationY = lerp(-dp(0.8f) * bubbleScale * amplitude, 0f, local)
-            scaleX = lerp(deform(0.99f, amplitude), 1f, local)
-            scaleY = lerp(deform(1.015f, amplitude), 1f, local)
-        }
+        val frame = BubbleBounce.frame(progress, amplitude, dp(1f) * bubbleScale)
+        translationY = frame.translationY
+        scaleX = frame.scaleX
+        scaleY = frame.scaleY
     }
 
     private fun applyRestFrame() {
@@ -1723,7 +1592,7 @@ internal class BubbleSurfaceView(
     private fun isCoreTouch(event: MotionEvent): Boolean {
         val dx = event.x - width / 2f
         val dy = event.y - height / 2f
-        val touchRadius = dp(CORE_RADIUS_DP) * bubbleScale + dp(8f)
+        val touchRadius = dp(BubbleGeometry.CORE_RADIUS_DP) * bubbleScale + dp(8f)
         return dx * dx + dy * dy <= touchRadius * touchRadius
     }
 
@@ -1769,9 +1638,6 @@ internal class BubbleSurfaceView(
         return 1f + shifted * shifted * ((tension + 1f) * shifted + tension)
     }
 
-    private fun deform(target: Float, amplitude: Float): Float =
-        1f + (target - 1f) * amplitude
-
     internal fun interface PositionListener {
         fun onPositionChanged(landscape: Boolean, x: Int, y: Int, dock: Int)
     }
@@ -1787,11 +1653,6 @@ internal class BubbleSurfaceView(
     private companion object {
         /** 落地回弹/循环呼吸位移开关；关闭后气泡只在原地淡入。 */
         const val LANDING_BOUNCE_ENABLED = true
-        private const val VIEW_DP = 92f
-        private const val CORE_RADIUS_DP = 29f
-        private const val ICON_RADIUS_DP = 20f
-
-
         /** 长按后转为「展开队列」的上滑位移。 */
         private const val EXPAND_SWIPE_DP = 22f
 
@@ -1806,10 +1667,5 @@ internal class BubbleSurfaceView(
         private const val QUICK_DISMISS_MIN_VELOCITY = 450f
         /** 下甩方向的宽容量：比刻意的上甩/横甩更宽松一点，避免斜着甩不生效。 */
         private const val QUICK_DISMISS_VERTICAL_RATIO = 1.15f
-
-        /** 右下角应用角标的基准尺寸，用户设置在此基础上缩放。 */
-        private const val BADGE_BASE_DP = 16f
-        private const val BADGE_CENTER_X_DP = 13.5f
-        private const val BADGE_CENTER_Y_DP = 14.5f
     }
 }

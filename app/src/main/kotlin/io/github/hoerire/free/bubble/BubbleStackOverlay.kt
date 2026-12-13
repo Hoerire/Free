@@ -5,16 +5,12 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
-import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
-import android.graphics.RadialGradient
 import android.graphics.Rect
-import android.graphics.RectF
-import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
@@ -24,23 +20,23 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
+import android.view.animation.LinearInterpolator
 import android.view.animation.PathInterpolator
 
 /**
  * 系统原生气泡展开样式。
  *
- * 对齐平台气泡栈的行为：主气泡后面折叠的那一叠会
- * 在屏幕上方展开成一行（不够时折成两行），
- * 背景压暗，动效按 Material 的错峰节奏推进。展开期间不再有
- * 持续动画；点某一颗打开对应通知/建议，点其它地方
- * 收回；一会儿不操作也会自动收回。
+ * 对齐平台气泡栈的行为：主气泡后面折叠的那一叠会在**它自己的位置**展开成一行
+ * （不够时折成两行），动效按 Material 的错峰节奏推进。玻璃壳体、图标、角标
+ * 与「跳动」曲线全部取自当前气泡设置，展开后的每一颗和屏幕上的气泡一模一样。
+ * 点某一颗打开对应通知/建议，点其它地方收回；一会儿不操作也会自动收回。
  */
 @SuppressLint("ViewConstructor")
 internal class BubbleStackOverlay(
     context: Context,
     icons: List<Drawable>,
     badges: List<Drawable?>,
-    private val badgeScale: Float,
+    private val appearance: BubbleStackAppearance,
     anchor: Rect,
     opacity: Float,
     private val clickListener: (Int) -> Unit,
@@ -48,16 +44,14 @@ internal class BubbleStackOverlay(
 ) : View(context) {
     private val handler = Handler(Looper.getMainLooper())
     private val icons: ArrayList<Drawable> = ArrayList(icons)
+
     /** 应用角标，与 [icons] 一一对应；没有角标的条目放 null。 */
     private val badges: ArrayList<Drawable?> = ArrayList(badges)
 
-    private val scrim = Paint()
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val shadow = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val ring = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val highlight = Paint(Paint.ANTI_ALIAS_FLAG)
+    /** 玻璃壳体：与主气泡共用同一份绘制。 */
+    private val glass = BubbleGlass(context)
+
     private val pressPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val highlightBounds = RectF()
     private val clip = Path()
 
     private val anchorX: Float
@@ -83,9 +77,30 @@ internal class BubbleStackOverlay(
 
     private val idleCollapseAction = Runnable { dismiss() }
     private val insetPollAction = Runnable { updateInsetAvoidance() }
+    private val bounceRestartAction = Runnable { startBounce() }
+
+    private val bounceAnimator: ValueAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+        duration = BOUNCE_DURATION_MS
+        interpolator = LinearInterpolator()
+        addUpdateListener { value ->
+            bounceProgress = value.animatedValue as Float
+            if (attached) invalidate()
+        }
+        addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: Animator) {
+                bounceProgress = -1f
+                if (attached && !collapsing) {
+                    handler.postDelayed(bounceRestartAction, BOUNCE_PAUSE_MS)
+                }
+            }
+        })
+    }
 
     private var animator: ValueAnimator? = null
     private var progress = 0f
+
+    /** 当前「跳动」进度（0–1）；-1 表示静止（未开启动效，或两次跳动之间）。 */
+    private var bounceProgress = -1f
     private var imeBottomInset = 0
     private var navigationBottomInset = 0
     private var statusTopInset = 0
@@ -100,13 +115,6 @@ internal class BubbleStackOverlay(
         anchorY = anchor.centerY().toFloat()
         mainRadius = maxOf(dp(18f).toFloat(), minOf(anchor.width(), anchor.height()) / 2f)
         mainOpacity = maxOf(0.35f, minOf(1f, opacity))
-
-        scrim.setColor(Color.BLACK)
-        ring.setStyle(Paint.Style.STROKE)
-        ring.setStrokeWidth(dp(1.5f).toFloat())
-        highlight.setStyle(Paint.Style.STROKE)
-        highlight.setStrokeWidth(dp(1.2f).toFloat())
-        highlight.setStrokeCap(Paint.Cap.ROUND)
         pressPaint.setStyle(Paint.Style.FILL)
         pressPaint.setColor(Color.argb(40, 255, 255, 255))
     }
@@ -123,6 +131,8 @@ internal class BubbleStackOverlay(
         animateTo(1f, ENTER_DURATION_MS)
         armIdleCollapse()
         updateInsetAvoidance()
+        // 展开时先摆好位置，站定之后再开始「跳动」。
+        if (appearance.animate) handler.postDelayed(bounceRestartAction, ENTER_DURATION_MS)
         return true
     }
 
@@ -132,6 +142,7 @@ internal class BubbleStackOverlay(
         if (!attached || collapsing) return
         collapsing = true
         pressedIndex = -1
+        stopBounce()
         animator?.cancel()
         val anim = ValueAnimator.ofFloat(progress, 0f)
         animator = anim
@@ -165,7 +176,9 @@ internal class BubbleStackOverlay(
     private fun removeImmediately() {
         handler.removeCallbacksAndMessages(null)
         if (!attached) return
+        // 先落下 attached 再停动画：cancel 会回调 onAnimationEnd，那里靠它判断不再重排。
         attached = false
+        stopBounce()
         try {
             windowManager!!.removeViewImmediate(this)
         } catch (ignored: Throwable) {
@@ -174,8 +187,8 @@ internal class BubbleStackOverlay(
     }
 
     /**
-     * 键盘（输入法）和导航条所占的高度。展开的一排气泡贴着屏幕下方，键盘弹出时必须整体上移，
-     * 否则会被输入法挡住。
+     * 键盘（输入法）和导航条所占的高度：展开的一排会被夹在状态栏与它们之间，
+     * 键盘弹出时必须整体上移，否则会被输入法挡住。
      */
     private fun updateInsetAvoidance() {
         if (!attached) return
@@ -206,10 +219,6 @@ internal class BubbleStackOverlay(
     protected override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val p = smooth(progress)
-        // 压暗背景，与平台的展开视图一致。
-        scrim.alpha = Math.round(112f * p)
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), scrim)
-
         // 这一行接手时，源气泡淡出。
         drawSource(canvas, p)
         for (index in icons.size - 1 downTo 0) {
@@ -221,22 +230,22 @@ internal class BubbleStackOverlay(
         val alpha = Math.round(255f * mainOpacity * (1f - p))
         if (alpha <= 4) return
         val radius = mainRadius * (1f - 0.16f * p)
-        val layer = canvas.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), alpha)
-        fill.shader = null
-        fill.color = surfaceColor()
-        canvas.drawCircle(anchorX, anchorY, radius, fill)
-        ring.color = outlineColor()
-        canvas.drawCircle(anchorX, anchorY, radius - dp(1f), ring)
+        val span = radius + dp(10f)
+        val layer = canvas.saveLayerAlpha(
+            anchorX - span, anchorY - span, anchorX + span, anchorY + span, alpha,
+        )
+        glass.drawShell(canvas, anchorX, anchorY, radius)
+        glass.drawHighlight(canvas, anchorX, anchorY, radius)
         canvas.restoreToCount(layer)
     }
 
     private fun drawItem(canvas: Canvas, index: Int) {
         val p = itemProgress(index)
         if (p <= 0.001f) return
-        val target = dp(BUBBLE_DP) / 2f
-        val radius = lerp(mainRadius, target, p)
+        val radius = lerp(mainRadius, bubbleRadius(), p)
         val x = lerp(anchorX, slotX(index), elastic(p))
-        val y = lerp(anchorY, slotY(index), elastic(p))
+        val bounce = bounceFrame(index)
+        val y = lerp(anchorY, slotY(index), elastic(p)) + (bounce?.translationY ?: 0f)
         val pressed = index == pressedIndex
         val layer = canvas.saveLayerAlpha(
             0f,
@@ -246,40 +255,56 @@ internal class BubbleStackOverlay(
             Math.round(255f * minOf(1f, p * 1.4f)),
         )
         val checkpoint = canvas.save()
-        canvas.scale(if (pressed) 0.94f else 1f, if (pressed) 0.94f else 1f, x, y)
-
-        shadow.shader = RadialGradient(
+        val pressScale = if (pressed) 0.94f else 1f
+        canvas.scale(
+            pressScale * (bounce?.scaleX ?: 1f),
+            pressScale * (bounce?.scaleY ?: 1f),
             x,
-            y + dp(3f),
-            radius + dp(8f),
-            Color.argb(84, 0, 0, 0),
-            Color.TRANSPARENT,
-            Shader.TileMode.CLAMP,
+            y,
         )
-        canvas.drawCircle(x, y + dp(3f), radius + dp(8f), shadow)
-        shadow.shader = null
-        fill.shader = null
-        fill.color = surfaceColor()
-        canvas.drawCircle(x, y, radius, fill)
-        ring.color = outlineColor()
-        canvas.drawCircle(x, y, radius - dp(1f), ring)
-        if (pressed) canvas.drawCircle(x, y, radius, pressPaint)
 
+        glass.drawShell(canvas, x, y, radius)
+        if (pressed) canvas.drawCircle(x, y, radius, pressPaint)
         val icon: Drawable? = icons[index]
         if (icon != null) {
-            BubbleIconRenderer.draw(canvas, icon, x, y, radius * 0.62f, clip)
+            BubbleIconRenderer.draw(canvas, icon, x, y, iconRadius(radius), clip)
         }
-        highlightBounds.set(
-            x - radius + dp(4f),
-            y - radius + dp(4f),
-            x + radius - dp(4f),
-            y + radius - dp(4f),
-        )
-        highlight.color = Color.argb(145, 255, 255, 255)
-        canvas.drawArc(highlightBounds, 205f, 74f, false, highlight)
+        glass.drawHighlight(canvas, x, y, radius)
         badges.getOrNull(index)?.let { badge -> drawBadge(canvas, badge, x, y, radius) }
         canvas.restoreToCount(checkpoint)
         canvas.restoreToCount(layer)
+    }
+
+    /** 展开的那一颗的半径：跟随「气泡大小」设置。 */
+    private fun bubbleRadius(): Float =
+        dp(BubbleGeometry.CORE_RADIUS_DP) * appearance.bubbleScale
+
+    /** 图标半径：与主气泡同一比例（20/29），再跟随「图标大小」设置。 */
+    private fun iconRadius(radius: Float): Float =
+        radius * (BubbleGeometry.ICON_RADIUS_DP / BubbleGeometry.CORE_RADIUS_DP) *
+            appearance.iconScale
+
+    /**
+     * 这一颗在「跳动」周期里的形变；没有开启常驻动效、或处于两次跳动之间时返回 null。
+     *
+     * 每颗错开一点相位，一排气泡才会像主气泡那样一颗接一颗地弹，而不是齐刷刷地跳。
+     */
+    private fun bounceFrame(index: Int): BubbleBounce.Frame? {
+        if (!appearance.animate || bounceProgress < 0f) return null
+        val phase = (bounceProgress + index * BOUNCE_STAGGER) % 1f
+        return BubbleBounce.frame(phase, 1f, dp(1f) * appearance.bubbleScale)
+    }
+
+    private fun startBounce() {
+        if (!appearance.animate || !attached || collapsing) return
+        handler.removeCallbacks(bounceRestartAction)
+        bounceAnimator.start()
+    }
+
+    private fun stopBounce() {
+        handler.removeCallbacks(bounceRestartAction)
+        bounceAnimator.cancel()
+        bounceProgress = -1f
     }
 
     /**
@@ -289,14 +314,15 @@ internal class BubbleStackOverlay(
      * 展开的一排里每颗都画角标，用户才认得出哪一颗来自哪个应用。
      */
     private fun drawBadge(canvas: Canvas, badge: Drawable, x: Float, y: Float, radius: Float) {
-        val size = dp(BADGE_BASE_DP) * badgeScale * (radius / dp(CORE_RADIUS_DP))
+        val size = dp(BubbleGeometry.BADGE_BASE_DP) * appearance.badgeScale *
+            (radius / dp(BubbleGeometry.CORE_RADIUS_DP))
         if (size <= 0.5f) return
         val length = Math.hypot(
-            BADGE_CENTER_X_DP.toDouble(),
-            BADGE_CENTER_Y_DP.toDouble(),
+            BubbleGeometry.BADGE_CENTER_X_DP.toDouble(),
+            BubbleGeometry.BADGE_CENTER_Y_DP.toDouble(),
         ).toFloat()
-        val centerX = x + radius * (BADGE_CENTER_X_DP / length)
-        val centerY = y + radius * (BADGE_CENTER_Y_DP / length)
+        val centerX = x + radius * (BubbleGeometry.BADGE_CENTER_X_DP / length)
+        val centerY = y + radius * (BubbleGeometry.BADGE_CENTER_Y_DP / length)
         // 与主气泡一样按原比例放进方块：角标图可能是「应用图标 + 分身角标」的合成图，
         // 直接拉成正方形会把它压变形。
         val intrinsicWidth = badge.intrinsicWidth
@@ -374,7 +400,7 @@ internal class BubbleStackOverlay(
 
     private fun hitIndex(x: Float, y: Float): Int {
         if (progress < 0.85f) return -1
-        val radius = dp(BUBBLE_DP) / 2f + dp(4f)
+        val radius = bubbleRadius() + dp(4f)
         for (index in 0 until icons.size) {
             val dx = x - slotX(index)
             val dy = y - slotY(index)
@@ -390,10 +416,15 @@ internal class BubbleStackOverlay(
         return smooth(value)
     }
 
+    /** 相邻两颗的间距：与气泡等比缩放，放大气泡时不会挤在一起。 */
+    private fun gap(): Float = dp(GAP_DP) * appearance.bubbleScale
+
+    /** 每一格的步长（气泡直径 + 间距）。 */
+    private fun slotStep(): Float = bubbleRadius() * 2f + gap()
+
     /** 一行能放几颗：与平台气泡行一致最多 5 颗，窄屏按宽度收。 */
     private fun perRow(): Int {
-        val step = (dp(BUBBLE_DP) + dp(GAP_DP)).toFloat()
-        val fit = ((width - dp(20f)) / step).toInt()
+        val fit = ((width - dp(20f)) / slotStep()).toInt()
         return maxOf(1, minOf(MAX_PER_ROW, fit))
     }
 
@@ -412,8 +443,8 @@ internal class BubbleStackOverlay(
         val row = index / per
         val column = index % per
         val inRow = minOf(per, icons.size - row * per)
-        val size = dp(BUBBLE_DP).toFloat()
-        val rowWidth = inRow * size + (inRow - 1) * dp(GAP_DP)
+        val size = bubbleRadius() * 2f
+        val rowWidth = inRow * size + (inRow - 1) * gap()
         var left = anchorX - rowWidth / 2f
         if (width > 0) {
             val margin = dp(10f).toFloat()
@@ -421,7 +452,7 @@ internal class BubbleStackOverlay(
             val maxLeft = width - margin - rowWidth
             if (left > maxLeft) left = maxLeft
         }
-        return left + size / 2f + column * (size + dp(GAP_DP))
+        return left + size / 2f + column * slotStep()
     }
 
     /**
@@ -433,8 +464,9 @@ internal class BubbleStackOverlay(
         val per = perRow()
         val rows = rowCount()
         val row = index / per
-        val size = dp(BUBBLE_DP).toFloat()
-        val blockHeight = rows * size + (rows - 1) * dp(12f)
+        val size = bubbleRadius() * 2f
+        val rowGap = dp(ROW_GAP_DP) * appearance.bubbleScale
+        val blockHeight = rows * size + (rows - 1) * rowGap
         val screenHeight = if (height > 0) height.toFloat() else fallbackHeight()
         val minTop = statusTopInset.toFloat() + dp(8f)
         val maxBottom =
@@ -442,7 +474,7 @@ internal class BubbleStackOverlay(
         var top = anchorY - blockHeight / 2f
         if (top < minTop) top = minTop
         if (top + blockHeight > maxBottom) top = maxBottom - blockHeight
-        return top + size / 2f + row * (size + dp(12f))
+        return top + size / 2f + row * (size + rowGap)
     }
 
     private fun fallbackHeight(): Float {
@@ -469,34 +501,27 @@ internal class BubbleStackOverlay(
         return start + (end - start) * fraction
     }
 
-    private fun surfaceColor(): Int {
-        val dark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
-        return if (dark) Color.rgb(49, 52, 61) else Color.rgb(247, 248, 252)
-    }
-
-    private fun outlineColor(): Int {
-        val dark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
-        return if (dark) Color.rgb(84, 89, 102) else Color.rgb(225, 228, 235)
-    }
-
     private fun dp(value: Float): Int {
         return Math.round(value * resources.displayMetrics.density)
     }
 
     companion object {
-        private const val BUBBLE_DP = 58f
+        /** 同一行相邻两颗的间距。 */
         private const val GAP_DP = 10f
 
-        /** 角标几何：与 BubbleSurfaceView 保持一致（16dp 见方，贴在半径 29dp 的圆缘上）。 */
-        private const val BADGE_BASE_DP = 16f
-        private const val BADGE_CENTER_X_DP = 13.5f
-        private const val BADGE_CENTER_Y_DP = 14.5f
-        private const val CORE_RADIUS_DP = 29f
+        /** 折行时上下两行的间距。 */
+        private const val ROW_GAP_DP = 12f
+
         private const val MAX_PER_ROW = 5
         private const val ENTER_DURATION_MS = 400L
         private const val EXIT_DURATION_MS = 260L
+
+        /** 一跳的时长与两跳之间的停顿：与主气泡的落地回弹节奏一致。 */
+        private const val BOUNCE_DURATION_MS = 1_480L
+        private const val BOUNCE_PAUSE_MS = 2_600L
+
+        /** 相邻两颗的相位差：一排气泡交替跳动，不是齐刷刷地弹。 */
+        private const val BOUNCE_STAGGER = 0.06f
 
         /** 这么久没有操作就把这一行收回气泡堆。 */
         private const val IDLE_COLLAPSE_MS = 4_200L
