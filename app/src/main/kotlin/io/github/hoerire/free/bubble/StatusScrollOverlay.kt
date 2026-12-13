@@ -45,9 +45,6 @@ private const val STATUS_TICKER_DWELL_MS = 5_000L
 /** 图标位图的栅格分辨率（绘制时会缩到行高，取大一点保证清晰）。 */
 private const val ICON_RASTER_PX = 72
 
-/** 文字预渲染位图的宽度上限：再长就退回 drawText，避免超出 GPU 纹理安全尺寸。 */
-private const val MAX_TEXT_RASTER_PX = 4096
-
 /** 帧间隔超过这么久才记一条卡顿诊断：60/120Hz 的正常间隔不会刷屏。 */
 private const val STALL_LOG_MS = 80L
 
@@ -239,9 +236,9 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         private var baselineHeight = -1
         private var baselineTextSize = -1f
 
-        // 文字预渲染成位图：滚动时每帧只做一次 drawBitmap 平移，
-        // 不再逐帧走 drawText 的字形排版路径。
-        private var textRaster: Bitmap? = null
+        // 文字预渲染成位图切片：滚动时每帧只对可见的一两片做 drawBitmap，
+        // 不再逐帧走字形排版；超长文本切成多片，不会退回逐帧 drawText。
+        private var textTiles: Array<Bitmap> = emptyArray()
         private var rasterSource: String = ""
         private var rasterTextSize = -1f
         private var rasterColor = 0
@@ -263,31 +260,31 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         fun refreshWidth() {
             textWidth = if (text.isEmpty()) 0f else paint.measureText(text)
             // 文本或字号变了就丢掉旧位图，下次绘制时重建。
-            textRaster?.let { runCatching { it.recycle() } }
-            textRaster = null
+            recycleTiles()
+        }
+
+        /** 丢掉已预渲染的文字切片（文本/字号/颜色/高度/字体变化时调用）。 */
+        private fun recycleTiles() {
+            for (tile in textTiles) runCatching { tile.recycle() }
+            textTiles = emptyArray()
         }
 
         /**
-         * 把整条文字预渲染成位图（按当前颜色/字号/高度）。
+         * 把整条文字预渲染成若干位图切片（按当前颜色/字号/高度）。
          *
-         * 滚动时每帧只需要一次 drawBitmap 平移；超长文本超过纹理安全宽度时返回 null，
-         * 退回到 drawText 路径。
+         * 滚动时每帧只对可见的那一两片做绘制；超长文本切成多片，
+         * 不再退回逐帧的字形排版——那正是超长通知偶发卡顿的来源。
          */
-        private fun ensureTextRaster(): Bitmap? {
+        private fun ensureTextTiles(): Boolean {
             val valid =
-                textRaster != null && rasterSource == text && rasterTextSize == paint.textSize &&
-                    rasterColor == paint.color && rasterHeight == height &&
-                    rasterTypeface === paint.typeface
-            if (valid) return textRaster
-            textRaster?.let { runCatching { it.recycle() } }
-            textRaster = null
-            if (text.isEmpty() || height <= 0 || textWidth <= 0f) return null
-            val rasterWidth = (textWidth + 2f).toInt().coerceAtLeast(1)
-            if (rasterWidth > MAX_TEXT_RASTER_PX) return null
-            val bmp =
-                runCatching { Bitmap.createBitmap(rasterWidth, height, Bitmap.Config.ARGB_8888) }
-                    .getOrNull() ?: return null
-            val canvas = Canvas(bmp)
+                textTiles.isNotEmpty() && rasterSource == text &&
+                    rasterTextSize == paint.textSize && rasterColor == paint.color &&
+                    rasterHeight == height && rasterTypeface === paint.typeface
+            if (valid) return true
+            recycleTiles()
+            if (text.isEmpty() || height <= 0 || textWidth <= 0f) return false
+            val count = TextRasterTiles.tileCount(textWidth)
+            if (count <= 0) return false
             val rasterPaint =
                 Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = paint.color
@@ -295,19 +292,33 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
                     typeface = paint.typeface
                 }
             val metrics = rasterPaint.fontMetrics
-            canvas.drawText(
-                text,
-                1f,
-                height / 2f - (metrics.ascent + metrics.descent) / 2f,
-                rasterPaint,
-            )
-            textRaster = bmp
+            val baseline = height / 2f - (metrics.ascent + metrics.descent) / 2f
+            val tiles = ArrayList<Bitmap>(count)
+            for (index in 0 until count) {
+                val width = TextRasterTiles.tileWidth(textWidth, index)
+                if (width <= 0) break
+                val bmp =
+                    runCatching {
+                        Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                    }.getOrNull()
+                if (bmp == null) {
+                    // 分配失败：全部丢掉，退回逐帧绘制，保证文字不消失。
+                    for (tile in tiles) runCatching { tile.recycle() }
+                    return false
+                }
+                // 每片只负责自己那一段：把画布左移切片起点，再整条画上去。
+                val canvas = Canvas(bmp)
+                canvas.translate(-(index * TextRasterTiles.TILE_PX).toFloat(), 0f)
+                canvas.drawText(text, 1f, baseline, rasterPaint)
+                tiles.add(bmp)
+            }
+            textTiles = tiles.toTypedArray()
             rasterSource = text
             rasterTextSize = paint.textSize
             rasterColor = paint.color
             rasterHeight = height
             rasterTypeface = paint.typeface
-            return bmp
+            return textTiles.isNotEmpty()
         }
 
         /** 渐隐遮罩缓存：只在宽度/两端渐隐宽度/文字颜色变化时重建。 */
@@ -330,7 +341,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             }
             if (text.isEmpty()) return
             val textLeft = paddingLeft + slot
-            val raster = ensureTextRaster()
+            val tiled = ensureTextTiles()
             canvas.save()
             canvas.clipRect(
                 textLeft.toFloat(),
@@ -342,8 +353,24 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             // 到了边界不再被硬切一刀。
             val shader = edgeFadeShader()
             if (shader != null) paint.shader = shader
-            if (raster != null) {
-                canvas.drawBitmap(raster, textLeft + offsetX, 0f, paint)
+            if (tiled) {
+                // 只画与可视区相交的那一两片：整条文字再长，每帧的绘制量也不变。
+                val baseX = textLeft + offsetX
+                val visible =
+                    TextRasterTiles.visibleTiles(
+                        baseX,
+                        textLeft.toFloat(),
+                        width.toFloat(),
+                        textTiles.size,
+                    )
+                for (index in visible) {
+                    canvas.drawBitmap(
+                        textTiles[index],
+                        baseX + index * TextRasterTiles.TILE_PX,
+                        0f,
+                        paint,
+                    )
+                }
             } else {
                 // 极端情况（超长文本或位图分配失败）退回直接绘制，保证文字不消失。
                 if (baselineHeight != height || baselineTextSize != paint.textSize) {

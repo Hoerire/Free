@@ -115,6 +115,30 @@ class AutoDockPolicyTest {
     }
 
     @Test
+    fun cloneSwitchIsARealSwitch() {
+        // 两个微信（主应用 + 分身）互相覆盖：包名相同、任务号不同，仍是一次真实切换。
+        assertTrue(
+            AutoDockPolicy.shouldDock(
+                moduleEnabled = true,
+                packages = selected,
+                previousPackage = "com.tencent.mm",
+                newForegroundPackage = "com.tencent.mm",
+                sameInstance = false,
+            ),
+        )
+        // 同一个任务重新 resume：不是切换。
+        assertFalse(
+            AutoDockPolicy.shouldDock(
+                moduleEnabled = true,
+                packages = selected,
+                previousPackage = "com.tencent.mm",
+                newForegroundPackage = "com.tencent.mm",
+                sameInstance = true,
+            ),
+        )
+    }
+
+    @Test
     fun missingForegroundDocksNothing() {
         assertFalse(AutoDockPolicy.shouldDock(true, selected, null, "com.tencent.mobileqq"))
         assertFalse(AutoDockPolicy.shouldDock(true, selected, "com.tencent.mm", null))

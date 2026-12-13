@@ -282,7 +282,13 @@ internal object ModulePreferences {
     /** 面板打开那一刻的前台应用（system_server → 侧边栏进程）。 */
     const val ACTION_PANEL_FOCUS = "io.github.hoerire.free.action.PANEL_FOCUS"
     const val EXTRA_PANEL_FOCUS_PACKAGE = "panel_focus_package"
+
+    /** 焦点任务所在用户：分身与主应用包名相同，只靠包名区分不了。 */
+    const val EXTRA_PANEL_FOCUS_USER = "panel_focus_user"
     const val EXTRA_PANEL_SWITCH_ZOOM_PACKAGE = "panel_switch_zoom_package"
+
+    /** 要切成小窗的那个实例所在用户。 */
+    const val EXTRA_PANEL_SWITCH_ZOOM_USER = "panel_switch_zoom_user"
 
     /** 下拉：打开「更多」面板。 */
     const val ACTION_PREDICTIVE_BACK_MORE_PANEL =

@@ -348,12 +348,25 @@ internal class ColorOsAllAppsContent(loader: ClassLoader, target: ColorOsSidebar
                                 panelLog("PANEL_LAUNCH_ALIGNED " + key + " tool=" + tool)
                                 // 「更多」面板点中当前前台应用：原生路径只会弹「该应用已打开」。
                                 // 这里拦下来，请 system_server 把前台任务原地切成小窗。
-                                val panelPackage = key?.toString()?.substringBefore('#')
+                                // 条目 key 形如「包名#Activity#用户id」：分身与主应用包名相同，
+                                // 必须连用户一起比——只比包名会把「点分身」当成「点当前应用」，
+                                // 于是主应用被原地切成小窗，分身根本没打开。
+                                val keyParts = key?.toString()?.split('#').orEmpty()
+                                val panelPackage =
+                                    keyParts.firstOrNull()?.takeIf { it.isNotEmpty() }
+                                val panelUser =
+                                    if (keyParts.size >= 3) {
+                                        keyParts.last().toIntOrNull() ?: 0
+                                    } else {
+                                        0
+                                    }
+                                val focus =
+                                    io.github.hoerire.free.platform.coloros.PanelFocusState
                                 if (tool.not() && panelPackage != null &&
-                                    panelPackage ==
-                                    io.github.hoerire.free.platform.coloros.PanelFocusState.focusedPackage
+                                    panelPackage == focus.focusedPackage &&
+                                    panelUser == focus.focusedUserId
                                 ) {
-                                    panelLog("PANEL_SWITCH_ZOOM " + panelPackage)
+                                    panelLog("PANEL_SWITCH_ZOOM " + panelPackage + "#" + panelUser)
                                     onClick(false) {
                                         runCatching {
                                             // 必须让系统带上发起方 uid：Android 14 起跨进程广播默认不带身份，
@@ -371,6 +384,10 @@ internal class ColorOsAllAppsContent(loader: ClassLoader, target: ColorOsSidebar
                                                     io.github.hoerire.free.config.ModulePreferences
                                                         .EXTRA_PANEL_SWITCH_ZOOM_PACKAGE,
                                                     panelPackage,
+                                                ).putExtra(
+                                                    io.github.hoerire.free.config.ModulePreferences
+                                                        .EXTRA_PANEL_SWITCH_ZOOM_USER,
+                                                    panelUser,
                                                 ),
                                                 null,
                                                 options,

@@ -246,6 +246,10 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
                             intent.getStringExtra(
                                 io.github.hoerire.free.config.ModulePreferences.EXTRA_PANEL_FOCUS_PACKAGE,
                             ),
+                            intent.getIntExtra(
+                                io.github.hoerire.free.config.ModulePreferences.EXTRA_PANEL_FOCUS_USER,
+                                0,
+                            ),
                         )
                         return
                     }

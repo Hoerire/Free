@@ -111,14 +111,15 @@ internal class ColorOsAutoDock(
         // 新前台只是小窗 / 分屏 / 画中画盖在目标上面时，目标仍可见、没有回到后台，
         // 同样不收。不能改看目标的 isVisible：贴边挂机保活会把它的可见性留住，
         // 全屏切走时也会误判成「还可见」。
+        // 分身与主应用包名相同：用任务号区分「焦点就是目标自己」还是「同一包的另一份」。
         val focused = tasks.firstOrNull { isTaskFocused(it) }
         if (focused != null &&
-            packageOfTask(focused) != packageName &&
+            taskIdOf(focused) != taskIdOf(task) &&
             (isFlexibleScenario(focused) || isPartialWindow(focused))
         ) {
             logger(
                 "AUTO_DOCK_SKIP_PARTIAL_FOREGROUND_" + packageName +
-                    "_fg_" + packageOfTask(focused),
+                    "_fg_" + packageOfTask(focused) + "#" + taskIdOf(focused),
                 null,
             )
             return

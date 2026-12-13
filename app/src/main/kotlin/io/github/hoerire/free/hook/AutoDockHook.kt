@@ -48,6 +48,14 @@ internal class AutoDockHook(
     /** 最近一次前台包名（含临时界面）：收窗前确认目标确实已经不在前台。 */
     @Volatile private var currentForeground: String? = null
 
+    /**
+     * 最近一次前台所在的任务号。
+     *
+     * 分身与主应用共用包名，只有任务号能区分「主应用 ↔ 分身」这次切换；
+     * 收窗前的「目标是否又回到前台」也要靠它判断，不然会误取消 pending。
+     */
+    @Volatile private var currentForegroundTaskId: Int = 0
+
     /** 上一个真实前台包名：临时界面不覆盖它，判定「谁回到后台」以它为准。 */
     @Volatile private var lastRealForeground: String? = null
 
@@ -131,7 +139,9 @@ internal class AutoDockHook(
     fun onForeground(record: Any?, packageName: String?) {
         // 转场期间偶发 null 包名：不要用它覆盖前台判断，否则会误判/误取消 pending。
         val newForeground = packageName ?: return
+        val newTaskId = taskIdOf(record)
         currentForeground = newForeground
+        currentForegroundTaskId = newTaskId
         if (AutoDockPolicy.isTransientForeground(newForeground)) return
         // 小窗 / 分屏 / 画中画盖上来不算真实前台：底下那个全屏应用还看得见，
         // 没有回到后台。这类前台不覆盖 lastRealForeground，等它被拉成全屏时补判。
@@ -142,13 +152,22 @@ internal class AutoDockHook(
         flexibleForegroundSeen = false
 
         // 目标在收窗前又回到前台：它已经不在后台了，这次不收。
-        cancelPending(newForeground, "returned_foreground")
+        cancelPending(newForeground, newTaskId, "returned_foreground")
 
         val previous = lastRealForeground
         val previousTaskId = lastRealForegroundTaskId
+        // 分身与主应用共用包名：包名相同但任务号不同，依然是一次真实切换。
+        val sameInstance = isSameInstance(previous, previousTaskId, newForeground, newTaskId)
         lastRealForeground = newForeground
-        lastRealForegroundTaskId = taskIdOf(record)
-        if (previous == null || previous == newForeground) return
+        lastRealForegroundTaskId = newTaskId
+        if (previous == null || sameInstance) return
+        // 分身场景包名相同，日志带上任务号才看得出是哪一次切换。
+        val switchLabel =
+            if (previous == newForeground) {
+                previous + "#" + previousTaskId + "->" + newForeground + "#" + newTaskId
+            } else {
+                previous + "_to_" + newForeground
+            }
 
         val snapshot = configuration.snapshot
         if (!AutoDockPolicy.shouldDock(
@@ -156,6 +175,7 @@ internal class AutoDockHook(
                 snapshot.autoDockPackages,
                 previous,
                 newForeground,
+                sameInstance = sameInstance,
             )
         ) {
             return
@@ -177,7 +197,7 @@ internal class AutoDockHook(
         // 转场里目标应用会先被暂停/停止；浮标要等转场结束才建，先挂上标记让保活守卫兜住。
         PendingAutoDock.arm(previous)
         scheduleTimeout()
-        ModuleLog.info("AUTO_DOCK_WAIT_TRANSITION_" + previous + "_to_" + newForeground)
+        ModuleLog.info("AUTO_DOCK_WAIT_TRANSITION_" + switchLabel)
     }
 
     /** 转场真正结束：先补判「小窗转全屏」，再把已经不在前台的 pending 收掉。 */
@@ -186,7 +206,7 @@ internal class AutoDockHook(
         val ready =
             synchronized(pendingLock) {
                 pending.entries
-                    .filter { (target, _) -> target != currentForeground }
+                    .filter { (target, entry) -> !isForegroundInstance(target, entry.taskId) }
                     .associate { (target, entry) -> target to entry }
             }
         if (ready.isEmpty()) return
@@ -213,7 +233,8 @@ internal class AutoDockHook(
         val focused = executor?.fullscreenFocusedTask() ?: return
         val previous = lastRealForeground ?: return
         val (packageName, taskId) = focused
-        if (packageName == previous) {
+        // 分身与主应用包名相同：任务号一样才是「焦点还是原来那个应用」。
+        if (isSameInstance(previous, lastRealForegroundTaskId, packageName, taskId)) {
             flexibleForegroundSeen = false
             return
         }
@@ -228,6 +249,8 @@ internal class AutoDockHook(
                 snapshot.autoDockPackages,
                 previous,
                 packageName,
+                // 走到这里说明焦点已经是另一个任务实例（分身场景包名也会相同）。
+                sameInstance = false,
             )
         ) {
             return
@@ -243,7 +266,38 @@ internal class AutoDockHook(
         }
         PendingAutoDock.arm(previous)
         scheduleTimeout()
-        ModuleLog.info("AUTO_DOCK_FLEXIBLE_FULLSCREEN_" + previous + "_to_" + packageName)
+        ModuleLog.info(
+            "AUTO_DOCK_FLEXIBLE_FULLSCREEN_" + previous + "#" + previousTaskId +
+                "->" + packageName + "#" + taskId,
+        )
+    }
+
+    /**
+     * 前后台是不是**同一个任务实例**。
+     *
+     * 分身与主应用共用包名，只看包名会把「主应用 ↔ 分身」当成没切换——
+     * 两个微信互相覆盖时自动贴边就失效了。任务号取不到时退回按包名比较。
+     */
+    private fun isSameInstance(
+        previousPackage: String?,
+        previousTaskId: Int,
+        newPackage: String,
+        newTaskId: Int,
+    ): Boolean {
+        if (previousPackage != newPackage) return false
+        return isSameTask(previousTaskId, newTaskId)
+    }
+
+    /** 两次记录的任务号是否指同一实例；任一侧取不到（<=0）时按同一实例处理。 */
+    private fun isSameTask(expected: Int, actual: Int): Boolean =
+        expected <= 0 || actual <= 0 || expected == actual
+
+    /** 这个包名 + 任务号是不是此刻的前台（分身按任务号区分）。 */
+    private fun isForegroundInstance(packageName: String, taskId: Int): Boolean {
+        if (currentForeground == packageName && isSameTask(currentForegroundTaskId, taskId)) {
+            return true
+        }
+        return lastRealForeground == packageName && isSameTask(lastRealForegroundTaskId, taskId)
     }
 
     /** 自动贴边是否在生效（关闭时不额外做任何任务扫描）。 */
@@ -294,8 +348,8 @@ internal class AutoDockHook(
             }
         scheduleTimeout()
         // 认领后、执行前目标又回到前台的，直接放弃（它已经不在后台）。
-        return claimed.filter { (target, _) ->
-            val stillBackground = target != currentForeground && target != lastRealForeground
+        return claimed.filter { (target, entry) ->
+            val stillBackground = !isForegroundInstance(target, entry.taskId)
             if (!stillBackground) PendingAutoDock.clear(target)
             stillBackground
         }
@@ -327,12 +381,21 @@ internal class AutoDockHook(
             .onFailure { ModuleLog.warn("AUTO_DOCK_THROWN", it as? RuntimeException) }
     }
 
-    private fun cancelPending(packageName: String, reason: String) {
+    private fun cancelPending(packageName: String, taskId: Int, reason: String) {
         // 回到前台就清保活标记：收窗后延长的标记若不清，保活守卫会把已回前台的
         // 应用仍当浮标，拒绝抬可见性，回来就是黑屏。
         PendingAutoDock.clear(packageName)
-        val removed = synchronized(pendingLock) { pending.remove(packageName) != null }
-        if (!removed) return
+        val cancelled =
+            synchronized(pendingLock) {
+                val entry = pending[packageName]
+                // 分身与主应用共用一个包名：只有任务号对得上，才是「它自己回到了前台」。
+                if (entry == null || !isSameTask(entry.taskId, taskId)) {
+                    null
+                } else {
+                    pending.remove(packageName)
+                }
+            }
+        if (cancelled == null) return
         scheduleTimeout()
         ModuleLog.info("AUTO_DOCK_CANCEL_" + reason + "_" + packageName)
     }

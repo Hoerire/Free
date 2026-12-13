@@ -45,19 +45,25 @@ internal object AutoDockPolicy {
      * 一次前台切换是否构成「名单里的应用回到后台」。
      *
      * 已经在小窗/迷你/贴边的任务由调用方按任务状态排除；用户主动关窗也由调用方排除。
+     *
+     * [sameInstance] 表示切换前后是**同一个任务实例**（包名与任务号都一致）。分身与
+     * 主应用共用包名，只看包名会把「主应用 ↔ 分身」当成「没切换」——两个微信互相
+     * 覆盖时自动贴边就失效了；调用方按任务号判断后把它传进来。
      */
     fun shouldDock(
         moduleEnabled: Boolean,
         packages: Collection<String>,
         previousPackage: String?,
         newForegroundPackage: String?,
+        sameInstance: Boolean =
+            previousPackage != null && previousPackage == newForegroundPackage,
     ): Boolean =
         moduleEnabled &&
             packages.isNotEmpty() &&
             previousPackage != null &&
             packages.contains(previousPackage) &&
             newForegroundPackage != null &&
-            newForegroundPackage != previousPackage &&
+            !sameInstance &&
             !isTransientForeground(newForegroundPackage)
 
     /**

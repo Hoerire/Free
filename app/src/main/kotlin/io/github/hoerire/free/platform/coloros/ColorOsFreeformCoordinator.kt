@@ -226,13 +226,16 @@ internal class ColorOsFreeformCoordinator(
                 val packageName =
                     intent.getStringExtra(ModulePreferences.EXTRA_PANEL_SWITCH_ZOOM_PACKAGE)
                         ?: return
+                // 分身与主应用包名相同：连用户一起校验，别把另一个实例切成小窗。
+                val userId =
+                    intent.getIntExtra(ModulePreferences.EXTRA_PANEL_SWITCH_ZOOM_USER, 0)
                 handler.post {
                     val tasks = taskSnapshot()
-                    if (switchFocusedFullscreenToZoom(tasks, packageName)) {
-                        logger(Log.INFO, "SYSTEM_PANEL_SWITCH_TO_ZOOM_" + packageName, null)
+                    if (switchFocusedFullscreenToZoom(tasks, packageName, userId)) {
+                        logger(Log.INFO, "SYSTEM_PANEL_SWITCH_TO_ZOOM_" + packageName + "#" + userId, null)
                     } else {
                         // 已经不在全屏（或正在切）时不插队：这一次点击就当无事发生。
-                        logger(Log.WARN, "SYSTEM_PANEL_SWITCH_TO_ZOOM_SKIPPED_" + packageName, null)
+                        logger(Log.WARN, "SYSTEM_PANEL_SWITCH_TO_ZOOM_SKIPPED_" + packageName + "#" + userId, null)
                     }
                 }
             }
@@ -1660,22 +1663,27 @@ internal class ColorOsFreeformCoordinator(
      * 「点的是不是当前应用」，是就改成原地变小窗。
      */
     private fun announcePanelFocus() {
-        val packageName =
+        val focused =
             runCatching {
                 val tasks = tasksOfFocusedDisplay()
-                val focused = tasks?.firstOrNull { isTaskFocused(it) && isTaskVisible(it) }
-                focused?.let { packageOfTask(it) }
+                tasks?.firstOrNull { isTaskFocused(it) && isTaskVisible(it) }
             }.getOrNull()
+        val packageName = focused?.let { packageOfTask(it) }
+        // 分身与主应用包名相同：把用户一起报过去，面板才分得清点的是哪一个。
+        val userId = focused?.let { userIdOf(it) } ?: 0
         runCatching {
             context.sendBroadcast(
-                Intent(ModulePreferences.ACTION_PANEL_FOCUS).putExtra(
-                    ModulePreferences.EXTRA_PANEL_FOCUS_PACKAGE,
-                    packageName ?: "",
-                ),
+                Intent(ModulePreferences.ACTION_PANEL_FOCUS)
+                    .putExtra(ModulePreferences.EXTRA_PANEL_FOCUS_PACKAGE, packageName ?: "")
+                    .putExtra(ModulePreferences.EXTRA_PANEL_FOCUS_USER, userId),
             )
         }
-        debug("SYSTEM_PANEL_FOCUS_" + (packageName ?: "none"))
+        debug("SYSTEM_PANEL_FOCUS_" + (packageName ?: "none") + "#" + userId)
     }
+
+    /** 任务所属用户：分身任务在独立用户下，包名与主应用相同。 */
+    private fun userIdOf(task: Any): Int =
+        runCatching { task.javaClass.getField("userId").getInt(task) }.getOrDefault(0)
 
     override fun onMorePanelRequested() {
         debug("SYSTEM_MORE_PANEL_REQUESTED")
@@ -2544,8 +2552,10 @@ internal class ColorOsFreeformCoordinator(
         val tasks = tasksOfFocusedDisplay() ?: return
         val focused = tasks.firstOrNull { isTaskFocused(it) && isTaskVisible(it) } ?: return
         val packageName = packageOfTask(focused) ?: return
-        if (findFocusedFullscreenTaskOf(tasks, packageName) != null) {
-            if (switchFocusedFullscreenToZoom(tasks, packageName)) {
+        // 分身与主应用包名相同：按焦点任务自己的用户定位，别切到另一份实例。
+        val userId = userIdOf(focused)
+        if (findFocusedFullscreenTaskOf(tasks, packageName, userId) != null) {
+            if (switchFocusedFullscreenToZoom(tasks, packageName, userId)) {
                 logger(Log.INFO, "SYSTEM_PREDICTIVE_BACK_ZOOM_" + packageName, null)
                 return
             }
@@ -2620,11 +2630,15 @@ internal class ColorOsFreeformCoordinator(
      * 可见小窗、迷你窗、贴边浮标、后台任务一律交回原有分支，保证行为可预期。
      * 方法不存在（ColorOS 15/16）或任一条件不满足时返回 false，调用方照常走原路径。
      */
-    private fun switchFocusedFullscreenToZoom(tasks: List<Any>?, packageName: String): Boolean {
+    private fun switchFocusedFullscreenToZoom(
+        tasks: List<Any>?,
+        packageName: String,
+        userId: Int = 0,
+    ): Boolean {
         val service = flexibleWindowService() ?: return false
         // 系统正在播同一次切换动画时不插队：插了会被它自己判成状态冲突而丢弃。
         if (isAnimatingSwitchToZoom(service)) return false
-        val task = findFocusedFullscreenTaskOf(tasks, packageName) ?: return false
+        val task = findFocusedFullscreenTaskOf(tasks, packageName, userId) ?: return false
         return try {
             val method = OemReflection.requireMethod(service.javaClass, "switchFocusedTaskToZoom", 1)
             method.apply { isAccessible = true }
@@ -2648,10 +2662,16 @@ internal class ColorOsFreeformCoordinator(
      *     ROM 不会把这个字段清回 0，只按字段判会让这类应用永远切不动。
      * 迷你窗(2)、贴边(8) 与其它取值一律不接，交回原有分支。
      */
-    private fun findFocusedFullscreenTaskOf(tasks: List<Any>?, packageName: String): Any? {
+    private fun findFocusedFullscreenTaskOf(
+        tasks: List<Any>?,
+        packageName: String,
+        userId: Int = 0,
+    ): Any? {
         if (tasks == null) return null
         return tasks.firstOrNull { task ->
             if (packageOfTask(task) != packageName) return@firstOrNull false
+            // 主应用与分身共用一个包名：用户对不上就不是同一颗应用。
+            if (userIdOf(task) != userId) return@firstOrNull false
             if (!isTaskFocused(task) || !isTaskVisible(task)) return@firstOrNull false
             when (flexZoomStateOf(task)) {
                 ColorOsFlexibleWindowState.FULLSCREEN -> !isFlexibleScenario(task)

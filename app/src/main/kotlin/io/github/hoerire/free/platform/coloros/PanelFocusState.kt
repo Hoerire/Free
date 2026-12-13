@@ -10,7 +10,17 @@ internal object PanelFocusState {
     @Volatile
     var focusedPackage: String? = null
 
-    fun update(packageName: String?) {
+    /**
+     * 焦点任务所在用户。
+     *
+     * 分身与主应用共用包名，只比包名会把「点分身」当成「点当前应用」——
+     * 「更多」面板因此会把主应用原地切成小窗，而不是打开分身。0 表示主用户。
+     */
+    @Volatile
+    var focusedUserId: Int = 0
+
+    fun update(packageName: String?, userId: Int = 0) {
         focusedPackage = packageName?.takeIf { it.isNotBlank() }
+        focusedUserId = userId.coerceAtLeast(0)
     }
 }
