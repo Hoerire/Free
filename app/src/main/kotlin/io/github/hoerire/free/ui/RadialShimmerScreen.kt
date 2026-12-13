@@ -41,8 +41,9 @@ internal fun RadialShimmerScreen(
                     onCheckedChange = onRadialShimmerEnabledChange,
                     title = stringResource(R.string.radial_shimmer_enabled_title),
                     summary = stringResource(R.string.radial_shimmer_enabled_summary),
-                    enabled = paramsEnabled,
-                    startAction = { PreferenceIcon(FreeIcons.AutoAwesome, enabled) },
+                    // 总开关本身永远可点：参数是否可用由它决定，它自己被禁用就再也打不开了。
+                    enabled = enabled,
+                    startAction = { PreferenceIcon(FreeIcons.AutoAwesome, enabled && shimmerEnabled) },
                 )
                 val shimmer = state.settings.radialShimmer
                 ShimmerSlider(

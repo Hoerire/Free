@@ -45,6 +45,9 @@ private const val STATUS_TICKER_DWELL_MS = 5_000L
 /** 图标位图的栅格分辨率（绘制时会缩到行高，取大一点保证清晰）。 */
 private const val ICON_RASTER_PX = 72
 
+/** 文字预渲染位图的宽度上限：再长就退回 drawText，避免超出 GPU 纹理安全尺寸。 */
+private const val MAX_TEXT_RASTER_PX = 4096
+
 /**
  * 融入状态栏的滚动通知组件（类似 lyricon 的状态栏歌词）。
  * 不创建独立浮层，而是直接以子视图插入状态栏通知区，并替换时钟位置：
@@ -233,6 +236,15 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         private var baselineHeight = -1
         private var baselineTextSize = -1f
 
+        // 文字预渲染成位图：滚动时每帧只做一次 drawBitmap 平移，
+        // 不再逐帧走 drawText 的字形排版路径。
+        private var textRaster: Bitmap? = null
+        private var rasterSource: String = ""
+        private var rasterTextSize = -1f
+        private var rasterColor = 0
+        private var rasterHeight = -1
+        private var rasterTypeface: Typeface? = null
+
         /** 图标占用的横向宽度（图标 + 与文字的间距）；没有图标时为 0。 */
         fun iconSlot(): Int = if (icon == null) 0 else iconSize() + dp(4f)
 
@@ -247,6 +259,52 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
 
         fun refreshWidth() {
             textWidth = if (text.isEmpty()) 0f else paint.measureText(text)
+            // 文本或字号变了就丢掉旧位图，下次绘制时重建。
+            textRaster?.let { runCatching { it.recycle() } }
+            textRaster = null
+        }
+
+        /**
+         * 把整条文字预渲染成位图（按当前颜色/字号/高度）。
+         *
+         * 滚动时每帧只需要一次 drawBitmap 平移；超长文本超过纹理安全宽度时返回 null，
+         * 退回到 drawText 路径。
+         */
+        private fun ensureTextRaster(): Bitmap? {
+            val valid =
+                textRaster != null && rasterSource == text && rasterTextSize == paint.textSize &&
+                    rasterColor == paint.color && rasterHeight == height &&
+                    rasterTypeface === paint.typeface
+            if (valid) return textRaster
+            textRaster?.let { runCatching { it.recycle() } }
+            textRaster = null
+            if (text.isEmpty() || height <= 0 || textWidth <= 0f) return null
+            val rasterWidth = (textWidth + 2f).toInt().coerceAtLeast(1)
+            if (rasterWidth > MAX_TEXT_RASTER_PX) return null
+            val bmp =
+                runCatching { Bitmap.createBitmap(rasterWidth, height, Bitmap.Config.ARGB_8888) }
+                    .getOrNull() ?: return null
+            val canvas = Canvas(bmp)
+            val rasterPaint =
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = paint.color
+                    textSize = paint.textSize
+                    typeface = paint.typeface
+                }
+            val metrics = rasterPaint.fontMetrics
+            canvas.drawText(
+                text,
+                1f,
+                height / 2f - (metrics.ascent + metrics.descent) / 2f,
+                rasterPaint,
+            )
+            textRaster = bmp
+            rasterSource = text
+            rasterTextSize = paint.textSize
+            rasterColor = paint.color
+            rasterHeight = height
+            rasterTypeface = paint.typeface
+            return bmp
         }
 
         /** 渐隐遮罩缓存：只在宽度/两端渐隐宽度/文字颜色变化时重建。 */
@@ -269,13 +327,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             }
             if (text.isEmpty()) return
             val textLeft = paddingLeft + slot
-            if (baselineHeight != height || baselineTextSize != paint.textSize) {
-                val metrics = paint.fontMetrics
-                baselineY = height / 2f - (metrics.ascent + metrics.descent) / 2f
-                baselineHeight = height
-                baselineTextSize = paint.textSize
-            }
-            val baseline = baselineY
+            val raster = ensureTextRaster()
             canvas.save()
             canvas.clipRect(
                 textLeft.toFloat(),
@@ -287,7 +339,18 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             // 到了边界不再被硬切一刀。
             val shader = edgeFadeShader()
             if (shader != null) paint.shader = shader
-            canvas.drawText(text, textLeft + offsetX, baseline, paint)
+            if (raster != null) {
+                canvas.drawBitmap(raster, textLeft + offsetX, 0f, paint)
+            } else {
+                // 极端情况（超长文本或位图分配失败）退回直接绘制，保证文字不消失。
+                if (baselineHeight != height || baselineTextSize != paint.textSize) {
+                    val metrics = paint.fontMetrics
+                    baselineY = height / 2f - (metrics.ascent + metrics.descent) / 2f
+                    baselineHeight = height
+                    baselineTextSize = paint.textSize
+                }
+                canvas.drawText(text, textLeft + offsetX, baselineY, paint)
+            }
             if (shader != null) paint.shader = null
             canvas.restore()
         }
