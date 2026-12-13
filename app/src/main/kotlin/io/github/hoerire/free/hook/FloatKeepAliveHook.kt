@@ -7,6 +7,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import io.github.hoerire.free.log.ModuleLog
+import io.github.hoerire.free.logic.AutoDockPolicy
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import java.lang.ref.WeakReference
@@ -538,7 +539,10 @@ internal class FloatKeepAliveHook(
                 .setId("free.float_keep_alive.schedule_pause_$index")
                 .intercept { hookCall ->
                     val record = hookCall.args.firstOrNull { recordClass.isInstance(it) }
-                    if (record != null && shouldKeep(record) && scheduleFakePause(record)) {
+                    // schedulePauseActivity 的第一个 boolean 参数即 userLeaving：
+                    // true = 用户离开这个应用（切走/回桌面），false 多是应用内跳转。
+                    val userLeaving = hookCall.args.firstOrNull { it is Boolean } as? Boolean ?: false
+                    if (record != null && shouldKeep(record, userLeaving) && scheduleFakePause(record)) {
                         logPausePath(method)
                         logSkip(record, "pause")
                         markPausing(hookCall.thisObject, record)
@@ -703,6 +707,26 @@ internal class FloatKeepAliveHook(
         ModuleLog.install("FLOAT_KEEP_ALIVE_UNFLOAT_HOOKED_" + methods.size)
     }
 
+    /**
+     * 名单应用回到前台（点图标/任务栏/最近任务，不经浮标）：同样打开可见性放行窗。
+     *
+     * 不打开的话，非游戏策略会拒绝把窗口抬成可见，应用已恢复到前台却只剩黑屏
+     * （真机实测：自动贴边后切到别的应用再切回来黑屏）。只对仍在浮标列表里的
+     * 任务放行，正常全屏应用不受影响。
+     */
+    fun onForeground(record: Any?, packageName: String?) {
+        if (record == null || packageName == null) return
+        val snapshot = configuration.snapshot
+        if (!snapshot.floatKeepAliveEffective) return
+        if (packageName !in snapshot.autoDockPackages) return
+        val taskId = taskIdOfRecord(record)
+        if (taskId <= 0 || !isFloating(taskId)) return
+        foregroundAllowAt[taskId] = SystemClock.uptimeMillis()
+        ModuleLog.info("FLOAT_KEEP_ALIVE_FOREGROUND_ALLOW_task" + taskId + "_" + packageName)
+    }
+
+    private val foregroundAllowAt = ConcurrentHashMap<Int, Long>()
+
     /** 记一次「用户点开/摘掉浮标」的时刻（全局放行窗 + 任务号）。 */
     private fun markUnfloating(taskId: Int) {
         val timestamp = SystemClock.uptimeMillis()
@@ -715,6 +739,11 @@ internal class FloatKeepAliveHook(
         val timestamp = SystemClock.uptimeMillis()
         if (timestamp - unfloatAllAt.get() <= UNFLOAT_PERMIT_MS) return true
         if (taskId <= 0) return false
+        val foregroundAt = foregroundAllowAt[taskId]
+        if (foregroundAt != null) {
+            if (timestamp - foregroundAt <= FOREGROUND_PERMIT_MS) return true
+            foregroundAllowAt.remove(taskId, foregroundAt)
+        }
         val at = unfloatAt[taskId] ?: return false
         if (timestamp - at > UNFLOAT_PERMIT_MS) {
             unfloatAt.remove(taskId)
@@ -1756,9 +1785,17 @@ internal class FloatKeepAliveHook(
         }
     }
 
-    private fun shouldKeep(record: Any?): Boolean {
+    private fun shouldKeep(record: Any?, userLeaving: Boolean = false): Boolean {
         if (record == null) return false
-        if (!configuration.snapshot.floatKeepAliveEffective) return false
+        if (!configuration.snapshot.floatKeepAliveEffective) {
+            // 名单应用的暂停却判定保活未生效：可能是设置广播没同步到 system_server
+            // 的快照（界面上已开、这里还是旧值）。节流重读一次再判定。
+            val pkg = packageOfRecord(record)
+            if (userLeaving && pkg != null && pkg in configuration.snapshot.autoDockPackages) {
+                maybeReloadSnapshot()
+            }
+            if (!configuration.snapshot.floatKeepAliveEffective) return false
+        }
         if (OemReflection.readField(record, "finishing") == true) return false
         val task = OemReflection.readField(record, "task") ?: OemReflection.readField(record, "mTask") ?: return false
         val taskId = (OemReflection.readField(task, "mTaskId") as? Int) ?: return false
@@ -1766,15 +1803,34 @@ internal class FloatKeepAliveHook(
         // 否则关闭只会把应用暂停、窗口不消失。
         if (TaskCloseGuard.active(taskId)) return false
         if (!isFloating(taskId)) {
-            // 自动贴边：浮标要等 home 转场结束才建，而应用在这次转场里就已经被暂停/停止。
+            // 自动贴边：浮标要等切换转场结束才建，而应用在这次转场里就已经被暂停/停止。
             // 命中「马上要收窗」的标记时先按保活处理，否则贴边挂机对自动收窗的应用不生效
             //（手动拖到边缘收窗时应用仍在运行，所以一直正常）。
-            val pending = PendingAutoDock.matches(packageOfRecord(record))
+            val pkg = packageOfRecord(record)
+            var pending = PendingAutoDock.matches(pkg)
+            if (!pending &&
+                AutoDockPolicy.shouldKeepAliveOnPause(
+                    keepAliveEffective = true,
+                    packages = configuration.snapshot.autoDockPackages,
+                    packageName = pkg,
+                    userLeaving = userLeaving,
+                )
+            ) {
+                // 应用间切换时暂停比「新应用已恢复」的收窗判定更早，挂起标记还没挂上
+                // （回桌面顺序不同，所以只有应用间切换不挂机）。在暂停这一刻按
+                // 「名单应用 + 用户离开」直接接管，并补挂标记兜住随后的停止/可见性收尾。
+                PendingAutoDock.arm(pkg!!)
+                pending = true
+                ModuleLog.info("FLOAT_KEEP_ALIVE_AUTO_DOCK_PAUSE_task" + taskId + "_" + pkg)
+            }
             if (!pending) return false
             if (pendingDockLogged.add(taskId)) {
-                ModuleLog.info("FLOAT_KEEP_ALIVE_PENDING_DOCK_task" + taskId + "_" + packageOfRecord(record))
+                ModuleLog.info("FLOAT_KEEP_ALIVE_PENDING_DOCK_task" + taskId + "_" + pkg)
             }
-            // 只是转场兜底：不登记旋转/豁免状态，避免在真正收窗前就把任务当成浮标。
+            if (rotationRecords[taskId]?.get() !== record) {
+                rotationRecords[taskId] = WeakReference(record)
+            }
+            exemptFloat(record)
             return true
         }
         if (rotationRecords[taskId]?.get() !== record) {
@@ -1785,6 +1841,21 @@ internal class FloatKeepAliveHook(
     }
 
     private val pendingDockLogged = ConcurrentHashMap.newKeySet<Int>()
+
+    private val lastSnapshotReloadAt = java.util.concurrent.atomic.AtomicLong(0)
+
+    /** 设置快照疑似未同步时节流重读（5 秒至多一次），避免暂停路径上反复读偏好。 */
+    private fun maybeReloadSnapshot() {
+        val now = SystemClock.uptimeMillis()
+        val last = lastSnapshotReloadAt.get()
+        if (now - last < 5_000L) return
+        if (!lastSnapshotReloadAt.compareAndSet(last, now)) return
+        runCatching { configuration.forceReload() }
+        ModuleLog.info(
+            "FLOAT_KEEP_ALIVE_SNAPSHOT_RELOAD_effective" +
+                configuration.snapshot.floatKeepAliveEffective,
+        )
+    }
 
     /** ActivityRecord 的包名：优先公开字段，取不到再退回 ActivityInfo。 */
     private fun packageOfRecord(record: Any?): String? {
@@ -1851,6 +1922,9 @@ internal class FloatKeepAliveHook(
 
         /** 点开/摘掉浮标后多久内，展开引起的可见性请求一律放行。 */
         const val UNFLOAT_PERMIT_MS = 3_000L
+
+        /** 名单应用经图标/任务栏回前台后的可见性放行窗。 */
+        const val FOREGROUND_PERMIT_MS = 5_000L
 
         const val CONTROLLER_CLASS = OemClasses.FLOAT_HANDLE_CONTROLLER
         const val TASK_CLASS = OemClasses.TASK

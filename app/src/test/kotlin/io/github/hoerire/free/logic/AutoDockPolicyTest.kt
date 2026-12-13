@@ -9,38 +9,114 @@ class AutoDockPolicyTest {
     private val selected = listOf("com.tencent.mm", "com.miHoYo.Yuanshen")
 
     @Test
-    fun launcherIsHome() {
-        assertTrue(AutoDockPolicy.isHome("com.android.launcher"))
-    }
-
-    @Test
-    fun appIsNotHome() {
-        assertFalse(AutoDockPolicy.isHome("com.tencent.mm"))
-        assertFalse(AutoDockPolicy.isHome(null))
+    fun transientForegroundsAreRecognized() {
+        assertTrue(AutoDockPolicy.isTransientForeground("com.android.systemui"))
+        assertTrue(AutoDockPolicy.isTransientForeground("com.android.permissioncontroller"))
+        assertTrue(AutoDockPolicy.isTransientForeground("com.android.intentresolver"))
+        assertTrue(AutoDockPolicy.isTransientForeground("com.android.documentsui"))
+        assertTrue(AutoDockPolicy.isTransientForeground("com.oplus.securitypermission"))
+        assertFalse(AutoDockPolicy.isTransientForeground("com.tencent.mm"))
+        assertFalse(AutoDockPolicy.isTransientForeground("com.android.launcher"))
+        assertFalse(AutoDockPolicy.isTransientForeground(null))
     }
 
     @Test
     fun listedAppDocksWhenReturningHome() {
-        assertTrue(AutoDockPolicy.shouldDock(true, selected, "com.tencent.mm"))
+        assertTrue(
+            AutoDockPolicy.shouldDock(true, selected, "com.tencent.mm", "com.android.launcher"),
+        )
+    }
+
+    @Test
+    fun listedAppDocksWhenSwitchingToAnotherApp() {
+        assertTrue(
+            AutoDockPolicy.shouldDock(true, selected, "com.tencent.mm", "com.tencent.mobileqq"),
+        )
+    }
+
+    @Test
+    fun listedAppDocksWhenSwitchingToAnotherListedApp() {
+        assertTrue(
+            AutoDockPolicy.shouldDock(true, selected, "com.tencent.mm", "com.miHoYo.Yuanshen"),
+        )
+    }
+
+    @Test
+    fun stayingInSameAppDocksNothing() {
+        assertFalse(
+            AutoDockPolicy.shouldDock(true, selected, "com.tencent.mm", "com.tencent.mm"),
+        )
+    }
+
+    @Test
+    fun transientForegroundDocksNothing() {
+        // 权限弹窗 / 分享面板 / 锁屏只是盖在原应用上面，不算回到后台。
+        assertFalse(
+            AutoDockPolicy.shouldDock(
+                true,
+                selected,
+                "com.tencent.mm",
+                "com.android.permissioncontroller",
+            ),
+        )
+        assertFalse(
+            AutoDockPolicy.shouldDock(true, selected, "com.tencent.mm", "com.android.systemui"),
+        )
     }
 
     @Test
     fun unlistedAppIsNotDocked() {
-        assertFalse(AutoDockPolicy.shouldDock(true, selected, "com.tencent.mobileqq"))
+        assertFalse(
+            AutoDockPolicy.shouldDock(true, selected, "com.tencent.mobileqq", "com.android.launcher"),
+        )
     }
 
     @Test
     fun moduleDisabledDocksNothing() {
-        assertFalse(AutoDockPolicy.shouldDock(false, selected, "com.tencent.mm"))
+        assertFalse(
+            AutoDockPolicy.shouldDock(false, selected, "com.tencent.mm", "com.tencent.mobileqq"),
+        )
     }
 
     @Test
     fun emptyListDocksNothing() {
-        assertFalse(AutoDockPolicy.shouldDock(true, emptyList(), "com.tencent.mm"))
+        assertFalse(
+            AutoDockPolicy.shouldDock(true, emptyList(), "com.tencent.mm", "com.tencent.mobileqq"),
+        )
     }
 
     @Test
-    fun noPreviousForegroundDocksNothing() {
-        assertFalse(AutoDockPolicy.shouldDock(true, selected, null))
+    fun listedAppPauseIsKeptAliveWhenUserLeaves() {
+        // 应用间切换：暂停比收窗判定更早，保活要在暂停这一刻接管。
+        assertTrue(
+            AutoDockPolicy.shouldKeepAliveOnPause(true, selected, "com.tencent.mm", true),
+        )
+    }
+
+    @Test
+    fun inAppPauseIsNotKeptAlive() {
+        // 应用内跳转 userLeaving=false，不能拦暂停。
+        assertFalse(
+            AutoDockPolicy.shouldKeepAliveOnPause(true, selected, "com.tencent.mm", false),
+        )
+    }
+
+    @Test
+    fun pauseKeepAliveNeedsSwitchAndListing() {
+        assertFalse(
+            AutoDockPolicy.shouldKeepAliveOnPause(false, selected, "com.tencent.mm", true),
+        )
+        assertFalse(
+            AutoDockPolicy.shouldKeepAliveOnPause(true, selected, "com.tencent.mobileqq", true),
+        )
+        assertFalse(
+            AutoDockPolicy.shouldKeepAliveOnPause(true, selected, null, true),
+        )
+    }
+
+    @Test
+    fun missingForegroundDocksNothing() {
+        assertFalse(AutoDockPolicy.shouldDock(true, selected, null, "com.tencent.mobileqq"))
+        assertFalse(AutoDockPolicy.shouldDock(true, selected, "com.tencent.mm", null))
     }
 }

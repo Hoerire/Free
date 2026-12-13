@@ -17,6 +17,7 @@ internal class SystemServerHookInstaller(
         ModuleLog.warn(code, exception)
     }
     private val autoDock = AutoDockHook(module, configuration)
+    private val floatKeepAlive = FloatKeepAliveHook(module, configuration)
 
     fun install(classLoader: ClassLoader) {
         // 本进程内其他类（如 ColorOsFreeformLauncher）的诊断日志同样写入 LSPosed 日志文件。
@@ -26,7 +27,7 @@ internal class SystemServerHookInstaller(
         OutsideTapCloseHookInstaller(module, configuration, environment).install(classLoader)
         // 长按静音的回收：任务被划掉/被杀/被系统清理时，把该应用的音量放回去。
         WindowMuteHook(module).install(classLoader)
-        FloatKeepAliveHook(module, configuration).install(classLoader)
+        floatKeepAlive.install(classLoader)
         // 横屏小窗位置：只改系统算出来的落点，不动尺寸与动画。
         LandscapeZoomSideHook(module, configuration).install(classLoader)
         HandleSwipeUpHookInstaller(module, configuration, environment).install(classLoader)
@@ -87,7 +88,7 @@ internal class SystemServerHookInstaller(
         // 分身通知的深链 Intent：在通知入库时捕获，供 SystemUI 点气泡时在目标用户里重建发送。
         // 只读字段 + 主线程写设置，不在钩子里跨进程（见 NotificationCloneCaptureHook 的类注释）。
         NotificationCloneCaptureHook(module, configuration).install(classLoader)
-        // 自动贴边：等回桌面转场真正结束后再收窗（finishTransition 钩子）。
+        // 自动贴边：等切换转场真正结束后再收窗（finishTransition 钩子）。
         autoDock.install(classLoader)
         installForegroundObserver(classLoader)
         try {
@@ -147,8 +148,11 @@ internal class SystemServerHookInstaller(
                         val foregroundPackage =
                             (OemReflection.readField(record, "packageName") as? String) ?: component?.packageName
                         environment.updateForeground(foregroundPackage, component?.className)
-                        // 自动贴边：新前台是桌面、上一个前台在名单里时才收（内部有 isHome 判定）。
-                        autoDock.onForeground(foregroundPackage, environment.previousForeground())
+                        // 自动贴边：名单里的应用回到后台（被桌面/最近任务/别的应用盖住）就收；
+                        // 临时界面与上一个真实前台的判定都在 AutoDockHook 内部。
+                        autoDock.onForeground(foregroundPackage)
+                        // 名单应用不经浮标回前台时，给保活守卫打开可见性放行窗，避免黑屏。
+                        floatKeepAlive.onForeground(record, foregroundPackage)
                     }
                     hookCall.proceed()
                 }

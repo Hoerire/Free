@@ -214,9 +214,9 @@
     <string name="auto_dock_title">自动贴边</string>
     <string name="auto_dock_screen_title">自动贴边</string>
     <string name="auto_dock_add_action">添加应用</string>
-    <string name="auto_dock_add_summary">选中的应用，上滑返回桌面时自动收成贴边浮标</string>
+    <string name="auto_dock_add_summary">选中的应用回到后台时自动收成贴边浮标</string>
     <string name="auto_dock_empty_title">未选择应用</string>
-    <string name="auto_dock_empty_summary">添加后，这些应用上滑返回桌面时自动贴边；小窗状态不触发</string>
+    <string name="auto_dock_empty_summary">添加后，这些应用回到后台时自动贴边；小窗状态不触发</string>
     <string name="float_keep_alive_title">贴边挂机</string>
     <string name="float_keep_alive_summary">收成贴边浮标后保持应用继续运行</string>
     <string name="float_handle_white_bar_title">贴边白条</string>

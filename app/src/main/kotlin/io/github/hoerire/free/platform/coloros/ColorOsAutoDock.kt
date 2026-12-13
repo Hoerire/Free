@@ -10,11 +10,12 @@ import io.github.hoerire.free.hook.OemReflection
 /**
  * 「自动贴边」的系统侧执行器。
  *
- * 语义：名单里的应用**全屏**时**上滑返回桌面**，自动收成贴边浮标。
+ * 语义：名单里的应用**全屏**时只要**回到后台**，就自动收成贴边浮标。
  * 已经是小窗 / 迷你 / 贴边的不接管（用户自己拖到边缘就能收）。所有应用一视同仁，不区分游戏。
  *
- * 入口只有「桌面成为前台」这一次前台切换（由 AutoDockHook 判定），切到别的应用、锁屏、
- * 应用互跳（登录/授权/分享）一律不接管。这一刻应用任务还在任务树里、bounds 仍是全屏，
+ * 入口是「名单应用被另一个真实界面盖住」这一次前台切换（由 AutoDockHook 判定）：
+ * 回桌面、进最近任务、切到别的应用都算；权限/分享/文件选择/应用锁/锁屏这类
+ * 流程性临时界面不算。这一刻应用任务还在任务树里、bounds 仍是全屏，
  * 可据此计算浮标锚点，并为失败兜底保留动画起点。
  *
  * 主路径先 addFloatHandle(info, 1, true) 入列，再 exitFlexibleTask(task, true, 16, 1) 迁移任务。
@@ -22,7 +23,7 @@ import io.github.hoerire.free.hook.OemReflection
  *
  * 只有直建失败才回退为「全屏 → 小窗 → 浮标」：转换入口在 switchFocusedTaskToZoom 与
  * fullscreenToZoom 之间重试，前者要求任务仍聚焦，后者按任务处理。
- * 回桌面期间的动画标志不能作为放弃转换的条件，否则正常的 Home 转场也会阻断兜底。
+ * 切换转场期间的动画标志不能作为放弃转换的条件，否则正常的切换转场也会阻断兜底。
  * 早退和失败分支均保留诊断码。
  */
 internal class ColorOsAutoDock(
@@ -32,11 +33,11 @@ internal class ColorOsAutoDock(
     private val handler = Handler(Looper.getMainLooper())
     private val reported = HashSet<String>()
 
-    /** 正在收的任务：同一任务短时间内只接管一次，连按两次返回桌面不会收两遍。 */
+    /** 正在收的任务：同一任务短时间内只接管一次，连续切换不会收两遍。 */
     private var pendingTaskId = -1
     private var pendingAt = 0L
 
-    /** 前台时刻记下的方向：回桌面会先转竖屏，收窗时再读就不准了（见 rememberOrientation）。 */
+    /** 前台时刻记下的方向：切走后显示可能先转方向，收窗时再读就不准了（见 rememberOrientation）。 */
     private val orientationLock = Any()
     private var rememberedPackage: String? = null
     private var rememberedOrientation = ORIENTATION_UNSPECIFIED
@@ -72,8 +73,8 @@ internal class ColorOsAutoDock(
         )
     }
 
-    /** 回到桌面后调用（主线程）：按包名找到那个应用的全屏任务并收成浮标。 */
-    fun dockOnReturnHome(packageName: String) {
+    /** 回到后台后调用（主线程）：按包名找到那个应用的全屏任务并收成浮标。 */
+    fun dockInBackground(packageName: String) {
         val tasks = tasksOfFocusedDisplay()
         if (tasks == null) {
             logOnce("AUTO_DOCK_NO_TASKS")
@@ -91,6 +92,27 @@ internal class ColorOsAutoDock(
                     null
                 }
         if (task == null) return
+        // 目标自己不在全屏形态（分屏 / 画中画 / 自由窗）时不接管：它没有真正回到后台，
+        // 收成浮标会把用户正在看的那块窗口抽走。
+        if (isPartialWindow(task)) {
+            logger("AUTO_DOCK_SKIP_PARTIAL_SELF_" + packageName, null)
+            return
+        }
+        // 新前台只是小窗 / 分屏 / 画中画盖在目标上面时，目标仍可见、没有回到后台，
+        // 同样不收。不能改看目标的 isVisible：贴边挂机保活会把它的可见性留住，
+        // 全屏切走时也会误判成「还可见」。
+        val focused = tasks.firstOrNull { isTaskFocused(it) }
+        if (focused != null &&
+            packageOfTask(focused) != packageName &&
+            (isFlexibleScenario(focused) || isPartialWindow(focused))
+        ) {
+            logger(
+                "AUTO_DOCK_SKIP_PARTIAL_FOREGROUND_" + packageName +
+                    "_fg_" + packageOfTask(focused),
+                null,
+            )
+            return
+        }
         val taskId = taskIdOf(task)
         // 兜底：任务正在关闭（标题栏 × / 横条 / 点窗外）时不要再收一次。
         if (io.github.hoerire.free.hook.TaskCloseGuard.active(taskId)) {
@@ -135,7 +157,7 @@ internal class ColorOsAutoDock(
 
     /**
      * 转成小窗并盯住形态。每 40ms 轮一次，转换入口按 [INVOKE_AT] 的节奏重试：
-     * 回桌面转场期间系统会拒掉或吞掉这次转换，只调一次就会漏。
+     * 切换转场期间系统会拒掉或吞掉这次转换，只调一次就会漏。
      */
     private fun convert(
         task: Any,
@@ -194,7 +216,7 @@ internal class ColorOsAutoDock(
         return result.getOrNull() == "ok"
     }
 
-    /** 「全屏 → 小窗」：按 Task 转，不要求焦点（已经回到桌面时走这条）。 */
+    /** 「全屏 → 小窗」：按 Task 转，不要求焦点（已经回到后台时走这条）。 */
     private fun fullscreenToZoom(task: Any): Boolean {
         val result =
             runCatching {
@@ -252,7 +274,7 @@ internal class ColorOsAutoDock(
                 OemReflection.requireMethod(task.javaClass, "getBounds", 0).invoke(task) as? Rect
             }.getOrNull() ?: Rect()
         val strategy = constructor.newInstance(task, false, bounds)
-        // 动画起点：Home 那一刻窗口还在全屏，从这里收才是一段连续的收缩。
+        // 动画起点：切走那一刻窗口还在全屏，从这里收才是一段连续的收缩。
         if (startBounds != null && !startBounds.isEmpty) {
             strategyClass.methods
                 .firstOrNull { it.name == "setStartBounds" && it.parameterTypes.size == 1 }
@@ -325,7 +347,7 @@ internal class ColorOsAutoDock(
             OemReflection.requireMethod(task.javaClass, "getBounds", 0).invoke(task) as? Rect
         }.getOrNull()
         // 竖向下锚点：全屏 bounds 的 top 是 0，直接传会让浮标落在屏幕最上角；
-        // 取 60% 高度，落在右侧中部，和「上滑收窗」的观感也接近。
+        // 取 60% 高度，落在右侧中部，和手动收窗的观感也接近。
         val centerX = bounds?.centerX() ?: 0
         val anchorY =
             bounds?.let { (it.top + it.height() * BALL_ANCHOR_FRACTION).toInt() } ?: 0
@@ -513,9 +535,9 @@ internal class ColorOsAutoDock(
     }
 
     /**
-     * 在「桌面刚成为前台」这一刻记下目标应用的方向。
+     * 在「目标应用刚回到后台」这一刻记下它的方向。
      *
-     * 回桌面时系统会先把显示转回竖屏：实测 CF 的 `ROTATION_90 → ROTATION_0` 发生在
+     * 切走时系统会先把显示转回新前台的方向：实测回桌面时 CF 的 `ROTATION_90 → ROTATION_0` 发生在
      * 01:37:55.002，而收窗在 :55.142——等转场结束再读任务 bounds / configuration 已经是竖屏，
      * 方向必然补错。所以要在应用任务仍是横屏全屏的这一刻先记一份。
      */
@@ -632,6 +654,20 @@ internal class ColorOsAutoDock(
     private fun isTaskVisible(task: Any): Boolean =
         runCatching { OemReflection.call(task, "isVisible") as? Boolean ?: false }.getOrDefault(false)
 
+    /**
+     * 任务是不是只占一部分屏幕（画中画 / 分屏 / 自由窗 / 多窗口）。
+     *
+     * 取不到 windowing mode 时按全屏处理，保持原有收窗路径，不因反射缺失而失效。
+     */
+    private fun isPartialWindow(task: Any): Boolean {
+        val mode =
+            runCatching {
+                OemReflection.requireMethod(task.javaClass, "getWindowingMode", 0)
+                    .invoke(task) as? Int
+            }.getOrNull() ?: return false
+        return mode in PARTIAL_WINDOWING_MODES
+    }
+
     private fun taskIdOf(task: Any): Int =
         OemReflection.readField(task, "mTaskId") as? Int ?: -1
 
@@ -706,7 +742,7 @@ internal class ColorOsAutoDock(
         /** exitFlexibleTask 的 flexibleCustomTransition：16 = 收到浮标（原厂 ToFloat 用的值）。 */
         const val FLOAT_EXIT_TO = 16
 
-        /** 收窗来源：1 = 手势上滑回桌面（与旧实现 setSourceFrom(1) 一致）。 */
+        /** 收窗来源：沿用原厂手势收窗的 1（与旧实现 setSourceFrom(1) 一致），不另造取值。 */
         const val FLOAT_SOURCE_FROM = 1
 
         /** 浮标竖向锚点占窗口高度的比例。 */
@@ -734,7 +770,13 @@ internal class ColorOsAutoDock(
         const val PENDING_WINDOW_MS = 2500L
         const val MAX_TASK_WALK_DEPTH = 8
 
-        /** 第 n 次转换调用最早在「开始后多少毫秒」发起：回桌面转场期间被拒时要留重试余量。 */
+        /** 第 n 次转换调用最早在「开始后多少毫秒」发起：切换转场期间被拒时要留重试余量。 */
         val INVOKE_AT = longArrayOf(0L, 300L, 700L, 1100L)
+
+        /**
+         * 只占一部分屏幕的 windowing mode：画中画 2、分屏 3/4、自由窗 5、多窗口 6。
+         * 全屏是 1、未指定是 0，都不算局部窗口。
+         */
+        val PARTIAL_WINDOWING_MODES = setOf(2, 3, 4, 5, 6)
     }
 }
