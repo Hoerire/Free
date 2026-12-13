@@ -3,6 +3,7 @@ package io.github.hoerire.free.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -544,7 +545,7 @@ private fun BubbleAddedRow(
                         .size(26.dp)
                         .clip(RoundedCornerShape(13.dp))
                         .background(FreeUI.colors.error)
-                        .clickable(enabled = enabled, onClick = onRemove),
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, enabled = enabled, onClick = onRemove),
                 contentAlignment = Alignment.Center,
             ) {
                 FreeIcon(

@@ -2,6 +2,7 @@ package io.github.hoerire.free.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -88,7 +89,7 @@ internal fun PackageListScreen(
                                     modifier =
                                         Modifier
                                             .size(32.dp)
-                                            .clickable(enabled = enabled) {
+                                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, enabled = enabled) {
                                                 onChange(blacklist - pkg)
                                             },
                                     contentAlignment = Alignment.Center,

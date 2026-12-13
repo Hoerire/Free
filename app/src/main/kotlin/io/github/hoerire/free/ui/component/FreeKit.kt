@@ -1,11 +1,14 @@
 package io.github.hoerire.free.ui.component
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -30,6 +33,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -42,13 +46,16 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.hoerire.free.ui.theme.FreeUI
+import kotlin.math.roundToInt
 
 /**
  * 自研界面组件集。
@@ -103,13 +110,29 @@ internal fun FreeRow(
     val colors = FreeUI.colors
     val titleColor = if (enabled) colors.labelPrimary else colors.disabledNeutral
     val summaryColor = if (enabled) colors.labelSecondary else colors.disabledNeutral
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    // 自绘按下态：一层很淡的主色，长按时不会整块变暗。
+    val pressedColor by animateColorAsState(
+        targetValue =
+            if (pressed && enabled && onClick != null) {
+                colors.primary.copy(alpha = 0.06f)
+            } else {
+                Color.Transparent
+            },
+        label = "free-row-press",
+    )
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .background(pressedColor)
                 .then(
                     if (onClick != null && enabled) {
-                        Modifier.clickable { onClick() }
+                        Modifier.clickable(
+                            interactionSource = interaction,
+                            indication = null,
+                        ) { onClick() }
                     } else {
                         Modifier
                     },
@@ -160,6 +183,7 @@ internal fun FreeSwitch(
     enabled: Boolean = true,
 ) {
     val colors = FreeUI.colors
+    val haptics = LocalHapticFeedback.current
     // 禁用但处于打开态时保留一点主色，让人看得出「本来是开着的」。
     val trackColor =
         when {
@@ -176,7 +200,10 @@ internal fun FreeSwitch(
                 .background(trackColor)
                 .then(
                     if (enabled) {
-                        Modifier.clickable { onCheckedChange(!checked) }
+                        Modifier.clickable {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onCheckedChange(!checked)
+                        }
                     } else {
                         Modifier
                     },
@@ -197,8 +224,19 @@ internal fun FreeSwitch(
 /** 圆形图标按钮：返回箭头等。 */
 @Composable
 internal fun FreeIconButton(onClick: () -> Unit, content: @Composable BoxScope.() -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressedColor by animateColorAsState(
+        targetValue = if (pressed) FreeUI.colors.labelPrimary.copy(alpha = 0.06f) else Color.Transparent,
+        label = "free-icon-press",
+    )
     Box(
-        modifier = Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onClick),
+        modifier =
+            Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .background(pressedColor)
+                .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
         content = content,
     )
@@ -283,28 +321,42 @@ private fun FreeSliderBar(
     val min = valueRange.start
     val max = valueRange.endInclusive
     var widthPx by remember { mutableFloatStateOf(1f) }
+    val haptics = LocalHapticFeedback.current
+    var lastTick by remember { mutableIntStateOf(Int.MIN_VALUE) }
     val fraction = if (max > min) ((value - min) / (max - min)).coerceIn(0f, 1f) else 0f
 
     fun valueAt(x: Float): Float =
         if (max > min) (min + (max - min) * (x / widthPx).coerceIn(0f, 1f)) else min
 
+    // 每跨过一个整数刻度给一次轻触感：连续拖动时手上有「一格一格」的反馈。
+    fun emit(raw: Float) {
+        onValueChange(raw)
+        val tick = raw.roundToInt()
+        if (tick != lastTick) {
+            lastTick = tick
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
+
     Canvas(
         modifier =
             Modifier
                 .fillMaxWidth()
+                // 左端与行首图标的图形边缘对齐：图标盒 32dp 里图形居中，视觉上内缩约 6dp。
+                .padding(start = 6.dp)
                 .height(40.dp)
                 .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
                 .pointerInput(enabled, min, max) {
                     if (!enabled) return@pointerInput
-                    detectTapGestures { offset -> onValueChange(valueAt(offset.x)) }
+                    detectTapGestures { offset -> emit(valueAt(offset.x)) }
                 }
                 .pointerInput(enabled, min, max) {
                     if (!enabled) return@pointerInput
                     detectDragGestures(
-                        onDragStart = { offset -> onValueChange(valueAt(offset.x)) },
+                        onDragStart = { offset -> emit(valueAt(offset.x)) },
                         onDrag = { change, _ ->
                             change.consume()
-                            onValueChange(valueAt(change.position.x))
+                            emit(valueAt(change.position.x))
                         },
                         onDragEnd = { onValueChangeFinished() },
                         onDragCancel = { onValueChangeFinished() },
@@ -312,29 +364,26 @@ private fun FreeSliderBar(
                 },
     ) {
         val centerY = size.height / 2f
-        val trackHeight = 4.dp.toPx()
-        val knobRadius = 9.dp.toPx()
-        val usable = (size.width - knobRadius * 2f).coerceAtLeast(1f)
-        val knobX = knobRadius + usable * fraction
+        // 纯轨道进度条：没有浮钮，填充长度就是当前值，手指可以直接拖整条。
+        val trackHeight = 18.dp.toPx()
+        val trackRadius = trackHeight / 2f
+        val usable = (size.width - trackRadius * 2f).coerceAtLeast(1f)
+        val knobX = trackRadius + usable * fraction
         drawRoundRect(
             color = inactiveColor,
-            topLeft = Offset(knobRadius, centerY - trackHeight / 2f),
-            size = Size(usable, trackHeight),
-            cornerRadius = CornerRadius(trackHeight / 2f),
+            topLeft = Offset(0f, centerY - trackHeight / 2f),
+            size = Size(size.width, trackHeight),
+            cornerRadius = CornerRadius(trackRadius),
         )
-        drawRoundRect(
-            color = activeColor,
-            topLeft = Offset(knobRadius, centerY - trackHeight / 2f),
-            size = Size(usable * fraction, trackHeight),
-            cornerRadius = CornerRadius(trackHeight / 2f),
-        )
-        drawCircle(color = Color.White, radius = knobRadius, center = Offset(knobX, centerY))
-        drawCircle(
-            color = activeColor,
-            radius = knobRadius,
-            center = Offset(knobX, centerY),
-            style = Stroke(width = 2.dp.toPx()),
-        )
+        // 值为最小值时不画活动段，留一条完整空轨道。
+        if (fraction > 0f) {
+            drawRoundRect(
+                color = activeColor,
+                topLeft = Offset(0f, centerY - trackHeight / 2f),
+                size = Size(knobX, trackHeight),
+                cornerRadius = CornerRadius(trackRadius),
+            )
+        }
     }
 }
 
@@ -353,12 +402,16 @@ internal fun FreeListChoiceRow(
 ) {
     var sheetOpen by remember { mutableStateOf(false) }
     val colors = FreeUI.colors
+    val haptics = LocalHapticFeedback.current
     FreeRow(
         title = title,
         summary = summary,
         startAction = startAction,
         onClick = if (enabled) {
-            { sheetOpen = true }
+            {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                sheetOpen = true
+            }
         } else {
             null
         },
@@ -384,6 +437,7 @@ internal fun FreeListChoiceRow(
                 FreeRow(
                     title = label,
                     onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         sheetOpen = false
                         onSelected(index)
                     },
@@ -567,12 +621,19 @@ private fun DialogButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressedColor by animateColorAsState(
+        targetValue = if (pressed) color.copy(alpha = 0.08f) else Color.Transparent,
+        label = "free-dialog-btn-press",
+    )
     Box(
         modifier =
             modifier
                 .height(44.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .clickable(onClick = onClick),
+                .background(pressedColor)
+                .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         FreeText(text = text, style = FreeUI.textStyles.bodyM, color = color)
