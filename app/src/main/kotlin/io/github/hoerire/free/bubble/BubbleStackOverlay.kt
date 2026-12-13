@@ -39,6 +39,8 @@ import android.view.animation.PathInterpolator
 internal class BubbleStackOverlay(
     context: Context,
     icons: List<Drawable>,
+    badges: List<Drawable?>,
+    private val badgeScale: Float,
     anchor: Rect,
     opacity: Float,
     private val clickListener: (Int) -> Unit,
@@ -46,6 +48,8 @@ internal class BubbleStackOverlay(
 ) : View(context) {
     private val handler = Handler(Looper.getMainLooper())
     private val icons: ArrayList<Drawable> = ArrayList(icons)
+    /** 应用角标，与 [icons] 一一对应；没有角标的条目放 null。 */
+    private val badges: ArrayList<Drawable?> = ArrayList(badges)
 
     private val scrim = Paint()
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -84,6 +88,7 @@ internal class BubbleStackOverlay(
     private var progress = 0f
     private var imeBottomInset = 0
     private var navigationBottomInset = 0
+    private var statusTopInset = 0
     private var attached = false
     private var collapsing = false
     private var pressedIndex = -1
@@ -180,10 +185,13 @@ internal class BubbleStackOverlay(
             val ime = insets.getInsets(WindowInsets.Type.ime()).bottom
             val imeVisible = insets.isVisible(WindowInsets.Type.ime()) && ime > dp(48f)
             val navigation = insets.getInsets(WindowInsets.Type.navigationBars()).bottom
+            val status = insets.getInsets(WindowInsets.Type.statusBars()).top
             val changed = (if (imeVisible) ime else 0) != imeBottomInset ||
-                navigation != navigationBottomInset
+                navigation != navigationBottomInset ||
+                status != statusTopInset
             imeBottomInset = if (imeVisible) ime else 0
             navigationBottomInset = navigation
+            statusTopInset = status
             if (changed) invalidate()
         } catch (ignored: Throwable) {
         }
@@ -269,8 +277,50 @@ internal class BubbleStackOverlay(
         )
         highlight.color = Color.argb(145, 255, 255, 255)
         canvas.drawArc(highlightBounds, 205f, 74f, false, highlight)
+        badges.getOrNull(index)?.let { badge -> drawBadge(canvas, badge, x, y, radius) }
         canvas.restoreToCount(checkpoint)
         canvas.restoreToCount(layer)
+    }
+
+    /**
+     * 应用角标：与主气泡（BubbleSurfaceView）同一套几何——
+     * 圆心正好落在玻璃圆的边缘上，一半露在外面。
+     *
+     * 展开的一排里每颗都画角标，用户才认得出哪一颗来自哪个应用。
+     */
+    private fun drawBadge(canvas: Canvas, badge: Drawable, x: Float, y: Float, radius: Float) {
+        val size = dp(BADGE_BASE_DP) * badgeScale * (radius / dp(CORE_RADIUS_DP))
+        if (size <= 0.5f) return
+        val length = Math.hypot(
+            BADGE_CENTER_X_DP.toDouble(),
+            BADGE_CENTER_Y_DP.toDouble(),
+        ).toFloat()
+        val centerX = x + radius * (BADGE_CENTER_X_DP / length)
+        val centerY = y + radius * (BADGE_CENTER_Y_DP / length)
+        // 与主气泡一样按原比例放进方块：角标图可能是「应用图标 + 分身角标」的合成图，
+        // 直接拉成正方形会把它压变形。
+        val intrinsicWidth = badge.intrinsicWidth
+        val intrinsicHeight = badge.intrinsicHeight
+        if (intrinsicWidth <= 0 || intrinsicHeight <= 0) {
+            badge.setBounds(
+                Math.round(centerX - size / 2f),
+                Math.round(centerY - size / 2f),
+                Math.round(centerX + size / 2f),
+                Math.round(centerY + size / 2f),
+            )
+        } else {
+            val fit = Math.min(size / intrinsicWidth, size / intrinsicHeight)
+            val width = intrinsicWidth * fit
+            val height = intrinsicHeight * fit
+            badge.setBounds(
+                Math.round(centerX - width / 2f),
+                Math.round(centerY - height / 2f),
+                Math.round(centerX + width / 2f),
+                Math.round(centerY + height / 2f),
+            )
+        }
+        badge.alpha = 255
+        badge.draw(canvas)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -340,37 +390,59 @@ internal class BubbleStackOverlay(
         return smooth(value)
     }
 
+    /** 一行能放几颗：与平台气泡行一致最多 5 颗，窄屏按宽度收。 */
     private fun perRow(): Int {
         val step = (dp(BUBBLE_DP) + dp(GAP_DP)).toFloat()
         val fit = ((width - dp(20f)) / step).toInt()
         return maxOf(1, minOf(MAX_PER_ROW, fit))
     }
 
-    /** 单行槽位的横向位置，与平台气泡行一样居中。 */
+    /** 一共几行（条目多于一行容量时才换行）。 */
+    private fun rowCount(): Int {
+        val per = perRow()
+        return maxOf(1, (icons.size + per - 1) / per)
+    }
+
+    /**
+     * 原地展开的横向位置：整行以源气泡的横坐标居中；
+     * 气泡贴着屏幕边时整行平移，保证每一颗都完整留在屏幕内。
+     */
     private fun slotX(index: Int): Float {
         val per = perRow()
         val row = index / per
         val column = index % per
         val inRow = minOf(per, icons.size - row * per)
-        val step = (dp(BUBBLE_DP) + dp(GAP_DP)).toFloat()
-        return width / 2f + (column - (inRow - 1) / 2f) * step
+        val size = dp(BUBBLE_DP).toFloat()
+        val rowWidth = inRow * size + (inRow - 1) * dp(GAP_DP)
+        var left = anchorX - rowWidth / 2f
+        if (width > 0) {
+            val margin = dp(10f).toFloat()
+            if (left < margin) left = margin
+            val maxLeft = width - margin - rowWidth
+            if (left > maxLeft) left = maxLeft
+        }
+        return left + size / 2f + column * (size + dp(GAP_DP))
     }
 
+    /**
+     * 原地展开的纵向位置：整块以源气泡的纵坐标为中心上下居中，
+     * 再整体夹进状态栏与导航栏（键盘弹起时是键盘）之间，
+     * 贴边的气泡才不会把这一排顶出屏幕。
+     */
     private fun slotY(index: Int): Float {
         val per = perRow()
-        val rows = maxOf(1, (icons.size + per - 1) / per)
+        val rows = rowCount()
         val row = index / per
-        val step = (dp(BUBBLE_DP) + dp(12f)).toFloat()
-        val height = if (this.height > 0) this.height.toFloat() else fallbackHeight()
-        // 贴着导航栏上方；键盘弹起时整体上移，
-        // 避免被输入法挡住。
-        var bottom = height - navigationBottomInset - dp(ROW_BOTTOM_DP)
-        if (imeBottomInset > 0) {
-            bottom = minOf(bottom, height - imeBottomInset - dp(16f))
-        }
-        val lastCenter = bottom - dp(BUBBLE_DP) / 2f
-        // 行从下往上叠：最后一行贴着屏幕底部。
-        return lastCenter - (rows - 1 - row) * step
+        val size = dp(BUBBLE_DP).toFloat()
+        val blockHeight = rows * size + (rows - 1) * dp(12f)
+        val screenHeight = if (height > 0) height.toFloat() else fallbackHeight()
+        val minTop = statusTopInset.toFloat() + dp(8f)
+        val maxBottom =
+            screenHeight - maxOf(navigationBottomInset, imeBottomInset) - dp(8f)
+        var top = anchorY - blockHeight / 2f
+        if (top < minTop) top = minTop
+        if (top + blockHeight > maxBottom) top = maxBottom - blockHeight
+        return top + size / 2f + row * (size + dp(12f))
     }
 
     private fun fallbackHeight(): Float {
@@ -417,8 +489,11 @@ internal class BubbleStackOverlay(
         private const val BUBBLE_DP = 58f
         private const val GAP_DP = 10f
 
-        /** 这一行距屏幕底边的距离（在导航栏 / 键盘之上）。 */
-        private const val ROW_BOTTOM_DP = 84f
+        /** 角标几何：与 BubbleSurfaceView 保持一致（16dp 见方，贴在半径 29dp 的圆缘上）。 */
+        private const val BADGE_BASE_DP = 16f
+        private const val BADGE_CENTER_X_DP = 13.5f
+        private const val BADGE_CENTER_Y_DP = 14.5f
+        private const val CORE_RADIUS_DP = 29f
         private const val MAX_PER_ROW = 5
         private const val ENTER_DURATION_MS = 400L
         private const val EXIT_DURATION_MS = 260L

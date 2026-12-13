@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -303,7 +304,9 @@ internal class BubbleCoordinator(
             (settings.autoDismiss || noticeOnlyFor(queue.head)) && !screenSuspended
         }
         bubble.setOnClickAction {
-            if (windows.bubble === bubble) activateHead(burst = true)
+            if (windows.bubble !== bubble) return@setOnClickAction
+            // 有多颗气泡时，点按先原地摊开列表让用户挑一颗；只有一颗才直接打开。
+            if (queue.size > 1) expandStack() else activateHead(burst = true)
         }
         bubble.setOnSwipeListener { up ->
             if (windows.bubble !== bubble) return@setOnSwipeListener
@@ -535,15 +538,29 @@ internal class BubbleCoordinator(
 
     private fun expandStack() {
         val bubble = windows.bubble ?: return
-        val items = queue.snapshot().take(MAX_STACK_ITEMS)
-        if (items.size <= 1) return
+        val source = queue.snapshot().take(MAX_STACK_ITEMS)
+        if (source.size <= 1) return
         dismissPreview(animated = true)
-        val icons = items.mapNotNull { payloads.clone(it.payload.icon) }
-        if (icons.isEmpty()) return
+        // 条目、图标、角标必须一一对应：取不到图标的条目整条跳过，
+        // 不能只过滤图标列表（那样下标会错位，点中的是另一颗）。
+        val items = ArrayList<BubbleItem>(source.size)
+        val icons = ArrayList<Drawable>(source.size)
+        val badges = ArrayList<Drawable?>(source.size)
+        for (item in source) {
+            val icon = payloads.clone(item.payload.icon) ?: continue
+            items.add(item)
+            icons.add(icon)
+            // 展开后每颗都带上应用角标：一排同样的类型字形（几条链接全是同一个图标）
+            // 没有角标就分不出是哪个应用。
+            badges.add(payloads.clone(payloadBadge(item)))
+        }
+        if (items.isEmpty()) return
         val overlay =
             BubbleStackOverlay(
                 context,
                 icons,
+                badges,
+                settings.badgePercent / 100f,
                 bubble.getCoreBounds(),
                 bubble.alpha,
                 { index -> openStackItem(items, index) },
@@ -557,21 +574,26 @@ internal class BubbleCoordinator(
 
     private fun openStackItem(items: List<BubbleItem>, index: Int) {
         val item = items.getOrNull(index) ?: return
+        val bubble = windows.bubble
         queue.remove(item.notificationKey)
         syncForegroundPolling()
         windows.dismissStack()
-        windows.bubble?.let { bubble ->
-            bubble.setStackExpanded(false)
-            bubble.visibility = View.VISIBLE
+        bubble?.let {
+            it.setStackExpanded(false)
+            it.visibility = View.VISIBLE
         }
-        updateChildren()
         runItemAction(item)
         val head = queue.head
+        updateChildren()
         if (head == null) {
-            windows.bubble?.let { bubble ->
-                shownItem = null
-                bubble.dismiss()
-            }
+            shownItem = null
+            bubble?.dismiss()
+            return
+        }
+        // 挑走的正是原来的队首时，剩下的新队首必须马上顶上来：
+        // 否则气泡还画着已经打开的那一条，到点自动收起时又会把新队首当成旧的扣掉。
+        if (bubble != null && shownItem?.identity != head.identity) {
+            promoteInPlace(bubble, head)
         }
     }
 
