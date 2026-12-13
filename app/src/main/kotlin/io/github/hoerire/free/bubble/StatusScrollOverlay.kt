@@ -274,9 +274,9 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
 
         fun refreshWidth() {
             textWidth = if (text.isEmpty()) 0f else paint.measureText(text)
-            // 文本或字号变了就丢掉旧位图与宽度表，下次绘制时重建。
-            recycleTiles()
-            charWidths = null
+            // 这里不主动清缓存：切片与宽度表各自按「文本 + 字号 + 颜色 + 字体」校验，
+            // 状态栏每秒十几次的样式回调会把它们清掉再重建一遍（超长文本尤其明显）。
+            // 真正变化时下次绘制会命中校验失败并自行回收重建。
         }
 
         /** 丢掉已预渲染的文字切片（文本/字号/颜色/高度/字体变化时调用）。 */
@@ -421,6 +421,14 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
                 widthsTypeface === paint.typeface
             ) {
                 return cached
+            }
+            if (cached != null) {
+                // 只在「已有缓存却被判失效」时留痕：能直接看出是文本、字号还是字体变了。
+                ModuleLog.debug("BubbleNotify") {
+                    "STATUS_TICKER_WIDE_INVALID_src" + (widthsSource == text) +
+                        "_sz" + (widthsTextSize == paint.textSize) +
+                        "_tf" + (widthsTypeface === paint.typeface)
+                }
             }
             charWidths = null
             if (text.isEmpty()) return null
