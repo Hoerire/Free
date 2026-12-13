@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import io.github.hoerire.free.ui.shell.LocalFreeTabBarVisibility
 import io.github.hoerire.free.ui.theme.FreeUI
 import kotlin.math.roundToInt
 
@@ -321,6 +322,9 @@ private fun FreeSliderBar(
     val max = valueRange.endInclusive
     var widthPx by remember { mutableFloatStateOf(1f) }
     val haptics = LocalHapticFeedback.current
+    // 拖动滑条时临时收起悬浮底栏：底部两条滑杆本身就贴着导航栏，不收起会被盖住。
+    val tabBar = LocalFreeTabBarVisibility.current
+    var tabBarWasHidden by remember { mutableStateOf(false) }
     var lastTick by remember { mutableIntStateOf(Int.MIN_VALUE) }
     // 按「第几档 / 总档数」算比例：最小值也占一格，最大值正好铺满，不会出现空白尾巴。
     val fraction = if (max > min) ((value - min + 1f) / (max - min + 1f)).coerceIn(0f, 1f) else 0f
@@ -351,13 +355,23 @@ private fun FreeSliderBar(
                 .pointerInput(enabled, min, max) {
                     if (!enabled) return@pointerInput
                     detectDragGestures(
-                        onDragStart = { offset -> emit(valueAt(offset.x)) },
+                        onDragStart = { offset ->
+                            tabBarWasHidden = tabBar?.hidden ?: false
+                            tabBar?.hide()
+                            emit(valueAt(offset.x))
+                        },
                         onDrag = { change, _ ->
                             change.consume()
                             emit(valueAt(change.position.x))
                         },
-                        onDragEnd = { onValueChangeFinished() },
-                        onDragCancel = { onValueChangeFinished() },
+                        onDragEnd = {
+                            if (!tabBarWasHidden) tabBar?.show()
+                            onValueChangeFinished()
+                        },
+                        onDragCancel = {
+                            if (!tabBarWasHidden) tabBar?.show()
+                            onValueChangeFinished()
+                        },
                     )
                 },
     ) {
