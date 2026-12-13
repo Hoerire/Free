@@ -94,16 +94,6 @@ class ModuleSettingsSnapshotTest {
         assertFalse(defaults.handleSwipeUpToMiniEnabled)
         assertTrue(defaults.pauseInLandscape)
         assertTrue(defaults.pauseInGameMode)
-        assertFalse("呼吸特效默认关闭", defaults.radialBreathingEnabled)
-    }
-
-    @Test
-    fun `呼吸特效两态都能往返`() {
-        for (enabled in listOf(false, true)) {
-            val preferences = store()
-            roundTrip(ModuleSettingsSnapshot(radialBreathingEnabled = enabled), preferences)
-            assertEquals(enabled, load(preferences).radialBreathingEnabled)
-        }
     }
 
     @Test

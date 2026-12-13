@@ -412,7 +412,6 @@ internal class ColorOsFreeformCoordinator(
                 hideMore = lastSettings.radialHideMore,
                 shimmerEnabled = lastSettings.radialShimmerEnabled,
                 shimmer = lastSettings.radialShimmer,
-                breathingEnabled = lastSettings.radialBreathingEnabled,
             )
             trace("SYSTEM_OVERLAY_PREWARM_STARTED")
         } catch (_: Throwable) {
@@ -1294,7 +1293,6 @@ internal class ColorOsFreeformCoordinator(
                 hideMore = lastSettings.radialHideMore,
                 shimmerEnabled = lastSettings.radialShimmerEnabled,
                 shimmer = lastSettings.radialShimmer,
-                breathingEnabled = lastSettings.radialBreathingEnabled,
             )
             overlay = view
             // 菜单展开才读侧边栏目录：Provider 按需启动，早读必然失败。
@@ -1394,7 +1392,6 @@ internal class ColorOsFreeformCoordinator(
                 hideMore = lastSettings.radialHideMore,
                 shimmerEnabled = lastSettings.radialShimmerEnabled,
                 shimmer = lastSettings.radialShimmer,
-                breathingEnabled = lastSettings.radialBreathingEnabled,
             )
             // 预览模式下菜单直接是展开终态，且不挂手势超时。
             view.showPreview(hitRangePx)

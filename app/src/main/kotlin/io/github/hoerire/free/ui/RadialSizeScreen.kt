@@ -14,7 +14,7 @@ import io.github.hoerire.free.ui.component.SwitchPreference
 import io.github.hoerire.free.ui.component.FreeIcons
 
 /**
- * 外观参数页：图标大小、菜单大小、背景遮罩、展开/收回时长、呼吸特效，以及「选中特效」入口。
+ * 外观参数页：图标大小、菜单大小、背景遮罩、展开/收回时长，以及「选中特效」入口。
  *
  * 命中范围属于判定参数，放在一级页与「触发范围」相邻，不在这里。
  * 本页只有滑条与开关，没有叠加预览：数值直接提交，行内说明写清单位即可。
@@ -28,7 +28,6 @@ internal fun RadialSizeScreen(
     onBackdropLevelChange: (Int) -> Unit,
     onRadialExpandDurationChange: (Int) -> Unit,
     onRadialRetractDurationChange: (Int) -> Unit,
-    onRadialBreathingChange: (Boolean) -> Unit,
     onNavigateToRadialEffect: () -> Unit,
 ) {
     val enabled = state.settingsEditable && state.settings.enabled
@@ -107,14 +106,6 @@ internal fun RadialSizeScreen(
                     valueUnitRes = R.string.ms_value,
                     onPreviewChange = {},
                     onCommit = onRadialRetractDurationChange,
-                )
-                SwitchPreference(
-                    checked = state.settings.radialBreathingEnabled,
-                    onCheckedChange = onRadialBreathingChange,
-                    title = stringResource(R.string.radial_breathing_title),
-                    summary = stringResource(R.string.radial_breathing_summary),
-                    enabled = enabled,
-                    startAction = { PreferenceIcon(FreeIcons.Waves, enabled) },
                 )
                 ArrowPreference(
                     title = stringResource(R.string.radial_effect_group_title),

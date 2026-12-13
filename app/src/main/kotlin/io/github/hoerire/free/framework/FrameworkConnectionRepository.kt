@@ -196,10 +196,6 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
     fun setRadialShimmerEnabled(enabled: Boolean) =
         revise { copy(radialShimmerEnabled = enabled) }
 
-    /** 呼吸特效：菜单图标持续轻微起伏。 */
-    fun setRadialBreathingEnabled(enabled: Boolean) =
-        revise { copy(radialBreathingEnabled = enabled) }
-
     /** 选中流光的参数集合。 */
     fun setRadialShimmer(value: RadialShimmer) = revise { copy(radialShimmer = value) }
 
