@@ -565,8 +565,8 @@ internal object ModulePreferences {
      * 长通知也不会滚太久；下限 40 适合慢慢读，上限 300 给习惯快读的人。
      */
     const val DEFAULT_STATUS_SCROLL_SPEED = 150
-    const val MIN_STATUS_SCROLL_SPEED = 40
-    const val MAX_STATUS_SCROLL_SPEED = 300
+    const val MIN_STATUS_SCROLL_SPEED = 100
+    const val MAX_STATUS_SCROLL_SPEED = 400
 
     /** 短消息停留时长区间（秒）：默认沿用一直以来的 5 秒。 */
     const val DEFAULT_STATUS_TICKER_DWELL_SECONDS = 5

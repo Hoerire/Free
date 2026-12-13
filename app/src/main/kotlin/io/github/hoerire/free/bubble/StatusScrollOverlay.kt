@@ -33,6 +33,9 @@ import java.util.Locale
 /** 滚动条左右两端渐隐的宽度（dp）：窄屏上按可视宽度的 1/2 再收。 */
 private const val STATUS_TICKER_EDGE_FADE_DP = 10f
 
+/** 渐隐 Shader 允许的缓存滞后（像素）：太小会每帧重建，太大能看出边缘跟手变慢。 */
+private const val FADE_SHADER_TOLERANCE_PX = 6f
+
 /** 旋转/宿主尺寸变化后，等布局动画落定再重开滚动条。 */
 private const val HOST_RELAYOUT_RESTART_MS = 320L
 
@@ -303,8 +306,11 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
                 HorizontalTickerMotion.rightFadeWidth(offsetX, clipWidth, textWidth, maxFade)
             if (leftFade <= 0f && rightFade <= 0f) return null
             val color = paint.color
+            // 渐隐宽度是逐帧连续变化的，按像素级相等判断会导致每帧都重建 Shader。
+            // 允许几像素的滞后：视觉上看不出来，但能把重建次数降到原来的几分之一。
             if (fadeShader != null && fadeShaderViewWidth == width &&
-                fadeShaderLeft == leftFade && fadeShaderRight == rightFade &&
+                kotlin.math.abs(fadeShaderLeft - leftFade) < FADE_SHADER_TOLERANCE_PX &&
+                kotlin.math.abs(fadeShaderRight - rightFade) < FADE_SHADER_TOLERANCE_PX &&
                 fadeShaderColor == color
             ) {
                 return fadeShader
@@ -890,8 +896,14 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         ticker.paint.color = color
         ticker.paint.textSize = size
         ticker.paint.typeface = face
-        // 字号/字体变了，文本宽度要重新量。
+        // 字号/字体变了，文本宽度要重新量；滚动上限也要跟着重算，
+        // 否则按旧字号量出来的宽度偏小，尾巴会被提前截断。
         ticker.refreshWidth()
+        updateScrollMetrics()
+        if (scrollActive) {
+            scrollOffset = HorizontalTickerMotion.clampOffset(scrollOffset, measuredTextWidth)
+            ticker.offsetX = scrollOffset
+        }
     }
 
     /**
