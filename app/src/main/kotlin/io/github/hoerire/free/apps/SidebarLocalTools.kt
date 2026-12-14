@@ -73,14 +73,15 @@ internal class SidebarLocalTools(private val context: Context) {
             return false
         }
         return try {
-            // 老 ROM: handle()；新 ROM 由自动解析得到（解析缺失时退回 handle / k）。
+            // 老 ROM: handle()；新 ROM 由自动解析得到（不再写死混淆名）。
             val auto = autoMap()
             val method =
                 runCatching { instance.javaClass.getMethod("handle") }.getOrNull()
-                    ?: auto?.handle?.takeIf { it != "handle" }?.let { name ->
-                        runCatching { instance.javaClass.getMethod(name) }.getOrNull()
-                    }
-                    ?: runCatching { instance.javaClass.getMethod("k") }.getOrNull()
+                    ?: auto?.handle
+                        ?.takeIf { it != "handle" }
+                        ?.let { name ->
+                            runCatching { instance.javaClass.getMethod(name) }.getOrNull()
+                        }
                     ?: error("SIDEBAR_LOCAL_NO_HANDLE")
             method.invoke(instance)
             Log.d(TAG, "SIDEBAR_LOCAL_LAUNCHED_" + alias)
@@ -283,7 +284,7 @@ internal class SidebarLocalTools(private val context: Context) {
     ): List<Any> {
         reportOnce("OBFUSCATED_PATH_USED", "SIDEBAR_LOCAL_OBFUSCATED_PATH")
         val auto = autoMap()
-        // initProxies：解析结果优先，其次老名字 initProxies，最后写死兜底 f()
+        // initProxies：解析结果优先，其次老名字 initProxies（不写死混淆名）。
         val proxiesField =
             auto?.proxiesField?.let { name ->
                 findField(helper.javaClass, name)?.takeIf {
@@ -294,7 +295,7 @@ internal class SidebarLocalTools(private val context: Context) {
         if (before == 0) {
             callNoArgVoid(
                 helper,
-                *listOfNotNull(auto?.initProxies, "initProxies", "f").distinct().toTypedArray(),
+                *listOfNotNull(auto?.initProxies, "initProxies").distinct().toTypedArray(),
             )
         }
         val proxies =
@@ -354,8 +355,8 @@ internal class SidebarLocalTools(private val context: Context) {
 
     private fun readProxyData(proxy: Any): List<Any> {
         val cls = proxy.javaClass
-        // 自动解析出的 dataAccessor 优先，其次老名字 getData，最后写死的 f。
-        val names = listOfNotNull(autoMap()?.dataAccessor, "getData", "f").distinct()
+        // 自动解析出的 dataAccessor 优先，其次老名字 getData（不写死混淆名）。
+        val names = listOfNotNull(autoMap()?.dataAccessor, "getData").distinct()
         for (name in names) {
             val method =
                 cls.methods.firstOrNull { m ->
@@ -437,25 +438,23 @@ internal class SidebarLocalTools(private val context: Context) {
      * 读一条 EntryBean。
      *
      * 老 ROM：按老 getter（getType/getCategory/isCloned/...）读，路径与之前完全一致。
-     * 新 ROM（17.13.0 起被 R8 混淆）：getter 被内联掉了，字段名也改成短名，
-     * 按 writeToParcel 的字段顺序对照出来的映射直接读字段：
-     *   ItemBean: a=alias, b=label, c=iconRes, m=type
-     *   EntryBean: p=pkg, t=category, A=mutiUserId, w=isHidden
-     *   老 isCloned() 的实现就是读 mMutiUserId，所以这里取 mutiUserId != 0。
+     * 新 ROM（被 R8 混淆）：getter 被内联掉了，字段名也变成短名；字段名由
+     * SidebarAutoMap 按 writeToParcel 的字段读取顺序自动解析（不写死任何混淆名）。
+     * 老 isCloned() 的实现就是读 mMutiUserId，所以这里取 mutiUserId != 0。
      */
     private fun entry(packageContext: Context, loader: ClassLoader, bean: Any, ownerUserId: Int): SelectableEntry? {
         val type = bean.javaClass
         val legacy = runCatching { type.getMethod("getType") }.isSuccess
-        // 混淆分支的字段名来自自动解析；解析缺失时退回写死的 17.13.0 名字。
+        // 混淆分支的字段名只来自自动解析；解析缺失就放弃这条（不再写死任何混淆名）。
         val fields = if (legacy) null else autoMap()
-        val typeField = fields?.entryField("type") ?: "m"
-        val categoryField = fields?.entryField("category") ?: "t"
-        val userIdField = fields?.entryField("mutiUserId") ?: "A"
-        val hiddenField = fields?.entryField("isHidden") ?: "w"
-        val aliasField = fields?.entryField("alias") ?: "a"
-        val pkgField = fields?.entryField("pkg") ?: "p"
-        val labelField = fields?.entryField("label") ?: "b"
-        val iconField = fields?.entryField("iconRes") ?: "c"
+        val typeField = if (legacy) null else fields?.entryField("type") ?: return null
+        val categoryField = if (legacy) null else fields?.entryField("category") ?: return null
+        val userIdField = if (legacy) null else fields?.entryField("mutiUserId") ?: return null
+        val hiddenField = if (legacy) null else fields?.entryField("isHidden") ?: return null
+        val aliasField = if (legacy) null else fields?.entryField("alias") ?: return null
+        val pkgField = if (legacy) null else fields?.entryField("pkg") ?: return null
+        val labelField = if (legacy) null else fields?.entryField("label") ?: return null
+        val iconField = if (legacy) null else fields?.entryField("iconRes") ?: return null
         val nativeType: Int? =
             if (legacy) (type.getMethod("getType").invoke(bean) as? Int)
             else (fieldValue(bean, typeField) as? Int)
@@ -777,9 +776,9 @@ internal class SidebarLocalTools(private val context: Context) {
         if (throwable is InvocationTargetException) throwable.targetException ?: throwable
         else throwable
 
-    /** 按字段名（含父类）读值：新 ROM 混淆后字段名固定是短名，语义见 [entry]。 */
-    private fun fieldValue(bean: Any, name: String): Any? =
-        runCatching { findField(bean.javaClass, name)?.get(bean) }.getOrNull()
+    /** 按字段名（含父类）读值：混淆 ROM 的字段名由 SidebarAutoMap 解析得到，语义见 [entry]。 */
+    private fun fieldValue(bean: Any, name: String?): Any? =
+        name?.let { n -> runCatching { findField(bean.javaClass, n)?.get(bean) }.getOrNull() }
 
     private companion object {
         const val TAG = "FreeSidebarLocal"

@@ -48,9 +48,9 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
             runCatching {
                 loader.loadClass("com.oplus.smartsidebar.panelview.edgepanel.data.entrybeans.models.tools.BreenoScreenIdentifyTool")
             }.getOrNull() ?: return
-        // 自动解析出的 handle 名优先，退回老名字 handle，再退回写死的 k。
+        // 自动解析出的 handle 名优先，退回老名字 handle（不写死混淆名）。
         val handle =
-            listOfNotNull(auto?.handle, "handle", "k").distinct()
+            listOfNotNull(auto?.handle, "handle").distinct()
                 .asSequence()
                 .mapNotNull { name -> runCatching { toolClass.getDeclaredMethod(name) }.getOrNull() }
                 .firstOrNull() ?: return
