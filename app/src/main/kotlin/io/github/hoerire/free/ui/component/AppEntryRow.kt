@@ -1,9 +1,14 @@
 package io.github.hoerire.free.ui.component
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
@@ -79,4 +84,36 @@ internal fun AppEntryAddedMark() {
         modifier = Modifier.size(20.dp),
         tint = FreeUI.colors.primary,
     )
+}
+
+/**
+ * 名单里的「移除」按钮：统一为 32dp 点击区 + 20dp 灰色横杠，不再用红底圆钮。
+ *
+ * 排除列表、状态滚动过滤、气泡通知、底角应用这批页面的移除按钮全部走这一处。
+ */
+@Composable
+internal fun AppEntryRemoveButton(
+    contentDescription: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier =
+            Modifier
+                .size(32.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    enabled = enabled,
+                    onClick = onClick,
+                ),
+        contentAlignment = Alignment.Center,
+    ) {
+        FreeIcon(
+            spec = FreeIcons.Remove,
+            contentDescription = contentDescription,
+            modifier = Modifier.size(20.dp),
+            tint = FreeUI.colors.labelSecondary,
+        )
+    }
 }

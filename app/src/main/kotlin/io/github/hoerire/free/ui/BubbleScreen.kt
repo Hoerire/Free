@@ -32,6 +32,7 @@ import io.github.hoerire.free.bubble.CloneApp
 import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.config.ModuleSettingsSnapshot
 import io.github.hoerire.free.framework.FrameworkConnectionState
+import io.github.hoerire.free.ui.component.AppEntryRemoveButton
 import io.github.hoerire.free.ui.component.AppEntryRow
 import io.github.hoerire.free.ui.component.BasicComponent
 import io.github.hoerire.free.ui.component.FreeBottomSheet
@@ -540,22 +541,11 @@ private fun BubbleAddedRow(
         summary = summary,
         startAction = { BubbleAppIcon(icon = icon, cloneNumber = cloneNumber) },
         endActions = {
-            Box(
-                modifier =
-                    Modifier
-                        .size(26.dp)
-                        .clip(RoundedCornerShape(13.dp))
-                        .background(FreeUI.colors.error)
-                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, enabled = enabled, onClick = onRemove),
-                contentAlignment = Alignment.Center,
-            ) {
-                FreeIcon(
-                    spec = FreeIcons.Remove,
-                    contentDescription = stringResource(R.string.bubble_remove_named, title),
-                    modifier = Modifier.size(16.dp),
-                    tint = Color.White,
-                )
-            }
+            AppEntryRemoveButton(
+                contentDescription = stringResource(R.string.bubble_remove_named, title),
+                enabled = enabled,
+                onClick = onRemove,
+            )
         },
         enabled = enabled,
     )

@@ -24,6 +24,7 @@ import io.github.hoerire.free.bubble.CloneApp
 import io.github.hoerire.free.config.PinnedTarget
 import io.github.hoerire.free.framework.FrameworkConnectionState
 import io.github.hoerire.free.ui.component.AppEntryBitmapIcon
+import io.github.hoerire.free.ui.component.AppEntryRemoveButton
 import io.github.hoerire.free.ui.component.AppEntryRow
 import io.github.hoerire.free.ui.component.BasicComponent
 import io.github.hoerire.free.ui.component.FreeTextField
@@ -89,23 +90,11 @@ internal fun StatusScrollFilterScreen(
                             icon = clone?.let { { AppEntryBitmapIcon(it.icon) } },
                             enabled = enabled,
                             trailing = {
-                                Box(
-                                    modifier =
-                                        Modifier
-                                            .size(32.dp)
-                                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, enabled = enabled) {
-                                                onStatusScrollExcludedChange(excluded - key)
-                                            },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    FreeIcon(
-                                        spec = FreeIcons.Remove,
-                                        contentDescription =
-                                            stringResource(R.string.blacklist_remove_action),
-                                        modifier = Modifier.size(20.dp),
-                                        tint = FreeUI.colors.labelSecondary,
-                                    )
-                                }
+                                AppEntryRemoveButton(
+                                    contentDescription = stringResource(R.string.blacklist_remove_action),
+                                    enabled = enabled,
+                                    onClick = { onStatusScrollExcludedChange(excluded - key) },
+                                )
                             },
                         )
                     }

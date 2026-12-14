@@ -56,6 +56,7 @@ import io.github.hoerire.free.config.PinnedTargetCodec
 import io.github.hoerire.free.config.RadialGroup
 import io.github.hoerire.free.config.RadialGroupSide
 import io.github.hoerire.free.framework.FrameworkConnectionState
+import io.github.hoerire.free.ui.component.AppEntryRemoveButton
 import io.github.hoerire.free.ui.component.AppEntryRow
 import io.github.hoerire.free.ui.component.BasicComponent
 import io.github.hoerire.free.ui.component.FreeBottomSheet
@@ -510,26 +511,15 @@ private fun AddedAppRow(
                 }
             },
             endActions = {
-                Box(
-                    modifier =
-                        Modifier
-                            .size(26.dp)
-                            .clip(RoundedCornerShape(13.dp))
-                            .background(FreeUI.colors.error)
-                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, enabled = enabled, onClick = onRemove),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    FreeIcon(
-                        spec = FreeIcons.Remove,
-                        contentDescription =
-                            stringResource(
-                                R.string.remove_named_app_action,
-                                app?.title ?: component.displayIdentity(),
-                            ),
-                        modifier = Modifier.size(16.dp),
-                        tint = Color.White,
-                    )
-                }
+                AppEntryRemoveButton(
+                    contentDescription =
+                        stringResource(
+                            R.string.remove_named_app_action,
+                            app?.title ?: component.displayIdentity(),
+                        ),
+                    enabled = enabled,
+                    onClick = onRemove,
+                )
             },
             enabled = enabled,
         )
