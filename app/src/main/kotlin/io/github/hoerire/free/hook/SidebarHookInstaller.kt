@@ -95,6 +95,35 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
         return null
     }
 
+    /**
+     * 找面板状态回调：先按老签名 changeState(State) 找；名字换了就在单参、
+     * 参数是 State 的方法里按已知名字挑。都找不到返回 null（由调用方跳过该 hook）。
+     */
+    private fun resolveStateMethod(
+        panelType: Class<*>,
+        stateType: Class<*>,
+    ): java.lang.reflect.Method? {
+        runCatching { panelType.getDeclaredMethod("changeState", stateType) }.getOrNull()?.let { return it }
+        val candidates =
+            panelType.declaredMethods.filter { m ->
+                m.parameterCount == 1 &&
+                    (m.parameterTypes[0] == stateType || m.parameterTypes[0].name.endsWith("\$State"))
+            }
+        val preferred = listOf("changeState", "setState", "updateState", "onStateChange", "applyState")
+        for (name in preferred) {
+            candidates.firstOrNull { it.name == name }?.let { return it }
+        }
+        return null
+    }
+
+    /** 诊断用：把类的全部方法名列出来（截断到 700 字符），方便按新 ROM 补适配。 */
+    private fun panelMethodSummary(panelType: Class<*>): String =
+        panelType.declaredMethods
+            .joinToString(";") { m ->
+                m.name + "(" + m.parameterTypes.joinToString(",") { it.simpleName } + ")"
+            }
+            .take(700)
+
     fun install(loader: ClassLoader, applicationInfo: ApplicationInfo) {
         // 面板进程的诊断日志统一走框架日志，落到 /data/adb/lspd/log/modules_*.log。
         io.github.hoerire.free.log.ModuleLog.attach { priority, code, throwable ->
@@ -112,10 +141,17 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
             val adapterMethod = allAppsType.getDeclaredMethod("getAllAppAdapter")
             require(adapterMethod.returnType.name == ColorOsAllAppsContent.ADAPTER_CLASS) { "SIDEBAR_ADAPTER_TYPE" }
             val panelType = loader.loadClass(ColorOsAllAppsContent.MAIN_CLASS)
-            val stateMethod = panelType.getDeclaredMethod(
-                "changeState",
-                loader.loadClass("${ColorOsAllAppsContent.MAIN_CLASS}\$State"),
-            )
+            val stateType = loader.loadClass("${ColorOsAllAppsContent.MAIN_CLASS}\$State")
+            // 新 ROM 可能把这个状态回调改名/改签名（ColorOS 17.0.2 就找不到 changeState(State)）。
+            // 找不到就只跳过这一条 hook——其余（目录、更多面板、启动）照常装，不能整包放弃。
+            val stateMethod = resolveStateMethod(panelType, stateType)
+            if (stateMethod == null) {
+                log(
+                    Log.WARN,
+                    "ALL_APPS_STATE_SIGNATURE_UNAVAILABLE_" + panelMethodSummary(panelType),
+                    null,
+                )
+            }
 
             hooks += module.hook(bindMethod).setId("free.allapps.bind")
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { hookCall ->
@@ -189,13 +225,15 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
                     endpoint?.onAdapterCreated(hookCall.thisObject, proceeded)
                     proceeded
                 }
-            hooks += module.hook(stateMethod).setId("free.allapps.native_state")
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { hookCall ->
-                    val proceeded = hookCall.proceed()
-                    if (!configuration.snapshot.morePanelBridgeActive) return@intercept proceeded
-                    endpoint?.onNativeSidebarState((hookCall.getArg(0) as? Enum<*>)?.name)
-                    proceeded
-                }
+            if (stateMethod != null) {
+                hooks += module.hook(stateMethod).setId("free.allapps.native_state")
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { hookCall ->
+                        val proceeded = hookCall.proceed()
+                        if (!configuration.snapshot.morePanelBridgeActive) return@intercept proceeded
+                        endpoint?.onNativeSidebarState((hookCall.getArg(0) as? Enum<*>)?.name)
+                        proceeded
+                    }
+            }
             log(Log.INFO, "ALL_APPS_BRIDGE_INSTALLED", null)
             // 侧边栏进程就绪：通知 system_server 现在可以安全地读目录（事件驱动，不再轮询重试）。
             runCatching {

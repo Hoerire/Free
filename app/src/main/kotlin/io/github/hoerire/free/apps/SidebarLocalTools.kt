@@ -18,6 +18,7 @@ import dalvik.system.DexClassLoader
 import io.github.hoerire.free.config.PinnedTarget
 import io.github.hoerire.free.platform.coloros.SidebarEntryProtocol
 import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Modifier
 
 /**
  * 在本进程内直接加载侧边栏 APK 的 dex，读出工具 / 快捷方式 / 分身应用三类条目，
@@ -85,9 +86,10 @@ internal class SidebarLocalTools(private val context: Context) {
         // 必须先 load()：OEM 的 ToolEntryHelper 只有 init 过后才会创建单例，
         // 直接 getActiveInstance() 在还没读过目录的进程（如 system_server）里会是 null。
         load()
-        val (_, loader) = contextAndLoader() ?: return null
-        val helper = loader.loadClass(TOOL_HELPER_CLASS).getMethod("getActiveInstance").invoke(null) ?: return null
-        return helper.javaClass.getMethod("getToolByAlias", String::class.java).invoke(helper, alias)
+        val (packageContext, loader) = contextAndLoader() ?: return null
+        val helperClass = loader.loadClass(TOOL_HELPER_CLASS)
+        val helper = helperInstance(helperClass, packageContext) ?: return null
+        return helperClass.getMethod("getToolByAlias", String::class.java).invoke(helper, alias)
     }
 
     private fun read(): State {
@@ -99,7 +101,18 @@ internal class SidebarLocalTools(private val context: Context) {
             Log.w(TAG, "SIDEBAR_LOCAL_ENTRY_BEANS_FAILED", unwrap(caught))
             emptyList()
         }
-        val toolsOnly = if (beans.isEmpty()) toolsOnly(packageContext, loader) else emptyList()
+        // 兜底路径单独包一层：它失败时不要再抛出去盖掉上面 entryBeans 的失败原因。
+        val toolsOnly =
+            if (beans.isEmpty()) {
+                runCatching { toolsOnly(packageContext, loader) }
+                    .onFailure {
+                        Log.w(TAG, "SIDEBAR_LOCAL_TOOLS_ONLY_FAILED", unwrap(it))
+                        if (lastError == null) lastError = "TOOLS_ONLY_FAILED"
+                    }
+                    .getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
         val source = beans.ifEmpty { toolsOnly }
         val userId = Process.myUid() / USER_OFFSET
         val result = ArrayList<SelectableEntry>(source.size)
@@ -119,12 +132,82 @@ internal class SidebarLocalTools(private val context: Context) {
         return built
     }
 
+    /**
+     * 取 OEM 助手的单例。
+     *
+     * 新 ROM 会把 createAndGetInstance 改名/改签名（Android 17 / ColorOS 17.0.2 就这样把
+     * ToolEntryHelper 与 EntryBeanHelper 的这个方法抹了），写死 getMethod 会直接
+     * NoSuchMethodException，整个侧边栏目录就读不出来。这里按「已知名字 → 任意无参静态
+     * 工厂 → 静态单例字段 → 无参构造 → Context 构造」依次兜；全失败时把类里真实的方法名
+     * 打到模块日志里，下次看日志就知道新 ROM 换了什么。
+     */
+    private fun helperInstance(cls: Class<*>, packageContext: Context?): Any? {
+        for (name in HELPER_FACTORY_NAMES) {
+            val candidate = runCatching { cls.getMethod(name).invoke(null) }.getOrNull()
+            if (candidate != null && cls.isInstance(candidate)) return candidate
+        }
+        for (method in cls.declaredMethods) {
+            if (!Modifier.isStatic(method.modifiers) || method.parameterCount != 0) continue
+            if (!cls.isAssignableFrom(method.returnType)) continue
+            val candidate = runCatching {
+                method.isAccessible = true
+                method.invoke(null)
+            }.getOrNull()
+            if (candidate != null && cls.isInstance(candidate)) return candidate
+        }
+        for (field in cls.declaredFields) {
+            if (!Modifier.isStatic(field.modifiers) || !cls.isAssignableFrom(field.type)) continue
+            val value = runCatching {
+                field.isAccessible = true
+                field.get(null)
+            }.getOrNull()
+            if (value != null && cls.isInstance(value)) return value
+        }
+        runCatching { cls.getDeclaredConstructor().apply { isAccessible = true }.newInstance() }
+            .getOrNull()?.let { return it }
+        if (packageContext != null) {
+            runCatching {
+                cls.getDeclaredConstructor(Context::class.java).apply { isAccessible = true }
+                    .newInstance(packageContext)
+            }.getOrNull()?.let { return it }
+        }
+        reportHelperMissing(cls)
+        return null
+    }
+
+    /** 解析不到助手单例时，把类的真实方法/字段列出来（只报一次），方便按新 ROM 补适配。 */
+    private fun reportHelperMissing(cls: Class<*>) {
+        val key = cls.name
+        if (!reportedMissing.add(key)) return
+        val methods = cls.declaredMethods
+            .filter { Modifier.isStatic(it.modifiers) }
+            .joinToString(";") { m -> m.name + "(" + m.parameterTypes.joinToString(",") { t -> t.simpleName } + ")=" + m.returnType.simpleName }
+        val fields = cls.declaredFields
+            .filter { Modifier.isStatic(it.modifiers) }
+            .joinToString(";") { f -> f.name + ":" + f.type.simpleName }
+        val ctors = cls.declaredConstructors
+            .joinToString(";") { c -> "(" + c.parameterTypes.joinToString(",") { t -> t.simpleName } + ")" }
+        val detail = "SIDEBAR_HELPER_MISSING_" + cls.simpleName + "_static_methods[" + methods + "]_static_fields[" + fields + "]_ctors[" + ctors + "]"
+        Log.w(TAG, detail)
+        io.github.hoerire.free.log.ModuleLog.warn(detail, null)
+    }
+
+    /** 调 init：签名可能是 init(Context)，也可能是无参 init()。 */
+    private fun initHelper(cls: Class<*>, helper: Any, packageContext: Context) {
+        val withContext = runCatching {
+            cls.getMethod("init", Context::class.java).invoke(helper, packageContext)
+        }
+        if (withContext.isSuccess) return
+        runCatching { cls.getMethod("init").invoke(helper) }
+            .onFailure { Log.w(TAG, "SIDEBAR_LOCAL_INIT_FAILED_" + cls.simpleName, it) }
+    }
+
     /** OEM 的完整目录：工具 + 快捷方式/应用 + 分身。 */
     private fun entryBeans(packageContext: Context, loader: ClassLoader): List<Any> {
         seedApplicationContext(loader, packageContext)
         val helperClass = loader.loadClass(ENTRY_HELPER_CLASS)
-        val helper = helperClass.getMethod("createAndGetInstance").invoke(null) ?: return emptyList()
-        helperClass.getMethod("init", Context::class.java).invoke(helper, packageContext)
+        val helper = helperInstance(helperClass, packageContext) ?: return emptyList()
+        initHelper(helperClass, helper, packageContext)
         val tools = runCatching {
             helperClass.getMethod("getAllAppListForTool").invoke(helper) as? List<*>
         }.getOrNull().orEmpty()
@@ -140,10 +223,12 @@ internal class SidebarLocalTools(private val context: Context) {
     /** 兜底：只读工具表（`EntryBeanHelper` 初始化失败时至少工具还在）。 */
     private fun toolsOnly(packageContext: Context, loader: ClassLoader): List<Any> {
         val helperClass = loader.loadClass(TOOL_HELPER_CLASS)
-        val helper = helperClass.getMethod("createAndGetInstance").invoke(null) ?: return emptyList()
-        helperClass.getMethod("init", Context::class.java).invoke(helper, packageContext)
-        val map = helperClass.getDeclaredField("mTools").apply { isAccessible = true }
-            .get(helper) as? Map<*, *> ?: return emptyList()
+        val helper = helperInstance(helperClass, packageContext) ?: return emptyList()
+        initHelper(helperClass, helper, packageContext)
+        val map = runCatching {
+            helperClass.getDeclaredField("mTools").apply { isAccessible = true }
+                .get(helper) as? Map<*, *>
+        }.getOrNull() ?: return emptyList()
         return map.values.filterNotNull()
     }
 
@@ -304,7 +389,7 @@ internal class SidebarLocalTools(private val context: Context) {
     private fun shortcutIcon(loader: ClassLoader, alias: String): Bitmap? {
         val bytes = runCatching {
             val helperClass = loader.loadClass(SHORTCUT_HELPER_CLASS)
-            val helper = helperClass.getMethod("getActiveInstance").invoke(null) ?: return null
+            val helper = helperInstance(helperClass, context) ?: return null
             val shortcut = helperClass.getMethod("getShortcut", String::class.java).invoke(helper, alias)
             shortcut?.javaClass?.getMethod("getIcon")?.invoke(shortcut) as? ByteArray
         }.getOrNull() ?: return null
@@ -378,6 +463,20 @@ internal class SidebarLocalTools(private val context: Context) {
         const val APP_PLATFORM_CLASS = "com.oplus.smartsidebar.utils.AppPlatformUtils"
         const val SHORTCUT_HELPER_CLASS =
             "com.oplus.smartsidebar.panelview.edgepanel.data.entrybeans.ShortcutEntryHelper"
+        /** 老 ROM 上出现过的助手工厂方法名，按优先级试。 */
+        val HELPER_FACTORY_NAMES =
+            listOf(
+                "createAndGetInstance",
+                "getInstance",
+                "getActiveInstance",
+                "newInstance",
+                "getOrCreateInstance",
+                "obtainInstance",
+            )
+
+        /** 已经报过「助手方法缺失」的类，避免每次刷新都刷一行。 */
+        val reportedMissing = java.util.Collections.synchronizedSet(HashSet<String>())
+
         const val LAUNCHER_SHORTCUT_CATEGORY = 11
         const val MAX_USER_ID = 21_474
         const val USER_OFFSET = 100_000
