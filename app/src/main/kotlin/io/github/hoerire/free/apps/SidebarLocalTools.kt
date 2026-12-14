@@ -73,7 +73,12 @@ internal class SidebarLocalTools(private val context: Context) {
             return false
         }
         return try {
-            instance.javaClass.getMethod("handle").invoke(instance)
+            // 老 ROM: handle()；17.13.0 混淆成 k()（AlipayScanTool / BreenoScreenIdentifyTool 都覆盖它）。
+            val method =
+                runCatching { instance.javaClass.getMethod("handle") }.getOrNull()
+                    ?: runCatching { instance.javaClass.getMethod("k") }.getOrNull()
+                    ?: error("SIDEBAR_LOCAL_NO_HANDLE")
+            method.invoke(instance)
             Log.d(TAG, "SIDEBAR_LOCAL_LAUNCHED_" + alias)
             true
         } catch (caught: Throwable) {
@@ -89,7 +94,21 @@ internal class SidebarLocalTools(private val context: Context) {
         val (packageContext, loader) = contextAndLoader() ?: return null
         val helperClass = loader.loadClass(TOOL_HELPER_CLASS)
         val helper = helperInstance(helperClass, packageContext) ?: return null
-        return helperClass.getMethod("getToolByAlias", String::class.java).invoke(helper, alias)
+        // 老名字 getToolByAlias(String)；17.13.0 混淆成 a(String):AbsTool，按签名找。
+        val direct = runCatching {
+            helperClass.getMethod("getToolByAlias", String::class.java).invoke(helper, alias)
+        }.getOrNull()
+        if (direct != null) return direct
+        val byShape =
+            helperClass.declaredMethods.firstOrNull { m ->
+                m.parameterCount == 1 &&
+                    m.parameterTypes[0] == String::class.java &&
+                    m.returnType.name.endsWith("/AbsTool;")
+            } ?: return null
+        return runCatching {
+            byShape.isAccessible = true
+            byShape.invoke(helper, alias)
+        }.getOrNull()
     }
 
     private fun read(): State {
@@ -208,16 +227,159 @@ internal class SidebarLocalTools(private val context: Context) {
         val helperClass = loader.loadClass(ENTRY_HELPER_CLASS)
         val helper = helperInstance(helperClass, packageContext) ?: return emptyList()
         initHelper(helperClass, helper, packageContext)
-        val tools = runCatching {
-            helperClass.getMethod("getAllAppListForTool").invoke(helper) as? List<*>
-        }.getOrNull().orEmpty()
-        val shortcuts = runCatching {
-            helperClass.getMethod("getShownShortcuts").invoke(helper) as? List<*>
-        }.getOrNull().orEmpty()
-        val apps = runCatching {
-            helperClass.getMethod("getShownApps").invoke(helper) as? List<*>
-        }.getOrNull().orEmpty()
-        return (tools + shortcuts + apps).filterNotNull()
+        // 老 ROM：三个取列表的方法都在，走原来的路径（行为完全不变）。
+        if (hasAnyMethod(helperClass, "getAllAppListForTool", "getShownShortcuts", "getShownApps")) {
+            val tools = runCatching {
+                helperClass.getMethod("getAllAppListForTool").invoke(helper) as? List<*>
+            }.getOrNull().orEmpty()
+            val shortcuts = runCatching {
+                helperClass.getMethod("getShownShortcuts").invoke(helper) as? List<*>
+            }.getOrNull().orEmpty()
+            val apps = runCatching {
+                helperClass.getMethod("getShownApps").invoke(helper) as? List<*>
+            }.getOrNull().orEmpty()
+            val legacy = (tools + shortcuts + apps).filterNotNull()
+            if (legacy.isNotEmpty()) return legacy
+        }
+        // 新 ROM（ColorOS 17.0.2 起 SmartSideBar 做了 R8 混淆）：这三个方法被内联/改名了，
+        // 改从代理表里取每个代理的数据（见 entryBeansObfuscated）。
+        return entryBeansObfuscated(helperClass, helper, packageContext)
+    }
+
+    private fun hasAnyMethod(cls: Class<*>, vararg names: String): Boolean =
+        names.any { name -> cls.declaredMethods.any { it.name == name } }
+
+    /**
+     * 混淆版 SmartSideBar（如 17.13.0）的目录读取。
+     *
+     * 结构没变：EntryBeanHelper 单例 → initProxies（新名 f）把 LauncherAppProxy /
+     * ToolProxy / ShortcutProxy 等代理加进一个列表 → 每个代理继承 DataProxy，
+     * 数据在 getData()（新名 f）返回的 CopyOnWriteArrayList 里。
+     * 新 ROM 上这些名字都是混淆后的短名，只能按「类型/签名」找，找不到就跳过并留日志。
+     */
+    private fun entryBeansObfuscated(
+        helperClass: Class<*>,
+        helper: Any,
+        packageContext: Context,
+    ): List<Any> {
+        reportOnce("OBFUSCATED_PATH_USED", "SIDEBAR_LOCAL_OBFUSCATED_PATH")
+        // initProxies：老名字 initProxies，新名字 f()（无参 void）
+        val proxiesField = findCollectionField(helper.javaClass)
+        val before = (proxiesField?.get(helper) as? Collection<*>)?.size ?: 0
+        if (before == 0) callNoArgVoid(helper, "initProxies", "f")
+        val proxies =
+            ((proxiesField?.get(helper) as? Collection<*>) ?: emptyList<Any>())
+                .filterNotNull()
+                .filter { it.javaClass.name.contains(".proxies.") || it.javaClass.superclass?.simpleName?.contains("DataProxy") == true }
+        reportOnce("PROXIES_" + proxies.size, "SIDEBAR_LOCAL_PROXIES_" + proxies.size)
+        val beans = ArrayList<Any>()
+        for (proxy in proxies) {
+            val cls = proxy.javaClass
+            // 代理的 Context 字段（老 mContext / 新 d）空的话补上侧边栏包的 Context
+            runCatching {
+                val ctxField = findField(cls, "mContext") ?: findFieldOfType(cls, Context::class.java)
+                if (ctxField != null && ctxField.get(proxy) == null) ctxField.set(proxy, packageContext)
+            }
+            val isLauncher = cls.simpleName.startsWith("LauncherAppProxy")
+            if (isLauncher) {
+                // 首次取全量应用：老名字 loadAllAppIfNeed，新名字 r()（协程加载，稍等一下）
+                val called = callNoArgVoid(proxy, "loadAllAppIfNeed", "r")
+                reportOnce("LAUNCH_LOAD_" + called, "SIDEBAR_LOCAL_LAUNCHER_LOAD_" + called)
+                if (called) runCatching { Thread.sleep(350L) }
+            } else {
+                // 工具/快捷方式：跑一次预加载（老 preload，新 e）
+                callNoArgVoid(proxy, "preload", "e")
+            }
+            val data = readProxyData(proxy)
+            reportOnce("PROXY_" + cls.simpleName + "_" + data.size, "SIDEBAR_LOCAL_DATA_" + cls.simpleName + "_" + data.size)
+            for (item in data) if (isEntryBean(item)) beans.add(item)
+        }
+        if (beans.isEmpty()) {
+            // 再兜一层：直接调 EntryBeanHelper 上返回集合的静态方法（新 ROM 里 d()/e() 这类）
+            for (method in helperClass.declaredMethods) {
+                if (!Modifier.isStatic(method.modifiers) || method.parameterCount != 0) continue
+                if (!Collection::class.java.isAssignableFrom(method.returnType)) continue
+                val value = runCatching {
+                    method.isAccessible = true
+                    method.invoke(null) as? Collection<*>
+                }.getOrNull() ?: continue
+                for (item in value) {
+                    if (isEntryBean(item)) item?.let { beans.add(it) }
+                }
+            }
+        }
+        return beans
+    }
+
+    private fun isEntryBean(item: Any?): Boolean =
+        item != null && item.javaClass.name.contains(".entrybeans.models.beans.") &&
+            item.javaClass.name.contains("EntryBean")
+
+    private fun readProxyData(proxy: Any): List<Any> {
+        val cls = proxy.javaClass
+        val direct = runCatching {
+            cls.getMethod("getData").invoke(proxy) as? Collection<*>
+        }.getOrNull() ?: runCatching {
+            // 新 ROM：DataProxy.f(): CopyOnWriteArrayList
+            val method =
+                cls.methods.firstOrNull { m ->
+                    m.parameterCount == 0 &&
+                        Collection::class.java.isAssignableFrom(m.returnType) &&
+                        m.name == "f"
+                }
+            method?.invoke(proxy) as? Collection<*>
+        }.getOrNull()
+        return direct?.filterNotNull() ?: emptyList()
+    }
+
+    /** 找类（含父类）里第一个集合类型的实例字段。 */
+    private fun findCollectionField(cls: Class<*>): java.lang.reflect.Field? =
+        findFieldOfType(cls, List::class.java) ?: findFieldOfType(cls, Collection::class.java)
+
+    private fun findFieldOfType(cls: Class<*>, want: Class<*>): java.lang.reflect.Field? {
+        var t: Class<*>? = cls
+        while (t != null && t != Any::class.java) {
+            for (field in t.declaredFields) {
+                if (Modifier.isStatic(field.modifiers)) continue
+                if (want.isAssignableFrom(field.type)) {
+                    field.isAccessible = true
+                    return field
+                }
+            }
+            t = t.superclass
+        }
+        return null
+    }
+
+    private fun findField(cls: Class<*>, name: String): java.lang.reflect.Field? {
+        var t: Class<*>? = cls
+        while (t != null && t != Any::class.java) {
+            val found = runCatching { t!!.getDeclaredField(name) }.getOrNull()
+            if (found != null) {
+                found.isAccessible = true
+                return found
+            }
+            t = t.superclass
+        }
+        return null
+    }
+
+    /** 按候选名字找无参 void 方法调用，返回是否真的调到了。 */
+    private fun callNoArgVoid(target: Any, vararg names: String): Boolean {
+        for (name in names) {
+            val method =
+                target.javaClass.methods.firstOrNull {
+                    it.name == name && it.parameterCount == 0 && it.returnType == Void.TYPE
+                } ?: continue
+            val ok = runCatching { method.invoke(target) }.isSuccess
+            if (ok) return true
+        }
+        return false
+    }
+
+    private fun reportOnce(tag: String, code: String) {
+        if (!reportedOnce.add(tag)) return
+        io.github.hoerire.free.log.ModuleLog.warn(code, null)
     }
 
     /** 兜底：只读工具表（`EntryBeanHelper` 初始化失败时至少工具还在）。 */
@@ -228,24 +390,63 @@ internal class SidebarLocalTools(private val context: Context) {
         val map = runCatching {
             helperClass.getDeclaredField("mTools").apply { isAccessible = true }
                 .get(helper) as? Map<*, *>
+        }.getOrNull() ?: runCatching {
+            // 17.13.0：字段改名成 a（HashMap）
+            findFieldOfType(helperClass, Map::class.java)?.get(helper) as? Map<*, *>
         }.getOrNull() ?: return emptyList()
         return map.values.filterNotNull()
     }
 
+    /**
+     * 读一条 EntryBean。
+     *
+     * 老 ROM：按老 getter（getType/getCategory/isCloned/...）读，路径与之前完全一致。
+     * 新 ROM（17.13.0 起被 R8 混淆）：getter 被内联掉了，字段名也改成短名，
+     * 按 writeToParcel 的字段顺序对照出来的映射直接读字段：
+     *   ItemBean: a=alias, b=label, c=iconRes, m=type
+     *   EntryBean: p=pkg, t=category, A=mutiUserId, w=isHidden
+     *   老 isCloned() 的实现就是读 mMutiUserId，所以这里取 mutiUserId != 0。
+     */
     private fun entry(packageContext: Context, loader: ClassLoader, bean: Any, ownerUserId: Int): SelectableEntry? {
         val type = bean.javaClass
-        val nativeType = (type.getMethod("getType").invoke(bean) as? Int) ?: return null
-        val category = (type.getMethod("getCategory").invoke(bean) as? Int) ?: return null
-        val cloned = type.getMethod("isCloned").invoke(bean) == true
-        val entryUserId = (type.getMethod("getMutiUserId").invoke(bean) as? Int) ?: 0
-        if (type.getMethod("isHidden").invoke(bean) == true) return null
+        val legacy = runCatching { type.getMethod("getType") }.isSuccess
+        val nativeType: Int? =
+            if (legacy) (type.getMethod("getType").invoke(bean) as? Int)
+            else (fieldValue(bean, "m") as? Int)
+        if (nativeType == null) return null
+        val category: Int? =
+            if (legacy) (type.getMethod("getCategory").invoke(bean) as? Int)
+            else (fieldValue(bean, "t") as? Int)
+        if (category == null) return null
+        val entryUserId: Int =
+            if (legacy) (type.getMethod("getMutiUserId").invoke(bean) as? Int) ?: 0
+            else (fieldValue(bean, "A") as? Int) ?: 0
+        val cloned: Boolean =
+            if (legacy) type.getMethod("isCloned").invoke(bean) == true
+            else entryUserId != 0
+        val hidden: Boolean =
+            if (legacy) type.getMethod("isHidden").invoke(bean) == true
+            else (fieldValue(bean, "w") as? Boolean) == true
+        if (hidden) return null
         val kind = kindOf(nativeType, category, cloned, entryUserId, ownerUserId) ?: return null
-        val alias = (type.getMethod("getAlias").invoke(bean) as? String)?.takeIf { it.isNotBlank() } ?: return null
-        val packageName = (type.getMethod("getPkg").invoke(bean) as? String).orEmpty()
-        val label = (type.getMethod("getLabel").invoke(bean) as? String)?.takeIf { it.isNotBlank() }
-            ?: alias
+        val aliasRaw: String? =
+            if (legacy) type.getMethod("getAlias").invoke(bean) as? String
+            else fieldValue(bean, "a") as? String
+        val alias = aliasRaw?.takeIf { it.isNotBlank() } ?: return null
+        val packageName: String =
+            (if (legacy) type.getMethod("getPkg").invoke(bean) as? String
+            else fieldValue(bean, "p") as? String).orEmpty()
+        val label: String =
+            (if (legacy) type.getMethod("getLabel").invoke(bean) as? String
+            else fieldValue(bean, "b") as? String)?.takeIf { it.isNotBlank() }
+                ?: alias
         val cloneInfo = if (kind == PinnedTarget.Kind.CloneApp) cloneActivity(packageName, entryUserId) else null
-        val iconRes = (runCatching { type.getMethod("getIconRes").invoke(bean) as? Int }.getOrNull()) ?: 0
+        val iconRes =
+            if (legacy) {
+                (runCatching { type.getMethod("getIconRes").invoke(bean) as? Int }.getOrNull()) ?: 0
+            } else {
+                (fieldValue(bean, "c") as? Int) ?: 0
+            }
         val icon = when (kind) {
             PinnedTarget.Kind.Tool -> drawableIcon(packageContext, iconRes)
             PinnedTarget.Kind.CloneApp -> cloneInfo?.let { launcherIcon(it) } ?: appIcon(packageContext, packageName).toIconBitmap()
@@ -308,9 +509,16 @@ internal class SidebarLocalTools(private val context: Context) {
         if (appPlatformHooked) return
         val module = runCatching { io.github.hoerire.free.settings.ModuleRuntime.module }.getOrNull()
             ?: return
-        val method = runCatching {
-            loader.loadClass(APP_PLATFORM_CLASS).getDeclaredMethod("m", Intent::class.java)
-        }.getOrNull() ?: return
+        val platformClass = runCatching { loader.loadClass(APP_PLATFORM_CLASS) }.getOrNull() ?: return
+        // 老名字 m(Intent)；17.13.0 混淆成 f(Intent)（同样是无参静态、单 Intent 入参、void 返回）。
+        val method =
+            runCatching { platformClass.getDeclaredMethod("m", Intent::class.java) }.getOrNull()
+                ?: platformClass.declaredMethods.firstOrNull { m ->
+                    java.lang.reflect.Modifier.isStatic(m.modifiers) &&
+                        m.parameterCount == 1 &&
+                        m.parameterTypes[0] == Intent::class.java &&
+                        m.returnType == Void.TYPE
+                } ?: return
         runCatching {
             module.hook(method)
                 .setId("free.sidebar.appplatform")
@@ -390,8 +598,26 @@ internal class SidebarLocalTools(private val context: Context) {
         val bytes = runCatching {
             val helperClass = loader.loadClass(SHORTCUT_HELPER_CLASS)
             val helper = helperInstance(helperClass, context) ?: return null
-            val shortcut = helperClass.getMethod("getShortcut", String::class.java).invoke(helper, alias)
-            shortcut?.javaClass?.getMethod("getIcon")?.invoke(shortcut) as? ByteArray
+            // 老 getShortcut(String)；17.13.0 混淆成 a(String):Shortcut，两路都试。
+            val shortcut =
+                runCatching {
+                    helperClass.getMethod("getShortcut", String::class.java).invoke(helper, alias)
+                }.getOrNull()
+                    ?: helperClass.declaredMethods
+                        .firstOrNull { m ->
+                            m.parameterCount == 1 &&
+                                m.parameterTypes[0] == String::class.java &&
+                                m.returnType.name.endsWith("/Shortcut;")
+                        }
+                        ?.let { m ->
+                            m.isAccessible = true
+                            m.invoke(helper, alias)
+                        }
+                    ?: return@runCatching null
+            // 图标字节：老 getIcon():byte[]；新版本 Shortcut 只有字段（唯一的 byte[] 字段）。
+            (runCatching { shortcut.javaClass.getMethod("getIcon").invoke(shortcut) as? ByteArray }
+                .getOrNull())
+                ?: findFieldOfType(shortcut.javaClass, ByteArray::class.java)?.get(shortcut) as? ByteArray
         }.getOrNull() ?: return null
         if (bytes.isEmpty() || bytes.size > MAX_ICON_BYTES) return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -455,6 +681,10 @@ internal class SidebarLocalTools(private val context: Context) {
         if (throwable is InvocationTargetException) throwable.targetException ?: throwable
         else throwable
 
+    /** 按字段名（含父类）读值：新 ROM 混淆后字段名固定是短名，语义见 [entry]。 */
+    private fun fieldValue(bean: Any, name: String): Any? =
+        runCatching { findField(bean.javaClass, name)?.get(bean) }.getOrNull()
+
     private companion object {
         const val TAG = "FreeSidebarLocal"
         const val SIDEBAR_PACKAGE = "com.coloros.smartsidebar"
@@ -476,6 +706,9 @@ internal class SidebarLocalTools(private val context: Context) {
 
         /** 已经报过「助手方法缺失」的类，避免每次刷新都刷一行。 */
         val reportedMissing = java.util.Collections.synchronizedSet(HashSet<String>())
+
+        /** 已经打过一次日志的适配分支（避免每次刷新刷屏）。 */
+        val reportedOnce = java.util.Collections.synchronizedSet(HashSet<String>())
 
         const val LAUNCHER_SHORTCUT_CATEGORY = 11
         const val MAX_USER_ID = 21_474

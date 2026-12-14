@@ -42,9 +42,11 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
      */
     private fun installScreenIdentifyRedirect(loader: ClassLoader) {
         val handle = try {
-            loader
-                .loadClass("com.oplus.smartsidebar.panelview.edgepanel.data.entrybeans.models.tools.BreenoScreenIdentifyTool")
-                .getDeclaredMethod("handle")
+            val toolClass =
+                loader.loadClass("com.oplus.smartsidebar.panelview.edgepanel.data.entrybeans.models.tools.BreenoScreenIdentifyTool")
+            // 老 ROM: handle()；17.13.0 混淆成 k()（与 AlipayScanTool 的覆盖方法一致）。
+            runCatching { toolClass.getDeclaredMethod("handle") }.getOrNull()
+                ?: toolClass.getDeclaredMethod("k")
         } catch (_: Throwable) {
             // 该机型没有这个工具条目，不需要接管。
             return
@@ -113,7 +115,10 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
         for (name in preferred) {
             candidates.firstOrNull { it.name == name }?.let { return it }
         }
-        return null
+        // 17.13.0：整个方法名被混淆成单个大写字母（S(State)），排除 set*/get* 后取那个 void 回调。
+        return candidates.firstOrNull { m ->
+            m.returnType == Void.TYPE && !m.name.startsWith("set") && !m.name.startsWith("get")
+        }
     }
 
     /** 诊断用：把类的全部方法名列出来（截断到 700 字符），方便按新 ROM 补适配。 */
