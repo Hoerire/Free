@@ -312,17 +312,19 @@ internal class SidebarLocalTools(private val context: Context) {
             }
             val isLauncher = cls.simpleName.startsWith("LauncherAppProxy")
             if (isLauncher) {
-                // 首次取全量应用：自动解析名优先，退回老名字 loadAllAppIfNeed / 写死的 r
-                val names = listOfNotNull(auto?.launcherLoad, "loadAllAppIfNeed", "r").distinct()
+                // 首次取全量应用：自动解析名优先，退回老名字 loadAllAppIfNeed。
+                // 不再写死混淆版名字：解析失败时宁可不调，也不赌某个短名是不是别的语义。
+                val names = listOfNotNull(auto?.launcherLoad, "loadAllAppIfNeed").distinct()
                 val called = callNoArgVoid(proxy, *names.toTypedArray())
                 reportOnce("LAUNCH_LOAD_" + called, "SIDEBAR_LOCAL_LAUNCHER_LOAD_" + called)
                 if (called) runCatching { Thread.sleep(350L) }
             } else {
-                // 工具/快捷方式：跑一次预加载（自动解析名优先，退回 preload / e；
-                // 解析成功时排除 clear/destroy 类方法，避免误把 destroy 当 preload 清库）。
+                // 工具/快捷方式：跑一次预加载（自动解析名优先，退回老名字 preload；
+                // 排除 clear/destroy 类方法，避免误把 destroy 当 preload 清库。
+                // 解析失败时不再猜混淆名「e」——它在 17.13 上正是 destroy，会把目录数据清空）。
                 val destructive = auto?.clearLike.orEmpty().toSet()
-                val names = listOfNotNull(auto?.preload, "preload", "e").distinct()
-                    .filter { auto == null || it !in destructive }
+                val names = listOfNotNull(auto?.preload, "preload").distinct()
+                    .filter { it !in destructive }
                 callNoArgVoid(proxy, *names.toTypedArray())
             }
             val data = readProxyData(proxy)
