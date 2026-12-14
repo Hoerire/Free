@@ -73,9 +73,13 @@ internal class SidebarLocalTools(private val context: Context) {
             return false
         }
         return try {
-            // 老 ROM: handle()；17.13.0 混淆成 k()（AlipayScanTool / BreenoScreenIdentifyTool 都覆盖它）。
+            // 老 ROM: handle()；新 ROM 由自动解析得到（解析缺失时退回 handle / k）。
+            val auto = autoMap()
             val method =
                 runCatching { instance.javaClass.getMethod("handle") }.getOrNull()
+                    ?: auto?.handle?.takeIf { it != "handle" }?.let { name ->
+                        runCatching { instance.javaClass.getMethod(name) }.getOrNull()
+                    }
                     ?: runCatching { instance.javaClass.getMethod("k") }.getOrNull()
                     ?: error("SIDEBAR_LOCAL_NO_HANDLE")
             method.invoke(instance)
@@ -94,11 +98,26 @@ internal class SidebarLocalTools(private val context: Context) {
         val (packageContext, loader) = contextAndLoader() ?: return null
         val helperClass = loader.loadClass(TOOL_HELPER_CLASS)
         val helper = helperInstance(helperClass, packageContext) ?: return null
-        // 老名字 getToolByAlias(String)；17.13.0 混淆成 a(String):AbsTool，按签名找。
+        // 老名字 getToolByAlias(String)；新 ROM 用自动解析出的名字，再退回按签名找。
         val direct = runCatching {
             helperClass.getMethod("getToolByAlias", String::class.java).invoke(helper, alias)
         }.getOrNull()
         if (direct != null) return direct
+        val parsedName = autoMap()?.getToolByAlias?.takeIf { it != "getToolByAlias" }
+        if (parsedName != null) {
+            val viaParsed = runCatching {
+                val method =
+                    runCatching { helperClass.getMethod(parsedName, String::class.java) }.getOrNull()
+                        ?: helperClass.declaredMethods.firstOrNull { m ->
+                            m.name == parsedName && m.parameterCount == 1 &&
+                                m.parameterTypes[0] == String::class.java
+                        }
+                        ?: return@runCatching null
+                method.isAccessible = true
+                method.invoke(helper, alias)
+            }.getOrNull()
+            if (viaParsed != null) return viaParsed
+        }
         val byShape =
             helperClass.declaredMethods.firstOrNull { m ->
                 m.parameterCount == 1 &&
@@ -263,10 +282,21 @@ internal class SidebarLocalTools(private val context: Context) {
         packageContext: Context,
     ): List<Any> {
         reportOnce("OBFUSCATED_PATH_USED", "SIDEBAR_LOCAL_OBFUSCATED_PATH")
-        // initProxies：老名字 initProxies，新名字 f()（无参 void）
-        val proxiesField = findCollectionField(helper.javaClass)
+        val auto = autoMap()
+        // initProxies：解析结果优先，其次老名字 initProxies，最后写死兜底 f()
+        val proxiesField =
+            auto?.proxiesField?.let { name ->
+                findField(helper.javaClass, name)?.takeIf {
+                    !Modifier.isStatic(it.modifiers) && Collection::class.java.isAssignableFrom(it.type)
+                }
+            } ?: findCollectionField(helper.javaClass)
         val before = (proxiesField?.get(helper) as? Collection<*>)?.size ?: 0
-        if (before == 0) callNoArgVoid(helper, "initProxies", "f")
+        if (before == 0) {
+            callNoArgVoid(
+                helper,
+                *listOfNotNull(auto?.initProxies, "initProxies", "f").distinct().toTypedArray(),
+            )
+        }
         val proxies =
             ((proxiesField?.get(helper) as? Collection<*>) ?: emptyList<Any>())
                 .filterNotNull()
@@ -282,13 +312,18 @@ internal class SidebarLocalTools(private val context: Context) {
             }
             val isLauncher = cls.simpleName.startsWith("LauncherAppProxy")
             if (isLauncher) {
-                // 首次取全量应用：老名字 loadAllAppIfNeed，新名字 r()（协程加载，稍等一下）
-                val called = callNoArgVoid(proxy, "loadAllAppIfNeed", "r")
+                // 首次取全量应用：自动解析名优先，退回老名字 loadAllAppIfNeed / 写死的 r
+                val names = listOfNotNull(auto?.launcherLoad, "loadAllAppIfNeed", "r").distinct()
+                val called = callNoArgVoid(proxy, *names.toTypedArray())
                 reportOnce("LAUNCH_LOAD_" + called, "SIDEBAR_LOCAL_LAUNCHER_LOAD_" + called)
                 if (called) runCatching { Thread.sleep(350L) }
             } else {
-                // 工具/快捷方式：跑一次预加载（老 preload，新 e）
-                callNoArgVoid(proxy, "preload", "e")
+                // 工具/快捷方式：跑一次预加载（自动解析名优先，退回 preload / e；
+                // 解析成功时排除 clear/destroy 类方法，避免误把 destroy 当 preload 清库）。
+                val destructive = auto?.clearLike.orEmpty().toSet()
+                val names = listOfNotNull(auto?.preload, "preload", "e").distinct()
+                    .filter { auto == null || it !in destructive }
+                callNoArgVoid(proxy, *names.toTypedArray())
             }
             val data = readProxyData(proxy)
             reportOnce("PROXY_" + cls.simpleName + "_" + data.size, "SIDEBAR_LOCAL_DATA_" + cls.simpleName + "_" + data.size)
@@ -317,19 +352,18 @@ internal class SidebarLocalTools(private val context: Context) {
 
     private fun readProxyData(proxy: Any): List<Any> {
         val cls = proxy.javaClass
-        val direct = runCatching {
-            cls.getMethod("getData").invoke(proxy) as? Collection<*>
-        }.getOrNull() ?: runCatching {
-            // 新 ROM：DataProxy.f(): CopyOnWriteArrayList
+        // 自动解析出的 dataAccessor 优先，其次老名字 getData，最后写死的 f。
+        val names = listOfNotNull(autoMap()?.dataAccessor, "getData", "f").distinct()
+        for (name in names) {
             val method =
                 cls.methods.firstOrNull { m ->
-                    m.parameterCount == 0 &&
-                        Collection::class.java.isAssignableFrom(m.returnType) &&
-                        m.name == "f"
-                }
-            method?.invoke(proxy) as? Collection<*>
-        }.getOrNull()
-        return direct?.filterNotNull() ?: emptyList()
+                    m.name == name && m.parameterCount == 0 &&
+                        Collection::class.java.isAssignableFrom(m.returnType)
+                } ?: continue
+            val direct = runCatching { method.invoke(proxy) as? Collection<*> }.getOrNull()
+            if (direct != null) return direct.filterNotNull()
+        }
+        return emptyList()
     }
 
     /** 找类（含父类）里第一个集合类型的实例字段。 */
@@ -410,42 +444,52 @@ internal class SidebarLocalTools(private val context: Context) {
     private fun entry(packageContext: Context, loader: ClassLoader, bean: Any, ownerUserId: Int): SelectableEntry? {
         val type = bean.javaClass
         val legacy = runCatching { type.getMethod("getType") }.isSuccess
+        // 混淆分支的字段名来自自动解析；解析缺失时退回写死的 17.13.0 名字。
+        val fields = if (legacy) null else autoMap()
+        val typeField = fields?.entryField("type") ?: "m"
+        val categoryField = fields?.entryField("category") ?: "t"
+        val userIdField = fields?.entryField("mutiUserId") ?: "A"
+        val hiddenField = fields?.entryField("isHidden") ?: "w"
+        val aliasField = fields?.entryField("alias") ?: "a"
+        val pkgField = fields?.entryField("pkg") ?: "p"
+        val labelField = fields?.entryField("label") ?: "b"
+        val iconField = fields?.entryField("iconRes") ?: "c"
         val nativeType: Int? =
             if (legacy) (type.getMethod("getType").invoke(bean) as? Int)
-            else (fieldValue(bean, "m") as? Int)
+            else (fieldValue(bean, typeField) as? Int)
         if (nativeType == null) return null
         val category: Int? =
             if (legacy) (type.getMethod("getCategory").invoke(bean) as? Int)
-            else (fieldValue(bean, "t") as? Int)
+            else (fieldValue(bean, categoryField) as? Int)
         if (category == null) return null
         val entryUserId: Int =
             if (legacy) (type.getMethod("getMutiUserId").invoke(bean) as? Int) ?: 0
-            else (fieldValue(bean, "A") as? Int) ?: 0
+            else (fieldValue(bean, userIdField) as? Int) ?: 0
         val cloned: Boolean =
             if (legacy) type.getMethod("isCloned").invoke(bean) == true
             else entryUserId != 0
         val hidden: Boolean =
             if (legacy) type.getMethod("isHidden").invoke(bean) == true
-            else (fieldValue(bean, "w") as? Boolean) == true
+            else (fieldValue(bean, hiddenField) as? Boolean) == true
         if (hidden) return null
         val kind = kindOf(nativeType, category, cloned, entryUserId, ownerUserId) ?: return null
         val aliasRaw: String? =
             if (legacy) type.getMethod("getAlias").invoke(bean) as? String
-            else fieldValue(bean, "a") as? String
+            else fieldValue(bean, aliasField) as? String
         val alias = aliasRaw?.takeIf { it.isNotBlank() } ?: return null
         val packageName: String =
             (if (legacy) type.getMethod("getPkg").invoke(bean) as? String
-            else fieldValue(bean, "p") as? String).orEmpty()
+            else fieldValue(bean, pkgField) as? String).orEmpty()
         val label: String =
             (if (legacy) type.getMethod("getLabel").invoke(bean) as? String
-            else fieldValue(bean, "b") as? String)?.takeIf { it.isNotBlank() }
+            else fieldValue(bean, labelField) as? String)?.takeIf { it.isNotBlank() }
                 ?: alias
         val cloneInfo = if (kind == PinnedTarget.Kind.CloneApp) cloneActivity(packageName, entryUserId) else null
         val iconRes =
             if (legacy) {
                 (runCatching { type.getMethod("getIconRes").invoke(bean) as? Int }.getOrNull()) ?: 0
             } else {
-                (fieldValue(bean, "c") as? Int) ?: 0
+                (fieldValue(bean, iconField) as? Int) ?: 0
             }
         val icon = when (kind) {
             PinnedTarget.Kind.Tool -> drawableIcon(packageContext, iconRes)
@@ -486,11 +530,16 @@ internal class SidebarLocalTools(private val context: Context) {
         // 必须复用同一个 ClassLoader：OEM 的工具表是静态单例，第二次调用如果拿到新的
         // ClassLoader（DexClassLoader 每次 new 都是新的一份类），getActiveInstance() 会是 null。
         cached?.let { return it }
+        // 后台线程首次加载时触发一次 dex 自动解析；失败只留一行诊断，不影响原有兜底。
+        runCatching { SidebarAutoMap.resolve(context) }
         val built = buildContextAndLoader() ?: return null
         cached = built
         installAppPlatformRedirect(built.first, built.second)
         return built
     }
+
+    private fun autoMap(): SidebarAutoMapResult? =
+        runCatching { SidebarAutoMap.resolve(context) }.getOrNull()
 
     @Volatile
     private var appPlatformHooked = false
@@ -510,9 +559,14 @@ internal class SidebarLocalTools(private val context: Context) {
         val module = runCatching { io.github.hoerire.free.settings.ModuleRuntime.module }.getOrNull()
             ?: return
         val platformClass = runCatching { loader.loadClass(APP_PLATFORM_CLASS) }.getOrNull() ?: return
-        // 老名字 m(Intent)；17.13.0 混淆成 f(Intent)（同样是无参静态、单 Intent 入参、void 返回）。
+        // 自动解析出的名字优先，退回老名字 m(Intent)，最后按签名找 static void(Intent)。
+        val names = listOfNotNull(autoMap()?.appPlatformLaunch, "m").distinct()
         val method =
-            runCatching { platformClass.getDeclaredMethod("m", Intent::class.java) }.getOrNull()
+            names.asSequence()
+                .mapNotNull { name ->
+                    runCatching { platformClass.getDeclaredMethod(name, Intent::class.java) }.getOrNull()
+                }
+                .firstOrNull()
                 ?: platformClass.declaredMethods.firstOrNull { m ->
                     java.lang.reflect.Modifier.isStatic(m.modifiers) &&
                         m.parameterCount == 1 &&
@@ -598,26 +652,66 @@ internal class SidebarLocalTools(private val context: Context) {
         val bytes = runCatching {
             val helperClass = loader.loadClass(SHORTCUT_HELPER_CLASS)
             val helper = helperInstance(helperClass, context) ?: return null
-            // 老 getShortcut(String)；17.13.0 混淆成 a(String):Shortcut，两路都试。
-            val shortcut =
-                runCatching {
-                    helperClass.getMethod("getShortcut", String::class.java).invoke(helper, alias)
+            val auto = autoMap()
+            // 老 getShortcut(String) 优先；否则用自动解析名字，再按返回类型 Shortcut 兜底。
+            val names = listOfNotNull("getShortcut", auto?.getShortcut).distinct()
+            var shortcut: Any? = null
+            for (name in names) {
+                val method =
+                    runCatching { helperClass.getMethod(name, String::class.java) }.getOrNull()
+                        ?: helperClass.declaredMethods.firstOrNull { m ->
+                            m.name == name && m.parameterCount == 1 &&
+                                m.parameterTypes[0] == String::class.java
+                        }
+                        ?: continue
+                method.isAccessible = true
+                val value = runCatching { method.invoke(helper, alias) }.getOrNull()
+                if (value != null) {
+                    shortcut = value
+                    break
+                }
+            }
+            if (shortcut == null) {
+                val byShape =
+                    helperClass.declaredMethods.firstOrNull { m ->
+                        m.parameterCount == 1 &&
+                            m.parameterTypes[0] == String::class.java &&
+                            m.returnType.name.endsWith("/Shortcut;")
+                    } ?: return@runCatching null
+                byShape.isAccessible = true
+                shortcut = byShape.invoke(helper, alias)
+            }
+            val instance = shortcut ?: return@runCatching null
+            // 图标字节：老 getIcon():byte[] 优先；否则解析出的方法/字段，再退回唯一 byte[] 字段。
+            val getterNames = listOfNotNull("getIcon", auto?.shortcutGetIcon).distinct()
+            var iconBytes: ByteArray? = null
+            for (name in getterNames) {
+                val getter =
+                    runCatching { instance.javaClass.getMethod(name) }.getOrNull()
+                        ?: instance.javaClass.declaredMethods.firstOrNull { m ->
+                            m.name == name && m.parameterCount == 0 && m.returnType == ByteArray::class.java
+                        }
+                        ?: continue
+                getter.isAccessible = true
+                val value = runCatching { getter.invoke(instance) as? ByteArray }.getOrNull()
+                if (value != null) {
+                    iconBytes = value
+                    break
+                }
+            }
+            if (iconBytes == null) {
+                val fieldName = auto?.shortcutIconField
+                if (fieldName != null) {
+                    iconBytes = runCatching { findField(instance.javaClass, fieldName)?.get(instance) as? ByteArray }
+                        .getOrNull()
+                }
+            }
+            if (iconBytes == null) {
+                iconBytes = runCatching {
+                    findFieldOfType(instance.javaClass, ByteArray::class.java)?.get(instance) as? ByteArray
                 }.getOrNull()
-                    ?: helperClass.declaredMethods
-                        .firstOrNull { m ->
-                            m.parameterCount == 1 &&
-                                m.parameterTypes[0] == String::class.java &&
-                                m.returnType.name.endsWith("/Shortcut;")
-                        }
-                        ?.let { m ->
-                            m.isAccessible = true
-                            m.invoke(helper, alias)
-                        }
-                    ?: return@runCatching null
-            // 图标字节：老 getIcon():byte[]；新版本 Shortcut 只有字段（唯一的 byte[] 字段）。
-            (runCatching { shortcut.javaClass.getMethod("getIcon").invoke(shortcut) as? ByteArray }
-                .getOrNull())
-                ?: findFieldOfType(shortcut.javaClass, ByteArray::class.java)?.get(shortcut) as? ByteArray
+            }
+            iconBytes
         }.getOrNull() ?: return null
         if (bytes.isEmpty() || bytes.size > MAX_ICON_BYTES) return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }

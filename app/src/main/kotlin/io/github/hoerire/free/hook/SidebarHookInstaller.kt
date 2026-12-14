@@ -11,6 +11,8 @@ import android.os.Process
 import android.util.Log
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
+import io.github.hoerire.free.apps.SidebarAutoMap
+import io.github.hoerire.free.apps.SidebarAutoMapResult
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.platform.coloros.ColorOsAllAppsContent
 import io.github.hoerire.free.platform.coloros.ColorOsAllAppsEndpoint
@@ -40,17 +42,18 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
      *
      * 取不到坐标时按 0 传：宿主只是用它定位识屏浮层，不影响能否拉起。
      */
-    private fun installScreenIdentifyRedirect(loader: ClassLoader) {
-        val handle = try {
-            val toolClass =
+    private fun installScreenIdentifyRedirect(loader: ClassLoader, auto: SidebarAutoMapResult?) {
+        // 该机型没有这个工具条目时不需要接管。
+        val toolClass =
+            runCatching {
                 loader.loadClass("com.oplus.smartsidebar.panelview.edgepanel.data.entrybeans.models.tools.BreenoScreenIdentifyTool")
-            // 老 ROM: handle()；17.13.0 混淆成 k()（与 AlipayScanTool 的覆盖方法一致）。
-            runCatching { toolClass.getDeclaredMethod("handle") }.getOrNull()
-                ?: toolClass.getDeclaredMethod("k")
-        } catch (_: Throwable) {
-            // 该机型没有这个工具条目，不需要接管。
-            return
-        }
+            }.getOrNull() ?: return
+        // 自动解析出的 handle 名优先，退回老名字 handle，再退回写死的 k。
+        val handle =
+            listOfNotNull(auto?.handle, "handle", "k").distinct()
+                .asSequence()
+                .mapNotNull { name -> runCatching { toolClass.getDeclaredMethod(name) }.getOrNull() }
+                .firstOrNull() ?: return
         module
             .hook(handle)
             .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
@@ -104,8 +107,17 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
     private fun resolveStateMethod(
         panelType: Class<*>,
         stateType: Class<*>,
+        auto: SidebarAutoMapResult?,
     ): java.lang.reflect.Method? {
         runCatching { panelType.getDeclaredMethod("changeState", stateType) }.getOrNull()?.let { return it }
+        // 自动解析出的 panelState 候选优先于通用的 set/get 排除逻辑。
+        for (name in auto?.panelStateCandidates.orEmpty()) {
+            runCatching { panelType.getDeclaredMethod(name, stateType) }.getOrNull()?.let { return it }
+            panelType.declaredMethods.firstOrNull { m ->
+                m.name == name && m.parameterCount == 1 &&
+                    (m.parameterTypes[0] == stateType || m.parameterTypes[0].name.endsWith("\$State"))
+            }?.let { return it }
+        }
         val candidates =
             panelType.declaredMethods.filter { m ->
                 m.parameterCount == 1 &&
@@ -134,6 +146,15 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
         io.github.hoerire.free.log.ModuleLog.attach { priority, code, throwable ->
             module.log(priority, "Free", code, throwable)
         }
+        // 侧边栏进程启动时解析一次 APK dex；解析失败返回 null，后续全部走原有兜底。
+        val auto = runCatching {
+            val paths = ArrayList<String>()
+            applicationInfo.sourceDir?.takeIf { it.isNotBlank() }?.let(paths::add)
+            applicationInfo.splitSourceDirs?.forEach { split ->
+                split?.takeIf { it.isNotBlank() }?.let(paths::add)
+            }
+            SidebarAutoMap.resolvePaths(paths)
+        }.getOrNull()
         val hooks = mutableListOf<XposedInterface.HookHandle>()
         try {
             val serviceType = loader.loadClass(ColorOsSidebarTarget.SERVICE_CLASS)
@@ -149,7 +170,7 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
             val stateType = loader.loadClass("${ColorOsAllAppsContent.MAIN_CLASS}\$State")
             // 新 ROM 可能把这个状态回调改名/改签名（ColorOS 17.0.2 就找不到 changeState(State)）。
             // 找不到就只跳过这一条 hook——其余（目录、更多面板、启动）照常装，不能整包放弃。
-            val stateMethod = resolveStateMethod(panelType, stateType)
+            val stateMethod = resolveStateMethod(panelType, stateType, auto)
             if (stateMethod == null) {
                 log(
                     Log.WARN,
@@ -253,7 +274,7 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
                 if (app != null) installSettingsSync(app)
             }.onFailure { log(Log.WARN, "SIDEBAR_READY_BROADCAST_FAILED", it) }
             // 识屏：把原生 handle() 的启动改由 system_server 代发，缺这个工具条目的机型自动跳过。
-            runCatching { installScreenIdentifyRedirect(loader) }
+            runCatching { installScreenIdentifyRedirect(loader, auto) }
                 .onFailure { log(Log.WARN, "SCREEN_IDENTIFY_REDIRECT_FAILED", it) }
             // 「更多」面板里的工具（付款码、扫一扫这类）保持系统行为：原样交给系统 uid 代发，
             // 不由模块改成小窗。不要在这里挂 `AppPlatformUtils.n(Intent, Bundle, UserHandle)`
