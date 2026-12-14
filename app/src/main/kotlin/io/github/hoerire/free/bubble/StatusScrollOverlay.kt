@@ -516,7 +516,11 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             }
             if (text.isEmpty()) return
             val textLeft = paddingLeft + slot
-            val tiled = prepareTiles()
+            // 滚动中一律走文字路径：位图切片的 drawBitmap 不吃 Paint 的 shader，
+            // 两端渐隐会变成硬切。文字路径每帧只画可见的十几个字，成本一样可控；
+            // 切片留给不滚动的静态显示（那时不需要渐隐）。
+            val scrolling = scrollActive || offsetX != 0f
+            val tiled = !scrolling && prepareTiles()
             canvas.save()
             canvas.clipRect(
                 textLeft.toFloat(),
