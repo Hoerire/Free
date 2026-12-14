@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -262,26 +263,41 @@ internal fun FreeNavHost(
     // 标签访问历史：只有用户主动切标签才入栈；返回是出栈。
     // 若把“返回导致的切页”也入栈，就会在两个标签之间来回乒乓，永远回不到首页。
     val tabHistory = remember { mutableStateListOf<Int>() }
-    var backNavigating by remember { mutableStateOf(false) }
+    val pushTabHistory: (Int) -> Unit =
+        remember(tabHistory) {
+            { from ->
+                if (tabHistory.size >= 8) tabHistory.removeAt(0)
+                tabHistory.add(from)
+            }
+        }
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.settledPage }.collect { page ->
+            // 点击切页与返回已经在切换那一刻写过 tabIndex；这里只剩「手指滑页」这一种。
             if (page != tabIndex) {
-                if (backNavigating) {
-                    backNavigating = false
-                } else {
-                    if (tabHistory.size >= 8) tabHistory.removeAt(0)
-                    tabHistory.add(tabIndex)
-                }
+                pushTabHistory(tabIndex)
                 tabIndex = page
             }
         }
     }
     val pagerScope = rememberCoroutineScope()
-    // 点底栏滚到对应页；滑动切页由 pager 自己处理，settledPage 回写 tabIndex。
-    val selectTab: (FreeTab) -> Unit =
-        remember(pagerScope, pagerState) {
-            { target -> pagerScope.launch { pagerState.animateScrollToPage(target.ordinal) } }
+    // 当前标签的最新值：切换用的 lambda 是 remember 住的，直接捕获 tabIndex 会一直读到旧值。
+    val currentTabIndex by rememberUpdatedState(tabIndex)
+    // 切标签：**先**把 tabIndex 写成目标页（底栏配色、页面状态立刻跟上），再让 pager 播动画。
+    // 之前只在 settledPage 回写，选中色要等整段翻页动画跑完才变，看起来像“更新很慢”。
+    // recordHistory=false 是返回键路径：那条路自己出栈，不该再记一笔。
+    val switchTab: (FreeTab, Boolean) -> Unit =
+        remember(pagerScope, pagerState, pushTabHistory) {
+            { target, recordHistory ->
+                val from = currentTabIndex
+                if (target.ordinal != from) {
+                    if (recordHistory) pushTabHistory(from)
+                    tabIndex = target.ordinal
+                    pagerScope.launch { pagerState.animateScrollToPage(target.ordinal) }
+                }
+            }
         }
+    // 点底栏滚到对应页；滑动切页由 pager 自己处理，settledPage 回写 tabIndex。
+    val selectTab: (FreeTab) -> Unit = remember(switchTab) { { target -> switchTab(target, true) } }
 
     // 控制页的这三个入口指向一级标签：点击等同切标签；压进标签栈会与标签根页重复。
     val navigateToSystemEnhance: () -> Unit = remember(selectTab) { { selectTab(FreeTab.Enhance) } }
@@ -360,8 +376,7 @@ internal fun FreeNavHost(
         val target =
             tabHistory.removeLastOrNull()
                 ?: FreeTab.Home.ordinal
-        backNavigating = true
-        selectTab(FreeTab.entries[target])
+        switchTab(FreeTab.entries[target], false)
     }
 
     // 滚动收起：列表往上滚时把悬浮底栏收起来，避免它盖住正在看的那一段内容；

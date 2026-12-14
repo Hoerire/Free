@@ -1,7 +1,11 @@
 package io.github.hoerire.free.ui.component
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -36,6 +40,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,15 +52,22 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.hoerire.free.ui.shell.LocalFreeTabBarVisibility
 import io.github.hoerire.free.ui.theme.FreeUI
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
@@ -511,7 +523,12 @@ internal fun FreeTextField(
     }
 }
 
-/** 底部选择面板：标题 + 内容，顶部圆角，点击面板外关闭。 */
+/**
+ * 底部选择面板：标题 + 内容，顶部圆角，点击面板外关闭。
+ *
+ * 支持下滑收起：把手与标题这一条可以直接拖，内容区（可滚动列表）拖到顶再往下拽
+ * 会通过嵌套滚动把面板一起往下带；松手时超过阈值或快速下甩就关闭，否则弹回原位。
+ */
 @Composable
 internal fun FreeBottomSheet(
     show: Boolean,
@@ -521,6 +538,23 @@ internal fun FreeBottomSheet(
 ) {
     if (!show) return
     val colors = FreeUI.colors
+    val scope = rememberCoroutineScope()
+    // 当前被拖下去的距离（像素）：0 表示原位。
+    val dragOffset = remember { Animatable(0f) }
+    val dismissThreshold = with(LocalDensity.current) { 96.dp.toPx() }
+    val flingThreshold = with(LocalDensity.current) { 900.dp.toPx() }
+
+    val settleDown: (Float) -> Unit = { velocity ->
+        if (dragOffset.value > dismissThreshold || velocity > flingThreshold) {
+            onDismissRequest()
+        } else {
+            scope.launch { dragOffset.animateTo(0f) }
+        }
+    }
+    val dragBy: (Float) -> Unit = { delta ->
+        scope.launch { dragOffset.snapTo((dragOffset.value + delta).coerceAtLeast(0f)) }
+    }
+
     Dialog(
         onDismissRequest = onDismissRequest,
         properties =
@@ -531,29 +565,76 @@ internal fun FreeBottomSheet(
             ),
     ) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+            // 内容区是竖向滚动列表：滚到顶还要继续往下拽时，剩下的位移交给面板。
+            val nested =
+                remember(dragOffset) {
+                    object : NestedScrollConnection {
+                        override fun onPostScroll(
+                            consumed: Offset,
+                            available: Offset,
+                            source: NestedScrollSource,
+                        ): Offset {
+                            if (available.y > 0f) {
+                                scope.launch {
+                                    dragOffset.snapTo(
+                                        (dragOffset.value + available.y).coerceAtLeast(0f),
+                                    )
+                                }
+                                return Offset(0f, available.y)
+                            }
+                            return Offset.Zero
+                        }
+
+                        override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                            if (dragOffset.value > dismissThreshold || available.y > flingThreshold) {
+                                onDismissRequest()
+                            } else {
+                                dragOffset.animateTo(0f)
+                            }
+                            return Velocity.Zero
+                        }
+                    }
+                }
             Column(
                 modifier =
                     Modifier
                         .fillMaxWidth()
+                        .offset { IntOffset(0, dragOffset.value.roundToInt()) }
+                        .nestedScroll(nested)
                         .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                         .background(colors.backgroundElevated)
                         .navigationBarsPadding(),
             ) {
-                Box(
+                Column(
                     modifier =
                         Modifier
-                            .padding(top = 8.dp)
-                            .align(Alignment.CenterHorizontally)
-                            .size(width = 40.dp, height = 4.dp)
-                            .clip(CircleShape)
-                            .background(colors.labelTertiary.copy(alpha = 0.4f)),
-                )
-                FreeText(
-                    text = title,
-                    style = FreeUI.textStyles.dialogTitle,
-                    color = colors.labelPrimary,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
-                )
+                            .fillMaxWidth()
+                            .draggable(
+                                orientation = Orientation.Vertical,
+                                state = rememberDraggableState { delta -> dragBy(delta) },
+                                onDragStopped = { velocity -> settleDown(velocity) },
+                            ),
+                ) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .padding(top = 8.dp)
+                                .align(Alignment.CenterHorizontally)
+                                .size(width = 40.dp, height = 4.dp)
+                                .clip(CircleShape)
+                                .background(colors.labelTertiary.copy(alpha = 0.4f)),
+                    )
+                    FreeText(
+                        text = title,
+                        style = FreeUI.textStyles.dialogTitle,
+                        color = colors.labelPrimary,
+                        // 与下面选项的文字同一条左边界（选项行的内边距是 16dp）。
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+                    )
+                }
                 content()
                 Spacer(Modifier.height(24.dp))
             }

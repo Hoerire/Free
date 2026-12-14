@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.hoerire.free.R
@@ -85,26 +86,36 @@ private fun PageTopBar(
                 .statusBarsPadding()
                 .height(height),
     ) {
-        Row(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        // 标题整行居中（产品要求）：返回按钮单独贴左边，标题按整屏宽度居中，
+        // 有返回键时给两侧留出同样的空间，避免长标题压到按钮上。
+        val sideInset = if (onBack != null) 56.dp else 16.dp
+        Column(
+            modifier = Modifier.fillMaxSize().padding(horizontal = sideInset),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (onBack != null) BackButton(onBack) else Spacer(Modifier.width(8.dp))
-            Column(modifier = Modifier.weight(1f)) {
+            FreeText(
+                text = title,
+                modifier = Modifier.fillMaxWidth(),
+                style = if (large) FreeUI.textStyles.pageTitle else FreeUI.textStyles.barTitle,
+                color = FreeUI.colors.labelPrimary,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+            )
+            if (!subtitle.isNullOrEmpty()) {
                 FreeText(
-                    text = title,
-                    style = if (large) FreeUI.textStyles.pageTitle else FreeUI.textStyles.barTitle,
-                    color = FreeUI.colors.labelPrimary,
+                    text = subtitle,
+                    modifier = Modifier.fillMaxWidth(),
+                    style = TextStyle(fontSize = 12.sp),
+                    color = FreeUI.colors.labelSecondary,
+                    textAlign = TextAlign.Center,
                     maxLines = 1,
                 )
-                if (!subtitle.isNullOrEmpty()) {
-                    FreeText(
-                        text = subtitle,
-                        style = TextStyle(fontSize = 12.sp),
-                        color = FreeUI.colors.labelSecondary,
-                        maxLines = 1,
-                    )
-                }
+            }
+        }
+        if (onBack != null) {
+            Box(modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp)) {
+                BackButton(onBack)
             }
         }
     }

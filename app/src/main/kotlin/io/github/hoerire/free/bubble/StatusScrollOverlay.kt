@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
@@ -44,6 +45,9 @@ private const val STATUS_TICKER_DWELL_MS = 5_000L
 
 /** 图标位图的栅格分辨率（绘制时会缩到行高，取大一点保证清晰）。 */
 private const val ICON_RASTER_PX = 72
+
+/** 应用图标在滚动条里的圆角比例（相对图标边长，接近自适应图标的 22%）。 */
+private const val ICON_CORNER_RATIO = 0.22f
 
 /** 帧间隔超过这么久才记一条卡顿诊断：60/120Hz 的正常间隔不会刷屏。 */
 private const val STALL_LOG_MS = 80L
@@ -1393,10 +1397,23 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         val height = (intrinsicHeight * scale).toInt().coerceIn(1, size)
         val left = (size - width) / 2
         val top = (size - height) / 2
+        // 「跟随系统」拿到的是应用自己那张方形图标：状态栏里一个方角块太扎眼，
+        // 按自适应图标的圆角比例（约 22%）裁一下。单色剪影本身是透明的，裁了也不变。
+        val radius = minOf(width, height) * ICON_CORNER_RATIO
+        val clip = Path()
+        clip.addRoundRect(
+            RectF(left.toFloat(), top.toFloat(), (left + width).toFloat(), (top + height).toFloat()),
+            radius,
+            radius,
+            Path.Direction.CW,
+        )
+        val checkpoint = canvas.save()
         runCatching {
+            canvas.clipPath(clip)
             drawable.setBounds(left, top, left + width, top + height)
             drawable.draw(canvas)
         }
+        canvas.restoreToCount(checkpoint)
         drawable.bounds = oldBounds
         return bitmap
     }
