@@ -3,25 +3,26 @@ package io.github.hoerire.free.platform.coloros
 import java.io.InterruptedIOException
 import java.lang.reflect.Modifier
 import org.luckypray.dexkit.DexKitBridge
+import org.luckypray.dexkit.result.FieldUsingType
 import org.luckypray.dexkit.result.MethodData
 
 /**
  * 侧边栏符号定位。
  *
- * 宿主类名随版本漂移，唯一可靠的锚点是调用关系：面板间距读取方法上挂着两个方向谓词，
- * 谓词所属类又读着一个资源字段，再顺着面板主视图找到阴影入口。这里只按调用形状判定，
+ * 宿主类名随版本漂移，唯一可靠的锚点是结构：面板间距读取方法读三个 panel_gap_* 资源字段，
+ * 它调用的两个方向谓词共享同一组无参布尔子调用且首分支极性相反，谓词所属类又读着一个
+ * 静态资源字段；阴影按 (View,float) 静态更新方法 + 同类 setup 配对定位；模糊按
+ * "applyTo: blur not supported" 标记定位类，再按行为找 update/close。这里只按结构判定，
  * 不按 SDK 版本或混淆名挑类。任何一步不唯一就抛出带错误码的异常，由上层决定是否
  * 退回缓存或降级为「无阴影 / 无模糊」。
  *
  * 产出的键与描述符格式是持久化契约，见 [SidebarSymbolCache]。
  */
 internal object SidebarDexQuery {
-    const val RULE_VERSION = "sidebar-v2-dexkit-2.3.0"
+    const val RULE_VERSION = "sidebar-v3-dexkit-2.3.0"
 
-    private const val UTILS_PACKAGE = "com.oplus.smartsidebar.utils"
+    /** 类路径在 4 个目标 APK 保留；方法本身按三个资源字段读取的结构形状定位。 */
     private const val SIZE_HELPER = "com.oplus.smartsidebar.panelview.edgepanel.utils.MainPanelSizeHelper"
-    private const val PANEL_MAIN = "com.oplus.smartsidebar.panelview.edgepanel.PanelMainView"
-    private const val PLATFORM_BLUR_HELPER = "$UTILS_PACKAGE.SidebarPlatformBlurHelper"
 
     private const val VIEW = "android.view.View"
     private const val BOOLEAN = "boolean"
@@ -29,9 +30,9 @@ internal object SidebarDexQuery {
     private const val INT = "int"
     private const val VOID = "void"
     private const val JAVA_STRING = "java.lang.String"
-    private const val VIEW_ROOT_MANAGER = "com.oplus.view.ViewRootManager"
     private const val SET_ELEVATION = "Landroid/view/View;->setElevation(F)V"
     private const val HOVER_MARK = "isHoverMode : is fold state,not the hover move"
+    private const val BLUR_APPLY_MARK = "applyTo: blur not supported"
     private const val CANCELLED = "SIDEBAR_DEX_CANCELLED"
 
     private const val KIND_KEY_SHADOW = "shadowKind"
@@ -40,14 +41,13 @@ internal object SidebarDexQuery {
     private const val KIND_UNAVAILABLE = "unavailable"
     private const val KIND_PLATFORM = "platform"
     private const val KIND_PLATFORM_DEFAULTS = "platform-default"
-    private const val KIND_LEGACY = "legacy"
     private const val SYNTHETIC_FLAG = 0x1000
 
-    /** 方向谓词尾部：两个分支各判一次，之后是常量返回，横竖屏只差前缀里的分支指令。 */
-    private val GAP_TAIL =
-        listOf("invoke-virtual", "move-result", "if-nez", "invoke-virtual", "move-result", "if-nez", "const/4", "return", "const/4", "return")
+    /** 面板间距方法直接读取的三个资源字段。 */
+    private val GAP_RESOURCE_FIELDS =
+        setOf("panel_gap_horizontal", "panel_gap_small_screen", "panel_gap_middle_screen")
 
-    /** 平台模糊的两种 attach 形态：是否带 int（默认背景色）。 */
+    /** 旧式平台模糊实例 attach 的两种形态：是否带 int（默认背景色）。 */
     private val PLATFORM_ATTACH_SIGNATURES =
         listOf(
             listOf(VIEW, BOOLEAN, BOOLEAN),
@@ -62,6 +62,7 @@ internal object SidebarDexQuery {
         symbols["landscape"] = orientation.landscape
         symbols["portrait"] = orientation.portrait
         symbols["hover"] = orientation.hover
+        symbols["panelGap"] = orientation.panelGap
         ensureActive()
         symbols.putAll(
             collectOrDegrade(
@@ -105,6 +106,7 @@ internal object SidebarDexQuery {
             }
         }.singleOrNull() ?: throw NoSuchMethodException("SIDEBAR_DEX_HOVER_NOT_UNIQUE")
         val resource = gap.usingFields
+            .filter { reading -> reading.usingType == FieldUsingType.Read }
             .map { reading -> reading.field }
             .distinctBy { reading -> reading.descriptor }
             .singleOrNull { field -> field.typeName == owner.name && Modifier.isStatic(field.modifiers) }
@@ -114,46 +116,88 @@ internal object SidebarDexQuery {
             landscape = landscape.descriptor,
             portrait = portrait.descriptor,
             hover = hover.descriptor,
+            panelGap = gap.descriptor,
         )
     }
 
-    private fun panelGapReader(bridge: DexKitBridge): MethodData =
-        bridge.getClassData(SIZE_HELPER)
-            ?.methods
-            ?.singleOrNull { method -> method.name == "getPanelGap" && method.paramCount == 0 }
-            ?: throw NoSuchMethodException("SIDEBAR_DEX_GAP_NOT_UNIQUE")
-
-    private fun orientationPredicate(predicates: List<MethodData>, branch: String, errorCode: String): MethodData {
-        val expected = listOf("invoke-virtual", "move-result", branch) + GAP_TAIL
-        return predicates.singleOrNull { predicate -> normalizedOpcodes(predicate) == expected }
-            ?: throw NoSuchMethodException(errorCode)
+    /** 面板间距读取：静态无参返回 int，且方法体读取三个 panel_gap_* 资源字段；不按方法名挑。 */
+    private fun panelGapReader(bridge: DexKitBridge): MethodData {
+        val helper = bridge.getClassData(SIZE_HELPER)
+            ?: throw NoSuchMethodException("SIDEBAR_DEX_GAP_CLASS_MISSING")
+        val candidates = helper.methods.filter { method ->
+            Modifier.isStatic(method.modifiers) &&
+                method.paramCount == 0 &&
+                method.returnTypeName == INT &&
+                GAP_RESOURCE_FIELDS.all { name ->
+                    method.usingFields.any { reading ->
+                        reading.usingType == FieldUsingType.Read && fieldName(reading.field.descriptor) == name
+                    }
+                }
+        }
+        return candidates.singleOrNull()
+            ?: throw NoSuchMethodException("SIDEBAR_DEX_GAP_NOT_UNIQUE: candidates=" + candidates.size)
     }
 
-    /** goto 与 return 在宿主里互换过，折叠成同一形状再比对，否则跨版本会假失败。 */
-    private fun normalizedOpcodes(method: MethodData): List<String> =
-        method.opNames.map { opcode -> if (opcode == "goto") "return" else opcode }
+    private fun fieldName(descriptor: String): String =
+        descriptor.substringAfter("->").substringBefore(":")
 
+    /**
+     * 方向谓词：全部子调用都是无参布尔方法，条件分支只出现 if-nez/if-nez；
+     * 只有首个条件分支区分横竖屏（横屏 if-nez 继续，竖屏首个 if-eqz 跳走）。
+     * 不依赖 invoke-virtual/invoke-static 或中间的字段读取指令。
+     */
+    private fun orientationPredicate(predicates: List<MethodData>, branch: String, errorCode: String): MethodData =
+        predicates.singleOrNull { predicate ->
+            val branches = predicate.opNames.filter { opcode -> opcode.startsWith("if-") }
+            val calls = predicate.invokes
+            calls.isNotEmpty() &&
+                calls.size >= 2 &&
+                calls.all { invoked -> invoked.paramCount == 0 && invoked.returnTypeName == BOOLEAN } &&
+                branches.isNotEmpty() &&
+                branches.first() == branch &&
+                branches.all { opcode -> opcode == "if-nez" || opcode == "if-eqz" } &&
+                branches.drop(1).all { opcode -> opcode == "if-nez" }
+        } ?: throw NoSuchMethodException(errorCode)
+
+    /** 两个方向谓词必须调用同一组无参布尔依赖。 */
     private fun requireTwinCallees(landscape: MethodData, portrait: MethodData) {
         val callees = landscape.invokes.map { invoked -> invoked.descriptor }.toSet()
-        require(callees.size == 3 && callees == portrait.invokes.map { invoked -> invoked.descriptor }.toSet()) {
+        require(callees.size >= 2 && callees == portrait.invokes.map { invoked -> invoked.descriptor }.toSet()) {
             "SIDEBAR_DEX_ORIENTATION_DEPENDENCIES_MISMATCH"
         }
     }
 
-    /** Unit 单例：宿主里只有 kotlin.Unit 的 toString 会返回那个固定串。 */
+    /**
+     * Unit 单例：不假设类在 kotlin 包（部分宿主把 Unit 随 R8/OEM 一起搬到别的包），
+     * 只按结构定位——无参实例 toString():String 引用固定串 "kotlin.Unit"，
+     * 且所属类恰有一个同类型的静态字段。字段与类名都不写死。
+     */
     private fun findUnitInstance(bridge: DexKitBridge): Map<String, String> {
-        val unit = bridge.findMethod {
-            searchPackages("kotlin")
+        ensureActive()
+        val methods = bridge.findMethod {
             matcher {
                 name = "toString"
                 paramTypes()
                 returnType = JAVA_STRING
                 usingEqStrings("kotlin.Unit")
             }
-        }.singleOrNull()?.declaredClass ?: throw NoSuchMethodException("SIDEBAR_DEX_UNIT_NOT_UNIQUE")
-        val instance = unit.fields
-            .singleOrNull { field -> field.typeName == unit.name && Modifier.isStatic(field.modifiers) }
-            ?.descriptor ?: throw NoSuchFieldException("SIDEBAR_DEX_UNIT_INSTANCE_NOT_UNIQUE")
+        }.filter { method ->
+            !Modifier.isStatic(method.modifiers) &&
+                method.paramCount == 0 &&
+                method.returnTypeName == JAVA_STRING
+        }
+        ensureActive()
+        val classes = methods.mapNotNull { method -> method.declaredClass }.distinctBy { holder -> holder.name }
+        if (classes.isEmpty()) throw NoSuchMethodException("SIDEBAR_DEX_UNIT_MISSING")
+        val instances = classes.mapNotNull { holder ->
+            val instance = holder.fields
+                .filter { field -> Modifier.isStatic(field.modifiers) && field.typeName == holder.name }
+                .singleOrNull() ?: return@mapNotNull null
+            instance.descriptor
+        }
+        if (instances.isEmpty()) throw NoSuchFieldException("SIDEBAR_DEX_UNIT_INSTANCE_MISSING")
+        val instance = instances.singleOrNull()
+            ?: throw NoSuchMethodException("SIDEBAR_DEX_UNIT_NOT_UNIQUE: candidates=" + instances.size)
         return mapOf("unit" to instance)
     }
 
@@ -173,40 +217,41 @@ internal object SidebarDexQuery {
             mapOf(kindKey to KIND_UNAVAILABLE)
         }
 
-    /** 阴影：面板主视图直接调用一个 View+float 的静态更新方法，再找它的同视图 setup。 */
+    /**
+     * 阴影：全局找静态 (View,float) 且触碰 elevation（直接或同类一层委托）的更新方法；
+     * 它所在类还必须有一个静态 (View) 的 setup，setup 体内调用同类静态方法；
+     * 唯一配对才接受。
+     */
     private fun findShadow(bridge: DexKitBridge): Map<String, String> {
-        val panelCalls = bridge.getClassData(PANEL_MAIN)
-            ?.methods
-            ?.flatMap { method -> method.invokes }
-            ?.distinctBy { invoked -> invoked.descriptor }
-            ?: throw NoSuchMethodException("SIDEBAR_DEX_MAIN_MISSING")
-        val update = panelCalls
-            .filter { call ->
-                call.className.startsWith("$UTILS_PACKAGE.") &&
-                    Modifier.isStatic(call.modifiers) &&
-                    call.returnTypeName == VOID &&
-                    call.paramTypeNames == listOf(VIEW, FLOAT)
+        val updates = bridge.findMethod {
+            matcher {
+                paramTypes(VIEW, FLOAT)
+                returnType = VOID
             }
-            .filter { call -> call.touchesElevation() }
-            .unique("SHADOW_UPDATE")
-        val holder = checkNotNull(update.declaredClass)
-        val setup = holder.methods
-            .filter { candidate ->
-                candidate.className == update.className &&
-                    candidate.paramTypeNames == listOf(VIEW) &&
-                    candidate.returnTypeName == VOID &&
-                    Modifier.isStatic(candidate.modifiers) &&
-                    candidate.callers.any { caller -> isPanelMain(caller.className) }
+        }.filter { call ->
+            Modifier.isStatic(call.modifiers) &&
+                call.returnTypeName == VOID &&
+                call.paramTypeNames == listOf(VIEW, FLOAT) &&
+                call.touchesElevation()
+        }
+        val pairs = ArrayList<Pair<MethodData, MethodData>>()
+        for (update in updates) {
+            val holder = update.declaredClass ?: continue
+            for (candidate in holder.methods) {
+                if (!Modifier.isStatic(candidate.modifiers)) continue
+                if (candidate.paramTypeNames != listOf(VIEW) || candidate.returnTypeName != VOID) continue
+                if (candidate.invokes.none { invoked -> invoked.className == update.className }) continue
+                pairs.add(update to candidate)
             }
-            .unique("SHADOW_SETUP")
+        }
+        val pair = pairs.singleOrNull()
+            ?: throw NoSuchMethodException("SIDEBAR_DEX_SHADOW_NOT_UNIQUE: candidates=" + pairs.size)
         return mapOf(
             "shadowKind" to KIND_AVAILABLE,
-            "shadowSetup" to setup.descriptor,
-            "shadowUpdate" to update.descriptor,
+            "shadowSetup" to pair.second.descriptor,
+            "shadowUpdate" to pair.first.descriptor,
         )
     }
-
-    private fun isPanelMain(className: String): Boolean = className == PANEL_MAIN || className.startsWith(PANEL_MAIN + "$")
 
     /**
      * 阴影更新有两条路径：自己调 setElevation，或把参数打包成同类里的三参方法再转发。
@@ -226,42 +271,62 @@ internal object SidebarDexQuery {
             paramTypeNames.last() == FLOAT &&
             invokes.any { relayed -> relayed.descriptor == SET_ELEVATION }
 
+    /**
+     * 模糊：含 "applyTo: blur not supported" 日志标记的类即平台模糊助手；
+     * attach 支持旧实例 r(View,Z,Z[,I])（有 Kotlin synthetic 默认桥时优先用桥）
+     * 和新版静态 e(owner,View,Z,I,I)，update/close 按行为（invalidate / release 串）定位。
+     */
     private fun findBlur(bridge: DexKitBridge): Map<String, String> {
-        val platform = bridge.getClassData(PLATFORM_BLUR_HELPER)
-        if (platform == null) return legacyBlur(bridge)
-        val attach = platform.methods.filter { candidate -> isPlatformAttach(candidate) }.unique("BLUR_ATTACH")
-        val update = platform.methods.findMethod {
+        val attach = bridge.findMethod {
+            matcher {
+                returnType = BOOLEAN
+                usingEqStrings(BLUR_APPLY_MARK)
+            }
+        }.filter { candidate -> isPlatformAttach(candidate) }.unique("BLUR_ATTACH")
+        val owner = attach.declaredClass
+            ?: throw NoSuchMethodException("SIDEBAR_DEX_BLUR_OWNER_MISSING")
+        val update = owner.methods.findMethod {
             matcher {
                 paramTypes(FLOAT)
                 returnType = VOID
                 addInvoke("Landroid/view/View;->invalidate()V")
             }
         }.unique("BLUR_UPDATE")
-        val close = platform.methods.findMethod {
+        val close = owner.methods.findMethod {
             matcher {
                 paramTypes()
                 returnType = VOID
                 usingEqStrings("SidebarPlatformBlur", "release")
             }
         }.unique("BLUR_CLOSE")
-        require(listOf(attach, update, close).none { member -> Modifier.isStatic(member.modifiers) })
+        require(!Modifier.isStatic(update.modifiers) && !Modifier.isStatic(close.modifiers)) {
+            "SIDEBAR_DEX_BLUR_UPDATE_INSTANCE_MISMATCH"
+        }
+        val staticAttach = Modifier.isStatic(attach.modifiers)
         val withDefaults =
-            if (attach.paramCount == 4) {
-                platform.methods
-                    .filter { candidate -> isDefaultsBridge(candidate, platform.name, attach) }
+            if (!staticAttach && attach.paramCount == 4) {
+                owner.methods
+                    .filter { candidate -> isDefaultsBridge(candidate, owner.name, attach) }
                     .unique("BLUR_ATTACH_DEFAULTS")
             } else {
                 null
             }
+        val bridgeAttach = staticAttach || withDefaults != null
+        val attachDescriptor =
+            when {
+                staticAttach -> attach.descriptor
+                withDefaults != null -> withDefaults.descriptor
+                else -> attach.descriptor
+            }
         return mapOf(
-            "blurKind" to if (withDefaults == null) KIND_PLATFORM else KIND_PLATFORM_DEFAULTS,
-            "blurAttach" to (withDefaults ?: attach).descriptor,
+            "blurKind" to if (bridgeAttach) KIND_PLATFORM_DEFAULTS else KIND_PLATFORM,
+            "blurAttach" to attachDescriptor,
             "blurUpdate" to update.descriptor,
             "blurClose" to close.descriptor,
         )
     }
 
-    /** Kotlin 默认参数桥：静态、synthetic、最后一项 Any? 由宿主签名解析（mask 保留默认背景色）。 */
+    /** Kotlin 默认参数桥：静态、synthetic、最后一项 Any?（mask 保留默认背景色）。 */
     private fun isDefaultsBridge(candidate: MethodData, ownerName: String, attach: MethodData): Boolean =
         Modifier.isStatic(candidate.modifiers) &&
             (candidate.modifiers and SYNTHETIC_FLAG) != 0 &&
@@ -269,54 +334,16 @@ internal object SidebarDexQuery {
             candidate.paramTypeNames == listOf(ownerName, VIEW, BOOLEAN, BOOLEAN, INT, INT, "java.lang.Object") &&
             candidate.invokes.any { invoked -> invoked.descriptor == attach.descriptor }
 
-    private fun isPlatformAttach(method: MethodData): Boolean =
-        method.returnTypeName == BOOLEAN &&
-            !Modifier.isStatic(method.modifiers) &&
-            method.paramTypeNames in PLATFORM_ATTACH_SIGNATURES &&
-            "applyTo: blur not supported" in method.usingStrings
-
-    /** 旧实现：模糊能力散在一组静态方法里，attach 返回宿主自己的 ViewRootManager。 */
-    private fun legacyBlur(bridge: DexKitBridge): Map<String, String> {
-        val attach = bridge.findMethod {
-            searchPackages(UTILS_PACKAGE)
-            matcher {
-                paramTypes(VIEW, BOOLEAN, BOOLEAN)
-                returnType = VIEW_ROOT_MANAGER
-                usingEqStrings("initBlurBackGroundView  failed, case view not attached")
-            }
-        }.unique("BLUR_ATTACH")
-        val impl = checkNotNull(attach.declaredClass)
-        val update = impl.methods.findMethod {
-            matcher {
-                paramTypes(VIEW, VIEW_ROOT_MANAGER, FLOAT)
-                returnType = VOID
-                addInvoke("Lcom/oplus/view/ViewRootManager;->setBlurRadius(I)V")
-            }
-        }.unique("BLUR_UPDATE")
-        // 三个开关读取方法各自被一个总开关汇总，靠"调用了全部三个"定位总开关。
-        val gates = listOf("getBlurToggle: ", "getGaussianLevel: ", "getGaussianSupport: ").map { marker ->
-            impl.methods.findMethod {
-                matcher {
-                    paramTypes()
-                    returnType = BOOLEAN
-                    usingEqStrings(marker)
-                }
-            }.unique("BLUR_SUPPORT_COMPONENT").descriptor
-        }.toSet()
-        val supports = impl.methods
-            .filter { candidate ->
-                candidate.paramCount == 0 &&
-                    candidate.returnTypeName == BOOLEAN &&
-                    candidate.invokes.map { invoked -> invoked.descriptor }.toSet().containsAll(gates)
-            }
-            .unique("BLUR_SUPPORT")
-        require(listOf(attach, update, supports).all { member -> Modifier.isStatic(member.modifiers) })
-        return mapOf(
-            "blurKind" to KIND_LEGACY,
-            "blurAttach" to attach.descriptor,
-            "blurUpdate" to update.descriptor,
-            "blurSupports" to supports.descriptor,
-        )
+    /** 实例 attach 只接受已核对的 View+布尔(+背景色) 形态；新版静态桥接受 owner+View+Z+I+I。 */
+    private fun isPlatformAttach(method: MethodData): Boolean {
+        if (method.returnTypeName != BOOLEAN || BLUR_APPLY_MARK !in method.usingStrings) return false
+        val ownerName = method.className
+        return if (Modifier.isStatic(method.modifiers)) {
+            method.paramTypeNames == listOf(ownerName, VIEW, BOOLEAN, INT, INT) ||
+                method.paramTypeNames == listOf(ownerName, VIEW, BOOLEAN, BOOLEAN, INT, INT, "java.lang.Object")
+        } else {
+            method.paramTypeNames in PLATFORM_ATTACH_SIGNATURES
+        }
     }
 
     private fun ensureActive() {
@@ -329,6 +356,7 @@ internal object SidebarDexQuery {
         val landscape: String,
         val portrait: String,
         val hover: String,
+        val panelGap: String,
     )
 
     private fun List<MethodData>.unique(code: String): MethodData =

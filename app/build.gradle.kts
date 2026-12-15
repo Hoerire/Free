@@ -67,6 +67,10 @@ android {
                 "META-INF/*.SF",
                 "META-INF/*.RSA",
                 "META-INF/*.DSA",
+                // 依赖元数据与 Kotlin 内建声明：运行时不读取，打包时剔除。
+                "META-INF/*.version",
+                "kotlin/*.kotlin_builtins",
+                "kotlin/**/*.kotlin_builtins",
             )
         }
     }

@@ -6,10 +6,12 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
 import io.github.hoerire.free.apps.SelectableEntry
@@ -53,6 +55,14 @@ internal fun AppEntryRow(
     )
 }
 
+/**
+ * 应用/工具图标统一圆角：按边长 22% 取圆角，与系统图标观感一致。
+ *
+ * 侧栏工具（小布识屏、截屏、屏幕录制等）的原始位图是满幅正方形，
+ * 列表与菜单都用这套圆角裁切，避免出现直角方块。
+ */
+internal val AppEntryIconShape = RoundedCornerShape(percent = 22)
+
 /** 应用图标：列表里统一 32dp，右侧留 6dp 与文字隔开。 */
 @Composable
 internal fun AppEntryIcon(entry: SelectableEntry?) {
@@ -60,18 +70,18 @@ internal fun AppEntryIcon(entry: SelectableEntry?) {
     Image(
         bitmap = entry.glyph.asImageBitmap(),
         contentDescription = null,
-        modifier = Modifier.padding(end = 6.dp).size(32.dp),
+        modifier = Modifier.padding(end = 6.dp).size(32.dp).clip(AppEntryIconShape),
     )
 }
 
-/** 位图图标（分身等场景）：与 [AppEntryIcon] 同一尺寸与留白。 */
+/** 位图图标（分身等场景）：与 [AppEntryIcon] 同一尺寸、留白与圆角。 */
 @Composable
 internal fun AppEntryBitmapIcon(bitmap: android.graphics.Bitmap?) {
     if (bitmap == null) return
     Image(
         bitmap = bitmap.asImageBitmap(),
         contentDescription = null,
-        modifier = Modifier.padding(end = 6.dp).size(32.dp),
+        modifier = Modifier.padding(end = 6.dp).size(32.dp).clip(AppEntryIconShape),
     )
 }
 

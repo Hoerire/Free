@@ -97,8 +97,6 @@ internal data class ModuleSettingsSnapshot(
     val hideZoomInRecents: Boolean = ModulePreferences.DEFAULT_HIDE_ZOOM_IN_RECENTS,
     /** 长按迷你窗静音，再次长按恢复；普通小窗不响应。 */
     val longPressMuteEnabled: Boolean = ModulePreferences.DEFAULT_LONG_PRESS_MUTE,
-    /** 「手势相关」页总闸（「启用扩展」）：本页所有功能（返回手势 / 方向提示 / 滑动距离 / 桌面手势）都跟它走。 */
-    val predictiveBackEnabled: Boolean = ModulePreferences.DEFAULT_PREDICTIVE_BACK_ENABLED,
     /** 返回手势的触发距离（dp）：内滑后上滑或下拉超过该距离才接管。 */
     val predictiveBackSwipeDistanceDp: Int =
         ModulePreferences.DEFAULT_PREDICTIVE_BACK_SWIPE_DISTANCE_DP,
@@ -106,8 +104,8 @@ internal data class ModuleSettingsSnapshot(
     val predictiveBackMode: PredictiveBackMode = ModulePreferences.DEFAULT_PREDICTIVE_BACK_MODE,
     /** 方向提示：返回箭头随上滑/下拉倾斜 45°；默认关闭。 */
     val predictiveBackTilt: Boolean = ModulePreferences.DEFAULT_PREDICTIVE_BACK_TILT,
-    /** 上下滑动：桌面下上滑再下滑打开「更多」面板。 */
-    val desktopSwipePanel: Boolean = ModulePreferences.DEFAULT_DESKTOP_SWIPE_PANEL,
+    /** 桌面支持：系统桌面上也识别返回手势·侧滑并触发相同方向动作；默认关闭。 */
+    val predictiveBackDesktop: Boolean = ModulePreferences.DEFAULT_PREDICTIVE_BACK_DESKTOP,
     /**
      * 面板过滤：不出现在「更多」面板的列表里（收藏、最近、全部三处一起生效）。
      *
@@ -268,44 +266,43 @@ internal data class ModuleSettingsSnapshot(
         get() = zoomInteractionActive && zoomLandscapeSide != LandscapeZoomSide.FollowSystem
     /** 长按迷你窗跟灵动小窗总闸走（属于「手势交互」页）。 */
     val longPressMuteEffective: Boolean get() = zoomInteractionActive && longPressMuteEnabled
-    /** 「手势相关」页总闸（「启用扩展」）：本页所有功能一起停；模块停用时等同关闭。 */
-    val predictiveBackEffective: Boolean get() = enabled && predictiveBackEnabled
-
-    /** 返回手势链路是否生效：总开关成立且模式不是「跟随系统」。 */
+    /** 返回手势链路是否生效：模块总开关成立且模式不是「跟随系统」。 */
     val predictiveBackSwipeActive: Boolean
-        get() = predictiveBackEffective && predictiveBackMode != PredictiveBackMode.Disabled
+        get() = enabled && predictiveBackMode != PredictiveBackMode.Disabled
 
     /** 方向提示：返回手势生效且提示开关打开。 */
     val predictiveBackTiltEffective: Boolean get() = predictiveBackSwipeActive && predictiveBackTilt
 
-    /** 桌面手势：「手势相关」页的一项，跟页面总闸「启用扩展」走（本页所有功能一起停）。 */
-    val desktopSwipePanelEffective: Boolean get() = predictiveBackEffective && desktopSwipePanel
+    /** 桌面支持是否生效：返回手势链路已接管（非「跟随系统」），且用户打开「桌面支持」。 */
+    val predictiveBackDesktopEffective: Boolean
+        get() = predictiveBackSwipeActive && predictiveBackDesktop
 
     /**
      * 「更多」面板是否可能被某个入口打开。
      *
-     * 三个入口互相独立：底角菜单、桌面上下滑、返回手势下拉。底角只是其中一个触发器，
-     * 关掉它不该把另外两条的宿主一起关掉；需要「面板在不在用」的地方一律读这里。
+     * 两个入口互相独立：底角菜单、返回手势下拉。底角只是其中一个触发器，
+     * 关掉它不该把返回手势下拉的宿主一起关掉；需要「面板在不在用」的地方一律读这里。
      */
     val morePanelTriggerActive: Boolean
-        get() = cornerInteractionActive || predictiveBackSwipeActive || desktopSwipePanelEffective
+        get() = cornerInteractionActive || predictiveBackSwipeActive
 
     /**
      * 原生「更多」面板桥是否该装。
      *
      * 只看模块总开关：桥本身不打开面板，只在面板被打开时改写列表与工具入口。
-     * 按触发器装的话，「关底角 → 再开桌面滑动」必须重启侧边栏进程才拿得到原生面板。
+     * 按触发器装的话，「关底角 → 再开返回手势」必须重启侧边栏进程才拿得到原生面板。
      */
     val morePanelBridgeActive: Boolean get() = enabled
 
     /**
      * system_server 指针监视器是否还有消费者。
      *
-     * 同一条输入流同时喂三件事：底角菜单、桌面上下滑、迷你窗长按静音。任一需要就保持注册；
-     * 只按底角判断会让后两者在关掉底角后收不到任何事件（桌面滑动直接失效）。
+     * 同一条输入流同时喂三件事：底角菜单、桌面返回手势、迷你窗长按静音。
+     * 任一需要就保持注册；只按底角判断会让其它入口在关掉底角后收不到任何事件。
      */
     val systemInputMonitorActive: Boolean
-        get() = cornerInteractionActive || desktopSwipePanelEffective || longPressMuteEffective
+        get() = cornerInteractionActive ||
+            predictiveBackDesktopEffective || longPressMuteEffective
 
 
 
@@ -461,14 +458,13 @@ internal data class ModuleSettingsSnapshot(
                 ModulePreferences.coerceFloatHandleWhiteBarAlpha(floatHandleWhiteBarAlpha),
             )
             .putBoolean(ModulePreferences.KEY_LONG_PRESS_MUTE, longPressMuteEnabled)
-            .putBoolean(ModulePreferences.KEY_PREDICTIVE_BACK_ENABLED, predictiveBackEnabled)
             .putInt(
                 ModulePreferences.KEY_PREDICTIVE_BACK_SWIPE_DISTANCE_DP,
                 ModulePreferences.coercePredictiveBackSwipeDistanceDp(predictiveBackSwipeDistanceDp),
             )
             .putInt(ModulePreferences.KEY_PREDICTIVE_BACK_MODE, predictiveBackMode.storedValue)
             .putBoolean(ModulePreferences.KEY_PREDICTIVE_BACK_TILT, predictiveBackTilt)
-            .putBoolean(ModulePreferences.KEY_DESKTOP_SWIPE_PANEL, desktopSwipePanel)
+            .putBoolean(ModulePreferences.KEY_PREDICTIVE_BACK_DESKTOP, predictiveBackDesktop)
             .putString(
                 ModulePreferences.KEY_PANEL_HIDDEN_PACKAGES,
                 ModulePreferences.encodePackages(panelHiddenPackages),
@@ -478,9 +474,10 @@ internal data class ModuleSettingsSnapshot(
                 ModulePreferences.encodePackages(autoDockPackages),
             )
             .putInt(ModulePreferences.KEY_ZOOM_LANDSCAPE_SIDE, zoomLandscapeSide.storedValue)
-            // 按时长触发、三选一动作的旧键：升级后清掉，避免残留值干扰排查。
+            // 已退役的旧键（按时长触发/三选一动作、旧页面总闸「启用扩展」）：升级后清掉，避免残留值干扰排查。
             .remove(ModulePreferences.LEGACY_KEY_PREDICTIVE_BACK_HOLD_MS)
             .remove(ModulePreferences.LEGACY_KEY_PREDICTIVE_BACK_ACTION)
+            .remove(ModulePreferences.LEGACY_KEY_PREDICTIVE_BACK_ENABLED)
             // 旧分项键不再写入，升级后一并清除，避免残留值干扰排查。
             .remove(ModulePreferences.LEGACY_KEY_ZOOM_INTERACTION_ENABLED)
             .putBoolean(ModulePreferences.KEY_RADIAL_INTERACTION_ENABLED, radialInteractionEnabled)
@@ -946,14 +943,6 @@ internal data class ModuleSettingsSnapshot(
                     ModulePreferences.KEY_LONG_PRESS_MUTE,
                     ModulePreferences.DEFAULT_LONG_PRESS_MUTE,
                 ),
-                // 旧版是「关闭 / 小窗 / 更多」三选一，取值 >= 0 即视为开启，读一次即迁移。
-                predictiveBackEnabled = preferences.getBoolean(
-                    ModulePreferences.KEY_PREDICTIVE_BACK_ENABLED,
-                    preferences.getInt(
-                        ModulePreferences.LEGACY_KEY_PREDICTIVE_BACK_ACTION,
-                        ModulePreferences.LEGACY_PREDICTIVE_BACK_ACTION_DISABLED,
-                    ) >= 0,
-                ),
                 predictiveBackSwipeDistanceDp =
                     ModulePreferences.coercePredictiveBackSwipeDistanceDp(
                         preferences.getInt(
@@ -972,9 +961,9 @@ internal data class ModuleSettingsSnapshot(
                     ModulePreferences.KEY_PREDICTIVE_BACK_TILT,
                     ModulePreferences.DEFAULT_PREDICTIVE_BACK_TILT,
                 ),
-                desktopSwipePanel = preferences.getBoolean(
-                    ModulePreferences.KEY_DESKTOP_SWIPE_PANEL,
-                    ModulePreferences.DEFAULT_DESKTOP_SWIPE_PANEL,
+                predictiveBackDesktop = preferences.getBoolean(
+                    ModulePreferences.KEY_PREDICTIVE_BACK_DESKTOP,
+                    ModulePreferences.DEFAULT_PREDICTIVE_BACK_DESKTOP,
                 ),
                 panelHiddenPackages = ModulePreferences.decodePackages(
                     preferences.getString(ModulePreferences.KEY_PANEL_HIDDEN_PACKAGES, null),

@@ -133,7 +133,12 @@ internal fun ControlScreen(
     onNavigateToSystemEnhance: () -> Unit,
     onNavigateToAbout: () -> Unit,
 ) {
-    val featuresEnabled = state.settingsEditable && state.settings.enabled
+    // Waiting（模块刚更新、尚未重启）时强制置灰「启用模块」与「排除列表」两项，
+    // 即使诊断模式下 settingsEditable 为 true 也不放行：这两项必须等框架重启后才生效。
+    // 诊断模式的临时编辑只对其它设置项开放（仍由 settingsEditable 控制）。
+    val waitingForConnection = state.status == FrameworkConnectionStatus.Waiting
+    val featuresEnabled =
+        state.settingsEditable && state.settings.enabled && !waitingForConnection
 
     Box(modifier = Modifier.fillMaxSize()) {
         HomeScaffold(
@@ -154,6 +159,7 @@ internal fun ControlScreen(
                 SettingsGroup(modifier = Modifier.fillMaxWidth()) {
                     RuntimeSettings(
                         state = state,
+                        waitingForConnection = waitingForConnection,
                         onModuleEnabledChange = onModuleEnabledChange,
                         onRequestScopes = onRequestScopes,
                     )
@@ -208,6 +214,7 @@ internal fun ControlScreen(
 @Composable
 private fun RuntimeSettings(
     state: FrameworkConnectionState,
+    waitingForConnection: Boolean,
     onModuleEnabledChange: (Boolean) -> Unit,
     onRequestScopes: () -> Unit,
 ) {
@@ -227,6 +234,9 @@ private fun RuntimeSettings(
             state.settings.enabled -> stringResource(R.string.module_enabled_summary_on)
             else -> stringResource(R.string.module_enabled_summary_off)
         }
+    // 等待连接（Waiting）时「启用模块」与「排除列表」一律强制置灰，诊断模式也不例外；
+    // 诊断模式的临时编辑只适用于其它设置项（它们仍只由 settingsEditable 控制）。
+    val moduleEditable = state.settingsEditable && !waitingForConnection
     // 作用域申请只依赖框架服务，等待注入进程时也必须可操作。
     val showScopeAction = state.serviceAvailable && state.missingScopes.isNotEmpty()
     SwitchPreference(
@@ -234,20 +244,25 @@ private fun RuntimeSettings(
         onCheckedChange = onModuleEnabledChange,
         title = stringResource(R.string.module_enabled_title),
         summary = moduleSummary,
-        enabled = state.settingsEditable,
+        enabled = moduleEditable,
         startAction = {
-            PreferenceIcon(FreeIcons.PowerSettingsNew, state.settingsEditable)
+            PreferenceIcon(FreeIcons.PowerSettingsNew, moduleEditable)
         },
     )
     BasicComponent(
         title = stringResource(R.string.framework_service_title),
         summary = presentation.summary,
         onClick = null,
-        startAction = { PreferenceIcon(FreeIcons.Extension) },
+        enabled = !waitingForConnection,
+        startAction = { PreferenceIcon(FreeIcons.Extension, enabled = !waitingForConnection) },
         endActions = {
             FreeText(
                 text = presentation.label,
-                color = FreeUI.colors.labelSecondary,
+                color = if (waitingForConnection) {
+                    FreeUI.colors.labelTertiary
+                } else {
+                    FreeUI.colors.labelSecondary
+                },
                 style = FreeUI.textStyles.bodyS,
             )
         },

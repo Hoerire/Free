@@ -23,6 +23,7 @@ class SidebarSymbolCacheTest {
         "hover" to "Lexample/Predicates;->hover(Z)Z",
         "portrait" to "Lexample/Predicates;->portrait()Z",
         "landscape" to "Lexample/Predicates;->landscape()Z",
+        "panelGap" to "Lexample/Size;->gap()I",
         "resource" to "Lexample/Resource;->instance:Lexample/Predicates;",
     )
 
@@ -38,6 +39,7 @@ class SidebarSymbolCacheTest {
     fun `缺键未知键与畸形描述符在解析前就被拒`() {
         val broken = listOf(
             baseSymbols - "hover",
+            baseSymbols - "panelGap",
             baseSymbols + ("unknown" to "value"),
             baseSymbols + ("blurKind" to "unknown"),
             baseSymbols + ("hover" to "Lexample/Predicates;->hover(Z)"),
@@ -99,13 +101,13 @@ class SidebarSymbolCacheTest {
     }
 
     @Test
-    fun `legacy 形态用 supports 取代 close`() {
+    fun `旧版 legacy 形态已移除`() {
         val legacy = baseSymbols - "blurClose" + mapOf(
             "blurKind" to "legacy",
             "blurSupports" to "Lexample/Blur;->supports()Z",
         )
-        assertAccepted(legacy)
-        assertRejected(legacy + ("blurClose" to "Lexample/Blur;->close()V"))
+        assertRejected(legacy)
+        assertRejected(baseSymbols + ("blurKind" to "legacy"))
     }
 
     private fun assertAccepted(symbols: Map<String, String>) {

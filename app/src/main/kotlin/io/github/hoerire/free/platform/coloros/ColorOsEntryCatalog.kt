@@ -111,7 +111,7 @@ internal class ColorOsEntryCatalog(
     /**
      * 等时机：浮层要等 `removeViewImmediate` 之后才会真正消失，立刻判定必然失败。
      *
-     * 旧实现靠"先绑服务再执行"天然晚了上百毫秒，这里显式重试；窗口内一直不满足才放弃。
+     * 这里显式重试；窗口内一直不满足才放弃。
      */
     private fun awaitGuard(target: PinnedTarget.Sidebar, beforeLaunch: () -> Boolean, remaining: Int) {
         val first = remaining == GUARD_ATTEMPTS
@@ -256,7 +256,10 @@ internal class ColorOsEntryCatalog(
         putInt("extra_window_mode", 100)
     }
 
-    /** 厂商 zoom 入口：`startZoomWindow(Intent, Bundle, userId, callingPackage)`，返回码 <0 即失败。 */
+    /**
+     * 厂商平台服务入口：`startZoomWindow(Intent, Bundle, userId, callingPackage)`，返回码 <0 即失败。
+     * 这是 ColorOS 框架服务 API（不在 SmartSideBar APK dex 内），作为平台契约保留。
+     */
     private fun startZoomWindow(intent: Intent, userId: Int): Boolean = runCatching {
         val managerClass = Class.forName("com.oplus.zoomwindow.OplusZoomWindowManager")
         val instance = managerClass.getMethod("getInstance").invoke(null) ?: return@runCatching false

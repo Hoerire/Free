@@ -347,49 +347,49 @@ class ModuleSettingsSnapshotTest {
     }
 
     @Test
-    fun `手势相关页总闸管住本页全部功能`() {
+    fun `手势相关只跟模块总开关和返回手势模式走`() {
         val allOn = ModuleSettingsSnapshot(
             enabled = true,
-            predictiveBackEnabled = true,
-            // 默认已是「跟随系统」，要验证总闸对返回手势的作用需要显式选一个动作方案。
+            // 默认已是「跟随系统」，要验证手势功能需要显式选一个动作方案。
             predictiveBackMode = PredictiveBackMode.ZoomUpMoreDown,
             predictiveBackTilt = true,
-            desktopSwipePanel = true,
+            predictiveBackDesktop = true,
         )
-        assertTrue(allOn.predictiveBackEffective)
+        assertTrue(allOn.predictiveBackSwipeActive)
         assertTrue(allOn.predictiveBackTiltEffective)
-        assertTrue(allOn.desktopSwipePanelEffective)
+        assertTrue(allOn.predictiveBackDesktopEffective)
 
-        // 「手势相关」页里的所有功能（含桌面手势）都跟「启用扩展」总闸走。
-        val gated = allOn.copy(predictiveBackEnabled = false)
-        assertFalse(gated.predictiveBackEffective)
-        assertFalse(gated.predictiveBackSwipeActive)
-        assertFalse(gated.predictiveBackTiltEffective)
-        assertFalse(gated.desktopSwipePanelEffective)
+        // 返回手势选「跟随系统」：返回手势及下方所有功能（含桌面支持）一起停。
+        val followSystem = allOn.copy(predictiveBackMode = PredictiveBackMode.Disabled)
+        assertFalse(followSystem.predictiveBackSwipeActive)
+        assertFalse(followSystem.predictiveBackTiltEffective)
+        assertFalse(followSystem.predictiveBackDesktopEffective)
 
         // 模块总开关仍然是所有开关的上位。
-        assertFalse(gated.copy(enabled = false).desktopSwipePanelEffective)
+        val moduleOff = allOn.copy(enabled = false)
+        assertFalse(moduleOff.predictiveBackSwipeActive)
+        assertFalse(moduleOff.predictiveBackTiltEffective)
+        assertFalse(moduleOff.predictiveBackDesktopEffective)
     }
 
     @Test
     fun `返回手势关闭只停这一条链路`() {
         val allOn = ModuleSettingsSnapshot(
             enabled = true,
-            predictiveBackEnabled = true,
             predictiveBackMode = PredictiveBackMode.ZoomUpMoreDown,
             predictiveBackTilt = true,
-            desktopSwipePanel = true,
+            predictiveBackDesktop = true,
             edgeDragFullScreen = true,
         )
         assertTrue(allOn.predictiveBackSwipeActive)
+        assertTrue(allOn.predictiveBackDesktopEffective)
 
         val followSystem = allOn.copy(predictiveBackMode = PredictiveBackMode.Disabled)
-        // 「启用扩展」还开着，关的只是返回手势这一条链路。
-        assertTrue(followSystem.predictiveBackEffective)
+        // 返回手势选「跟随系统」只停这条链路，模块总开关仍开着。
+        assertTrue(followSystem.enabled)
         assertFalse(followSystem.predictiveBackSwipeActive)
         assertFalse(followSystem.predictiveBackTiltEffective)
-        // 桌面手势不受影响。
-        assertTrue(followSystem.desktopSwipePanelEffective)
+        assertFalse(followSystem.predictiveBackDesktopEffective)
 
         // 存储值 4 往返；1 / 2 这两个已删除的旧值仍回落默认。
         val preferences = store()
@@ -400,37 +400,39 @@ class ModuleSettingsSnapshotTest {
 
     @Test
     fun `更多面板的入口不依赖底角开关`() {
-        // 底角关、桌面上下滑开：面板仍可能被打开，指针监视器必须继续注册，
-        // 因为桌面滑动的判定只在 system_server 的输入回调里。
-        val desktopOnly = ModuleSettingsSnapshot(
+        // 底角关、返回手势开：面板仍可能被下拉打开；但它走 SystemUI 广播，
+        // 不经过 system_server 的指针监视器，所以不必为它保留。
+        val backOnly = ModuleSettingsSnapshot(
             enabled = true,
             radialInteractionEnabled = false,
             leftCornerEnabled = false,
             rightCornerEnabled = false,
-            predictiveBackEnabled = true,
             predictiveBackMode = PredictiveBackMode.ZoomUpMoreDown,
-            desktopSwipePanel = true,
         )
-        assertFalse(desktopOnly.cornerInteractionActive)
-        assertTrue(desktopOnly.desktopSwipePanelEffective)
-        assertTrue(desktopOnly.morePanelTriggerActive)
-        assertTrue(desktopOnly.systemInputMonitorActive)
-        assertTrue(desktopOnly.morePanelBridgeActive)
-
-        // 只开返回手势：面板入口不依赖底角；但它走 SystemUI 广播，
-        // 不经过 system_server 的指针监视器，所以不必为它保留。
-        val backOnly = desktopOnly.copy(desktopSwipePanel = false)
+        assertFalse(backOnly.cornerInteractionActive)
         assertTrue(backOnly.predictiveBackSwipeActive)
         assertTrue(backOnly.morePanelTriggerActive)
         assertFalse(backOnly.systemInputMonitorActive)
+        assertTrue(backOnly.morePanelBridgeActive)
+
+        // 开「桌面支持」：桌面返回手势走 system_server 输入监视器，需要保留它。
+        val backDesktop = backOnly.copy(predictiveBackDesktop = true)
+        assertTrue(backDesktop.predictiveBackDesktopEffective)
+        assertTrue(backDesktop.systemInputMonitorActive)
+        // 模块总开关关闭或返回手势选「跟随系统」，桌面支持一起停，监视器也不必保留。
+        assertFalse(backDesktop.copy(enabled = false).predictiveBackDesktopEffective)
+        assertFalse(backDesktop.copy(enabled = false).systemInputMonitorActive)
+        val backDesktopFollowSystem = backDesktop.copy(predictiveBackMode = PredictiveBackMode.Disabled)
+        assertFalse(backDesktopFollowSystem.predictiveBackDesktopEffective)
+        assertFalse(backDesktopFollowSystem.systemInputMonitorActive)
 
         // 底角单独开着时也成立（回归）。
-        val cornerOnly = ModuleSettingsSnapshot(enabled = true, predictiveBackEnabled = false)
+        val cornerOnly = ModuleSettingsSnapshot(enabled = true)
         assertTrue(cornerOnly.cornerInteractionActive)
         assertTrue(cornerOnly.morePanelTriggerActive)
         assertTrue(cornerOnly.systemInputMonitorActive)
 
-        // 三条入口全关：不再需要监视器；原生桥只看模块总开关。
+        // 所有入口全关：不再需要监视器；原生桥只看模块总开关。
         val noTrigger = cornerOnly.copy(radialInteractionEnabled = false)
         assertFalse(noTrigger.morePanelTriggerActive)
         assertFalse(noTrigger.systemInputMonitorActive)
@@ -442,7 +444,6 @@ class ModuleSettingsSnapshotTest {
         val muteOnly = ModuleSettingsSnapshot(
             enabled = true,
             radialInteractionEnabled = false,
-            predictiveBackEnabled = false,
             zoomInteractionEnabled = true,
             longPressMuteEnabled = true,
         )
@@ -458,7 +459,7 @@ class ModuleSettingsSnapshotTest {
         assertEquals(7, PredictiveBackMode.OnlyDownZoom.storedValue)
         assertEquals(8, PredictiveBackMode.OnlyDownMore.storedValue)
 
-        val base = ModuleSettingsSnapshot(enabled = true, predictiveBackEnabled = true, predictiveBackTilt = true)
+        val base = ModuleSettingsSnapshot(enabled = true, predictiveBackTilt = true)
         val singles = listOf(
             PredictiveBackMode.OnlyUpZoom,
             PredictiveBackMode.OnlyUpMore,
@@ -474,11 +475,30 @@ class ModuleSettingsSnapshotTest {
             assertEquals(mode, roundTrip(settings, preferences).predictiveBackMode)
         }
 
-        // 「跟随系统」= 旧「关闭」：不接管，页面其它功能照常。
+        // 「跟随系统」= 旧「关闭」：不接管，方向提示与桌面支持一并失效。
         val follow = base.copy(predictiveBackMode = PredictiveBackMode.Disabled)
         assertFalse(follow.predictiveBackSwipeActive)
         assertFalse(follow.predictiveBackTiltEffective)
-        assertTrue(follow.predictiveBackEffective)
+        assertTrue(follow.enabled)
+    }
+
+    @Test
+    fun `旧启用扩展总闸键不再参与读取且写盘时清除`() {
+        val preferences = store(
+            ModulePreferences.KEY_MODULE_ENABLED to true,
+            ModulePreferences.LEGACY_KEY_PREDICTIVE_BACK_ENABLED to false,
+            ModulePreferences.LEGACY_KEY_PREDICTIVE_BACK_ACTION to 0,
+            ModulePreferences.KEY_PREDICTIVE_BACK_MODE to
+                PredictiveBackMode.ZoomUpMoreDown.storedValue,
+        )
+        val loaded = load(preferences)
+        // 旧总闸键不再拦路：模式选了接管方案就直接生效。
+        assertEquals(PredictiveBackMode.ZoomUpMoreDown, loaded.predictiveBackMode)
+        assertTrue(loaded.predictiveBackSwipeActive)
+        roundTrip(loaded, preferences)
+        assertFalse(preferences.contains(ModulePreferences.LEGACY_KEY_PREDICTIVE_BACK_ENABLED))
+        assertFalse(preferences.contains(ModulePreferences.LEGACY_KEY_PREDICTIVE_BACK_ACTION))
+        assertTrue(load(preferences).predictiveBackSwipeActive)
     }
 
     @Test
@@ -531,6 +551,23 @@ class ModuleSettingsSnapshotTest {
         val gameMode: Boolean,
         val paused: Boolean,
     )
+
+    @Test
+    fun `桌面支持默认关闭并可往返`() {
+        assertFalse(ModuleSettingsSnapshot().predictiveBackDesktop)
+        assertFalse(ModuleSettingsSnapshot().predictiveBackDesktopEffective)
+        val settings = ModuleSettingsSnapshot(
+            enabled = true,
+            predictiveBackMode = PredictiveBackMode.ZoomUpMoreDown,
+            predictiveBackDesktop = true,
+        )
+        val preferences = store()
+        val loaded = roundTrip(settings, preferences)
+        assertTrue(loaded.predictiveBackDesktop)
+        assertTrue(loaded.predictiveBackDesktopEffective)
+        // 旧配置未写这个键时按默认关闭读入，桌面行为保持不变。
+        assertFalse(load(store()).predictiveBackDesktop)
+    }
 }
 
 /**

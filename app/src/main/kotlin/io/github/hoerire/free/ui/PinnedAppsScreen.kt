@@ -5,8 +5,6 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -18,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -32,7 +29,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -56,6 +52,7 @@ import io.github.hoerire.free.config.PinnedTargetCodec
 import io.github.hoerire.free.config.RadialGroup
 import io.github.hoerire.free.config.RadialGroupSide
 import io.github.hoerire.free.framework.FrameworkConnectionState
+import io.github.hoerire.free.ui.component.AppEntryIconShape
 import io.github.hoerire.free.ui.component.AppEntryRemoveButton
 import io.github.hoerire.free.ui.component.AppEntryRow
 import io.github.hoerire.free.ui.component.BasicComponent
@@ -98,7 +95,8 @@ internal fun PinnedAppsScreen(
         }
     val context = LocalContext.current
     val allEntries = remember(launchableApps, sidebarCatalog.entries, clones, context) {
-        launchableApps + sidebarCatalog.entries + cloneEntries(context, clones)
+        (launchableApps + sidebarCatalog.entries + cloneEntries(context, clones))
+            .distinctBy { it.pinned }
     }
     var pickerOpen by remember { mutableStateOf(false) }
     var pickerQuery by remember { mutableStateOf("") }
@@ -498,7 +496,7 @@ private fun AddedAppRow(
                         modifier =
                             Modifier
                                 .size(44.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(AppEntryIconShape)
                                 .background(FreeUI.colors.backgroundElevated),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -532,7 +530,7 @@ private fun AppIcon(app: SelectableEntry) {
         Image(
             bitmap = app.glyph.asImageBitmap(),
             contentDescription = null,
-            modifier = Modifier.matchParentSize().clip(RoundedCornerShape(12.dp)),
+            modifier = Modifier.matchParentSize().clip(AppEntryIconShape),
         )
         app.overlay?.let { badge ->
             Image(

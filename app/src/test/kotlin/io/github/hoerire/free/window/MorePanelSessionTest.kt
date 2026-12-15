@@ -62,6 +62,14 @@ class MorePanelSessionTest {
     }
 
     @Test
+    fun `准备阶段能力不可用清理后直接回退内建面板`() {
+        val panel = session(id = "request")
+        assertSame(Effect.Fallback, panel.cleaned("request"))
+        assertSame(Effect.None, panel.cleaned("request"))
+        assertSame(MorePanelSession.Phase.Finished, panel.phase)
+    }
+
+    @Test
     fun `打开超时先取消并清理后才允许回退`() {
         val panel = opened()
         assertSame(Effect.Cancel, panel.timeout())

@@ -17,7 +17,7 @@ internal object SidebarSymbolCache {
     private const val BLUR_KIND = "blurKind"
 
     private val alwaysKeys =
-        setOf("resource", "landscape", "portrait", "hover", "unit", SHADOW_KIND, BLUR_KIND)
+        setOf("resource", "landscape", "portrait", "hover", "panelGap", "unit", SHADOW_KIND, BLUR_KIND)
 
     /** kind → 该 kind 额外要求的键；表里没有的 kind 一律视为损坏。 */
     private val shadowVariants =
@@ -29,7 +29,6 @@ internal object SidebarSymbolCache {
         mapOf(
             "platform" to setOf("blurAttach", "blurUpdate", "blurClose"),
             "platform-default" to setOf("blurAttach", "blurUpdate", "blurClose"),
-            "legacy" to setOf("blurAttach", "blurUpdate", "blurSupports"),
             "unavailable" to emptySet(),
         )
 

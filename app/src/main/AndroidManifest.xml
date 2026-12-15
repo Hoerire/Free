@@ -80,6 +80,33 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
+
+        <!--
+            无 root 日志镜像入口：模块作用域进程把已产出的诊断/异常日志经显式广播发到这里，
+            由应用写入自己的私有目录（filesDir/logs），再在关于页通过系统分享导出。
+            接收器校验发送者共享身份（仅接受模块作用域进程），其它应用的广播直接丢弃。
+        -->
+        <receiver
+            android:name=".log.LogIngestReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="io.github.hoerire.free.action.LOG_BATCH" />
+            </intent-filter>
+        </receiver>
+
+        <!--
+            关于页分享日志：把应用私有缓存目录 log_export 下的导出文本以只读 content:// URI
+            临时授权给用户选择的分享目标，不暴露其它目录，也不需要存储权限。
+        -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 
 </manifest>

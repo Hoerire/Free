@@ -190,9 +190,6 @@ internal object ModulePreferences {
      */
     const val KEY_ZOOM_SCENE_EXCLUDED = "zoom_scene_excluded_v1"
 
-    /** 侧边栏进程就绪：由模块在侧边栏进程内发出，system_server 收到后才去读目录。 */
-    const val ACTION_SIDEBAR_READY = "io.github.hoerire.free.action.SIDEBAR_READY"
-
     /** 窗口超过数量限制时，自动关闭旧窗口而不是收成贴边浮标。 */
     const val KEY_AUTO_CLOSE_WINDOW = "auto_close_window_v1"
     const val DEFAULT_AUTO_CLOSE_WINDOW = false
@@ -218,21 +215,25 @@ internal object ModulePreferences {
      * 返回手势·侧滑：边缘内滑开始返回手势后，手指**上滑或下拉**超过设定距离执行对应动作。
      *
      * 方向即动作，具体由 [KEY_PREDICTIVE_BACK_MODE] 决定：
-     * 上滑切窗 + 下滑更多、上滑更多 + 下滑切窗，或「关闭」（只停侧滑这一条链路）。
-     * 判据是方向 + 距离，没有时长：手指停多久都不会触发，停住期间滑回去就等于取消。
+     * 跟随系统 / 四个单向方案 / 两个双向方案。判据是方向 + 距离，没有时长：
+     * 手指停多久都不会触发，停住期间滑回去就等于取消。
      *
-     * 默认关闭，避免升级后行为突变。
+     * 默认「跟随系统」（不接管），避免升级后行为突变。
+     *
+     * 旧版页面总闸「启用扩展」已移除，只保留键名用于写盘时清掉残留值。
      */
-    const val KEY_PREDICTIVE_BACK_ENABLED = "predictive_back_enabled_v1"
-    const val DEFAULT_PREDICTIVE_BACK_ENABLED = false
+    const val LEGACY_KEY_PREDICTIVE_BACK_ENABLED = "predictive_back_enabled_v1"
 
     /** 侧滑方向提示：返回箭头随上滑/下拉倾斜；默认关闭，个别机型绘制异常时可整体停用。 */
     const val KEY_PREDICTIVE_BACK_TILT = "predictive_back_tilt_v1"
     const val DEFAULT_PREDICTIVE_BACK_TILT = false
 
-    /** 上下滑动：桌面下上滑再下滑，直接打开「更多」面板；默认关闭。 */
-    const val KEY_DESKTOP_SWIPE_PANEL = "desktop_swipe_panel_v1"
-    const val DEFAULT_DESKTOP_SWIPE_PANEL = false
+    /**
+     * 桌面支持：系统桌面（启动器前台、无返回目标）也能使用返回手势·侧滑，
+     * 触发与应用内相同的方向动作；默认关闭，桌面行为保持原样。
+     */
+    const val KEY_PREDICTIVE_BACK_DESKTOP = "predictive_back_desktop_v1"
+    const val DEFAULT_PREDICTIVE_BACK_DESKTOP = false
 
     const val KEY_PREDICTIVE_BACK_MODE = "predictive_back_mode_v1"
 
@@ -243,10 +244,9 @@ internal object ModulePreferences {
      */
     val DEFAULT_PREDICTIVE_BACK_MODE = PredictiveBackMode.Disabled
 
-    /** 按时长/三选一动作时代的旧键：只用于读取迁移与清除残留。 */
+    /** 按时长/三选一动作时代的旧键：只用于写盘时清除残留。 */
     const val LEGACY_KEY_PREDICTIVE_BACK_ACTION = "predictive_back_action_v1"
     const val LEGACY_KEY_PREDICTIVE_BACK_HOLD_MS = "predictive_back_hold_ms_v1"
-    const val LEGACY_PREDICTIVE_BACK_ACTION_DISABLED = -1
 
     /**
      * 触发用的滑动距离（dp）：边缘内滑后上滑或下拉超过这个距离才执行动作。

@@ -341,6 +341,7 @@ internal class ColorOsAllAppsWindow(
         panel.scaleX = 1f
         panel.scaleY = 1f
         content.updateBlur(1f)
+        runCatching { content.onPanelShown() }
         // 一条会话只上报一次「已显示」：重复上报会让端点的阶段校验把后续消息当迟到消息。
         if (announced) return
         announced = true

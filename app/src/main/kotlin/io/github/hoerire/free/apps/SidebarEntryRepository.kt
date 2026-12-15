@@ -51,9 +51,16 @@ internal class SidebarEntryRepository(private val context: Context) {
         worker.execute {
             val entries = try {
                 local.load()
-            } catch (_: Throwable) {
+            } catch (caught: Throwable) {
                 // 加载 OEM dex 可能抛 LinkageError/NoClassDefFoundError，按失败处理。
+                android.util.Log.w("FreeSidebarCatalog", "SIDEBAR_CATALOG_LOAD_FAILED", caught)
                 emptyList()
+            }
+            if (entries.isEmpty()) {
+                android.util.Log.w(
+                    "FreeSidebarCatalog",
+                    "SIDEBAR_CATALOG_EMPTY_" + (local.lastError ?: "UNKNOWN"),
+                )
             }
             if (entries.isNotEmpty()) cache.save(entries)
             handler.post {

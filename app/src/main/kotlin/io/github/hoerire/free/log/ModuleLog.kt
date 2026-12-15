@@ -12,6 +12,10 @@ import android.util.Log
  * 输出受 [VerboseLog] 控制：开关关闭时不产生诊断日志。
  * 安装阶段是个例外：成功项不逐条打印，由 [InstallReport] 汇总成一行数量；
  * 失败项始终带项目名与异常输出，不受开关影响。
+ *
+ * 仅在诊断模式开启时，每次真正 emit 的日志才同时交给 [LogMirror]：Hook 进程内镜像到
+ * 模块应用私有存储，让用户在关于页直接导出，无需 root 读取 LSPosed 的受保护日志。
+ * 关闭诊断模式时连 warn/安装汇总都不镜像，避免日常无谓的跨进程广播与文件写入。
  */
 internal object ModuleLog {
     @Volatile
@@ -120,6 +124,13 @@ internal object ModuleLog {
             target(priority, code, throwable)
         } else {
             Log.println(priority, "Free", code + (throwable?.let { " | " + it } ?: ""))
+        }
+        if (VerboseLog.enabled) {
+            try {
+                LogMirror.record(priority, code, throwable)
+            } catch (_: Throwable) {
+                // 镜像失败不能影响日志出口本身。
+            }
         }
     }
 }

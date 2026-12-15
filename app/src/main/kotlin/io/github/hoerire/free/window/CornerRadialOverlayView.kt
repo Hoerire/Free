@@ -46,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -99,6 +100,7 @@ import kotlin.coroutines.resume
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import io.github.hoerire.free.ui.component.AppEntryIconShape
 import io.github.hoerire.free.ui.component.FreeText
 
 @SuppressLint("ViewConstructor")
@@ -305,7 +307,7 @@ internal class CornerRadialOverlayView(
         /**
          * 只作为「更多」面板的背景层：不画菜单、不播入场动画、不挂菜单超时。
          *
-         * 桌面上下滑与返回手势下拉跟底角菜单没有关系，不能借菜单的浮层来建面板；
+         * 返回手势下拉跟底角菜单没有关系，不能借菜单的浮层来建面板；
          * 但面板仍需要一层窗口来承载退场与遮罩的让位，这一档就是那个空背景。
          */
         backdropOnly: Boolean = false,
@@ -1303,7 +1305,8 @@ internal class CornerRadialOverlayView(
                             Image(
                                 bitmap = image,
                                 contentDescription = null,
-                                modifier = Modifier.size(iconSize),
+                                // 「更多」面板里的工具图标同样是满幅正方形，统一按列表圆角裁切。
+                                modifier = Modifier.size(iconSize).clip(AppEntryIconShape),
                                 filterQuality = FilterQuality.High,
                             )
                         }

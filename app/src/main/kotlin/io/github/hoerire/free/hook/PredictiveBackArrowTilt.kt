@@ -31,7 +31,7 @@ internal object PredictiveBackArrowTilt {
     /** 每帧向目标角度靠拢的比例：0.28 大约 6–8 帧走完，换向时看起来是连续的。 */
     private const val EASE = 0.28f
 
-    /** 目标角度：+45 = 朝左上，-45 = 朝左下；0 表示不接管。 */
+    /** 目标角度：上滑取正值（箭头尖端向上），下拉取负值（尖端向下）；0 表示不接管。 */
     @Volatile
     private var targetDegrees = 0f
 
@@ -77,7 +77,6 @@ internal object PredictiveBackArrowTilt {
      */
     fun drawTilted(view: View, canvas: Canvas): Boolean {
         val tilt = frame()
-        if (kotlin.math.abs(tilt) < 0.75f) return false
         if (loggedFrames.add((tilt / 5f).toInt() * 5f)) {
             ModuleLog.debug("Free") { "PREDICTIVE_BACK_TILT_FRAME_" + tilt.toInt() }
         }
@@ -94,8 +93,12 @@ internal object PredictiveBackArrowTilt {
             val arrowAlpha = pos(view, "arrowAlpha") ?: return false
             val arrowLength = pos(view, "arrowLength") ?: return false
             val arrowHeight = pos(view, "arrowHeight") ?: return false
-            val arrowsPointLeft = OemReflection.readField(view, "arrowsPointLeft") as? Boolean ?: return false
             val isLeftPanel = OemReflection.readField(view, "isLeftPanel") as? Boolean ?: return false
+            if (loggedSides.add("panel" + isLeftPanel)) {
+                ModuleLog.debug("Free") {
+                    "PREDICTIVE_BACK_TILT_PANEL_" + (if (isLeftPanel) "left" else "right")
+                }
+            }
             val backgroundPaint = OemReflection.readField(view, "arrowBackgroundPaint") as? Paint ?: return false
             val arrowPaint = OemReflection.readField(view, "arrowPaint") as? Paint ?: return false
             val arrowPath = OemReflection.readField(view, "arrowPath") as? Path ?: return false
@@ -119,14 +122,11 @@ internal object PredictiveBackArrowTilt {
             canvas.drawPath(background, backgroundPaint)
 
             canvas.translate((backgroundWidth - arrowLength) / 2.0f, 0.0f)
-            // 与原实现一致：需要朝左时镜像画布；镜像空间里的旋转方向在屏幕上是反的。
-            val mirrored = !(arrowsPointLeft xor isLeftPanel)
-            if (mirrored) {
-                canvas.scale(-1.0f, 1.0f, 0.0f, 0.0f)
-                canvas.translate(-arrowLength, 0.0f)
-            }
-            // 外层（右面板）与内层（arrow 朝向）各可能镜像一次，两次抵消：
-            // 不论左右面板，局部空间里的旋转量都等于屏幕上的期望角度。
+            // 箭头路径本身朝左；两侧都统一镜像一次，保证「左缘朝右、右缘朝左」都指向屏幕内：
+            // 左面板只经过内层镜像 -> 朝右；右面板外层已镜像一次，再经内层镜像抵消 -> 朝左。
+            canvas.scale(-1.0f, 1.0f, 0.0f, 0.0f)
+            canvas.translate(-arrowLength, 0.0f)
+            // 旋转作用在镜像前的坐标上，水平镜像不改变纵向，因此 tilt 正负仍对应上/下。
             canvas.rotate(tilt, arrowLength / 2.0f, 0.0f)
 
             arrowPath.reset()
@@ -163,27 +163,38 @@ internal object PredictiveBackArrowTilt {
      * ColorOS 侧滑预览的重绘：底色贝塞尔 + 箭头位图，箭头按角度旋转。
      *
      * 原实现的箭头是 Bitmap 经 `getBackIconMatrix()` 落位，所以旋转要绕位图在视图里的中心，
-     * 不能直接绕画布原点。左右两侧的箭头朝向相反，按 `position` 取反号（实测校准）。
+     * 不能直接绕画布原点。左右两侧原厂视图共用同一张朝左的位图，倾斜角两侧统一取同一个
+     * 符号；`position`（0=左窗口，1=右窗口）用于把箭头水平镜像到「指向屏幕内」，并且让
+     * 剪切以各自屏幕边缘为锚点（左右互为镜像），不参与倾斜角符号判定（按侧取反会让左缘的
+     * 上下方向反向）。
      */
     fun drawVendorTilted(view: View, canvas: Canvas): Boolean {
         val tilt = frame()
-        if (kotlin.math.abs(tilt) < 0.75f) return false
         return runCatching {
             val bezierPaint = OemReflection.readField(view, "bezierPaint") as? Paint ?: return false
             val borderPaint = OemReflection.readField(view, "borderPaint") as? Paint ?: return false
             val iconPaint = OemReflection.readField(view, "iconPaint") as? Paint ?: return false
             val calculator = OemReflection.callNoArg(view, "getBezierCalculator") ?: return false
             val path = OemReflection.callNoArg(calculator, "getPath") as? Path ?: return false
-            val position = OemReflection.readField(view, "position") as? Int ?: 0
+            val position = OemReflection.readField(view, "position") as? Int ?: return false
 
             canvas.save()
-            // 阴影跟随：按方向对整块预览做纵向剪切（不是旋转）。
-            // 边缘 x=0 不动，越靠里的部分按方向抬/压，形状仍然贴着屏幕边缘。
-            val strength = (tilt / 45f) * SHEAR_RATIO
-            val shear = if (position == 0) -strength else strength
+            // 阴影跟随：按方向对整块预览做纵向剪切（不是旋转），但剪切必须以各自的
+            // 屏幕边缘为锚点，并且左右互为镜像：
+            //   左缘（position=0，局部 x=0 即屏幕边缘）：y' = y + shear * x
+            //   右缘（position=1，局部 x=width 即屏幕边缘）：y' = y + shear * (width - x)
+            // 旧写法两侧都用 y' = y + shear * x：右缘整块被平移 shear*width，且左右箭头的
+            // 斜切方向并不互为镜像，倾斜时两侧箭头看起来像两种不同外观。改成边缘锚定后，
+            // 左右画布变换互为关于视图中线的镜像，箭头只剩指向屏幕内的水平朝向差异。
+            val shear = (tilt / 45f) * SHEAR_RATIO
             if (shear != 0f) {
                 val lean = android.graphics.Matrix()
-                lean.setSkew(0f, shear)
+                if (position == 0) {
+                    lean.setSkew(0f, shear)
+                } else {
+                    lean.setSkew(0f, -shear)
+                    lean.postTranslate(0f, shear * view.width.toFloat())
+                }
                 canvas.concat(lean)
             }
             canvas.drawPath(path, bezierPaint)
@@ -191,18 +202,48 @@ internal object PredictiveBackArrowTilt {
 
             val state = OemReflection.readField(view, "gestureState") as? Int ?: -1
             val icon = OemReflection.readField(view, "backIcon") as? android.graphics.Bitmap
+            var mirrored = false
             if ((state == 1 || state == 2) && icon != null && !icon.isRecycled) {
                 val matrix = OemReflection.callNoArg(calculator, "getBackIconMatrix")
                     as? android.graphics.Matrix ?: return false
                 val bounds = android.graphics.RectF(0f, 0f, icon.width.toFloat(), icon.height.toFloat())
                 matrix.mapRect(bounds)
-                // 左缘（position=0）箭头朝右，上抬要逆时针；右缘反之。
-                canvas.rotate(if (position == 0) -tilt else tilt, bounds.centerX(), bounds.centerY())
+                // 原厂位图（navbar_side_gesture_back，已从 SystemUI.apk 解码核对）本地朝左。
+                // SideGestureViewManager 字节码：navLeftView position=0 放在 x=0（左缘），
+                // navRightView position=1 放在 x=screenWidth-width（右缘）。原厂 LTR 下矩阵不旋转，
+                // 两侧都画朝左：右缘朝内（正常），左缘朝外（bug）。这里统一强制指向屏幕内：
+                // 左缘（0）朝右，右缘（1）朝左。RTL 下矩阵 preRotate(180°) 把本地朝左映射成朝右，
+                // 所以用矩阵映射本地箭头向量 (-1,0) 判断当前屏幕朝向，而不是硬编码。
+                val baseDirection = floatArrayOf(-1f, 0f)
+                matrix.mapVectors(baseDirection)
+                val basePointsRight = baseDirection[0] > 0f
+                val wantRight = position == 0
+                val mirror = basePointsRight != wantRight
+                mirrored = mirror
+                if (loggedSides.add("vendor" + position)) {
+                    ModuleLog.debug("Free") {
+                        "PREDICTIVE_BACK_TILT_VENDOR_SIDE_p" + position +
+                            "_ld" + view.layoutDirection +
+                            "_baseRight" + basePointsRight +
+                            "_mirror" + mirror
+                    }
+                }
+                // 先调用 scale 再 rotate：Canvas 预连接顺序等价于位图先旋转再水平镜像。
+                // 水平镜像只翻转 x 不改纵向，所以纵向倾斜符号取决于旋转前（基准）的朝向：
+                // 朝右的箭头需用 -tilt（顺时针会让上滑变向下），朝左的箭头直接用 tilt。
+                if (mirror) {
+                    canvas.scale(-1f, 1f, bounds.centerX(), bounds.centerY())
+                }
+                val rotation = if (basePointsRight) -tilt else tilt
+                canvas.rotate(rotation, bounds.centerX(), bounds.centerY())
                 canvas.drawBitmap(icon, matrix, iconPaint)
             }
             canvas.restore()
-            if (loggedFrames.add((tilt / 5f).toInt() * 5f + 1000f)) {
-                ModuleLog.debug("Free") { "PREDICTIVE_BACK_TILT_VENDOR_" + tilt.toInt() + "_p" + position }
+            if (loggedFrames.add((tilt / 5f).toInt() * 5f + 1000f + position * 100f)) {
+                ModuleLog.debug("Free") {
+                    "PREDICTIVE_BACK_TILT_VENDOR_" + tilt.toInt() + "_p" + position +
+                        (if (mirrored) "_m" else "_n")
+                }
             }
             true
         }.getOrElse {
@@ -213,6 +254,9 @@ internal object PredictiveBackArrowTilt {
 
     /** 每档角度只打一行，避免手势期间刷屏。 */
     private val loggedFrames = java.util.concurrent.ConcurrentHashMap.newKeySet<Float>()
+
+    /** 每个面板/左右窗口只打一行侧别日志，确认 position 与镜像映射。 */
+    private val loggedSides = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     private fun pos(view: View, name: String): Float? {
         val animated = OemReflection.readField(view, name) ?: return null

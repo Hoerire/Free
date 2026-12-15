@@ -1,10 +1,14 @@
 package io.github.hoerire.free.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -18,10 +22,10 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import io.github.hoerire.free.config.StatusTickerIconMode
 import io.github.hoerire.free.apps.SelectableEntry
 import io.github.hoerire.free.config.OutsideTapCloseMode
@@ -45,7 +49,65 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
+import kotlin.math.abs
+
+/**
+ * 标签切换的过渡参数（只作用于一级标签之间的切换，不影响栈内二级页的 [PageStackHost] 转场）。
+ */
+private object TabSwitchSpec {
+    /** 相邻标签点击切换的基础时长（毫秒）。 */
+    const val BASE_MS = 260
+
+    /** 每多跨一个标签增加的时长：跨多页时中间页也能看清，而不是一闪而过。 */
+    const val PER_PAGE_MS = 55
+
+    /** 跨多页切换的时长上限，避免从首页点到系统页等太久。 */
+    const val MAX_MS = 420
+}
+
+/**
+ * 把拖动进度（0..last 的连续小数页码）同步到 pager。
+ *
+ * 用 [PagerState.scrollToPage] 直接设置分数位置，而不是 animateScrollToPage：
+ * 手指移动多少，页面就连续走多少，不会按区域一格一格重启整页缓动动画。
+ * 松手后再由 [launchPagerAnimation] 做唯一一次落定动画。
+ */
+private suspend fun scrollPagerToProgress(pagerState: PagerState, position: Float) {
+    val last = FreeTab.entries.lastIndex
+    if (last <= 0) return
+    val clamped = position.coerceIn(0f, last.toFloat())
+    var page = clamped.toInt().coerceIn(0, last)
+    var fraction = clamped - page
+    // scrollToPage 要求分数偏移在 -0.5..0.5：超过半页就换成下一页的负偏移，保持连续。
+    if (fraction > 0.5f && page < last) {
+        page += 1
+        fraction -= 1f
+    }
+    pagerState.scrollToPage(
+        page = page,
+        pageOffsetFraction = fraction.coerceIn(-0.5f, 0.5f),
+    )
+}
+
+/**
+ * 底栏拖动切换的会话状态。
+ *
+ * 同一时间只允许一个 pager 驱动协程（单次切页 / 区域切换 / 松手落定共用同一个动画入口）：
+ * 新操作会递增 [generation] 并取消 [pagerJob]，旧协程发现代数不匹配就不再回写状态。
+ * [scrubActive] 在拖动开始到松手提交之间为 true，期间 settledPage 收集器不记历史、
+ * 不改 tabIndex；区域切换只更新选中态，页面位置由 [progressChannel] + [driveJob]
+ * 按手指连续进度直接驱动（合流通道只保留最新进度，不会积压滞后）。
+ * 历史等松手后按「起点 -> 落点」记一次。
+ * [scrubOrigin] 是本次拖动开始时的逻辑标签序号，用来在松手时只记一次返回历史。
+ */
+private class TabScrubController {
+    var generation = 0
+    var pagerJob: Job? = null
+    var scrubActive = false
+    var scrubOrigin = -1
+    var progressChannel: Channel<Float>? = null
+    var driveJob: Job? = null
+}
 
 /**
  * 应用内的页面路由标识。
@@ -185,11 +247,10 @@ internal fun FreeNavHost(
     // 隐藏图标（系统相关 → 状态图标 → 隐藏图标）。
     onHiddenStatusIconsChange: (List<String>) -> Unit,
     onLongPressMuteChange: (Boolean) -> Unit,
-    onPredictiveBackEnabledChange: (Boolean) -> Unit,
     onPredictiveBackModeChange: (PredictiveBackMode) -> Unit,
     onPredictiveBackSwipeDistanceDpChange: (Int) -> Unit,
     onPredictiveBackTiltChange: (Boolean) -> Unit,
-    onDesktopSwipePanelChange: (Boolean) -> Unit,
+    onPredictiveBackDesktopChange: (Boolean) -> Unit,
     onZoomExcludedChange: (List<String>) -> Unit,
     onPanelHiddenChange: (List<String>) -> Unit,
     onRadialInteractionEnabledChange: (Boolean) -> Unit,
@@ -225,6 +286,9 @@ internal fun FreeNavHost(
     // 当前标签存序号：枚举本身也能进 Bundle，但序号不依赖序列化细节，恢复更稳。
     var tabIndex by rememberSaveable { mutableIntStateOf(0) }
     val tab = FreeTab.of(tabIndex)
+    // 标签内容的可保存状态（滚动位置等）统一由外壳持有：pager 会把远处页面移出组合，
+    // holder 留在外壳里，切回来时才能恢复各标签原来的滚动位置。
+    val tabStates = rememberSaveableStateHolder()
     // 每条标签各自持有栈与转场：pager 会同时组合相邻页，必须按页取自己那一份。
     val stacks = listOf(homeStack, gestureStack, zoomStack, notificationsStack, enhanceStack)
     val transitions =
@@ -270,34 +334,190 @@ internal fun FreeNavHost(
                 tabHistory.add(from)
             }
         }
+    // 底栏选中色用的序号，与逻辑标签 tabIndex 分开：
+    // 手指在底栏上滑动时跟随「手指所在标签区域」立即变化，不用等 settledPage；
+    // 点击底栏 / 返回切页时和 tabIndex 一起提前指向目标页，保持“选中色即时生效”。
+    var tabBarIndex by remember { mutableIntStateOf(tabIndex) }
+    // 程序化翻页（点击 / 返回 / 底栏区域切换 / 松手落定）的目标页；-1 表示当前没有程序化翻页。
+    // 程序化动画跨多页时会经过中间页，这段时间不能被 currentPage 带偏。
+    var programmaticScrollTarget by remember { mutableIntStateOf(-1) }
+    // 底栏拖动切换的会话状态（代数、驱动协程、拖动中标记、拖动起点标签）。
+    val scrubController = remember { TabScrubController() }
     LaunchedEffect(pagerState) {
+        launch {
+            snapshotFlow { pagerState.currentPage }.collect { page ->
+                // 拖动期间选中态由手指区域直接驱动，程序化翻页期间由目标驱动；
+                // 其余时候（手指在内容区滑页）currentPage 实时跟选中色。
+                if (programmaticScrollTarget == -1 && !scrubController.scrubActive) {
+                    tabBarIndex = page
+                }
+            }
+        }
         snapshotFlow { pagerState.settledPage }.collect { page ->
+            // 底栏拖动/落定期间由拖动逻辑统一提交一次历史与 tabIndex；
+            // 这里跳过，免得经过的中间页被记成多次切页。
+            if (scrubController.scrubActive) return@collect
             // 点击切页与返回已经在切换那一刻写过 tabIndex；这里只剩「手指滑页」这一种。
             if (page != tabIndex) {
                 pushTabHistory(tabIndex)
                 tabIndex = page
             }
+            // 落定后底栏选中态与当前页对齐（也兜住程序化动画被打断的情况）。
+            tabBarIndex = page
         }
     }
     val pagerScope = rememberCoroutineScope()
     // 当前标签的最新值：切换用的 lambda 是 remember 住的，直接捕获 tabIndex 会一直读到旧值。
     val currentTabIndex by rememberUpdatedState(tabIndex)
+    // 启动一次唯一的程序化翻页动画：先递增代数并取消旧协程，旧协程的 finally 因代数不匹配
+    // 不再回写状态。点击、区域切换、松手落定都走这里，保证同一时间只有一个 pager 动画。
+    val launchPagerAnimation: (Int) -> Unit =
+        remember(pagerScope, pagerState) {
+            { targetIndex ->
+                val target = targetIndex.coerceIn(0, FreeTab.entries.lastIndex)
+                scrubController.generation += 1
+                val generation = scrubController.generation
+                scrubController.pagerJob?.cancel()
+                programmaticScrollTarget = target
+                // 固定时长的缓出动画：单页切换轻快，跨多页时按距离略延长但不拖沓。
+                val distance = abs(target - pagerState.currentPage).coerceAtLeast(1)
+                val durationMs =
+                    (TabSwitchSpec.BASE_MS + TabSwitchSpec.PER_PAGE_MS * (distance - 1))
+                        .coerceAtMost(TabSwitchSpec.MAX_MS)
+                val job =
+                    pagerScope.launch {
+                        try {
+                            pagerState.animateScrollToPage(
+                                page = target,
+                                animationSpec =
+                                    tween(
+                                        durationMillis = durationMs,
+                                        easing = FastOutSlowInEasing,
+                                    ),
+                            )
+                        } finally {
+                            // 连续点击 / 切换打断时旧协程可能晚一步收尾：
+                            // 只有代数与目标都还是本次的，才清理回写。
+                            if (
+                                scrubController.generation == generation &&
+                                    programmaticScrollTarget == target
+                            ) {
+                                programmaticScrollTarget = -1
+                                tabBarIndex = pagerState.currentPage
+                            }
+                        }
+                    }
+                scrubController.pagerJob = job
+            }
+        }
     // 切标签：**先**把 tabIndex 写成目标页（底栏配色、页面状态立刻跟上），再让 pager 播动画。
     // 之前只在 settledPage 回写，选中色要等整段翻页动画跑完才变，看起来像“更新很慢”。
     // recordHistory=false 是返回键路径：那条路自己出栈，不该再记一笔。
     val switchTab: (FreeTab, Boolean) -> Unit =
-        remember(pagerScope, pagerState, pushTabHistory) {
+        remember(pagerScope, pagerState, pushTabHistory, launchPagerAnimation) {
             { target, recordHistory ->
                 val from = currentTabIndex
                 if (target.ordinal != from) {
                     if (recordHistory) pushTabHistory(from)
                     tabIndex = target.ordinal
-                    pagerScope.launch { pagerState.animateScrollToPage(target.ordinal) }
+                    tabBarIndex = target.ordinal
+                    // 新的切页会打断正在进行的底栏拖动或上一次切页动画。
+                    scrubController.driveJob?.cancel()
+                    scrubController.driveJob = null
+                    scrubController.progressChannel?.close()
+                    scrubController.progressChannel = null
+                    scrubController.scrubActive = false
+                    scrubController.scrubOrigin = -1
+                    launchPagerAnimation(target.ordinal)
                 }
             }
         }
-    // 点底栏滚到对应页；滑动切页由 pager 自己处理，settledPage 回写 tabIndex。
+    // 点底栏滚到对应页；滑动切页由 pager 自己处理，currentPage 跟选中色、settledPage 回写 tabIndex。
     val selectTab: (FreeTab) -> Unit = remember(switchTab) { { target -> switchTab(target, true) } }
+    // 在悬浮底栏上横向拖动：按「手指所在标签区域」绝对映射切换，而不是累积位移滚动 pager。
+    // 进入不同区域时立刻更新选中态；页面位置不按区域整页跳，而是由手指 x 映射出的连续
+    // 页面进度直接驱动（scrollToPage 分数位置），跟手平滑；松手时再平滑落定到手指最后
+    // 所在区域，并按「起点 -> 最终落点」只记一次返回历史。
+    // 回调每次重组新建即可：FreeTabBar 内部用 rememberUpdatedState 保证读到最新值。
+    val onTabScrubStart: () -> Unit = {
+        val origin = tabIndex.coerceIn(0, FreeTab.entries.lastIndex)
+        scrubController.generation += 1
+        scrubController.pagerJob?.cancel()
+        scrubController.pagerJob = null
+        // 兜底取消上一次拖动的连续驱动（正常已在松手时停掉）。
+        scrubController.driveJob?.cancel()
+        scrubController.driveJob = null
+        scrubController.progressChannel?.close()
+        scrubController.scrubActive = true
+        scrubController.scrubOrigin = origin
+        // 进入拖动：取消程序化目标，选中态由手指区域直接驱动，并立即与逻辑标签对齐。
+        programmaticScrollTarget = -1
+        tabBarIndex = origin
+        val channel = Channel<Float>(capacity = Channel.CONFLATED)
+        scrubController.progressChannel = channel
+        scrubController.driveJob = pagerScope.launch {
+            for (position in channel) {
+                scrollPagerToProgress(pagerState, position)
+            }
+        }
+    }
+    // pager 是否还需要朝 target 动一次：已经在朝同一目标动画，或已停在该页且没有位移/惯性时不重复启动。
+    val pagerNeedsMoveTo: (Int) -> Boolean = { target ->
+        when {
+            programmaticScrollTarget == target -> false
+            programmaticScrollTarget != -1 -> true
+            pagerState.currentPage != target -> true
+            pagerState.currentPageOffsetFraction != 0f -> true
+            pagerState.isScrollInProgress -> true
+            else -> false
+        }
+    }
+    // 手指进入某个标签区域：只有区域序号变化才会调用这里。
+    val onTabScrubTarget: (Int) -> Unit = { rawTarget ->
+        if (scrubController.scrubActive) {
+            val target = rawTarget.coerceIn(0, FreeTab.entries.lastIndex)
+            // 选中蓝与页面状态仍按手指所在区域立刻切换；页面位置交给连续进度驱动，
+            // 这里不再启动整页动画，避免每跨一个区域就重播一次缓动过场。
+            if (target != tabIndex) {
+                tabIndex = target
+            }
+            tabBarIndex = target
+        }
+    }
+    // 手指在底栏上连续移动时上报页面进度（0..last 的小数）：直接驱动 pager 的分数位置。
+    val onTabScrubProgress: (Float) -> Unit = { rawPosition ->
+        if (scrubController.scrubActive) {
+            val last = FreeTab.entries.lastIndex.toFloat()
+            scrubController.progressChannel?.trySend(rawPosition.coerceIn(0f, last))
+        }
+    }
+    // 松手 / 手势取消：最终选中态停在手指最后所在的区域；历史只在这里记一次。
+    val onTabScrubEnd: (Int) -> Unit = { rawTarget ->
+        if (scrubController.scrubActive) {
+            val target = rawTarget.coerceIn(0, FreeTab.entries.lastIndex)
+            // 先停掉拖动期的连续驱动，再由唯一一次落定动画从当前分数位置平滑收尾。
+            scrubController.driveJob?.cancel()
+            scrubController.driveJob = null
+            scrubController.progressChannel?.close()
+            scrubController.progressChannel = null
+            val current = tabIndex
+            if (target != current) {
+                tabIndex = target
+                tabBarIndex = target
+                launchPagerAnimation(target)
+            } else if (pagerNeedsMoveTo(target)) {
+                tabBarIndex = target
+                launchPagerAnimation(target)
+            }
+            val origin = scrubController.scrubOrigin
+            scrubController.scrubOrigin = -1
+            // 与点击切标签一致：只在最终落点不同于起点时入栈一次，中间经过的标签不记历史。
+            if (origin >= 0 && target != origin) pushTabHistory(origin)
+            tabIndex = target
+            tabBarIndex = target
+            scrubController.scrubActive = false
+        }
+    }
 
     // 控制页的这三个入口指向一级标签：点击等同切标签；压进标签栈会与标签根页重复。
     val navigateToSystemEnhance: () -> Unit = remember(selectTab) { { selectTab(FreeTab.Enhance) } }
@@ -391,6 +611,8 @@ internal fun FreeNavHost(
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier.fillMaxSize(),
+                // 预组合左右相邻页：开始拖动/点击时邻页已经布局好，不会在手指下才临时组合出空白帧。
+                beyondViewportPageCount = 1,
             ) { page ->
                 val pageTab = FreeTab.entries[page]
                 // 每个标签各自处理“弹二级页”：条件与它自己的栈绑定，不会误判到别的标签。
@@ -403,7 +625,12 @@ internal fun FreeNavHost(
                         forward = false,
                     )
                 }
-                FreeTabContent(tab = pageTab, modifier = Modifier.fillMaxSize()) {
+                // 标签过渡只交给 pager 做横向滑动，不再给页面叠加缩放/透明度。
+                // 之前对每页做 0.96 缩小与 0.80 淡出，会让相邻两页各自的边缘向中心收缩，
+                // 拖动时在页间露出一条透出窗口底色的竖缝/灰线；纯位移时两页边缘始终贴合，
+                // 手指跟手、无空白帧，也不需要额外的绘制层。
+                val pageTransitionModifier = Modifier.fillMaxSize()
+                FreeTabContent(tab = pageTab, states = tabStates, modifier = pageTransitionModifier) {
                 PageStackHost(
                     stack = stacks[page],
                     state = transitions[page],
@@ -491,11 +718,10 @@ internal fun FreeNavHost(
                                 onBack = backToHomeTab,
                                 onExternalHandleEnabledChange = onExternalHandleEnabledChange,
                                 onNavigateToDragUnlock = navigateToDragUnlock,
-                                onPredictiveBackEnabledChange = onPredictiveBackEnabledChange,
                                 onPredictiveBackModeChange = onPredictiveBackModeChange,
                                 onPredictiveBackSwipeDistanceDpChange = onPredictiveBackSwipeDistanceDpChange,
                                 onPredictiveBackTiltChange = onPredictiveBackTiltChange,
-                                onDesktopSwipePanelChange = onDesktopSwipePanelChange,
+                                onPredictiveBackDesktopChange = onPredictiveBackDesktopChange,
                                 onNavigateToPanelHidden = navigateToPanelHidden,
                                 // 贴边浮标整组已从「灵动小窗」搬进本页，回调与路由一并接过来。
                                 onFloatKeepAliveChange = onFloatKeepAliveChange,
@@ -695,7 +921,14 @@ internal fun FreeNavHost(
                 exit = fadeOut() + slideOutVertically { it },
                 modifier = Modifier.align(Alignment.BottomCenter),
             ) {
-                FreeTabBar(selected = tab, onSelect = selectTab)
+                FreeTabBar(
+                    selected = FreeTab.of(tabBarIndex),
+                    onSelect = selectTab,
+                    onScrubStart = onTabScrubStart,
+                    onScrubTarget = onTabScrubTarget,
+                    onScrubProgress = onTabScrubProgress,
+                    onScrubEnd = onTabScrubEnd,
+                )
             }
         }
     }

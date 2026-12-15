@@ -1,10 +1,14 @@
 package io.github.hoerire.free
 
 import android.app.Application
+import android.util.Log
 import io.github.hoerire.free.apps.LauncherAppRepository
 import io.github.hoerire.free.bubble.CloneCatalogRepository
 import io.github.hoerire.free.apps.SidebarEntryRepository
 import io.github.hoerire.free.framework.FrameworkConnectionRepository
+import io.github.hoerire.free.log.ModuleLog
+import io.github.hoerire.free.log.ModuleLogStore
+import io.github.hoerire.free.log.VerboseLog
 import io.github.hoerire.free.update.UpdateChecker
 
 class FreeApplication : Application() {
@@ -24,6 +28,14 @@ class FreeApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // 应用进程自己的 ModuleLog 出口：始终保持 logcat 输出；
+        // 仅诊断模式开启时才写入本地日志文件，关闭时不做格式化与落盘。
+        ModuleLog.attach { priority, code, throwable ->
+            Log.println(priority, "Free", code + (throwable?.let { " | " + it } ?: ""))
+            if (VerboseLog.enabled) {
+                ModuleLogStore.submitLocal(this, priority, code, throwable)
+            }
+        }
         frameworkConnectionRepository = FrameworkConnectionRepository(this).also { it.start() }
         sidebarEntryRepository = SidebarEntryRepository(this)
         launcherAppRepository = LauncherAppRepository(this).also { it.refresh() }

@@ -37,6 +37,7 @@ internal class ColorOsAllAppsEndpoint(
     private val configuration: ProcessConfiguration,
     private val visualTarget: () -> ColorOsSidebarVisualTarget?,
     private val log: (Int, String, Throwable?) -> Unit,
+    private val auto: io.github.hoerire.free.apps.SidebarAutoMapResult? = null,
 ) {
     /** 一次会话的推进顺序；只有 Loaded 能开窗，只有 OnScreen 能提交，其余状态收到对应交易码一律忽略。 */
     private enum class Phase { Loading, Loaded, Revealing, OnScreen, Live }
@@ -54,6 +55,7 @@ internal class ColorOsAllAppsEndpoint(
     private var outcome: Pair<String, Int>? = null
     private var disposed = false
     private var lastFailureAt = -LOG_INTERVAL_MS
+    private var lastNativeState: String? = null
 
     private val pulse = Runnable { advance() }
     private val relist = Runnable { safely { session?.content?.refresh() } }
@@ -87,7 +89,7 @@ internal class ColorOsAllAppsEndpoint(
         environment.observe { if (!environment.isGestureAllowed()) cancel() }
         configuration.observe(settingsListener)
         // 首帧之前先把「收藏 + 最近」算好，否则面板会先闪一下原厂列表。
-        // 延后 2s 是等 ToolEntryHelper / ToolProxy 初始化完，工具类条目才不会缺。
+        // 延后 2s 是等工具助手与工具代理初始化完，工具类条目才不会缺。
         main.postDelayed({
             if (!disposed) FavoriteGroupInjector.prepareAsync(service, loader, force = true)
         }, 2_000L)
@@ -100,18 +102,111 @@ internal class ColorOsAllAppsEndpoint(
         finish(current, SidebarProtocol.ABORTED)
     }
 
+    /**
+     * 原生全部应用面板显示态（PanelAutoMap 解析出的 allAppsState）在模块会话期间属于危险切换：
+     * 宿主 v0 内联创建后会延迟自动播放原生面板动画并把原生侧栏窗口盖在模块 FreeAllApps 窗口上，
+     * 暴露原厂未过滤数据。拦截该状态 setter，不执行 proceed，让原生窗口保持隐藏。
+     */
+    fun shouldSuppressNativeState(state: String?): Boolean {
+        if (disposed || state == null) return false
+        if (session == null) return false
+        val expected = auto?.panel?.mainPanel?.allAppsState ?: return false
+        return state == expected
+    }
+
+    fun onNativeStateSuppressed(state: String?) {
+        val current = session ?: return
+        val context =
+            "_PHASE_" + current.phase.name +
+                "_MAIN_" + (current.content?.nativeStateName() ?: "UNSET")
+        log(Log.INFO, "ALL_APPS_NATIVE_STATE_SUPPRESSED_" + (state ?: "NULL") + context, null)
+    }
+
     fun onNativeSidebarState(state: String?) {
-        // 原生侧栏一旦转成显示状态，两套面板会同时叠在屏幕上，只能让模块窗口退场。
-        if (state != "FLOAT_BAR_SHOWING") cancel()
+        val current = session
+        val expected = auto?.panel?.mainPanel?.allAppsState
+        val main = current?.content?.nativeStateName() ?: "UNSET"
+        val attached = current?.content?.hostAttached() ?: false
+        val context =
+            "_PHASE_" + (current?.phase?.name ?: "NONE") +
+                "_MAIN_" + main +
+                "_EXPECT_" + (expected ?: "-") +
+                "_ATTACHED_" + attached
+        if (state != lastNativeState) {
+            lastNativeState = state
+            log(Log.INFO, "ALL_APPS_NATIVE_STATE_" + (state ?: "NULL") + context, null)
+        }
+        if (current == null || state == null) return
+        // 浮标显示：原生侧栏处于收起态。
+        if (state == "FLOAT_BAR_SHOWING") return
+        // allAppsState 已在 hook 层被拦截（shouldSuppressNativeState）；若仍到这里说明原生窗口真的
+        // 显示了全部应用面板，不能当成隐藏态放行，也不让两套面板并存。
+        log(Log.WARN, "ALL_APPS_NATIVE_STATE_CANCEL_" + state + context, null)
+        cancel()
+    }
+
+    /** 适配器通知方法的挂钩转发入口（观察者类是抽象类时用）。 */
+    fun onAdapterDataChanged(adapter: Any?) {
+        if (disposed || adapter == null) return
+        val current = session
+        val content = current?.content
+        if (current == null || content == null) return
+        val action = {
+            safely {
+                if (session === current) content.onAdapterMutated(adapter, "NOTIFY")
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) action() else main.post(action)
     }
 
     fun onAdapterCreated(view: Any?, adapter: Any?) {
         val current = session ?: return
         if (adapter == null || current.content?.view !== view) return
         val content = current.content ?: return
+        // 宿主 getAllAppAdapter 是每次新建适配器的工厂：等调用方同步 setAdapter 后，
+        // 再确认它确实是面板 RecyclerView 上挂载的适配器，避免绑定到未显示的临时实例。
+        main.post {
+            if (session !== current) return@post
+            if (current.boundAdapter === adapter) return@post
+            if (!content.isAdapterAttached(adapter)) return@post
+            bindAdapter(current, adapter)
+        }
+    }
+
+    private fun bindAdapter(current: Session, adapter: Any) {
+        if (session !== current || current.boundAdapter === adapter) return
+        val content = current.content ?: return
+        current.boundAdapter = adapter
+        main.removeCallbacks(current.bindRetry)
         content.bindAdapter(adapter) { tool, execute ->
             safely { chooseEntry(current, tool, execute) }
         }
+    }
+
+    /** 主动通过 AllAppPanelView 的 adapter getter 取已存在的 adapter（含 :ui 进程重启后的会话）。 */
+    private fun bindExistingAdapter(current: Session) {
+        if (session !== current || current.boundAdapter != null) return
+        val content = current.content ?: return
+        val adapter = runCatching { content.existingAdapter() }.getOrNull()
+        if (adapter != null) bindAdapter(current, adapter)
+    }
+
+    /** 适配器创建可能晚于 prepare 且错过 hook：按递增间隔轮询 existingAdapter，直到绑定成功或次数用尽。 */
+    private fun bindFallback(current: Session) {
+        if (session !== current) return
+        bindExistingAdapter(current)
+        if (current.boundAdapter != null) return
+        val attempt = current.bindAttempt
+        if (attempt >= BIND_FALLBACK_DELAYS_MS.size) {
+            log(
+                Log.WARN,
+                "ALL_APPS_BIND_FALLBACK_EXHAUSTED_PHASE_" + current.phase.name,
+                null,
+            )
+            return
+        }
+        current.bindAttempt = attempt + 1
+        main.postDelayed(current.bindRetry, BIND_FALLBACK_DELAYS_MS[attempt])
     }
 
     fun dispose() {
@@ -213,6 +308,22 @@ internal class ColorOsAllAppsEndpoint(
     private fun onWindowShown(current: Session) {
         // 入场动画走完才算 SHOWN；期间会话可能已被取消，用对象身份挡住迟到回调。
         if (session !== current || current.phase != Phase.Revealing) return
+        // 窗口真正显示后以面板视图树里实际挂载的 RecyclerView 适配器为准再核对/绑定一次，
+        // 确保 :ui 冷启动/重启或宿主重建适配器后的会话都绑定到可见适配器。
+        val content = current.content
+        val attached = runCatching { content?.existingAdapter() }.getOrNull()
+        if (attached != null && attached !== current.boundAdapter) {
+            bindAdapter(current, attached)
+        }
+        if (current.boundAdapter == null) {
+            bindExistingAdapter(current)
+            if (current.boundAdapter == null) {
+                current.bindAttempt = 0
+                main.postDelayed(current.bindRetry, 150L)
+            }
+        } else {
+            content?.onPanelShown()
+        }
         current.phase = Phase.OnScreen
         send(current.reply, current.id, SidebarProtocol.SHOWN)
     }
@@ -273,16 +384,19 @@ internal class ColorOsAllAppsEndpoint(
     }
 
     private fun prepare(id: String, deadline: Long, reply: Messenger) {
-        // 视觉目标要最先取：它可能还在解析，取不到就没有创建内容的依据。
-        val target = visualTarget() ?: return reject(reply, id)
         if (session != null || !environmentAllowed()) return reject(reply, id)
         if (!SidebarProtocol.isValidDeadline(deadline, SystemClock.uptimeMillis(), SidebarProtocol.PREPARE_TIMEOUT_MS)) {
             return reject(reply, id)
         }
+        // 视觉目标缺失属于宿主能力不可用，且此时还没创建会话/窗口：回 CLEANED 让调用方走
+        // Effect.Fallback（内建面板）；回 ABORTED 会被当成环境变化直接 Abandoned。
+        val target = visualTarget() ?: return send(reply, id, SidebarProtocol.CLEANED)
         val next = Session(id, deadline, reply)
         session = next
         arm(next)
-        next.content = ColorOsAllAppsContent(loader, target)
+        next.content = ColorOsAllAppsContent(loader, target, auto)
+        next.content?.existingAdapter()?.let { bindAdapter(next, it) }
+        if (next.boundAdapter == null) bindFallback(next)
         advance()
     }
 
@@ -338,7 +452,15 @@ internal class ColorOsAllAppsEndpoint(
         val content = current.content ?: return
         if (!content.ready()) return
         if (!content.sidebarHidden()) {
-            finish(current, SidebarProtocol.ABORTED)
+            // 面板尚未显示给用户，宿主状态不允许时按「能力暂不可用」回 CLEANED 走兜底，
+            // 不能回 ABORTED（会被客户端当成环境变化直接 Abandoned，连内建面板都没有）。
+            log(
+                Log.INFO,
+                "ALL_APPS_PROMOTE_STATE_" + (content.nativeStateName() ?: "UNSET") +
+                    "_EXPECT_" + (auto?.panel?.mainPanel?.allAppsState ?: "-"),
+                null,
+            )
+            finish(current, SidebarProtocol.CLEANED)
             return
         }
         content.startLoading()
@@ -362,6 +484,7 @@ internal class ColorOsAllAppsEndpoint(
         current.handoff.cancel()
         current.deferredTool = null
         main.removeCallbacks(current.toolWatchdog)
+        main.removeCallbacks(current.bindRetry)
         main.removeCallbacks(pulse)
         main.removeCallbacks(relist)
         var clean = true
@@ -423,13 +546,17 @@ internal class ColorOsAllAppsEndpoint(
         val toolWatchdog = Runnable { if (session === this) cancel() }
         val handoff = AllAppsActionHandoff()
         var content: ColorOsAllAppsContent? = null
+        var boundAdapter: Any? = null
         var window: ColorOsAllAppsWindow? = null
         var deathHooked = false
+        var bindAttempt = 0
+        val bindRetry = Runnable { bindFallback(this) }
         val death = IBinder.DeathRecipient { main.post { if (session === this) cancel() } }
     }
 
     private companion object {
         const val EDGE_PANEL_KEY = "edge_panel_toggle"
         const val LOG_INTERVAL_MS = 5_000L
+        val BIND_FALLBACK_DELAYS_MS = longArrayOf(60L, 150L, 350L, 700L, 1300L, 2200L)
     }
 }

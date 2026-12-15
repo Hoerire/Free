@@ -43,7 +43,10 @@ class ModuleMain : XposedModule() {
         io.github.hoerire.free.log.ModuleLog.attach { priority, code, throwable ->
             log(priority, TAG, code, throwable)
         }
+        // 无 root 日志导出：开启镜像，让 ModuleLog 已产出的日志转发到模块应用本地存储。
+        io.github.hoerire.free.log.LogMirror.enable(param.processName)
         io.github.hoerire.free.settings.ModuleRuntime.module = this
+        io.github.hoerire.free.settings.HookRuntimeFlag.active = true
         io.github.hoerire.free.log.ModuleLog.debug("Free") {
             "MODULE_LOG_ATTACHED_" + LogTag.of(param.processName)
         }
@@ -117,12 +120,13 @@ class ModuleMain : XposedModule() {
                     "_zx" + settings.zoomExcludedPackages.size +
                     // 按场景排除的条目总数（各场景相加）；为 0 即默认不排除。
                     "_sx" + settings.zoomSceneExcluded.values.sumOf { it.size } +
-                    // 返回手势·侧滑：页面总开关、侧滑链路开关与滑动距离（dp）。
-                    "_pb" + settings.predictiveBackEffective +
+                    // 返回手势·侧滑：侧滑链路开关与滑动距离（dp）。
                     "_pbSwipe" + settings.predictiveBackSwipeActive +
                     "_pbDp" + settings.predictiveBackSwipeDistanceDpEffective +
-                    // 侧滑手势（0 上滑切窗+下滑更多 / 3 上滑更多+下滑切窗 / 4 关闭）。
+                    // 侧滑手势（0 上滑切窗+下滑更多 / 3 上滑更多+下滑切窗 / 4 跟随系统）。
                     "_pbMode" + settings.predictiveBackMode.storedValue +
+                    // 桌面支持：返回手势在系统桌面是否也生效。
+                    "_pbDesktop" + settings.predictiveBackDesktopEffective +
                     // 气泡「只通知模式」：开启后气泡不接收触摸、到点直接消失。
                     "_noti" + settings.bubbleNoticeOnly +
                     // 接管全屏：SystemUI 侧拦截解锁时的全屏拉起，改用气泡呈现。

@@ -13,6 +13,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.Display
+import io.github.hoerire.free.log.LogMirror
 import java.util.concurrent.CopyOnWriteArraySet
 
 /**
@@ -88,8 +89,9 @@ internal class ModuleEnvironmentState(
     /** 所有者决定生命周期：挂在长期 Hook 上的与进程同寿，Service 里的必须在销毁时 close。 */
     fun start(owner: Context) {
         requireMainThread()
-        if (hostContext != null) return
         val host = owner.applicationContext ?: owner
+        runCatching { LogMirror.attachHostContext(host) }
+        if (hostContext != null) return
         hostContext = host
         try {
             attach(host)

@@ -54,11 +54,10 @@ internal fun SystemEnhanceScreen(
     onBack: () -> Unit,
     onExternalHandleEnabledChange: (Boolean) -> Unit,
     onNavigateToDragUnlock: () -> Unit,
-    onPredictiveBackEnabledChange: (Boolean) -> Unit,
     onPredictiveBackModeChange: (PredictiveBackMode) -> Unit,
     onPredictiveBackSwipeDistanceDpChange: (Int) -> Unit,
     onPredictiveBackTiltChange: (Boolean) -> Unit,
-    onDesktopSwipePanelChange: (Boolean) -> Unit,
+    onPredictiveBackDesktopChange: (Boolean) -> Unit,
     onNavigateToPanelHidden: () -> Unit,
     // 贴边浮标整组从「灵动小窗」搬到这里；它只跟模块总开关走，见下方 floatEnabled。
     onFloatKeepAliveChange: (Boolean) -> Unit,
@@ -110,11 +109,10 @@ internal fun SystemEnhanceScreen(
     }
     val goBack: () -> Unit = { if (page == SystemEnhancePage.Overview) onBack() else backOne() }
     val enabled = state.settingsEditable && state.settings.enabled
-    // 「手势相关」页：所有功能（含桌面手势与以后新增的）都跟最上面的「启用扩展」总闸走，
-    // 界面与行为一起停。
-    val gestureSub = enabled && state.settings.predictiveBackEnabled
-    // 「返回手势」选关闭时只停这条链路：方向提示、滑动距离跟着灰，其余功能不受影响。
-    val swipeSub = gestureSub && state.settings.predictiveBackMode != PredictiveBackMode.Disabled
+    // 「手势相关」页不再单独设总开关，返回手势这一组直接跟模块总开关走。
+    // 「返回手势」选「跟随系统」时，下方所有选项（方向提示、滑动距离、桌面支持）
+    // 一起置灰，界面与行为同步停用；选任一接管方案后按各自开关恢复可用。
+    val swipeSub = enabled && state.settings.predictiveBackMode != PredictiveBackMode.Disabled
     // 贴边浮标整组**不受小窗「启用交互」总闸管理**（只跟模块总开关走，与其它系统相关项一致）：
     // 它管的是窗口收成浮标之后怎么活、怎么画，关掉「启用交互」不影响这组开关。
     val floatEnabled = enabled
@@ -147,14 +145,14 @@ internal fun SystemEnhanceScreen(
                                 title = stringResource(R.string.external_handle_title),
                                 summary = stringResource(R.string.external_handle_summary),
                                 enabled = enabled,
-                                startAction = { PreferenceIcon(FreeIcons.UnfoldMore, enabled) },
+                                startAction = { PreferenceIcon(FreeIcons.NavBarImmersive, enabled) },
                             )
                             ArrowPreference(
                                 title = stringResource(R.string.predictive_back_title),
                                 summary = gestureEnhanceSummary(state),
                                 onClick = { navigateTo(SystemEnhancePage.PredictiveBack) },
                                 enabled = enabled,
-                                startAction = { PreferenceIcon(FreeIcons.Gesture, enabled) },
+                                startAction = { PreferenceIcon(FreeIcons.PredictiveBack, enabled) },
                             )
                             // 内容拖拽：按应用开启，默认关闭。参数（生效应用名单）在二级页。
                             ArrowPreference(
@@ -164,7 +162,7 @@ internal fun SystemEnhanceScreen(
                                 enabled = enabled,
                                 startAction = { PreferenceIcon(FreeIcons.LockOpen, enabled) },
                             )
-                            // 网速刷新与网络制式都收进这个二级页，总览只留一行入口。
+                            // 网速刷新收进这个二级页，总览只留一行入口。
                             ArrowPreference(
                                 title = stringResource(R.string.status_icons_title),
                                 summary = stringResource(R.string.status_icons_entry_summary),
@@ -432,42 +430,34 @@ internal fun SystemEnhanceScreen(
                 ) {
                     item(key = "predictiveBack") {
                         SettingsGroup(modifier = Modifier.fillMaxWidth()) {
-                            SwitchPreference(
-                                checked = state.settings.predictiveBackEnabled,
-                                onCheckedChange = onPredictiveBackEnabledChange,
-                                title = stringResource(R.string.predictive_back_enable_title),
-                                summary = stringResource(R.string.predictive_back_summary),
-                                enabled = enabled,
-                                startAction = { PreferenceIcon(FreeIcons.Gesture, enabled) },
-                            )
                             // 返回手势：模式 / 方向提示 / 滑动距离直接放在本页，不再单开二级页。
                             ListChoicePreference(
                                 title = stringResource(R.string.predictive_back_mode_title),
-                                icon = { PreferenceIcon(FreeIcons.SwapVert, gestureSub) },
+                                icon = { PreferenceIcon(FreeIcons.PredictiveBack, enabled) },
                                 selected = state.settings.predictiveBackMode,
                                 values = PredictiveBackMode.entries,
                                 valueText = { stringResource(predictiveBackModeLabelRes(it)) },
                                 onSelected = onPredictiveBackModeChange,
-                                enabled = gestureSub,
+                                enabled = enabled,
                                 description = stringResource(R.string.predictive_back_mode_summary),
                             )
-                            // 方向提示：返回手势的可选绘制；「返回手势」选「关闭」时没有可提示的对象。
+                            // 方向提示：返回手势的可选绘制；「返回手势」选「跟随系统」时一并置灰。
                             SwitchPreference(
                                 checked = state.settings.predictiveBackTilt,
                                 onCheckedChange = onPredictiveBackTiltChange,
                                 title = stringResource(R.string.predictive_back_tilt_title),
                                 summary = stringResource(R.string.predictive_back_tilt_summary),
-                                enabled = gestureSub && swipeSub,
+                                enabled = swipeSub,
                                 startAction = {
-                                    PreferenceIcon(FreeIcons.SwapVert, gestureSub && swipeSub)
+                                    PreferenceIcon(FreeIcons.SwapVert, swipeSub)
                                 },
                             )
-                            // 滑动距离只在返回手势开启时才有意义，关闭时置灰。
+                            // 滑动距离只在返回手势接管时才有意义，「跟随系统」时置灰。
                             RemoteDpSliderPreference(
                                 icon = FreeIcons.SwipeDown,
                                 confirmedValue = state.settings.predictiveBackSwipeDistanceDp,
                                 isUpdating = state.isUpdating,
-                                enabled = gestureSub && swipeSub,
+                                enabled = swipeSub,
                                 title = stringResource(R.string.predictive_back_swipe_distance_title),
                                 summary = stringResource(R.string.predictive_back_swipe_distance_summary),
                                 minDp = ModulePreferences.MIN_PREDICTIVE_BACK_SWIPE_DISTANCE_DP,
@@ -477,14 +467,17 @@ internal fun SystemEnhanceScreen(
                                 onPreviewChange = {},
                                 onCommit = onPredictiveBackSwipeDistanceDpChange,
                             )
-                            // 桌面手势：本页的一项，跟最上面的「启用扩展」总闸走（界面与行为一起停）。
+                            // 桌面支持：桌面没有返回目标，系统不会开始返回手势；开启后由模块补上识别。
+                            // 「返回手势」跟随系统时同样置灰。
                             SwitchPreference(
-                                checked = state.settings.desktopSwipePanel,
-                                onCheckedChange = onDesktopSwipePanelChange,
-                                title = stringResource(R.string.desktop_swipe_title),
-                                summary = stringResource(R.string.desktop_swipe_summary),
-                                enabled = gestureSub,
-                                startAction = { PreferenceIcon(FreeIcons.SwipeDown, gestureSub) },
+                                checked = state.settings.predictiveBackDesktop,
+                                onCheckedChange = onPredictiveBackDesktopChange,
+                                title = stringResource(R.string.predictive_back_desktop_title),
+                                summary = stringResource(R.string.predictive_back_desktop_summary),
+                                enabled = swipeSub,
+                                startAction = {
+                                    PreferenceIcon(FreeIcons.Gesture, swipeSub)
+                                },
                             )
                         }
                     }
@@ -565,19 +558,18 @@ private fun StatusIconOption.titleRes(): Int =
         StatusIconOption.Location -> R.string.hidden_icon_location
     }
 
-/** 手势相关入口：返回手势与桌面手势各报一个状态，不在这里重复二级页的说明。 */
+/** 手势相关入口：报返回手势状态，桌面支持开启时在文案里标出，不在这里重复二级页说明。 */
 @Composable
-private fun gestureEnhanceSummary(state: FrameworkConnectionState): String =
-    stringResource(
-        R.string.gesture_enhance_summary,
+private fun gestureEnhanceSummary(state: FrameworkConnectionState): String {
+    val back =
         if (state.settings.predictiveBackSwipeActive) {
             stringResource(R.string.entry_on)
         } else {
             stringResource(R.string.entry_off)
-        },
-        if (state.settings.desktopSwipePanelEffective) {
-            stringResource(R.string.entry_on)
-        } else {
-            stringResource(R.string.entry_off)
-        },
-    )
+        }
+    return if (state.settings.predictiveBackDesktopEffective) {
+        stringResource(R.string.gesture_enhance_summary_desktop_back, back)
+    } else {
+        stringResource(R.string.gesture_enhance_summary, back)
+    }
+}

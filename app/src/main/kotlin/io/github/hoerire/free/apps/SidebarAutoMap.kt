@@ -16,7 +16,7 @@ import java.util.zip.ZipFile
  * 结构特征 + 字节码特征 → 语义映射（方法名 / 字段名），供反射调用使用。
  *
  * 只解析目标类以及 AbsTool 子类的签名；只有需要判定行为的目标方法才解码字节码。
- * 结果按进程缓存；解析失败记录一行诊断并返回 null，调用方继续走原有兜底。
+ * 结果按进程缓存；解析失败记录一行诊断并返回 null，调用方按能力缺失降级。
  */
 internal data class SidebarAutoMapResult(
     val helperClass: String? = null,
@@ -24,7 +24,10 @@ internal data class SidebarAutoMapResult(
     val proxiesField: String? = null,
     val initProxies: String? = null,
     val helperSingletonField: String? = null,
-    val dataField: String? = null,
+    /** 旧 ROM 的静态单例工厂（结构解析：无参、返回助手自身、写单例字段并 new 自身）。 */
+    val helperSingletonFactory: String? = null,
+    /** 助手类是否有公开无参构造（17.13 不再有静态工厂，只能构造后 init）。 */
+    val helperNoArgConstructor: Boolean = false,
     val dataAccessor: String? = null,
     val preload: String? = null,
     val clearLike: List<String> = emptyList(),
@@ -42,6 +45,29 @@ internal data class SidebarAutoMapResult(
     val shortcutGetIcon: String? = null,
     val panelStateCandidates: List<String> = emptyList(),
     val appPlatformLaunch: String? = null,
+    /** 工具基类的 Context 实例字段（按字段类型定位，不依赖字段名）。 */
+    val absToolContextField: String? = null,
+    /** 工具助手类描述符（结构解析，供面板工具入口加载）。 */
+    val toolHelperClass: String? = null,
+    /** 工具助手的静态无参工厂（读取 toolSingletonField 并返回自身，无则 null）。 */
+    val toolSingletonFactory: String? = null,
+    /** 快捷方式助手类描述符（结构解析，供快捷方式图标读取）。 */
+    val shortcutHelperClass: String? = null,
+    /** EntryBean 类描述符（由 Parcelable 读写结构与字段类型序列定位）。 */
+    val entryBeanClass: String? = null,
+    /** 三个目录代理类描述符（由 DataProxy 子类的方法签名结构定位）。 */
+    val launcherProxyClass: String? = null,
+    val toolProxyClass: String? = null,
+    val shortcutProxyClass: String? = null,
+    /** 平台启动工具类与静态 (Intent)V 启动方法（按调用形状结构定位）。 */
+    val appPlatformClass: String? = null,
+    /** 识屏工具类（AbsTool 子类中处理体含识屏协议串的唯一子类）。 */
+    val screenIdentifyToolClass: String? = null,
+    /** 助手使用的应用级 Context 静态字段（由助手类方法体引用结构定位）。 */
+    val appContextClass: String? = null,
+    val appContextField: String? = null,
+    /** 「更多」面板内容的完整结构映射。 */
+    val panel: PanelAutoMapResult? = null,
 ) {
     fun entryField(semantic: String): String? = entryFields[semantic]
 
@@ -72,7 +98,8 @@ internal data class SidebarAutoMapResult(
                 .append(fields["category"] ?: "-").append("/")
                 .append(fields["mutiUserId"] ?: "-").append("/")
                 .append(fields["isHidden"] ?: "-")
-        }.take(200)
+            append(";P=").append(panel?.summary() ?: "-")
+        }.take(360)
     }
 }
 
@@ -81,6 +108,19 @@ internal object SidebarAutoMap {
     private const val SIDEBAR_PACKAGE = "com.coloros.smartsidebar"
     private const val MAX_DEX_BYTES = 128 * 1024 * 1024
     private const val MAX_DEX_FILES = 32
+
+    private const val DESC_CONTEXT = "Landroid/content/Context;"
+    private const val DESC_PARCEL = "Landroid/os/Parcel;"
+    private const val DESC_STRING = "Ljava/lang/String;"
+    private const val DESC_INTENT = "Landroid/content/Intent;"
+    private const val DESC_OBJECT_TYPE = "Ljava/lang/Object;"
+    private const val SCREEN_IDENTIFY_MARK = "full_screen_ocr"
+
+    /** 集合写入/清空调用（结构判定，不依赖方法名或日志串）。 */
+    private val MUTATING_COLLECTION_CALLS =
+        setOf("add", "addAll", "clear", "remove", "removeAll", "retainAll", "removeIf")
+    private val CLEARING_COLLECTION_CALLS =
+        setOf("clear", "remove", "removeAll", "retainAll", "removeIf")
 
     private val COLLECTION_TYPES =
         setOf(
@@ -179,11 +219,9 @@ internal object SidebarAutoMap {
     }
 
     /** 解析入口。成功结果按进程缓存；失败只诊断一次并返回 null。 */
-    fun resolve(context: Context, apkPaths: List<String>? = null): SidebarAutoMapResult? {
+    fun resolve(context: Context): SidebarAutoMapResult? {
         cached?.let { return it }
-        val paths =
-            apkPaths?.takeIf { it.isNotEmpty() }
-                ?: runCatching { apkPaths(context) }.getOrElse { emptyList() }
+        val paths = runCatching { apkPaths(context) }.getOrElse { emptyList() }
         return resolvePaths(paths)
     }
 
@@ -219,6 +257,9 @@ internal object SidebarAutoMap {
             return result
         }
     }
+
+    /** 已解析结果（供「更多」面板注入器等复用，不触发重新解析）。 */
+    fun cachedResult(): SidebarAutoMapResult? = cached
 
     @Volatile
     private var pendingReason: String? = null
@@ -260,13 +301,6 @@ internal object SidebarAutoMap {
                 if (b and 0x80 == 0) return result
                 shift += 7
                 if (shift > 28) throw AutoMapException("BAD_ULEB")
-            }
-        }
-
-        fun skipUleb() {
-            while (true) {
-                val b = u8()
-                if (b and 0x80 == 0) return
             }
         }
     }
@@ -341,7 +375,6 @@ internal object SidebarAutoMap {
         val name: String,
         val type: String,
         val isStatic: Boolean,
-        val flags: Int,
     )
 
     private class MethodInfo(
@@ -425,10 +458,13 @@ internal object SidebarAutoMap {
         if (classes.isEmpty()) {
             throw AutoMapException(lastError?.let { it.javaClass.simpleName.ifBlank { "NO_DEX" } } ?: "NO_DEX")
         }
-        val helper =
-            findSuffix(classes, "/entrybeans/EntryBeanHelper;")
-                ?: throw AutoMapException("NO_HELPER")
-        return buildResult(classes, helper)
+        val structure = resolveStructure(classes) ?: throw AutoMapException("NO_HELPER")
+        val base = buildResult(classes, structure)
+        val panel = runCatching { PanelAutoMap.resolvePaths(paths) }.getOrNull()
+        return base.copy(
+            panel = panel,
+            panelStateCandidates = panel?.mainPanel?.stateCandidates.orEmpty(),
+        )
     }
 
     private fun readDexEntries(path: String): List<ByteArray> {
@@ -619,9 +655,9 @@ internal object SidebarAutoMap {
             var index = 0
             repeat(count) {
                 index += cursor.uleb()
-                val flags = cursor.uleb()
+                cursor.uleb() // 访问标志：当前不使用，但必须消费以推进游标。
                 val ref = dex.field(index) ?: throw AutoMapException("BAD_FIELD_REF")
-                fields.add(FieldInfo(ref.name, ref.type, isStatic, flags))
+                fields.add(FieldInfo(ref.name, ref.type, isStatic))
             }
         }
         readFields(staticFields, true)
@@ -778,13 +814,287 @@ internal object SidebarAutoMap {
         return Body(fields, calls, news, constStrings)
     }
 
-    private fun buildResult(classes: LinkedHashMap<String, DexClass>, helper: DexClass): SidebarAutoMapResult {
+    private class EntryStructure(
+        val bean: DexClass,
+        val item: DexClass?,
+        val reads: List<FieldAccess>,
+    )
+
+    private class Structure(
+        val helper: DexClass,
+        val dataProxy: DexClass,
+        val entry: EntryStructure?,
+        val launcherProxy: DexClass?,
+        val toolProxy: DexClass?,
+        val shortcutProxy: DexClass?,
+        val toolHelper: DexClass?,
+        val absTool: DexClass?,
+        val shortcutHelper: DexClass?,
+        val shortcut: DexClass?,
+        val appPlatformClass: String?,
+        val appPlatformLaunch: String?,
+        val appContextClass: String?,
+        val appContextField: String?,
+    )
+
+    private fun resolveStructure(classes: LinkedHashMap<String, DexClass>): Structure? {
+        val helperPair = findHelperAndDataProxy(classes) ?: return null
+        val helper = helperPair.first
+        val dataProxy = helperPair.second
+        val entry = findEntryStructure(classes)
+        val toolPair = findToolHelperAndAbsTool(classes)
+        val shortcutPair = findShortcutHelperAndShortcut(classes)
+        val appPlatform = findAppPlatform(classes)
+        val appContext = findAppContextField(classes, helper)
+        val proxySubs =
+            classes.values.filter { c -> c.name != dataProxy.name && isSubclass(c, dataProxy.name, classes) }
+        val entryName = entry?.bean?.name
+        val toolProxy =
+            entryName?.let { name ->
+                proxyMatching(proxySubs) { m ->
+                    m.params == listOf(DESC_STRING) && m.ret == name
+                }
+            }
+        val launcherProxy =
+            entryName?.let { name ->
+                proxyMatching(proxySubs) { m ->
+                    m.params.size == 3 &&
+                        m.params.count { it == DESC_STRING } == 2 &&
+                        m.params.count { it == "I" } == 1 &&
+                        m.ret == name
+                }
+            }
+        val shortcutProxy =
+            entryName?.let { name ->
+                proxyMatching(proxySubs) { m ->
+                    m.params == listOf(DESC_STRING, "Z") && m.ret == name
+                }
+            }
+        return Structure(
+            helper = helper,
+            dataProxy = dataProxy,
+            entry = entry,
+            launcherProxy = launcherProxy,
+            toolProxy = toolProxy,
+            shortcutProxy = shortcutProxy,
+            toolHelper = toolPair?.first,
+            absTool = toolPair?.second,
+            shortcutHelper = shortcutPair?.first,
+            shortcut = shortcutPair?.second,
+            appPlatformClass = appPlatform?.first,
+            appPlatformLaunch = appPlatform?.second,
+            appContextClass = appContext?.first,
+            appContextField = appContext?.second,
+        )
+    }
+
+    private fun proxyMatching(subclasses: List<DexClass>, predicate: (MethodInfo) -> Boolean): DexClass? =
+        subclasses.filter { c ->
+            val data = runCatching { c.data() }.getOrNull() ?: return@filter false
+            data.methods.any { m ->
+                !m.isStatic && !m.isAbstract && !isCtor(m.name) && m.codeOff > 0 && predicate(m)
+            }
+        }.singleOrNull()
+
+    /** 助手类根：静态自身单例 + 实例集合字段 + init(Context)，且引用多个共享同一集合型父类的 Proxy 子类。 */
+    private fun findHelperAndDataProxy(classes: LinkedHashMap<String, DexClass>): Pair<DexClass, DexClass>? {
+        val resolved = ArrayList<Pair<DexClass, DexClass>>()
+        for (candidate in classes.values) {
+            val data = runCatching { candidate.data() }.getOrNull() ?: continue
+            if (data.fields.none { it.isStatic && it.type == candidate.name }) continue
+            if (data.fields.none { !it.isStatic && isCollectionType(it.type) }) continue
+            if (data.methods.none { m ->
+                    !m.isStatic && !m.isAbstract && !isCtor(m.name) && m.params.size == 1 &&
+                        m.params[0] == DESC_CONTEXT && m.ret == "V"
+                }
+            ) continue
+            val refs = HashSet<String>()
+            for (m in data.methods) {
+                if (m.codeOff <= 0 || m.isAbstract) continue
+                val body = runCatching { decodeBody(candidate, m) }.getOrNull() ?: continue
+                body.fields.forEach { f -> refs.add(f.owner) }
+                body.calls.forEach { call -> refs.add(call.owner) }
+                body.news.forEach { type -> refs.add(type) }
+            }
+            val groups = HashMap<String, LinkedHashSet<String>>()
+            for (ref in refs) {
+                val rc = classes[ref] ?: continue
+                val superName = rc.superName ?: continue
+                if (superName == DESC_OBJECT_TYPE || !classes.containsKey(superName)) continue
+                groups.getOrPut(superName) { LinkedHashSet() }.add(ref)
+            }
+            val proxySupers =
+                groups.filter { (superName, members) ->
+                    members.size >= 2 &&
+                        runCatching {
+                            classes[superName]?.data()?.fields?.any { !it.isStatic && isCollectionType(it.type) } == true
+                        }.getOrDefault(false)
+                }
+            if (proxySupers.size != 1) continue
+            val superName = proxySupers.keys.first()
+            val proxy = classes[superName] ?: continue
+            resolved.add(candidate to proxy)
+        }
+        return resolved.distinctBy { it.first.name + "->" + it.second.name }.singleOrNull()
+    }
+
+    /** EntryBean：Parcelable 写方法 (Parcel,I)V 按固定字段类型序列读取 17 个实例字段的唯一类。 */
+    private fun findEntryStructure(classes: LinkedHashMap<String, DexClass>): EntryStructure? {
+        val found = ArrayList<EntryStructure>()
+        for (candidate in classes.values) {
+            val data = runCatching { candidate.data() }.getOrNull() ?: continue
+            val hierarchy = HashSet<String>()
+            var cur: DexClass? = candidate
+            var guard = 0
+            while (cur != null && guard++ < 64) {
+                hierarchy.add(cur.name)
+                cur = cur.superName?.let { classes[it] }
+            }
+            for (m in data.methods) {
+                if (m.isStatic || m.isAbstract || isCtor(m.name)) continue
+                if (m.params != listOf(DESC_PARCEL, "I") || m.ret != "V" || m.codeOff <= 0) continue
+                val reads =
+                    runCatching { decodeBody(candidate, m) }.getOrNull()?.fields?.filter { access ->
+                        access.read && !access.isStatic && access.owner in hierarchy
+                    } ?: continue
+                if (reads.size == PARCEL_SEMANTICS.size &&
+                    reads.indices.all { index -> reads[index].type == PARCEL_TYPES[index] }
+                ) {
+                    val item = candidate.superName?.let { classes[it] }
+                    found.add(EntryStructure(candidate, item, reads))
+                }
+            }
+        }
+        return found.distinctBy { it.bean.name }.singleOrNull()
+    }
+
+    /** 工具助手 + 工具基类：静态单例助手返回的 (String)→X，X 是多个工具类的公共父类且存在高频被覆盖的无参 void 方法。 */
+    private fun findToolHelperAndAbsTool(classes: LinkedHashMap<String, DexClass>): Pair<DexClass, DexClass>? {
+        val children = HashMap<String, MutableList<DexClass>>()
+        for (c in classes.values) {
+            val superName = c.superName ?: continue
+            children.getOrPut(superName) { ArrayList() }.add(c)
+        }
+        val descendantCache = HashMap<String, List<DexClass>>()
+        fun descendants(name: String): List<DexClass> =
+            descendantCache.getOrPut(name) {
+                val out = ArrayList<DexClass>()
+                val seen = HashSet<String>()
+                val queue = java.util.ArrayDeque<DexClass>()
+                children[name]?.let { queue.addAll(it) }
+                while (queue.isNotEmpty()) {
+                    val next = queue.removeFirst()
+                    if (seen.add(next.name)) {
+                        out.add(next)
+                        children[next.name]?.let { queue.addAll(it) }
+                    }
+                }
+                out
+            }
+        val found = ArrayList<Pair<DexClass, DexClass>>()
+        for (candidate in classes.values) {
+            val data = runCatching { candidate.data() }.getOrNull() ?: continue
+            if (data.fields.none { it.isStatic && it.type == candidate.name }) continue
+            for (m in data.methods) {
+                if (m.isStatic || m.isAbstract || isCtor(m.name)) continue
+                if (m.params != listOf(DESC_STRING) || !m.ret.startsWith("L") || !m.ret.endsWith(";")) continue
+                val abs = classes[m.ret] ?: continue
+                val absData = runCatching { abs.data() }.getOrNull() ?: continue
+                if (absData.fields.none { !it.isStatic && it.type == DESC_CONTEXT }) continue
+                val subs = descendants(abs.name)
+                if (subs.size < 8) continue
+                var best = 0
+                for (declared in absData.methods) {
+                    if (declared.isStatic || isCtor(declared.name) || declared.params.isNotEmpty() || declared.ret != "V") continue
+                    var count = 0
+                    for (sub in subs) {
+                        val subData = runCatching { sub.data() }.getOrNull() ?: continue
+                        if (subData.methods.any { over ->
+                                !over.isStatic && !over.isAbstract && !isCtor(over.name) &&
+                                    over.name == declared.name && over.params.isEmpty() && over.ret == "V" && over.codeOff > 0
+                            }
+                        ) count++
+                    }
+                    if (count > best) best = count
+                }
+                if (best >= 8) found.add(candidate to abs)
+            }
+        }
+        return found.distinctBy { it.first.name + "->" + it.second.name }.singleOrNull()
+    }
+
+    /** 快捷方式助手 + 快捷方式模型：静态单例助手的 (String)→X，X 只有唯一的 byte[] 实例字段和 Intent 字段。 */
+    private fun findShortcutHelperAndShortcut(classes: LinkedHashMap<String, DexClass>): Pair<DexClass, DexClass>? {
+        val found = ArrayList<Pair<DexClass, DexClass>>()
+        for (candidate in classes.values) {
+            val data = runCatching { candidate.data() }.getOrNull() ?: continue
+            if (data.fields.none { it.isStatic && it.type == candidate.name }) continue
+            for (m in data.methods) {
+                if (m.isStatic || m.isAbstract || isCtor(m.name)) continue
+                if (m.params != listOf(DESC_STRING) || !m.ret.startsWith("L")) continue
+                val shortcut = classes[m.ret] ?: continue
+                val shortcutData = runCatching { shortcut.data() }.getOrNull() ?: continue
+                val byteFields = shortcutData.fields.filter { !it.isStatic && it.type == "[B" }
+                val intentFields = shortcutData.fields.filter { !it.isStatic && it.type == DESC_INTENT }
+                if (byteFields.size == 1 && intentFields.isNotEmpty()) found.add(candidate to shortcut)
+            }
+        }
+        return found.distinctBy { it.first.name + "->" + it.second.name }.singleOrNull()
+    }
+
+    /** 平台启动入口：静态 (Intent)V 且体内调用其它类的 Intent 参数方法（startActivity 等）。 */
+    private fun findAppPlatform(classes: LinkedHashMap<String, DexClass>): Pair<String, String>? {
+        val found = ArrayList<Pair<String, String>>()
+        for (candidate in classes.values) {
+            val data = runCatching { candidate.data() }.getOrNull() ?: continue
+            for (m in data.methods) {
+                if (!m.isStatic || m.isAbstract || isCtor(m.name) || m.codeOff <= 0) continue
+                if (m.params != listOf(DESC_INTENT) || m.ret != "V") continue
+                val body = runCatching { decodeBody(candidate, m) }.getOrNull() ?: continue
+                if (body.calls.any { call -> call.owner != candidate.name && call.params.contains(DESC_INTENT) }) {
+                    found.add(candidate.name to m.name)
+                }
+            }
+        }
+        return found.distinct().singleOrNull()
+    }
+
+    /** 助手类方法体引用的静态 Context 字段（唯一 owner+field）。 */
+    private fun findAppContextField(
+        classes: LinkedHashMap<String, DexClass>,
+        helper: DexClass,
+    ): Pair<String, String>? {
+        val data = runCatching { helper.data() }.getOrNull() ?: return null
+        val refs = LinkedHashSet<String>()
+        for (m in data.methods) {
+            if (m.codeOff <= 0 || m.isAbstract) continue
+            val body = runCatching { decodeBody(helper, m) }.getOrNull() ?: continue
+            for (f in body.fields) {
+                if (f.isStatic && f.type == DESC_CONTEXT) refs.add(f.owner + "\u0000" + f.name)
+            }
+        }
+        if (refs.size != 1) return null
+        val parts = refs.first().split("\u0000", limit = 2)
+        if (parts.size != 2) return null
+        if (!classes.containsKey(parts[0])) return null
+        return parts[0] to parts[1]
+    }
+
+    private fun buildResult(classes: LinkedHashMap<String, DexClass>, structure: Structure): SidebarAutoMapResult {
+        val helper = structure.helper
         var initName: String? = null
         var proxiesField: String? = null
         var initProxies: String? = null
         var helperSingletonField: String? = null
+        var helperSingletonFactory: String? = null
+        var helperNoArgConstructor = false
         runCatching {
             val data = helper.data() ?: return@runCatching
+            helperNoArgConstructor =
+                data.methods.any { m ->
+                    m.name == "<init>" && !m.isStatic && !m.isAbstract && m.params.isEmpty() &&
+                        (m.flags and 0x1) != 0
+                }
             initName =
                 data.methods.firstOrNull { m ->
                     !m.isStatic && !m.isAbstract && !isCtor(m.name) && m.params.size == 1 &&
@@ -794,6 +1104,20 @@ internal object SidebarAutoMap {
             proxiesField = proxyField?.name
             helperSingletonField =
                 data.fields.firstOrNull { it.isStatic && it.type == helper.name }?.name
+            if (helperSingletonField != null) {
+                helperSingletonFactory =
+                    data.methods.firstOrNull { m ->
+                        m.isStatic && !m.isAbstract && !isCtor(m.name) && m.params.isEmpty() &&
+                            m.ret == helper.name &&
+                            runCatching {
+                                val body = decodeBody(helper, m)
+                                body.news.any { it == helper.name } &&
+                                    body.fields.any { access ->
+                                        !access.read && access.isStatic && access.name == helperSingletonField
+                                    }
+                            }.getOrDefault(false)
+                    }?.name
+            }
             if (proxyField != null) {
                 initProxies =
                     data.methods.firstOrNull { m ->
@@ -814,14 +1138,17 @@ internal object SidebarAutoMap {
         var preload: String? = null
         var clearLike: List<String> = emptyList()
         runCatching {
-            val proxy = findSuffix(classes, "/entrybeans/proxies/DataProxy;")
-            val data = proxy?.data() ?: return@runCatching
-            dataField = data.fields.firstOrNull { !it.isStatic && isCollectionType(it.type) }?.name
+            val proxy = structure.dataProxy
+            val data = proxy.data() ?: return@runCatching
+            val collectionField = data.fields.firstOrNull { !it.isStatic && isCollectionType(it.type) }?.name
+            dataField = collectionField
             dataAccessor =
                 data.methods.firstOrNull { m ->
                     !m.isStatic && !m.isAbstract && !isCtor(m.name) && m.params.isEmpty() &&
                         isCollectionType(m.ret)
                 }?.name
+            if (collectionField == null) return@runCatching
+            val fieldName = collectionField
             val voidNoArg =
                 data.methods.filter { m ->
                     !m.isStatic && !isCtor(m.name) && m.params.isEmpty() && m.ret == "V"
@@ -830,154 +1157,190 @@ internal object SidebarAutoMap {
             val bodies = HashMap<String, Body>()
             for (m in concrete) {
                 bodies[m.name] =
-                    runCatching { decodeBody(proxy!!, m) }.getOrDefault(Body())
+                    runCatching { decodeBody(proxy, m) }.getOrDefault(Body())
             }
-            val destructiveNames = setOf("destroy", "clear", "release", "close")
-            val destructiveCalls =
-                setOf("clear", "remove", "removeAll", "retainAll", "destroy", "release", "close")
-            fun isClearOrDestroy(m: MethodInfo, body: Body): Boolean {
-                val lower = m.name.lowercase()
-                if (lower in destructiveNames || lower.contains("destroy")) return true
-                if (body.calls.any { call ->
-                        call.name.lowercase() in destructiveCalls ||
-                            call.name.contains("destroy", ignoreCase = true)
+            fun touchesData(body: Body): Boolean =
+                body.fields.any { it.owner == proxy.name && it.name == fieldName }
+            fun isClearOrDestroy(body: Body): Boolean {
+                if (!touchesData(body)) return false
+                if (body.fields.any { f ->
+                        !f.read && !f.isStatic && f.owner == proxy.name && f.name == fieldName
                     }
                 ) return true
-                return body.constStrings.any { it.contains("destroy", ignoreCase = true) }
+                return body.calls.any { call ->
+                    isCollectionType(call.owner) && call.name in CLEARING_COLLECTION_CALLS
+                }
             }
             fun isPrintOrDump(body: Body): Boolean =
                 body.calls.any { call ->
                     call.name == "forEach" || call.name == "iterator" ||
                         call.name == "stream" || call.name == "parallelStream"
                 } && body.fields.any { field ->
-                    field.read && !field.isStatic && field.name == dataField
+                    field.read && !field.isStatic && field.name == fieldName
                 }
             clearLike =
-                concrete.filter { m -> isClearOrDestroy(m, bodies[m.name] ?: Body()) }
+                concrete.filter { m -> isClearOrDestroy(bodies[m.name] ?: Body()) }
                     .map { it.name }.distinct()
             val clearSet = clearLike.toSet()
             val concretePreload =
                 concrete.firstOrNull { m ->
                     val body = bodies[m.name] ?: Body()
                     m.name != dataAccessor && m.name !in clearSet &&
-                        !body.isEmpty && !isClearOrDestroy(m, body) && !isPrintOrDump(body)
+                        !body.isEmpty && !isClearOrDestroy(body) && !isPrintOrDump(body)
                 }
             preload = concretePreload?.name
             if (preload == null) {
-                // 17.13.0 等版本：preload 变成抽象方法，由各 Proxy 子类覆盖并打印 "preload" 日志。
                 val abstractCandidates =
                     voidNoArg.filter { it.isAbstract || it.codeOff == 0L }
                         .map { it.name }.distinct()
-                if (abstractCandidates.isNotEmpty()) {
-                    val subclasses =
-                        classes.values.filter { candidate ->
-                            candidate.name != proxy!!.name && isSubclass(candidate, proxy.name, classes)
+                preload =
+                    when {
+                        abstractCandidates.size == 1 -> abstractCandidates[0]
+                        abstractCandidates.isNotEmpty() -> {
+                            val subclasses =
+                                classes.values.filter { candidate ->
+                                    candidate.name != proxy.name && isSubclass(candidate, proxy.name, classes)
+                                }
+                            val overrideCounts = HashMap<String, Int>()
+                            for (name in abstractCandidates) {
+                                var count = 0
+                                for (subclass in subclasses) {
+                                    val subData = runCatching { subclass.data() }.getOrNull() ?: continue
+                                    val override = subData.methods.firstOrNull { m ->
+                                        m.name == name && !m.isStatic && !m.isAbstract && !isCtor(m.name) &&
+                                            m.params.isEmpty() && m.ret == "V" && m.codeOff > 0
+                                    } ?: continue
+                                    val body = runCatching { decodeBody(subclass, override) }.getOrNull() ?: continue
+                                    val touchesData = body.fields.any { it.owner == proxy.name && it.name == fieldName }
+                                    val mutates = body.calls.any { call ->
+                                        isCollectionType(call.owner) && call.name in MUTATING_COLLECTION_CALLS
+                                    }
+                                    if (touchesData || mutates) count++
+                                }
+                                if (count > 0) overrideCounts[name] = count
+                            }
+                            val ranked =
+                                abstractCandidates.filter { (overrideCounts[it] ?: 0) > 0 }
+                                    .sortedByDescending { overrideCounts[it] ?: 0 }
+                            val top = ranked.firstOrNull()
+                            if (top != null && ranked.count { (overrideCounts[it] ?: 0) == (overrideCounts[top] ?: 0) } == 1) {
+                                top
+                            } else {
+                                null
+                            }
                         }
-                    val overrideCounts = HashMap<String, Int>()
-                    for (name in abstractCandidates) {
-                        var count = 0
-                        for (subclass in subclasses) {
-                            val subData = runCatching { subclass.data() }.getOrNull() ?: continue
-                            val override = subData.methods.firstOrNull { m ->
-                                m.name == name && !m.isStatic && !m.isAbstract && !isCtor(m.name) &&
-                                    m.params.isEmpty() && m.ret == "V" && m.codeOff > 0
-                            } ?: continue
-                            val body = runCatching { decodeBody(subclass, override) }.getOrNull() ?: continue
-                            if (body.constStrings.any { it.contains("preload", ignoreCase = true) }) count++
-                        }
-                        if (count > 0) overrideCounts[name] = count
+                        else -> null
                     }
-                    preload =
-                        abstractCandidates.filter { (overrideCounts[it] ?: 0) > 0 }
-                            .sortedByDescending { overrideCounts[it] ?: 0 }
-                            .firstOrNull()
-                }
             }
         }.onFailure { logWarn("SIDEBAR_AUTOMAP_RULE_DATAPROXY_FAILED", it) }
 
         var launcherLoad: String? = null
         runCatching {
-            val launcher = findSuffix(classes, "/entrybeans/proxies/LauncherAppProxy;")
-            val data = launcher?.data() ?: return@runCatching
-            val concrete =
+            val launcher = structure.launcherProxy ?: return@runCatching
+            val data = launcher.data() ?: return@runCatching
+            val proxyName = structure.dataProxy.name
+            val fieldName = dataField ?: return@runCatching
+            val clearSet = clearLike.toSet()
+            val preloadName = preload
+            fun readsData(body: Body): Boolean =
+                body.fields.any { it.owner == proxyName && it.name == fieldName && it.read }
+            fun mutatesCollection(body: Body): Boolean =
+                body.calls.any { call -> isCollectionType(call.owner) && call.name in MUTATING_COLLECTION_CALLS }
+            val candidates =
                 data.methods.filter { m ->
-                    !m.isStatic && !m.isAbstract && !isCtor(m.name) &&
-                        m.params.isEmpty() && m.ret == "V" && m.codeOff > 0
+                    if (m.isStatic || m.isAbstract || isCtor(m.name)) return@filter false
+                    if (m.params.isNotEmpty() || m.ret != "V" || m.codeOff <= 0) return@filter false
+                    if (m.name in clearSet || m.name == preloadName) return@filter false
+                    val body = runCatching { decodeBody(launcher, m) }.getOrDefault(Body())
+                    if (!readsData(body)) return@filter false
+                    val writesLoaderFlag =
+                        body.fields.any { f -> !f.read && f.isStatic && f.owner == launcher.name && f.type == "Z" }
+                    if (!writesLoaderFlag) return@filter false
+                    if (mutatesCollection(body)) return@filter true
+                    body.calls.any { call ->
+                        if (call.owner != launcher.name) return@any false
+                        val callee = data.methods.firstOrNull { cm ->
+                            cm.name == call.name && cm.params == call.params && cm.ret == call.ret
+                        } ?: return@any false
+                        if (callee.codeOff <= 0) return@any false
+                        val calleeBody = runCatching { decodeBody(launcher, callee) }.getOrNull() ?: return@any false
+                        readsData(calleeBody) && mutatesCollection(calleeBody)
+                    }
                 }
-            val matched = ArrayList<Pair<MethodInfo, Body>>()
-            for (m in concrete) {
-                val body = runCatching { decodeBody(launcher!!, m) }.getOrDefault(Body())
-                val callsLoadAll = body.calls.any { it.name == "loadAllLauncherActivityInfos" }
-                val refsSynthetic =
-                    body.news.any { it.contains("\$loadAll") } ||
-                        body.calls.any { call ->
-                            call.owner.contains("\$loadAll") || call.ret.contains("\$loadAll") ||
-                                call.params.any { it.contains("\$loadAll") }
-                        } ||
-                        body.fields.any { field ->
-                            field.owner.contains("\$loadAll") || field.type.contains("\$loadAll")
-                        }
-                val dataSizeLog =
-                    body.fields.any { it.read && !it.isStatic && it.name == dataField } &&
-                        body.calls.any { it.name == "size" } &&
-                        body.constStrings.any { it.contains("loadAllLauncherActivityInfos") }
-                if (callsLoadAll || refsSynthetic || dataSizeLog) matched.add(m to body)
-            }
-            val callPreferred =
-                matched.firstOrNull { (_, body) ->
-                    body.calls.any { it.name == "loadAllLauncherActivityInfos" }
-                }
-            launcherLoad = (callPreferred ?: matched.firstOrNull())?.first?.name
+            launcherLoad = candidates.singleOrNull()?.name
         }.onFailure { logWarn("SIDEBAR_AUTOMAP_RULE_LAUNCHER_FAILED", it) }
 
         var entryFields: Map<String, String> = emptyMap()
         runCatching {
-            val bean = findSuffix(classes, "/entrybeans/models/beans/EntryBean;")
-            val data = bean?.data() ?: return@runCatching
-            val writeToParcel =
-                data.methods.firstOrNull { it.name == "writeToParcel" }
-                    ?: data.methods.firstOrNull { m ->
-                        !m.isStatic && !m.isAbstract && !isCtor(m.name) && m.ret == "V" &&
-                            m.params.size == 2 && m.params[0] == "Landroid/os/Parcel;"
-                    }
-                    ?: return@runCatching
-            val reads =
-                decodeBody(bean!!, writeToParcel).fields.filter { access ->
-                    access.read && !access.isStatic &&
-                        (access.owner.endsWith("/ItemBean;") || access.owner.endsWith("/EntryBean;"))
-                }
-            if (reads.size == PARCEL_SEMANTICS.size &&
-                reads.indices.all { index -> reads[index].type == PARCEL_TYPES[index] }
-            ) {
-                val mapped = LinkedHashMap<String, String>(PARCEL_SEMANTICS.size)
-                for (index in PARCEL_SEMANTICS.indices) mapped[PARCEL_SEMANTICS[index]] = reads[index].name
-                entryFields = mapped
-            }
+            val entry = structure.entry ?: return@runCatching
+            val mapped = LinkedHashMap<String, String>(PARCEL_SEMANTICS.size)
+            for (index in PARCEL_SEMANTICS.indices) mapped[PARCEL_SEMANTICS[index]] = entry.reads[index].name
+            entryFields = mapped
         }.onFailure { logWarn("SIDEBAR_AUTOMAP_RULE_ENTRY_FAILED", it) }
 
         var getToolByAlias: String? = null
         var toolSingletonField: String? = null
+        var toolHelperClass: String? = null
+        var toolSingletonFactory: String? = null
         runCatching {
-            val toolHelper = findSuffix(classes, "/entrybeans/ToolEntryHelper;")
-            val data = toolHelper?.data() ?: return@runCatching
+            val helperClass = structure.toolHelper ?: return@runCatching
+            val data = helperClass.data() ?: return@runCatching
+            val absToolDesc = structure.absTool?.name
+            toolHelperClass = helperClass.name
             getToolByAlias =
                 data.methods.firstOrNull { m ->
                     !m.isStatic && !m.isAbstract && !isCtor(m.name) && m.params.size == 1 &&
-                        m.params[0] == "Ljava/lang/String;" && m.ret.endsWith("/AbsTool;")
+                        m.params[0] == "Ljava/lang/String;" &&
+                        (absToolDesc == null || m.ret == absToolDesc)
                 }?.name
             toolSingletonField =
-                data.fields.firstOrNull { it.isStatic && it.type == toolHelper!!.name }?.name
+                data.fields.firstOrNull { it.isStatic && it.type == helperClass.name }?.name
+            val singletonName = toolSingletonField
+            if (singletonName != null) {
+                val candidates =
+                    data.methods.filter { m ->
+                        m.isStatic && !m.isAbstract && !isCtor(m.name) && m.params.isEmpty() &&
+                            m.ret == helperClass.name &&
+                            runCatching {
+                                decodeBody(helperClass, m).fields.any { access ->
+                                    access.read && access.isStatic &&
+                                        access.owner == helperClass.name && access.name == singletonName
+                                }
+                            }.getOrDefault(false)
+                    }
+                val creating =
+                    candidates.firstOrNull { m ->
+                        runCatching { decodeBody(helperClass, m).news.any { it == helperClass.name } }
+                            .getOrDefault(false)
+                    }
+                val writing =
+                    candidates.firstOrNull { m ->
+                        runCatching {
+                            decodeBody(helperClass, m).fields.any { access ->
+                                !access.read && access.isStatic &&
+                                    access.owner == helperClass.name && access.name == singletonName
+                            }
+                        }.getOrDefault(false)
+                    }
+                toolSingletonFactory = (creating ?: writing ?: candidates.firstOrNull())?.name
+            }
         }.onFailure { logWarn("SIDEBAR_AUTOMAP_RULE_TOOL_FAILED", it) }
 
         var handle: String? = null
         var handleCounts: List<String> = emptyList()
+        var absToolContextField: String? = null
+        var screenIdentifyToolClass: String? = null
         runCatching {
-            val absTool = findSuffix(classes, "/models/tools/AbsTool;")
-            val absData = absTool?.data() ?: return@runCatching
+            val absTool = structure.absTool ?: return@runCatching
+            val absData = absTool.data() ?: return@runCatching
+            absToolContextField =
+                absData.fields.firstOrNull { !it.isStatic && it.type == DESC_CONTEXT }?.name
+            val subclasses =
+                classes.values.filter { candidate ->
+                    candidate.name != absTool.name && isSubclass(candidate, absTool.name, classes)
+                }
             val counts = HashMap<String, Int>()
-            for (candidate in classes.values) {
-                if (candidate.name == absTool!!.name) continue
-                if (!isSubclass(candidate, absTool!!.name, classes)) continue
+            for (candidate in subclasses) {
                 val data = runCatching { candidate.data() }.getOrNull() ?: continue
                 val names = HashSet<String>()
                 for (m in data.methods) {
@@ -989,23 +1352,40 @@ internal object SidebarAutoMap {
                 }
                 for (name in names) counts[name] = (counts[name] ?: 0) + 1
             }
-            val destroyLike = Regex("(?i)(destroy|release|close|clear|remove)")
             val declared =
                 absData.methods.filter { m ->
                     !m.isStatic && !isCtor(m.name) && m.params.isEmpty() && m.ret == "V"
                 }.filter { m ->
-                    if (destroyLike.containsMatchIn(m.name)) return@filter false
-                    val body = runCatching { decodeBody(absTool!!, m) }.getOrDefault(Body())
-                    if (body.constStrings.any { destroyLike.containsMatchIn(it) }) return@filter false
-                    if (body.calls.any { destroyLike.containsMatchIn(it.name) }) return@filter false
+                    val body = runCatching { decodeBody(absTool, m) }.getOrDefault(Body())
+                    if (body.calls.any { call ->
+                            isCollectionType(call.owner) && call.name in CLEARING_COLLECTION_CALLS
+                        }
+                    ) return@filter false
+                    if (body.fields.any { f -> !f.isStatic && !f.read && isCollectionType(f.type) }) return@filter false
                     true
                 }.map { it.name }.distinct()
             val ranked =
                 declared.filter { (counts[it] ?: 0) > 0 }
                     .sortedByDescending { counts[it] ?: 0 }
                     .map { it to (counts[it] ?: 0) }
-            handle = ranked.firstOrNull()?.first
+            val top = ranked.firstOrNull()
+            handle =
+                if (top != null && ranked.count { it.second == top.second } == 1) top.first else null
             handleCounts = ranked.take(6).map { (name, count) -> name + "=" + count }
+            if (handle != null) {
+                val handleMethod = handle
+                val identify =
+                    subclasses.filter { candidate ->
+                        val data = runCatching { candidate.data() }.getOrNull() ?: return@filter false
+                        val override = data.methods.firstOrNull { m ->
+                            !m.isStatic && !m.isAbstract && !isCtor(m.name) && m.name == handleMethod &&
+                                m.params.isEmpty() && m.ret == "V" && m.codeOff > 0
+                        } ?: return@filter false
+                        val body = runCatching { decodeBody(candidate, override) }.getOrNull() ?: return@filter false
+                        body.constStrings.any { it.contains(SCREEN_IDENTIFY_MARK) }
+                    }.map { it.name }.distinct()
+                screenIdentifyToolClass = identify.singleOrNull()
+            }
         }.onFailure { logWarn("SIDEBAR_AUTOMAP_RULE_ABSTOOL_FAILED", it) }
 
         var getShortcut: String? = null
@@ -1013,19 +1393,20 @@ internal object SidebarAutoMap {
         var shortcutIconField: String? = null
         var shortcutGetIcon: String? = null
         runCatching {
-            val shortcutHelper = findSuffix(classes, "/entrybeans/ShortcutEntryHelper;")
-            val helperData = shortcutHelper?.data()
+            val shortcutHelper = structure.shortcutHelper ?: return@runCatching
+            val shortcutDesc = structure.shortcut?.name
+            val helperData = shortcutHelper.data() ?: return@runCatching
             getShortcut =
-                helperData?.methods?.firstOrNull { m ->
+                helperData.methods.firstOrNull { m ->
                     !m.isStatic && !m.isAbstract && !isCtor(m.name) && m.params.size == 1 &&
-                        m.params[0] == "Ljava/lang/String;" && m.ret.endsWith("/Shortcut;")
+                        m.params[0] == DESC_STRING && (shortcutDesc == null || m.ret == shortcutDesc)
                 }?.name
             shortcutSingletonField =
-                helperData?.fields?.firstOrNull { it.isStatic && it.type == shortcutHelper!!.name }?.name
+                helperData.fields.firstOrNull { it.isStatic && it.type == shortcutHelper.name }?.name
         }.onFailure { logWarn("SIDEBAR_AUTOMAP_RULE_SHORTCUT_HELPER_FAILED", it) }
         runCatching {
-            val shortcut = findSuffix(classes, "/models/shortcuts/Shortcut;")
-            val data = shortcut?.data() ?: return@runCatching
+            val shortcut = structure.shortcut ?: return@runCatching
+            val data = shortcut.data() ?: return@runCatching
             val byteFields = data.fields.filter { !it.isStatic && it.type == "[B" }
             shortcutIconField = byteFields.singleOrNull()?.name
             shortcutGetIcon =
@@ -1035,31 +1416,12 @@ internal object SidebarAutoMap {
                 }?.name
         }.onFailure { logWarn("SIDEBAR_AUTOMAP_RULE_SHORTCUT_FAILED", it) }
 
-        var panelStateCandidates: List<String> = emptyList()
-        runCatching {
-            val panel = findSuffix(classes, "/edgepanel/PanelMainView;")
-            val data = panel?.data() ?: return@runCatching
-            val all =
-                data.methods.filter { m ->
-                    !m.isStatic && !m.isAbstract && !isCtor(m.name) && m.params.size == 1 &&
-                        m.params[0].endsWith("\$State;") && m.ret == "V"
-                }.map { it.name }.distinct()
-            val primary = all.filter { !it.startsWith("get") && !it.startsWith("set") }
-            val secondary = all.filter { it.startsWith("get") || it.startsWith("set") }
-            panelStateCandidates = primary + secondary
-        }.onFailure { logWarn("SIDEBAR_AUTOMAP_RULE_PANEL_FAILED", it) }
-
-        var appPlatformLaunch: String? = null
-        runCatching {
-            val platform = findSuffix(classes, "/utils/AppPlatformUtils;")
-            val data = platform?.data() ?: return@runCatching
-            val matches =
-                data.methods.filter { m ->
-                    m.isStatic && !m.isAbstract && !isCtor(m.name) && m.params.size == 1 &&
-                        m.params[0] == "Landroid/content/Intent;" && m.ret == "V"
-                }
-            appPlatformLaunch = matches.singleOrNull()?.name
-        }.onFailure { logWarn("SIDEBAR_AUTOMAP_RULE_PLATFORM_FAILED", it) }
+        val appPlatformClass = structure.appPlatformClass
+        val appPlatformLaunch = structure.appPlatformLaunch
+        val shortcutHelperClass = structure.shortcutHelper?.name
+        val entryBeanClass = structure.entry?.bean?.name
+        val appContextClass = structure.appContextClass
+        val appContextField = structure.appContextField
 
         return SidebarAutoMapResult(
             helperClass = helper.name,
@@ -1067,7 +1429,8 @@ internal object SidebarAutoMap {
             proxiesField = proxiesField,
             initProxies = initProxies,
             helperSingletonField = helperSingletonField,
-            dataField = dataField,
+            helperSingletonFactory = helperSingletonFactory,
+            helperNoArgConstructor = helperNoArgConstructor,
             dataAccessor = dataAccessor,
             preload = preload,
             clearLike = clearLike,
@@ -1081,8 +1444,19 @@ internal object SidebarAutoMap {
             shortcutSingletonField = shortcutSingletonField,
             shortcutIconField = shortcutIconField,
             shortcutGetIcon = shortcutGetIcon,
-            panelStateCandidates = panelStateCandidates,
             appPlatformLaunch = appPlatformLaunch,
+            absToolContextField = absToolContextField,
+            toolHelperClass = toolHelperClass,
+            toolSingletonFactory = toolSingletonFactory,
+            shortcutHelperClass = shortcutHelperClass,
+            entryBeanClass = entryBeanClass,
+            launcherProxyClass = structure.launcherProxy?.name,
+            toolProxyClass = structure.toolProxy?.name,
+            shortcutProxyClass = structure.shortcutProxy?.name,
+            appPlatformClass = appPlatformClass,
+            screenIdentifyToolClass = screenIdentifyToolClass,
+            appContextClass = appContextClass,
+            appContextField = appContextField,
         )
     }
 

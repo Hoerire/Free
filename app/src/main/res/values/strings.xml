@@ -49,7 +49,6 @@
     <string name="ms_value">%1$d ms</string>
     <string name="percent_value">%1$d%%</string>
     <string name="radial_settings_title">底角手势</string>
-    <string name="radial_settings_summary">呼出位置与命中判定</string>
     <string name="radial_apps_title">底角应用</string>
     <string name="radial_hide_more_title">隐藏更多</string>
     <string name="radial_hide_more_summary">圆盘里不再显示「更多」入口，最多只保留 7 个应用格</string>
@@ -63,7 +62,6 @@
     <string name="radial_side_right">右侧</string>
 
     <string name="system_enhance_title">系统相关</string>
-    <string name="system_enhance_summary">增强部分系统功能，优化使用体验</string>
     <string name="panel_hidden_title">更多过滤</string>
     <string name="panel_hidden_screen_title">更多过滤</string>
     <string name="panel_hidden_add_action">添加应用</string>
@@ -91,7 +89,8 @@
     <string name="status_scroll_filter_empty_title">未过滤任何应用</string>
     <string name="status_scroll_filter_empty_summary">添加后，这些应用的通知不会在状态栏滚动显示</string>
     <string name="entry_on">开</string>
-    <string name="gesture_enhance_summary">返回手势 %1$s · 桌面手势 %2$s</string>
+    <string name="gesture_enhance_summary">返回手势 %1$s</string>
+    <string name="gesture_enhance_summary_desktop_back">返回手势 %1$s（桌面支持）</string>
     <string name="float_group_title">贴边浮标</string>
     <string name="float_entry_summary">自动贴边 · 贴边挂机 · 贴边白条 · 贴边数量</string>
     <string name="entry_off">关</string>
@@ -111,7 +110,25 @@
     <string name="zoom_excluded_empty_title">还没有添加应用</string>
     <string name="zoom_excluded_empty_summary">加入后，这些应用或服务不会以任何形式的自由浮窗打开</string>
     <string name="verbose_log_title">诊断模式</string>
-    <string name="verbose_log_summary">开启后记录详细的诊断日志，在 LSPosed 里导出给开发者，立即生效</string>
+    <string name="verbose_log_summary">开启后记录详细诊断日志；部分功能需重启生效</string>
+    <string name="about_export_log_title">分享日志</string>
+    <string name="about_export_log_summary">整理模块版本、设备信息与已保存的详细诊断日志并通过系统分享发送</string>
+    <string name="about_export_log_summary_verbose_off">诊断模式已关闭，不保存详细日志；开启后再分享</string>
+    <string name="about_export_log_empty">暂无日志：开启诊断模式并触发相关功能后再试</string>
+    <string name="about_export_log_requires_verbose">请先开启诊断模式并触发相关功能，再分享日志</string>
+    <string name="about_export_log_chooser_title">分享日志</string>
+    <string name="about_export_log_failed">日志分享失败，请重试</string>
+    <string name="log_export_header_title">Free 模块日志导出</string>
+    <string name="log_export_header_time">导出时间：%1$s</string>
+    <string name="log_export_header_version">模块版本：%1$s (%2$d)</string>
+    <string name="log_export_header_device">设备：%1$s %2$s · Android %3$s (API %4$d) · %5$s</string>
+    <string name="log_export_header_verbose">诊断模式：%1$s</string>
+    <string name="log_export_header_verbose_on">开启</string>
+    <string name="log_export_header_verbose_off">关闭</string>
+    <string name="log_export_header_detail">日志内容：详细诊断日志（诊断模式开启时记录）</string>
+    <string name="log_export_header_note">说明：开启诊断模式后，模块各进程的详细诊断日志（安装汇总、异常与运行状态）会自动转发到应用本地保存；已过滤常见凭据字段，分享前请自行检查。</string>
+    <string name="log_export_log_begin">----- 日志开始 -----</string>
+    <string name="log_export_log_end">----- 日志结束 -----</string>
     <string name="settings_tile_label">Free</string>
     <string name="hide_launcher_icon_title">隐藏图标</string>
     <string name="hide_launcher_icon_summary">隐藏桌面图标；隐藏后可通过控制中心磁贴、系统设置的操作教程或 LSPosed 管理器进入</string>
@@ -160,7 +177,6 @@
     <string name="zoom_group_window_title">窗口行为</string>
     <string name="zoom_group_gesture_title">手势交互</string>
     <string name="zoom_gesture_entry_summary">快速上滑 · 长按静音 · 关闭方式</string>
-    <string name="zoom_options_summary">小窗数量、启动场景与窗口操作</string>
     <string name="zoom_max_windows_title">小窗数量</string>
     <string name="zoom_max_windows_summary">同时存在的自由浮窗个数，最多 12 个</string>
     <string name="zoom_allow_any_app_title">解除限制</string>
@@ -187,12 +203,10 @@
     <string name="mini_long_press_title">长按静音</string>
     <string name="mini_long_press_summary">长按迷你窗静音，再长按恢复</string>
     <string name="predictive_back_title">手势相关</string>
-    <string name="predictive_back_enable_title">启用扩展</string>
-    <string name="predictive_back_summary">关闭后本页所有功能停用</string>
     <string name="predictive_back_mode_title">返回手势</string>
     <string name="predictive_back_tilt_title">方向提示</string>
-    <string name="desktop_swipe_title">桌面手势</string>
-    <string name="desktop_swipe_summary">桌面下快速上滑再折返下滑，打开「更多」</string>
+    <string name="predictive_back_desktop_title">桌面支持</string>
+    <string name="predictive_back_desktop_summary">系统桌面也能用返回手势（与内部应用相同的方向动作）</string>
     <string name="predictive_back_tilt_summary">返回手势时箭头随手指方向倾斜</string>
     <string name="predictive_back_mode_summary">选择要接管的方向</string>
     <string name="predictive_back_mode_off">跟随系统</string>
@@ -288,7 +302,6 @@
     <string name="search_apps_only_placeholder">搜索应用</string>
     <string name="no_matching_apps">未找到匹配项</string>
     <string name="back_action">返回</string>
-    <string name="cancel">取消</string>
 
     <string name="about_title">关于</string>
     <string name="about_check_update_title">检查更新</string>
@@ -304,7 +317,6 @@
     <string name="update_dismiss_action">暂不更新</string>
     <string name="update_dismiss_summary">该版本不再提示，直到出现更高版本</string>
     <string name="about_app_title">关于应用</string>
-    <string name="about_version_format">%1$s</string>
     <string name="about_feedback_title">交流反馈</string>
     <string name="about_feedback_summary">点击加入 QQ 群</string>
     <string name="about_own_repo_title">项目地址</string>
@@ -329,7 +341,6 @@
     <string name="sidebar_catalog_retry_summary">请确认智能侧边栏已开启且模块作用域生效，点此重试</string>
 
     <string name="notifications_title">灵动通知</string>
-    <string name="notifications_entry_summary">气泡通知 · 滚动通知</string>
     <string name="bubble_feature_title">气泡通知</string>
     <string name="bubble_enabled_title">启用气泡</string>
     <string name="bubble_enabled_summary">白名单应用的通知以气泡形式出现</string>
@@ -429,11 +440,8 @@
     <string name="tab_home">首页</string>
     <string name="tab_gesture">底角</string>
     <string name="tab_zoom">小窗</string>
-    <string name="tab_appearance">外观</string>
-    <string name="tab_control">控制</string>
     <string name="tab_enhance">系统</string>
     <string name="tab_notifications">通知</string>
-    <string name="tab_about">关于</string>
     <string name="software_version_title">软件版本</string>
     <string name="system_version_title">系统版本</string>
     <string name="kernel_version_title">内核版本</string>

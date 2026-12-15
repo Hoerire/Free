@@ -5,28 +5,22 @@ import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 
 /**
- * 侧边栏模糊：把厂商的两种实现（ColorOS 17 的实例管理器、旧版静态工具）收进同一层。
+ * 侧边栏模糊：执行 VisualTarget 解析出的平台模糊调用描述。
  *
- * 反射进来的方法只在 attach/update/close 三个动作里用，调用形态与宿主签名一一对应；
- * 这里不引入厂商类做依赖，缺特性时整条链路自然降级为「没有模糊」。
+ * 反射进来的方法只在 attach/update/close 三个动作里用，静态桥与实例方法的调用差异
+ * 完全由 [ColorOsSidebarVisualTarget.Blur.Attach] 描述；这里不写死厂商签名或类名，
+ * 缺特性时整条链路自然降级为「没有模糊」。
  */
 internal class ColorOsSidebarBlur(
     target: ColorOsSidebarVisualTarget.Blur?,
 ) {
-    private val backend: Backend? = when {
-        target == null -> null
-        target.platform -> PlatformBackend(
-            manager = target.attach.declaringClass.getDeclaredConstructor().apply { isAccessible = true }
+    private val backend: Backend? = target?.let { blur ->
+        PlatformBackend(
+            manager = blur.attach.method.declaringClass.getDeclaredConstructor().apply { isAccessible = true }
                 .newInstance(),
-            attach = target.attach,
-            usesDefaultAttach = target.defaultAttach,
-            update = target.update,
-            release = checkNotNull(target.close),
-        )
-        else -> LegacyBackend(
-            supports = checkNotNull(target.supports),
-            create = target.attach,
-            update = target.update,
+            attach = blur.attach,
+            update = blur.update,
+            release = blur.close,
         )
     }
 
@@ -54,8 +48,7 @@ internal class ColorOsSidebarBlur(
     /** ColorOS 17：一个管理器实例对应一次挂载。 */
     private class PlatformBackend(
         private val manager: Any,
-        private val attach: Method,
-        private val usesDefaultAttach: Boolean,
+        private val attach: ColorOsSidebarVisualTarget.Blur.Attach,
         private val update: Method,
         private val release: Method,
     ) : Backend {
@@ -63,13 +56,15 @@ internal class ColorOsSidebarBlur(
 
         override fun attach(view: View): Session? {
             attached = true
-            val success =
-                if (usesDefaultAttach) {
-                    // 新签名末尾两项由宿主 Kotlin 默认参数桥解析；mask 8 表示保留默认背景色。
-                    attach.call(null, manager, view, true, true, 0, 8, null) == true
-                } else {
-                    attach.call(manager, view, true, true) == true
-                }
+            val arguments =
+                attach.arguments.map { argument ->
+                    when (argument) {
+                        ColorOsSidebarVisualTarget.Blur.Argument.Manager -> manager
+                        ColorOsSidebarVisualTarget.Blur.Argument.View -> view
+                        is ColorOsSidebarVisualTarget.Blur.Argument.Constant -> argument.value
+                    }
+                }.toTypedArray()
+            val success = attach.method.call(if (attach.static) null else manager, *arguments) == true
             if (!success) {
                 releaseImpl()
                 return null
@@ -89,25 +84,6 @@ internal class ColorOsSidebarBlur(
             if (!attached) return
             attached = false
             release.call(manager)
-        }
-    }
-
-    /** 旧版静态工具：先问 supports，再拿管理器。 */
-    private class LegacyBackend(
-        private val supports: Method,
-        private val create: Method,
-        private val update: Method,
-    ) : Backend {
-        override fun attach(view: View): Session? {
-            if (supports.call(null) != true) return null
-            val manager = create.call(null, view, false, false) ?: return null
-            return object : Session {
-                override fun update(alpha: Float) {
-                    update.call(null, view, manager, alpha)
-                }
-
-                override fun close() = Unit
-            }
         }
     }
 }

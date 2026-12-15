@@ -23,6 +23,7 @@ import io.github.hoerire.free.config.RadialShimmer
 import io.github.hoerire.free.config.SettingsBridge
 import io.github.hoerire.free.config.StatusTickerIconMode
 import io.github.hoerire.free.config.ZoomScenario
+import io.github.hoerire.free.log.VerboseLog
 import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.concurrent.Executors
@@ -277,18 +278,15 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
     /** 长按迷你窗静音 / 恢复。 */
     fun setLongPressMute(enabled: Boolean) = revise { copy(longPressMuteEnabled = enabled) }
 
-    /** 返回手势·侧滑：边缘内滑后上滑切小窗、下拉打开更多。 */
-    fun setPredictiveBackEnabled(enabled: Boolean) = revise { copy(predictiveBackEnabled = enabled) }
-
-    /** 侧滑手势：上滑切窗 + 下滑更多 / 上滑更多 + 下滑切窗 / 关闭。 */
+    /** 侧滑手势：跟随系统 / 上滑切窗 + 下滑更多 / 上滑更多 + 下滑切窗 / 四个单向方案。 */
     fun setPredictiveBackMode(mode: PredictiveBackMode) =
         revise { copy(predictiveBackMode = mode) }
 
     /** 侧滑方向提示：返回箭头随上滑 / 下拉倾斜。 */
     fun setPredictiveBackTilt(enabled: Boolean) = revise { copy(predictiveBackTilt = enabled) }
 
-    /** 上下滑动：桌面下上滑再下滑打开「更多」面板。 */
-    fun setDesktopSwipePanel(enabled: Boolean) = revise { copy(desktopSwipePanel = enabled) }
+    /** 桌面支持：系统桌面也能使用返回手势（与内部应用相同的方向动作）。 */
+    fun setPredictiveBackDesktop(enabled: Boolean) = revise { copy(predictiveBackDesktop = enabled) }
 
     /** 侧滑的触发距离（dp）：内滑后上滑或下拉超过该距离才接管。 */
     fun setPredictiveBackSwipeDistanceDp(dp: Int) = revise {
@@ -366,7 +364,7 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
         val wanted = snapshot.missingScopes.toList()
         val requesting = snapshot.copy(isRequestingScope = true, issue = null)
         liveLink = link.copy(confirmed = requesting)
-        published.value = requesting
+        publish(requesting)
         val callback = object : XposedService.OnScopeEventListener {
             override fun onScopeRequestApproved(approved: List<String>) =
                 post { probeAgain(link) }
@@ -409,13 +407,15 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
         val after = change(before.settings)
         if (!before.canChangeSettings && !diagnosticModeUnlock(before, after)) return@post
         if (after == before.settings) return@post
-        published.value = before.copy(isUpdating = true, issue = null)
+        publish(before.copy(isUpdating = true, issue = null))
         val stored = writeSettings(link.remotePrefs, after)
         if (liveLink?.binder !== link.binder) return@post
         if (stored) {
             val confirmed = before.copy(settings = after, isUpdating = false, issue = null)
             liveLink = link.copy(confirmed = confirmed)
-            published.value = confirmed
+            // 先发布并同步应用进程的诊断模式闸门，再把快照推给各 Hook 进程：
+            // 关闭时应用侧立即丢弃在途日志，开启时 Hook 进程收到广播后开始镜像。
+            publish(confirmed)
             // 每笔写入都整份推送：跨进程 SharedPreferences 的变更监听不可靠，
             // 只推固定项会让诊断模式这类开关停在旧快照里。
             broadcastSnapshot(after)
@@ -654,6 +654,9 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
 
     private fun publish(state: FrameworkConnectionState) {
         published.value = state
+        // 应用进程的诊断模式闸门跟随设置快照（含连接/加载/变更与断开重置）。
+        // Hook 进程的闸门由 ProcessConfiguration 在读取/覆盖快照时同步。
+        VerboseLog.update(state.settings.verboseLogEnabled)
     }
 
     private fun readOrRepairSettings(prefs: SharedPreferences): ModuleSettingsSnapshot? =

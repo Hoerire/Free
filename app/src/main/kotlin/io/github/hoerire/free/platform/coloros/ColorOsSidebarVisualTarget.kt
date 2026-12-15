@@ -23,19 +23,29 @@ internal data class ColorOsSidebarVisualTarget(
     val landscape: Method,
     val portrait: Method,
     val hover: Method,
+    val panelGap: Method,
     val shadow: Shadow?,
     val unit: Field,
     val blur: Blur?,
 ) {
     data class Shadow(val setup: Method, val update: Method)
     data class Blur(
-        val platform: Boolean,
-        val defaultAttach: Boolean,
-        val attach: Method,
+        val attach: Attach,
         val update: Method,
-        val close: Method?,
-        val supports: Method?,
-    )
+        val close: Method,
+    ) {
+        /** attach 的调用描述：静态桥把管理器实例当首参传，实例方法则作为 receiver。 */
+        data class Attach(
+            val method: Method,
+            val static: Boolean,
+            val arguments: List<Argument>,
+        )
+        sealed class Argument {
+            object Manager : Argument()
+            object View : Argument()
+            data class Constant(val value: Any?) : Argument()
+        }
+    }
 
     companion object {
         private const val CANCELLED = "SIDEBAR_DEX_CANCELLED"
@@ -107,12 +117,14 @@ internal data class ColorOsSidebarVisualTarget(
 
         private fun bind(loader: ClassLoader, symbols: Map<String, String>): ColorOsSidebarVisualTarget {
             val resource = staticField(loader, symbols.getValue("resource"))
-            val landscape = member(loader, symbols.getValue("landscape"), static = false, java.lang.Boolean.TYPE)
-            val portrait = member(loader, symbols.getValue("portrait"), static = false, java.lang.Boolean.TYPE)
-            val hover = member(loader, symbols.getValue("hover"), static = false, java.lang.Boolean.TYPE, java.lang.Boolean.TYPE)
+            // 方向/悬停谓词可能是实例方法或静态方法；反射调用时静态方法会忽略 receiver。
+            val landscape = member(loader, symbols.getValue("landscape"), static = null, java.lang.Boolean.TYPE)
+            val portrait = member(loader, symbols.getValue("portrait"), static = null, java.lang.Boolean.TYPE)
+            val hover = member(loader, symbols.getValue("hover"), static = null, java.lang.Boolean.TYPE, java.lang.Boolean.TYPE)
             require(landscape.declaringClass == resource.type && portrait.declaringClass == resource.type && hover.declaringClass == resource.type) {
                 "SIDEBAR_DEX_VISUAL_CLASS_MISMATCH"
             }
+            val panelGap = member(loader, symbols.getValue("panelGap"), static = true, java.lang.Integer.TYPE)
 
             val shadow = shadowOf(loader, symbols)
             val unit = staticField(loader, symbols.getValue("unit"))
@@ -120,13 +132,14 @@ internal data class ColorOsSidebarVisualTarget(
 
             val blurKind = symbols.getValue("blurKind")
             if (blurKind == "unavailable") {
-                return ColorOsSidebarVisualTarget(resource, landscape, portrait, hover, shadow, unit, null)
+                return ColorOsSidebarVisualTarget(resource, landscape, portrait, hover, panelGap, shadow, unit, null)
             }
             return ColorOsSidebarVisualTarget(
                 resource,
                 landscape,
                 portrait,
                 hover,
+                panelGap,
                 shadow,
                 unit,
                 blurOf(loader, symbols, blurKind),
@@ -148,42 +161,87 @@ internal data class ColorOsSidebarVisualTarget(
             }
 
         private fun blurOf(loader: ClassLoader, symbols: Map<String, String>, kind: String): Blur {
-            val platform = when (kind) {
-                "platform", "platform-default" -> true
-                "legacy" -> false
-                else -> throw IllegalArgumentException("SIDEBAR_DEX_BLUR_KIND_INVALID")
+            if (kind != "platform" && kind != "platform-default") {
+                throw IllegalArgumentException("SIDEBAR_DEX_BLUR_KIND_INVALID")
             }
-            val defaultAttach = kind == "platform-default"
-            val attach = attachOf(loader, symbols, platform, defaultAttach)
-            val update = if (platform) {
-                member(loader, symbols.getValue("blurUpdate"), static = false, Void.TYPE, java.lang.Float.TYPE)
-            } else {
-                member(
-                    loader, symbols.getValue("blurUpdate"), static = true, Void.TYPE,
-                    View::class.java, attach.returnType, java.lang.Float.TYPE,
-                )
-            }
-            val close = if (platform) member(loader, symbols.getValue("blurClose"), static = false, Void.TYPE) else null
-            val supports = if (platform) null else member(loader, symbols.getValue("blurSupports"), static = true, java.lang.Boolean.TYPE)
-            require(listOfNotNull(update, close, supports).all { it.declaringClass == attach.declaringClass }) {
+            val attach = attachOf(loader, symbols.getValue("blurAttach"), kind)
+            val owner = attach.method.declaringClass
+            val update = member(loader, symbols.getValue("blurUpdate"), static = false, Void.TYPE, java.lang.Float.TYPE)
+            val close = member(loader, symbols.getValue("blurClose"), static = false, Void.TYPE)
+            require(update.declaringClass == owner && close.declaringClass == owner) {
                 "SIDEBAR_DEX_BLUR_CLASS_MISMATCH"
             }
-            if (platform) attach.declaringClass.getDeclaredConstructor()
-            return Blur(platform, defaultAttach, attach, update, close, supports)
+            owner.getDeclaredConstructor()
+            return Blur(attach, update, close)
         }
 
-        private fun attachOf(loader: ClassLoader, symbols: Map<String, String>, platform: Boolean, defaultAttach: Boolean): Method =
-            if (defaultAttach) {
-                // Kotlin 默认参数桥：最后一项 Any? 由宿主签名解析，mask 8 保留默认背景色。
-                val owner = loader.loadClass(DexMethod(symbols.getValue("blurAttach")).className)
-                member(
-                    loader, symbols.getValue("blurAttach"), static = true, java.lang.Boolean.TYPE,
-                    owner, View::class.java, java.lang.Boolean.TYPE, java.lang.Boolean.TYPE, java.lang.Integer.TYPE, java.lang.Integer.TYPE, Any::class.java,
-                ).also { require(it.isSynthetic) { "SIDEBAR_DEX_BLUR_BRIDGE_MISSING" } }
-            } else {
-                val result = if (platform) java.lang.Boolean.TYPE else loader.loadClass("com.oplus.view.ViewRootManager")
-                member(loader, symbols.getValue("blurAttach"), static = !platform, result, View::class.java, java.lang.Boolean.TYPE, java.lang.Boolean.TYPE)
+        private fun attachOf(loader: ClassLoader, descriptor: String, kind: String): Blur.Attach {
+            val method = DexMethod(descriptor).getMethodInstance(loader).apply { isAccessible = true }
+            require(method.returnType == java.lang.Boolean.TYPE) { "SIDEBAR_DEX_BLUR_ATTACH_RETURN_MISMATCH" }
+            val owner = method.declaringClass
+            val parameters = method.parameterTypes
+            val isStatic = Modifier.isStatic(method.modifiers)
+            if (kind == "platform") {
+                require(!isStatic) { "SIDEBAR_DEX_BLUR_ATTACH_STATIC_MISMATCH" }
+                val shape3 =
+                    parameters.contentEquals(
+                        arrayOf<Class<*>>(View::class.java, java.lang.Boolean.TYPE, java.lang.Boolean.TYPE),
+                    )
+                val shape4 =
+                    parameters.contentEquals(
+                        arrayOf<Class<*>>(View::class.java, java.lang.Boolean.TYPE, java.lang.Boolean.TYPE, java.lang.Integer.TYPE),
+                    )
+                require(shape3 || shape4) { "SIDEBAR_DEX_BLUR_ATTACH_SHAPE_MISMATCH" }
+                val arguments =
+                    if (shape4) {
+                        listOf(Blur.Argument.View, Blur.Argument.Constant(true), Blur.Argument.Constant(true), Blur.Argument.Constant(0))
+                    } else {
+                        listOf(Blur.Argument.View, Blur.Argument.Constant(true), Blur.Argument.Constant(true))
+                    }
+                return Blur.Attach(method, static = false, arguments = arguments)
             }
+            require(kind == "platform-default" && isStatic) { "SIDEBAR_DEX_BLUR_BRIDGE_MISMATCH" }
+            val oldDefaultsBridge =
+                parameters.contentEquals(
+                    arrayOf<Class<*>>(
+                        owner, View::class.java, java.lang.Boolean.TYPE, java.lang.Boolean.TYPE,
+                        java.lang.Integer.TYPE, java.lang.Integer.TYPE, Any::class.java,
+                    ),
+                )
+            val staticBridge =
+                parameters.contentEquals(
+                    arrayOf<Class<*>>(
+                        owner, View::class.java, java.lang.Boolean.TYPE, java.lang.Integer.TYPE, java.lang.Integer.TYPE,
+                    ),
+                )
+            return when {
+                oldDefaultsBridge -> {
+                    require(method.isSynthetic) { "SIDEBAR_DEX_BLUR_BRIDGE_MISSING" }
+                    // Kotlin 默认参数桥（mask 保留默认背景色）：mask 8，其余布尔显式传 true。
+                    Blur.Attach(
+                        method,
+                        static = true,
+                        arguments = listOf(
+                            Blur.Argument.Manager, Blur.Argument.View,
+                            Blur.Argument.Constant(true), Blur.Argument.Constant(true),
+                            Blur.Argument.Constant(0), Blur.Argument.Constant(8), Blur.Argument.Constant(null),
+                        ),
+                    )
+                }
+                staticBridge -> {
+                    // 新版静态桥 (owner,View,Z,color,mask)：mask 4 让第二布尔默认 true，color=0。
+                    Blur.Attach(
+                        method,
+                        static = true,
+                        arguments = listOf(
+                            Blur.Argument.Manager, Blur.Argument.View,
+                            Blur.Argument.Constant(true), Blur.Argument.Constant(0), Blur.Argument.Constant(4),
+                        ),
+                    )
+                }
+                else -> throw IllegalArgumentException("SIDEBAR_DEX_BLUR_BRIDGE_MISMATCH")
+            }
+        }
 
         private fun staticField(loader: ClassLoader, descriptor: String): Field =
             DexField(descriptor).getFieldInstance(loader).apply {
@@ -194,12 +252,12 @@ internal data class ColorOsSidebarVisualTarget(
         private fun member(
             loader: ClassLoader,
             descriptor: String,
-            static: Boolean,
+            static: Boolean?,
             result: Class<*>,
             vararg parameters: Class<*>,
         ): Method =
             DexMethod(descriptor).getMethodInstance(loader).apply {
-                require(Modifier.isStatic(modifiers) == static) { "SIDEBAR_DEX_METHOD_STATIC_MISMATCH" }
+                if (static != null) require(Modifier.isStatic(modifiers) == static) { "SIDEBAR_DEX_METHOD_STATIC_MISMATCH" }
                 require(returnType == result) { "SIDEBAR_DEX_METHOD_RETURN_MISMATCH" }
                 require(parameterTypes.contentEquals(parameters)) { "SIDEBAR_DEX_METHOD_PARAMETER_MISMATCH" }
                 isAccessible = true

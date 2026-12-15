@@ -11,6 +11,7 @@ import android.util.Log
 import io.github.hoerire.free.log.ModuleLog
 import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewConfiguration
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
@@ -100,7 +101,137 @@ internal class LauncherHookInstaller(
         }
         // 这里只跑这一项任务，跑完线程即退出，不留线程池也不做重试。
         executor.shutdown()
+        // 桌面支持：允许系统侧滑手势在桌面生效，从而显示系统原生的侧滑预览。
+        // 只去掉桌面根视图的全屏手势排除，不改动任何触摸事件与返回键路径。
+        runCatching { installDesktopBackGestureBridge(classLoader) }
+            .onFailure { ModuleLog.warn("LAUNCHER_BACK_EXCLUSION_HOOK_FAILED", it as? RuntimeException) }
     }
+
+    /**
+     * 桌面支持开启时，撤掉桌面根视图发布的「全屏系统手势排除区」。
+     *
+     * ColorOS 桌面在正常主屏状态会调用 OplusLauncherRootView.setDisallowBackGesture
+     * 把整块根视图排除在系统手势之外，SystemUI 的侧滑检测据此拒绝整条边缘手势，
+     * 因此桌面上既没有系统预览也不会开始返回手势。这里只在模块的「桌面支持」生效时
+     * 把排除区清空，让 SystemUI 自己绘制原生侧滑预览；桌面返回动作仍由 system_server
+     * 输入监视器判定与执行，SystemUI 侧只负责预览与方向提示，不重复触发动作。
+     */
+    private fun installDesktopBackGestureBridge(classLoader: ClassLoader) {
+        val oplusRootClass =
+            runCatching { classLoader.loadClass("com.android.launcher3.OplusLauncherRootView") }.getOrNull()
+        val rootClass =
+            oplusRootClass
+                ?: runCatching { classLoader.loadClass("com.android.launcher3.LauncherRootView") }.getOrNull()
+                ?: run {
+                    ModuleLog.warn("LAUNCHER_BACK_EXCLUSION_TARGET_UNAVAILABLE", null)
+                    return
+                }
+        val setDisallowMethod =
+            runCatching {
+                rootClass
+                    .getDeclaredMethod("setDisallowBackGesture", Boolean::class.javaPrimitiveType)
+                    .apply { isAccessible = true }
+            }.getOrNull()
+        if (setDisallowMethod == null) {
+            ModuleLog.warn("LAUNCHER_BACK_EXCLUSION_METHOD_UNAVAILABLE", null)
+            return
+        }
+        val updateMethod =
+            oplusRootClass?.let { cls ->
+                runCatching {
+                    cls.getDeclaredMethod("updateSystemGestureExclusionRects").apply { isAccessible = true }
+                }.getOrNull()
+            }
+        if (updateMethod != null) {
+            runCatching {
+                module
+                    .hook(updateMethod)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId("free.launcher.back_exclusion_update")
+                    .intercept { hookCall ->
+                        val proceeded = hookCall.proceed()
+                        val view = hookCall.thisObject as? View ?: return@intercept proceeded
+                        if (desktopBackExclusionAllowed(view)) {
+                            runCatching { view.setSystemGestureExclusionRects(emptyList()) }
+                        }
+                        proceeded
+                    }
+            }.onFailure { ModuleLog.warn("LAUNCHER_BACK_EXCLUSION_UPDATE_HOOK_FAILED", it) }
+        }
+        module
+            .hook(setDisallowMethod)
+            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .setId("free.launcher.back_exclusion_state")
+            .intercept { hookCall ->
+                val proceeded = hookCall.proceed()
+                val view = hookCall.thisObject as? View ?: return@intercept proceeded
+                runCatching {
+                    // 桌面进程尽早挂上设置同步：切回桌面时才能拿到最新的「桌面支持」开关。
+                    installSettingsSync(view.context)
+                    applyLauncherBackExclusion(view)
+                }.onFailure { ModuleLog.warn("LAUNCHER_BACK_EXCLUSION_APPLY_FAILED", it as? RuntimeException) }
+                proceeded
+            }
+        ModuleLog.info("LAUNCHER_BACK_EXCLUSION_HOOK_INSTALLED")
+    }
+
+    /** 桌面支持生效且当前不是「启动过渡期强制隐藏返回」时才撤掉排除区。 */
+    private fun desktopBackExclusionAllowed(view: View): Boolean {
+        val settings = configuration.snapshot
+        if (!settings.predictiveBackDesktopEffective) return false
+        val forceHide = OemReflection.readField(view, "mForceHideBackArrow") as? Boolean ?: false
+        return !forceHide
+    }
+
+    /**
+     * 按桌面根视图当前状态与模块开关设置排除区。
+     *
+     * 桌面开启支持时清空排除区；关闭时按桌面自己维护的 mLastBackGestureState 与
+     * mSystemGestureSettings 还原原来的整屏/双边距排除区。桌面调用可能因为状态未变
+     * 提前返回，所以这里不能依赖它内部再次调用刷新方法。
+     */
+    private fun applyLauncherBackExclusion(view: View) {
+        if (desktopBackExclusionAllowed(view)) {
+            view.setSystemGestureExclusionRects(emptyList())
+            return
+        }
+        val lastState = OemReflection.readField(view, "mLastBackGestureState") as? Boolean
+        if (lastState == false) {
+            view.setSystemGestureExclusionRects(emptyList())
+            return
+        }
+        if (lastState == null) {
+            val disallow = OemReflection.readField(view, "mDisallowBackGesture") as? Boolean ?: false
+            val forceHide = OemReflection.readField(view, "mForceHideBackArrow") as? Boolean ?: false
+            view.setSystemGestureExclusionRects(
+                if (disallow || forceHide) fullScreenRect(view) else emptyList(),
+            )
+            return
+        }
+        val systemGestureSettings = OemReflection.readField(view, "mSystemGestureSettings") as? Int ?: 3
+        val staticFieldName =
+            if (systemGestureSettings != 3) "SYSTEM_GESTURE_EXCLUSION_RECT" else "GESTURE_EXCLUSION_RECT"
+        val rects = launcherExclusionRects(view, staticFieldName) ?: fullScreenRect(view)
+        view.setSystemGestureExclusionRects(rects)
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun launcherExclusionRects(view: View, fieldName: String): List<android.graphics.Rect>? {
+        var type: Class<*>? = view.javaClass
+        while (type != null && type != View::class.java) {
+            val current: Class<*> = type
+            val field = runCatching { current.getDeclaredField(fieldName) }.getOrNull()
+            if (field != null) {
+                field.isAccessible = true
+                return runCatching { field.get(null) as? List<android.graphics.Rect> }.getOrNull()
+            }
+            type = current.superclass
+        }
+        return null
+    }
+
+    private fun fullScreenRect(view: View): List<android.graphics.Rect> =
+        listOf(android.graphics.Rect(0, 0, view.width, view.height))
 
     private fun installResolved(target: ColorOsLauncherInputTarget) {
         try {

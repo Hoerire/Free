@@ -1,6 +1,5 @@
 package io.github.hoerire.free.platform.coloros
 
-import android.animation.Animator
 import android.content.Context
 import android.os.IInterface
 import android.util.TypedValue
@@ -9,77 +8,67 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.core.view.isNotEmpty
+import io.github.hoerire.free.apps.PanelField
+import io.github.hoerire.free.apps.PanelSymbol
+import io.github.hoerire.free.apps.SidebarAutoMapResult
+import io.github.hoerire.free.apps.panelClassName
 import io.github.hoerire.free.window.AllAppsPanelGeometry
-
+import java.lang.reflect.Field
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 import java.lang.reflect.Proxy
 
-/** 只适配核对过的侧栏版本：内容视图自己建，原生面板的状态一概不碰。 */
-internal class ColorOsAllAppsContent(loader: ClassLoader, target: ColorOsSidebarVisualTarget) {
-    // 按宿主类分组保存反射句柄，后面所有调用都基于这一组句柄。
-    private val allClass = loader.loadClass(ALL_CLASS)
-    private val searchClass = loader.loadClass(SEARCH_CLASS)
-    private val mainClass = loader.loadClass(MAIN_CLASS)
-    private val userClass = loader.loadClass(USER_CLASS)
+/** 只使用 PanelAutoMap 按结构解析出的成员句柄；不再写死任何 OEM 方法/字段/构造名。 */
+internal class ColorOsAllAppsContent(
+    private val loader: ClassLoader,
+    target: ColorOsSidebarVisualTarget,
+    private val auto: SidebarAutoMapResult?,
+) {
+    private val panel = requireNotNull(auto?.panel) { "PANEL_AUTOMAP_UNAVAILABLE" }
+    private val classes = panel.classes
+
+    private val allClass = loadClass(classes.allPanel, "PANEL_ALL_CLASS_UNAVAILABLE")
+    private val searchClass = loadClass(classes.searchHelper, "PANEL_SEARCH_CLASS_UNAVAILABLE")
+    private val mainClass = loadClass(classes.panelMain, "PANEL_MAIN_CLASS_UNAVAILABLE")
+    private val userClass = loadClass(classes.userPanel, "PANEL_USER_CLASS_UNAVAILABLE")
+    // COUI 卡片是宿主随包携带的 UI 库类型，其方法族在 4 个目标 APK 均保留；按库契约加载。
     private val cardClass = loader.loadClass("com.coui.appcompat.cardview.COUICardView")
-    private val handlerClass = loader.loadClass(HANDLER_CLASS)
-    private val dataClass = loader.loadClass(DATA_CLASS)
-    private val adapterClass = loader.loadClass(ADAPTER_CLASS)
+    private val handlerClass = loadClass(classes.viewDataHandler, "PANEL_HANDLER_CLASS_UNAVAILABLE")
+    private val dataClass = loadClass(classes.appLabelData, "PANEL_DATA_CLASS_UNAVAILABLE")
 
-    private val handler = handlerClass.getField("INSTANCE").get(null)
-    private val getMain = handlerClass.getMethod("getMPanelMainView")
-    private val getResident = handlerClass.getMethod("getMResidentProcessHandler")
-
-    private val getState = mainClass.getMethod("getMState")
-    private val getUser = mainClass.getMethod("getMPanel")
-    private val getLeft = mainClass.getMethod("getMIsLeft")
-
-    private val getRadius = cardClass.getMethod("getRadius")
-    private val getWeight = cardClass.getMethod("getWeight")
-    private val getColor = userClass.getMethod("getUserPanelBgColor")
-
-    private val getSearch = allClass.getMethod("getSearchHelper")
-    private val cancelSearch = allClass.getMethod("cancelSearchEditing", Boolean::class.javaPrimitiveType)
-    private val getRouter = searchClass.getMethod("getAppDataHandler")
-    private val load = searchClass.getMethod("loadData")
-    private val stop = searchClass.getMethod("stopLoadData")
-    private val getSearchState = searchClass.getMethod("getSearchState")
-    private val getData = searchClass.getMethod("getCurrentDataList")
-    private val enterSearch = optionalAnimator("getEnterSearchAnimatorSet")
-    private val exitSearch = optionalAnimator("getExitSearchAnimatorSet")
-
-    private val getKey = dataClass.getMethod("getKey")
-    private val getEntry = dataClass.getMethod("getEntryBean")
-    private val getType = getEntry.returnType.getMethod("getType")
-
-    private val getClick = adapterClass.getMethod("getOnItemClick")
-    private val setClick = adapterClass.getMethod("setOnItemClick", getClick.returnType)
-    private val invokeClick = getClick.returnType.getMethod("invoke", Any::class.java, Any::class.java)
+    private val viewDataHandler: Any? =
+        panel.viewDataHandler.singletonField?.let { field ->
+            runCatching { readStaticField(handlerClass, field) }.getOrNull()
+        }
 
     private val nativeUnit = checkNotNull(target.unit.get(null))
     private val resource = checkNotNull(target.resource.get(null))
     private val isLandscape = target.landscape
     private val isPortrait = target.portrait
     private val isTabletop = target.hover
-    private val gap = loader.loadClass("com.oplus.smartsidebar.panelview.edgepanel.utils.MainPanelSizeHelper").getMethod("getPanelGap")
+    private val gap = target.panelGap
     private val sidebarBlur = ColorOsSidebarBlur(target.blur)
     private val shadow = target.shadow
-    private val setClickType = loader
-        .loadClass("com.oplus.smartsidebar.panelview.edgepanel.data.entrybeans.models.beans.ItemBean")
-        .getMethod("setClickType", Int::class.javaPrimitiveType)
 
     // Service 用平台默认主题创建；原厂内容依赖 App 的配置与主题包装，不能直接把 Service 传进去。
-    private val context = themedContext(loader)
+    private val context = themedContext()
 
-    val view = construct(allClass) as ViewGroup
-    private val search = getSearch.call(view)!!
-    val router = getRouter.call(search)!!
-    private val onAppItemClicked =
-        router.javaClass.getMethod("onAppItemClicked", dataClass, Boolean::class.javaPrimitiveType)
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val hostGuardField = panel.construction.hostShowGuardField
+    val view: ViewGroup = acquirePanelView()
+    private val search: Any = run {
+        val symbol = panel.panel.searchHelper ?: throw IllegalStateException("PANEL_SEARCH_HELPER_UNAVAILABLE")
+        invokeSymbol(view, allClass, symbol) ?: throw IllegalStateException("PANEL_SEARCH_HELPER_NULL")
+    }
 
     private var closed = false
     private var loading = false
+    private var boundAdapter: Any? = null
+    private var notifyPending = false
+    private var notifyPosting = false
+    private var pendingMutation = false
+    private var pendingMutationSource = "NOTIFY"
     private var blur: ColorOsSidebarBlur.Session? = null
     private var blurView: View? = null
     private var blurPrepared = false
@@ -88,38 +77,544 @@ internal class ColorOsAllAppsContent(loader: ClassLoader, target: ColorOsSidebar
     init {
         require(ViewGroup::class.java.isAssignableFrom(allClass)) { "ALL_CLASS_NOT_VIEW_GROUP" }
         require(FrameLayout::class.java.isAssignableFrom(cardClass)) { "CARD_CLASS_NOT_FRAME_LAYOUT" }
-        require(getRouter.returnType.name == ROUTER_CLASS) { "ROUTER_TYPE_MISMATCH" }
-        allClass.getMethod("showAllPanel", Boolean::class.javaPrimitiveType).call(view, leftSide())
+        panel.panel.showAllPanel?.let { show ->
+            runCatching {
+                val args = show.params.map { desc -> if (desc == "Z") leftSide() else defaultValue(desc) }.toMutableList()
+                invokeSymbol(view, allClass, show, args)
+            }
+        }
+    }
+
+    private fun loadClass(descriptor: String?, code: String): Class<*> {
+        require(!descriptor.isNullOrBlank()) { code }
+        val name = panelClassName(descriptor) ?: throw IllegalStateException(code)
+        return loader.loadClass(name)
+    }
+
+    private fun runtimeDescriptor(type: Class<*>): String =
+        when (type) {
+            java.lang.Boolean.TYPE -> "Z"
+            java.lang.Byte.TYPE -> "B"
+            java.lang.Character.TYPE -> "C"
+            java.lang.Short.TYPE -> "S"
+            java.lang.Integer.TYPE -> "I"
+            java.lang.Long.TYPE -> "J"
+            java.lang.Float.TYPE -> "F"
+            java.lang.Double.TYPE -> "D"
+            java.lang.Void.TYPE -> "V"
+            else -> "L" + type.name.replace('.', '/') + ";"
+        }
+
+    private fun defaultValue(type: Class<*>): Any? =
+        when (type) {
+            java.lang.Boolean.TYPE, java.lang.Boolean::class.java -> false
+            java.lang.Byte.TYPE, java.lang.Byte::class.java -> 0.toByte()
+            java.lang.Character.TYPE, java.lang.Character::class.java -> '\u0000'
+            java.lang.Short.TYPE, java.lang.Short::class.java -> 0.toShort()
+            java.lang.Integer.TYPE, java.lang.Integer::class.java -> 0
+            java.lang.Long.TYPE, java.lang.Long::class.java -> 0L
+            java.lang.Float.TYPE, java.lang.Float::class.java -> 0f
+            java.lang.Double.TYPE, java.lang.Double::class.java -> 0.0
+            else -> null
+        }
+
+    private fun defaultValue(descriptor: String): Any? =
+        when (descriptor) {
+            "Z" -> false
+            "B" -> 0.toByte()
+            "C" -> '\u0000'
+            "S" -> 0.toShort()
+            "I" -> 0
+            "J" -> 0L
+            "F" -> 0f
+            "D" -> 0.0
+            else -> null
+        }
+
+    private fun findDeclaredField(type: Class<*>, name: String): Field? {
+        var cur: Class<*>? = type
+        while (cur != null) {
+            val current = cur
+            val field = runCatching { current.getDeclaredField(name) }.getOrNull()
+            if (field != null) {
+                field.isAccessible = true
+                return field
+            }
+            cur = current.superclass
+        }
+        return null
+    }
+
+    private fun readField(target: Any?, symbol: PanelField?): Any? {
+        if (target == null || symbol == null) return null
+        val field = findDeclaredField(target.javaClass, symbol.name) ?: return null
+        return runCatching { field.get(if (Modifier.isStatic(field.modifiers)) null else target) }.getOrNull()
+    }
+
+    private fun readNamedField(target: Any?, name: String?): Any? {
+        if (target == null || name == null) return null
+        val field = findDeclaredField(target.javaClass, name) ?: return null
+        return runCatching { field.get(if (Modifier.isStatic(field.modifiers)) null else target) }.getOrNull()
+    }
+
+    private fun readStaticField(ownerClass: Class<*>, symbol: PanelField?): Any? {
+        if (symbol == null) return null
+        val field = findDeclaredField(ownerClass, symbol.name) ?: return null
+        return runCatching { field.get(null) }.getOrNull()
+    }
+
+    private fun readStaticNamedField(ownerClass: Class<*>, name: String?): Any? {
+        if (name == null) return null
+        val field = findDeclaredField(ownerClass, name) ?: return null
+        return runCatching { field.get(null) }.getOrNull()
+    }
+
+    private fun resolveMethod(type: Class<*>, symbol: PanelSymbol?): Method? {
+        val wanted = symbol ?: return null
+        var cur: Class<*>? = type
+        var fallback: Method? = null
+        while (cur != null) {
+            val current = cur
+            for (m in current.declaredMethods) {
+                if (m.name != wanted.name || m.parameterCount != wanted.params.size) continue
+                if (m.parameterTypes.map { runtimeDescriptor(it) } == wanted.params) {
+                    m.isAccessible = true
+                    return m
+                }
+                if (fallback == null) fallback = m
+            }
+            cur = current.superclass
+        }
+        val selected = fallback
+        if (selected != null) {
+            selected.isAccessible = true
+            return selected
+        }
+        return null
+    }
+
+    private fun callMethod(method: Method, receiver: Any?, args: List<Any?>): Any? {
+        method.isAccessible = true
+        val target = if (Modifier.isStatic(method.modifiers)) null else receiver
+        return method.invoke(target, *args.toTypedArray())
+    }
+
+    private fun invokeSymbol(
+        receiver: Any?,
+        type: Class<*>,
+        symbol: PanelSymbol?,
+        args: MutableList<Any?> = ArrayList(),
+    ): Any? {
+        val method = resolveMethod(type, symbol) ?: return null
+        return callMethod(method, receiver, args)
+    }
+
+    private fun callByName(target: Any?, name: String?, args: List<Any?> = emptyList()): Any? {
+        if (target == null || name == null) return null
+        val argDescriptors =
+            args.map { value ->
+                if (value == null) "Ljava/lang/Object;" else runtimeDescriptor(value.javaClass)
+            }
+        var cur: Class<*>? = target.javaClass
+        while (cur != null) {
+            val current = cur
+            val method =
+                current.declaredMethods.firstOrNull { m ->
+                    m.name == name && m.parameterCount == args.size &&
+                        (args.isEmpty() || m.parameterTypes.map { runtimeDescriptor(it) } == argDescriptors)
+                } ?: current.declaredMethods.firstOrNull { m -> m.name == name && m.parameterCount == args.size }
+            if (method != null) {
+                method.isAccessible = true
+                return method.invoke(if (Modifier.isStatic(method.modifiers)) null else target, *args.toTypedArray())
+            }
+            cur = current.superclass
+        }
+        return null
+    }
+
+    private fun callNoArg(target: Any?, name: String): Any? {
+        if (target == null) return null
+        var cur: Class<*>? = target.javaClass
+        while (cur != null) {
+            val current = cur
+            val method = current.declaredMethods.firstOrNull { it.name == name && it.parameterCount == 0 }
+            if (method != null) {
+                method.isAccessible = true
+                return method.invoke(target)
+            }
+            cur = current.superclass
+        }
+        return null
+    }
+
+    private fun panelMain(): Any? {
+        val instance = viewDataHandler ?: return null
+        val getter = panel.viewDataHandler.panelMainGetter
+        if (getter != null) {
+            return runCatching { invokeSymbol(instance, handlerClass, getter) }.getOrNull()
+        }
+        val field = panel.viewDataHandler.panelMainField ?: return null
+        return runCatching { readStaticField(handlerClass, field) }.getOrNull()
+            ?: runCatching { readField(instance, field) }.getOrNull()
+    }
+
+    private fun residentHandler(): Any? {
+        val instance = viewDataHandler ?: return null
+        val getter = panel.viewDataHandler.residentGetter
+        if (getter != null) {
+            return runCatching { invokeSymbol(instance, handlerClass, getter) }.getOrNull()
+        }
+        val field = panel.viewDataHandler.residentField ?: return null
+        return runCatching { readStaticField(handlerClass, field) }.getOrNull()
+            ?: runCatching { readField(instance, field) }.getOrNull()
+    }
+
+    private fun userPanel(): Any? {
+        val main = panelMain() ?: return null
+        val getter = panel.mainPanel.panelGetter ?: return null
+        return runCatching { invokeSymbol(main, mainClass, getter) }.getOrNull()
+    }
+
+    private fun mainState(): Any? {
+        val main = panelMain() ?: return null
+        val getter = panel.mainPanel.stateGetter ?: return null
+        return runCatching { invokeSymbol(main, mainClass, getter) }.getOrNull()
+    }
+
+    private fun hostAllPanel(host: Any, type: Class<*>): Any? {
+        panel.construction.hostAllPanelField?.let { field ->
+            readField(host, field)?.let { return it }
+        }
+        panel.construction.hostAllPanelGetter?.let { getter ->
+            invokeSymbol(host, type, getter)?.let { return it }
+        }
+        return null
+    }
+
+    private fun interfaceArgument(descriptor: String): Any? {
+        val name = panelClassName(descriptor) ?: return null
+        val type = runCatching { loader.loadClass(name) }.getOrNull() ?: return null
+        if (!type.isInterface) return null
+        return Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { self, method, args ->
+            when (method.name) {
+                "equals" -> self === args?.getOrNull(0)
+                "hashCode" -> System.identityHashCode(self)
+                "toString" -> "PanelHostCallback"
+                else -> defaultValue(method.returnType)
+            }
+        }
+    }
+
+    private fun buildHostFactoryArgs(factory: PanelSymbol): Array<Any?> {
+        var boolIndex = 0
+        return factory.params.map { desc ->
+            when {
+                desc == "Z" -> {
+                    // 宿主调用点实参：第一个 boolean=false，第二个 boolean=true。
+                    val value = boolIndex == 1
+                    boolIndex++
+                    value
+                }
+                desc == "I" -> 0
+                desc == "J" -> 0L
+                desc == "F" -> 0f
+                desc == "D" -> 0.0
+                desc.startsWith("L") -> interfaceArgument(desc)
+                else -> defaultValue(desc)
+            }
+        }.toTypedArray()
+    }
+
+    private fun constructorFor(type: Class<*>, symbol: PanelSymbol): java.lang.reflect.Constructor<*>? {
+        val exact =
+            type.declaredConstructors.firstOrNull { ctor ->
+                ctor.parameterTypes.map { runtimeDescriptor(it) } == symbol.params
+            }
+        val picked =
+            exact ?: type.declaredConstructors.firstOrNull { ctor -> ctor.parameterCount == symbol.params.size }
+        if (picked != null) picked.isAccessible = true
+        return picked
+    }
+
+    private val recyclerClass: Class<*>? =
+        runCatching { loader.loadClass("androidx.recyclerview.widget.RecyclerView") }.getOrNull()
+    private val recyclerAdapterGetter: Method? =
+        recyclerClass?.let { runCatching { it.getMethod("getAdapter") }.getOrNull() }
+
+    /**
+     * 只认真正挂在视图树 RecyclerView 上的适配器。宿主 getAllAppAdapter 每次调用都 new 一个
+     * 新适配器（不缓存），直接调它会把只存在于内存、未挂载的适配器当成面板数据源。
+     */
+    private fun attachedRecyclerAdapter(): Any? {
+        val type = recyclerClass ?: return null
+        val getter = recyclerAdapterGetter ?: return null
+        val adapters = ArrayList<Any>()
+        collectRecyclerAdapters(view, type, getter, adapters)
+        if (adapters.isEmpty()) return null
+        if (adapters.size == 1) return adapters[0]
+        return adapters.firstOrNull { adapter -> adapterData(adapter) != null } ?: adapters[0]
+    }
+
+    private fun collectRecyclerAdapters(
+        node: View,
+        type: Class<*>,
+        getter: Method,
+        out: MutableList<Any>,
+    ) {
+        if (type.isInstance(node)) {
+            runCatching { getter.invoke(node) }.getOrNull()?.let { out.add(it) }
+        }
+        if (node is ViewGroup) {
+            for (i in 0 until node.childCount) collectRecyclerAdapters(node.getChildAt(i), type, getter, out)
+        }
+    }
+
+    /** 宿主 getAllAppAdapter 是工厂：这里只返回视图树里实际显示的 RecyclerView 当前适配器。 */
+    fun existingAdapter(): Any? = attachedRecyclerAdapter()
+
+    /** 适配器是否就是当前面板视图树里实际挂载的 RecyclerView 适配器。 */
+    fun isAdapterAttached(adapter: Any?): Boolean {
+        if (adapter == null) return false
+        val type = recyclerClass ?: return true
+        val getter = recyclerAdapterGetter ?: return true
+        val adapters = ArrayList<Any>()
+        collectRecyclerAdapters(view, type, getter, adapters)
+        return adapters.any { it === adapter }
+    }
+
+    /** 宿主主视图在冷启动的 :ui 进程里尚未建立时，按结构解析出的重建方法让宿主自己创建。 */
+    private fun ensureHostPanel(): Boolean {
+        if (panelMain() != null) return userPanel() != null
+        val builder = panel.viewDataHandler.panelMainBuilder
+        if (builder == null) {
+            panelLog("PANEL_HOST_BUILD_UNAVAILABLE")
+            return false
+        }
+        val instance = viewDataHandler
+        if (instance == null) {
+            panelLog("PANEL_HOST_BUILD_NO_HANDLER")
+            return false
+        }
+        val method = resolveMethod(handlerClass, builder)
+        if (method == null) {
+            panelLog("PANEL_HOST_BUILD_METHOD_MISSING")
+            return false
+        }
+        val built = runCatching { callMethod(method, instance, emptyList()) }
+            .onFailure { panelLog("PANEL_HOST_BUILD_FAILED_" + it.message) }
+            .isSuccess
+        val ready = panelMain() != null && userPanel() != null
+        panelLog("PANEL_HOST_BUILD_" + built + "_READY_" + ready)
+        return ready
+    }
+
+    private fun acquirePanelView(): ViewGroup {
+        val direct = panel.construction.directCtor
+        if (direct != null) {
+            val ctor = constructorFor(allClass, direct)
+            if (ctor != null) {
+                val args =
+                    direct.params.map { desc ->
+                        if (desc == "Landroid/content/Context;") context else defaultValue(desc)
+                    }.toTypedArray()
+                val instance =
+                    try {
+                        ctor.newInstance(*args)
+                    } catch (failure: InvocationTargetException) {
+                        throw failure.cause?.takeIf { it is Error } ?: failure
+                    }
+                require(instance is ViewGroup) { "PANEL_DIRECT_VIEW_NOT_VIEW_GROUP" }
+                return instance
+            }
+        }
+        // 无直接构造时，在「脱离窗口的哑 UserPanelView 实例」上运行宿主内联工厂（v0），只取走它
+        // 创建并初始化的 AllAppPanelView。绝不触碰/复用原厂 PanelMainView 持有的 UserPanelView：
+        // 对活的原厂实例调用 v0 会把 AllAppPanelView 挂进原厂主面板并触发展示状态/延迟动画，
+        // 导致原生侧栏主面板窗口（编辑/全部按钮）被拉出来。
+        return constructDetachedHostPanel()
+    }
+
+    private fun constructDetachedHostPanel(): ViewGroup {
+        val construction = panel.construction
+        val factory = construction.hostFactory ?: throw IllegalStateException("PANEL_CONSTRUCTION_UNAVAILABLE")
+        val hostCtorSymbol = construction.hostCtor ?: throw IllegalStateException("PANEL_HOST_CTOR_UNAVAILABLE")
+        val hostClass = loadClass(hostCtorSymbol.owner, "PANEL_HOST_CLASS_UNAVAILABLE")
+        val ctor = constructorFor(hostClass, hostCtorSymbol) ?: throw IllegalStateException("PANEL_HOST_CTOR_UNAVAILABLE")
+        val ctorArgs =
+            hostCtorSymbol.params.map { desc ->
+                when (desc) {
+                    "Landroid/content/Context;" -> context
+                    "I" -> 0
+                    else -> defaultValue(desc)
+                }
+            }.toTypedArray()
+        val host =
+            try {
+                ctor.newInstance(*ctorArgs)
+            } catch (failure: InvocationTargetException) {
+                throw failure.cause?.takeIf { it is Error } ?: failure
+            }
+        if (host !is ViewGroup) throw IllegalStateException("PANEL_HOST_NOT_VIEW_GROUP")
+        val method =
+            resolveMethod(hostClass, factory)
+                ?: resolveMethod(host.javaClass, factory)
+                ?: throw IllegalStateException("PANEL_HOST_FACTORY_UNAVAILABLE")
+        method.isAccessible = true
+        val args = buildHostFactoryArgs(factory)
+        // 宿主工厂在哑实例上同步建出 AllAppPanelView（SearchHelper、layout_all_app 异步 inflate、
+        // 标题栏/搜索栏装配全部由宿主自己完成），哑实例不加入任何 Window 或 View 树。
+        try {
+            method.invoke(if (Modifier.isStatic(method.modifiers)) null else host, *args)
+        } catch (failure: InvocationTargetException) {
+            throw failure.cause?.takeIf { it is Error } ?: failure
+        }
+        // v0 会置位「延迟自动播放原生全部应用面板」守卫并 postDelayed；哑实例从未 attach，
+        // post 队列不会执行，这里仍把守卫清掉并移除哑实例上的 Runnable 作为第二道保险，且不安排任何恢复。
+        suppressDetachedHostAutoShow(host)
+        cancelDetachedHostCallbacks(host, host)
+        val panelView =
+            hostAllPanel(host, hostClass) as? ViewGroup
+                ?: throw IllegalStateException("PANEL_HOST_VIEW_UNAVAILABLE")
+        val parent = panelView.parent
+        if (parent is ViewGroup) parent.removeView(panelView)
+        panelLog("PANEL_HOST_DETACHED_" + host.javaClass.simpleName)
+        return panelView
+    }
+
+    private fun suppressDetachedHostAutoShow(host: Any) {
+        val symbol = hostGuardField ?: return
+        val field = findDeclaredField(host.javaClass, symbol.name) ?: return
+        if (Modifier.isStatic(field.modifiers)) return
+        val current = runCatching { field.getBoolean(host) }.getOrNull() ?: return
+        runCatching { field.setBoolean(host, false) }
+            .onSuccess { panelLog("PANEL_HOST_DETACHED_GUARD_SUPPRESSED current=" + current) }
+            .onFailure { panelLog("PANEL_HOST_DETACHED_GUARD_FAILED_" + it.message) }
+    }
+
+    /** 哑宿主从未 attach，v0 通过 View.postDelayed 排的自动展示 Runnable 会留在它自己的队列里；按字段类型清掉。 */
+    private fun cancelDetachedHostCallbacks(host: Any, view: View) {
+        var cur: Class<*>? = host.javaClass
+        while (cur != null) {
+            for (field in cur.declaredFields) {
+                if (Modifier.isStatic(field.modifiers)) continue
+                val value = runCatching { field.apply { isAccessible = true }.get(host) }.getOrNull()
+                if (value is Runnable) runCatching { view.removeCallbacks(value) }
+            }
+            cur = cur.superclass
+        }
+    }
+
+    private fun appDataHandler(): Any? {
+        panel.search.appDataHandlerGetter?.let { getter ->
+            runCatching { invokeSymbol(search, searchClass, getter) }.getOrNull()?.let { return it }
+        }
+        val delegateField = panel.search.appDataHandlerDelegateField ?: return null
+        val delegate = readField(search, delegateField) ?: return null
+        return runCatching { callNoArg(delegate, "getValue") }.getOrNull()
+    }
+
+    private fun currentDataList(): List<*>? {
+        panel.search.currentDataList?.let { symbol ->
+            val value = runCatching { invokeSymbol(search, searchClass, symbol) }.getOrNull()
+            if (value is List<*>) return value
+        }
+        val delegateField = panel.search.currentDataListDelegateField ?: return null
+        val delegate = readField(search, delegateField) ?: return null
+        return runCatching { callNoArg(delegate, "getValue") }.getOrNull() as? List<*>
+    }
+
+    private fun searchState(): Boolean? {
+        panel.search.searchStateGetter?.let { getter ->
+            val value = runCatching { invokeSymbol(search, searchClass, getter) }.getOrNull()
+            if (value is Boolean) return value
+        }
+        val field = panel.search.searchStateField ?: return null
+        return readField(search, field) as? Boolean
+    }
+
+    private fun adapterData(adapter: Any): List<*>? =
+        runCatching { readField(adapter, panel.adapter.dataField) as? List<*> }.getOrNull()
+
+    private fun subscribeData() {
+        panel.search.loadData?.let { symbol ->
+            runCatching { invokeSymbol(search, searchClass, symbol) }
+                .onFailure { panelLog("PANEL_LOAD_FAILED_" + it.message) }
+            return
+        }
+        val subscribe = panel.dataHandler.subscribe
+        val consumerValue = runCatching { readField(search, panel.search.consumerField) }.getOrNull()
+        val routerValue = appDataHandler()
+        if (subscribe == null || consumerValue == null || routerValue == null) {
+            panelLog("PANEL_SUBSCRIBE_UNAVAILABLE")
+            return
+        }
+        // 新版宿主内联的创建路径（v0）已经自动订阅过一次；已有活跃 observer 时不重复订阅。
+        val disposableField = panel.dataHandler.disposableField
+        if (disposableField != null && readField(routerValue, disposableField) != null) {
+            panelLog("PANEL_SUBSCRIBE_ALREADY_ACTIVE")
+            return
+        }
+        val args =
+            subscribe.params.mapIndexed { index, desc ->
+                if (index == 0) consumerValue else defaultValue(desc)
+            }.toMutableList()
+        runCatching { invokeSymbol(routerValue, routerValue.javaClass, subscribe, args) }
+            .onFailure { panelLog("PANEL_SUBSCRIBE_FAILED_" + it.message) }
+    }
+
+    private fun stopLoading() {
+        panel.search.stopLoadData?.let { symbol ->
+            runCatching { invokeSymbol(search, searchClass, symbol) }
+                .onFailure { panelLog("PANEL_STOP_LOAD_FAILED_" + it.message) }
+            return
+        }
+        val router = appDataHandler() ?: return
+        val disposableField = panel.dataHandler.disposableField ?: return
+        val observer = readField(router, disposableField) ?: return
+        runCatching {
+            callNoArg(observer, "dispose")
+            val observerField = findDeclaredField(router.javaClass, disposableField.name)
+            if (observerField != null) {
+                observerField.set(if (Modifier.isStatic(observerField.modifiers)) null else router, null)
+            }
+        }.onFailure { panelLog("PANEL_DISPOSE_FAILED_" + it.message) }
     }
 
     fun ready(): Boolean {
         if (!view.isNotEmpty()) return false
-        if (getMain.call(handler) == null) return false
-        val resident = getResident.call(handler) as? IInterface
+        if (panelMain() == null) return false
+        val resident = residentHandler() as? IInterface
         return resident?.asBinder()?.isBinderAlive == true
     }
 
+    fun nativeStateName(): String? = (mainState() as? Enum<*>)?.name
+
+    fun hostAttached(): Boolean = (panelMain() as? View)?.isAttachedToWindow == true
+
     fun sidebarHidden(): Boolean {
-        val state = getMain.call(handler)?.let { getState.call(it) } as? Enum<*>
-        return state?.name == "FLOAT_BAR_SHOWING"
+        val name = nativeStateName() ?: return false
+        // 只把浮标收起态视为原生侧栏已收起；ALL_APP_DIALOG_SHOWING（allAppsState）是宿主原生
+        // 全部应用面板正在显示，已由守卫字段 + 状态 setter 钩子抑制，绝不能当成隐藏态放行。
+        return name == "FLOAT_BAR_SHOWING"
     }
 
     fun leftSide(): Boolean {
-        val main = getMain.call(handler) ?: return false
-        return getLeft.call(main) as Boolean
+        val main = panelMain() ?: return false
+        val getter = panel.mainPanel.isLeftGetter ?: return false
+        return runCatching { invokeSymbol(main, mainClass, getter) as? Boolean }.getOrNull() ?: false
     }
 
     fun startLoading() {
         if (closed) return
         if (loading) return
         loading = true
-        load.call(search)
+        subscribeData()
     }
 
     fun refresh() {
         if (closed || !loading) return
-        stop.call(search)
-        load.call(search)
+        stopLoading()
+        subscribeData()
     }
 
     @Suppress("DiscouragedApi")
@@ -157,282 +652,317 @@ internal class ColorOsAllAppsContent(loader: ClassLoader, target: ColorOsSidebar
         }
     }
 
-    private fun optionalAnimator(animatorName: String): Method? = try {
-        searchClass.getMethod(animatorName).also { candidate ->
-            require(Animator::class.java.isAssignableFrom(candidate.returnType))
+    private fun readLabelKey(item: Any?): Any? =
+        readField(item, panel.labels.keyField)
+
+    private fun itemEntryBean(item: Any?): Any? {
+        if (item == null) return null
+        panel.labels.entryBeanField?.let { field ->
+            readField(item, field)?.let { return it }
         }
-    } catch (_: NoSuchMethodException) {
-        null
+        panel.labels.entryBeanGetter?.let { getter ->
+            runCatching { invokeSymbol(item, dataClass, getter) }.getOrNull()?.let { return it }
+        }
+        return null
+    }
+
+    private fun readEntryField(entry: Any?, semantic: String): Any? {
+        val fieldName = auto?.entryFields?.get(semantic) ?: return null
+        return readNamedField(entry, fieldName)
+    }
+
+    private fun writeClickType(entry: Any?, clickType: Int) {
+        if (entry == null) return
+        val symbol = panel.labels.clickTypeField ?: return
+        val field = findDeclaredField(entry.javaClass, symbol.name) ?: return
+        runCatching { field.set(entry, clickType) }
+    }
+
+    private fun itemType(item: Any?): Int? =
+        (itemEntryBean(item)?.let { readEntryField(it, "type") } as? Number)?.toInt()
+
+    private fun showMainPanel(): Boolean {
+        val show = panel.viewDataHandler.showPanel ?: return false
+        val stateDesc = panel.viewDataHandler.stateType ?: return false
+        val stateClass = runCatching { loadClass(stateDesc, "PANEL_STATE_TYPE_UNAVAILABLE") }.getOrNull() ?: return false
+        val state = runCatching { stateClass.getField("PANEL_SHOW_STATE").get(null) }.getOrNull() ?: return false
+        val metrics = context.resources.displayMetrics
+        val bar =
+            android.graphics.Rect(
+                metrics.widthPixels - metrics.widthPixels / 32,
+                0,
+                metrics.widthPixels,
+                metrics.heightPixels,
+            )
+        val args =
+            mutableListOf<Any?>(
+                true,
+                state,
+                java.lang.Float.valueOf(1.0f),
+                bar,
+                java.lang.Integer.valueOf(0),
+                null,
+                null,
+                null,
+                0L,
+                false,
+            )
+        if (args.size != show.params.size) return false
+        val instance = viewDataHandler ?: return false
+        callMethod(resolveMethod(handlerClass, show) ?: return false, instance, args)
+        return true
+    }
+
+    private fun scheduleRecentFilesShow() {
+        listOf(900L, 1400L, 1900L, 2400L).forEach { delay ->
+            handler.postDelayed({
+                runCatching {
+                    val panelMain = panelMain() ?: return@postDelayed
+                    val getter = panel.mainPanel.panelGetter ?: return@postDelayed
+                    val userPanel = invokeSymbol(panelMain, mainClass, getter) ?: return@postDelayed
+                    val recent = panel.userPanel.recentFilesMethod ?: return@postDelayed
+                    val args = recent.params.map { desc -> if (desc == "Z") true else defaultValue(desc) }.toMutableList()
+                    invokeSymbol(userPanel, userClass, recent, args)
+                    panelLog("PANEL_RECENT_FILES_SHOW_CALLED_" + delay)
+                }.onFailure {
+                    panelLog("PANEL_RECENT_FILES_SHOW_FAILED_" + it.message)
+                }
+            }, delay)
+        }
     }
 
     fun bindAdapter(adapter: Any, onClick: (Boolean, () -> Unit) -> Unit) {
+        if (closed) return
+        boundAdapter = adapter
         // 每次打开面板都要重新校正一次标题（对象可能被复用）。
         titlesRenamed = false
         panelLog(
             "PANEL_BIND " + adapter.javaClass.simpleName +
-                " count=" + runCatching { adapter.javaClass.getMethod("getItemCount").invoke(adapter) }.getOrNull(),
+                " count=" + runCatching { adapter.javaClass.getMethod("getItemCount").invoke(adapter) }.getOrNull() +
+                " data=" + (adapterData(adapter)?.size ?: -1),
         )
+        // 算完就地回写后由下面这个观察者决定是否可见时 notify。
+        FavoriteGroupInjector.bindApplyObserver(this) { changed ->
+            if (!closed && changed === boundAdapter) requestNotify()
+        }
         // 每次打开都强制重算：最近组要反映刚用过的应用，不能吃 15s 缓存；
         // 先用上一份结果立刻上屏，算完再原地回写新顺序。
         FavoriteGroupInjector.prepareAsync(context, adapter.javaClass.classLoader, force = true)
-        FavoriteGroupInjector.apply(adapter, context)
+        val initialChanged = FavoriteGroupInjector.apply(adapter, context)
+        if (initialChanged) requestNotify()
         // 系统会在面板显示后再次灌入原厂数据，覆盖先前写入的顺序。
-        // 监听 adapter 变化，原地改写为模块顺序，不 notify、不重建。
-        attachDataObserver(adapter)
-        val h = android.os.Handler(android.os.Looper.getMainLooper())
-        // 兜底：面板显示后系统可能再灌一次数据，几个时间点再原地校验一次（数据相同则完全不做事）。
-        // 首次打开时系统在面板显示后才灌数据，覆盖先前写入的顺序，
-        // 这几个点只做廉价比对，命中直接返回，未命中才重排。
+        // 监听 adapter 变化，原地改写为模块顺序，并在可见时统一 notify 一次。
+        // 观察者注册失败不能中断点击代理安装，否则系统原厂点击会绕过面板关闭流程。
+        runCatching { attachDataObserver(adapter) }
+            .onFailure { panelLog("PANEL_OBSERVER_FAILED_" + it.message) }
+        // 兜底：面板显示后系统可能再灌一次数据，几个时间点再校验一次（内容/条目计数有差异才重写）。
         listOf(300L, 700L, 1200L, 2000L, 3000L).forEach { d ->
-            h.postDelayed({
-                // 搜索框有内容时一律不重排：把收藏/最近灌回 mData 会覆盖搜索结果，
+            handler.postDelayed({
+                if (closed || adapter !== boundAdapter) return@postDelayed
+                // 搜索框有内容时一律不重排：把收藏/最近灌回 data 会覆盖搜索结果，
                 // 界面不刷新但数据已经换了，点第一行就落到收藏组里（搜「文件」点出「翻译」）。
                 if (currentQuery().isEmpty()) {
                     FavoriteGroupInjector.prepareAsync(context, adapter.javaClass.classLoader)
-                    FavoriteGroupInjector.applyIfStale(adapter, context)
+                    if (FavoriteGroupInjector.applyIfStale(adapter, context)) requestNotify()
                 }
             }, d)
         }
         scheduleTitleRename()
-        val systemClick = getClick.call(adapter) ?: return
-        val clickProxy = Proxy.newProxyInstance(getClick.returnType.classLoader, arrayOf(getClick.returnType)) { self, called, arguments ->
-            when (called.name) {
-                "invoke" -> {
-                    if (!closed) {
-                        val index = arguments?.getOrNull(0) as? Int
-                        val clickType = arguments?.getOrNull(1) as? Int
-                        val alias = index?.let { aliasAt(adapter, it) }
-                        val item = index?.let { itemAt(adapter, it) }
-                        val list = getData.call(search) as? List<*>
-                        // 系统点击实现取的是 currentDataList.get(index)。列表被重排、
-                        // 或者面板搜索后换成搜索结果时，这一行未必还是那份列表里的同一个对象，
-                        // 此时按索引分发会打开错误的条目（例如搜索「计算器」却点开其它应用）。
-                        val aligned =
-                            index != null && item != null && list != null &&
-                                index in list.indices && list[index] === item
-                        // 诊断模式：还原一次点击的完整上下文。搜索后索引与 currentDataList
-                        // 对不上时按索引分发会打开错误条目（点搜索结果却打开收藏组第一条），
-                        // 这里把 index / 实际条目 / 是否对齐 / 当前搜索词全部打出来。
-                        val query = currentQuery()
-                        panelLog(
-                            "PANEL_CLICK index=" + index +
-                                " alias=" + alias +
-                                " aligned=" + aligned +
-                                " clickType=" + clickType +
-                                " size=" + (list?.size ?: -1) +
-                                " mdata=" + (runCatching { (adapter.javaClass.getMethod("getMData").invoke(adapter) as? List<*>)?.size }.getOrNull() ?: -1) +
-                                " query=" + query,
-                        )
-                        val data = when {
-                            aligned -> item
-                            alias != null -> list?.firstOrNull { sameAlias(it, alias) }
-                            else -> null
-                        }
-                        // 工具（type=0，微信扫一扫/支付宝付款码这类）和现造的快捷方式都不在
-                        // 系统的应用表里，按位置分发会找不到；工具走它自己的 handle()，
-                        // 快捷方式按 pkg/activity 拉起。
-                        if (data == null || itemType(item) == 0) {
-                            // 「最近文件」是主面板内嵌视图，工具 handle() 不负责切换页面；
-                            // 先显示侧边栏主面板，再调用原生文件袋切换方法。
-                            if (alias?.toString() == "recent_files") {
-                                // 「最近文件」是原生主面板里的「文件袋」内嵌视图，在「更多」面板里
-                                // 没有可打开的落点（连原生点击都没反应）。收起面板，唤出原生侧边栏，
-                                // 文件袋就在那里。
-                                panelLog("PANEL_RECENT_FILES_VIA_SIDEBAR")
-                                onClick(false) {
-                                    // 原生 AIDL 的 showScalePanelFromRect 最终转发到
-                                    // ViewDataHandlerImpl.showOrCloseUserPanel$default；
-                                    // 当前代码运行于侧边栏进程，直接调用该实现以显示主面板。
-                                    runCatching {
-                                        val loader = context.classLoader
-                                        val handlerClass = loader.loadClass(
-                                            "com.oplus.smartsidebar.panelview.edgepanel.data.viewdatahandlers.ViewDataHandlerImpl",
-                                        )
-                                        val instance = handlerClass.getField("INSTANCE").get(null)
-                                        val state = loader
-                                            .loadClass("com.oplus.smartsidebar.aidl.SingleStateType")
-                                            .getField("PANEL_SHOW_STATE")
-                                            .get(null)
-                                        val metrics = context.resources.displayMetrics
-                                        val bar = android.graphics.Rect(
-                                            metrics.widthPixels - metrics.widthPixels / 32,
-                                            0,
-                                            metrics.widthPixels,
-                                            metrics.heightPixels,
-                                        )
-                                        // showScalePanelFromRect 挂在 AIDL stub 的匿名类上，反射找不到；
-                                        // 它最终落到的就是下面这个带默认参数的实现（反编译里 stub 的原样调用）。
-                                        val method = handlerClass.getDeclaredMethod(
-                                            "showOrCloseUserPanel\$default",
-                                            handlerClass,
-                                            Boolean::class.javaPrimitiveType,
-                                            state.javaClass,
-                                            java.lang.Float::class.java,
-                                            android.graphics.Rect::class.java,
-                                            java.lang.Integer::class.java,
-                                            java.lang.Float::class.java,
-                                            java.lang.Integer::class.java,
-                                            java.lang.Float::class.java,
-                                            Long::class.javaPrimitiveType,
-                                            Boolean::class.javaPrimitiveType,
-                                            Int::class.javaPrimitiveType,
-                                            Any::class.java,
-                                        ).apply { isAccessible = true }
-                                        method.invoke(
-                                            null,
-                                            instance,
-                                            true,
-                                            state,
-                                            java.lang.Float.valueOf(1.0f),
-                                            bar,
-                                            java.lang.Integer.valueOf(0),
-                                            null,
-                                            null,
-                                            null,
-                                            0L,
-                                            false,
-                                            992,
-                                            null,
-                                        )
-                                        panelLog("PANEL_MAIN_SHOW_CALLED")
-                                        // 主面板起来后，按原生点「最近文件」的落点重放那一下：
-                                        // UserPanelView.onItemClick 命中 RECENT_FILES_ALIAS 时最终调的就是
-                                        // userPanelRecentFiles(true)，这里直接拿面板实例调它。
-                                        val main = android.os.Handler(android.os.Looper.getMainLooper())
-                                        listOf(900L, 1400L, 1900L, 2400L).forEach { delay ->
-                                            main.postDelayed({
-                                                runCatching {
-                                                    val inst = handlerClass.getField("INSTANCE").get(null)
-                                                    val panelMain = handlerClass
-                                                        .getMethod("getMPanelMainView").invoke(inst)
-                                                        ?: return@postDelayed
-                                                    val userPanel = panelMain.javaClass
-                                                        .getMethod("getMPanel").invoke(panelMain)
-                                                        ?: return@postDelayed
-                                                    userPanel.javaClass.getMethod(
-                                                        "userPanelRecentFiles",
-                                                        Boolean::class.javaPrimitiveType,
-                                                    ).invoke(userPanel, true)
-                                                    panelLog("PANEL_RECENT_FILES_SHOW_CALLED_" + delay)
-                                                }.onFailure {
-                                                    panelLog("PANEL_RECENT_FILES_SHOW_FAILED_" + it.message)
-                                                }
-                                            }, delay)
-                                        }
-                                    }.onFailure { panelLog("PANEL_MAIN_SHOW_FAILED_" + it.message) }
-                                }
-                                return@newProxyInstance nativeUnit
+        val clickFieldSymbol = panel.adapter.itemClickField
+        if (clickFieldSymbol == null) {
+            panelLog("PANEL_CLICK_CALLBACK_UNAVAILABLE")
+            return
+        }
+        val clickField = findDeclaredField(adapter.javaClass, clickFieldSymbol.name)
+        if (clickField == null) {
+            panelLog("PANEL_CLICK_FIELD_MISSING")
+            return
+        }
+        val systemClick = runCatching { clickField.get(adapter) }.getOrNull() ?: return
+        val callbackType = clickField.type
+        val invokeClick =
+            callbackType.methods.firstOrNull { it.name == "invoke" && it.parameterCount == 2 }
+                ?: runCatching { callbackType.getMethod("invoke", Any::class.java, Any::class.java) }.getOrNull()
+                ?: return
+        invokeClick.isAccessible = true
+        val clickProxy =
+            Proxy.newProxyInstance(callbackType.classLoader, arrayOf(callbackType)) { self, called, arguments ->
+                when (called.name) {
+                    "invoke" -> {
+                        if (!closed) {
+                            val index = arguments?.getOrNull(0) as? Int
+                            val clickType = arguments?.getOrNull(1) as? Int
+                            val alias = index?.let { aliasAt(adapter, it) }
+                            val item = index?.let { itemAt(adapter, it) }
+                            val list = currentDataList()
+                            // 系统点击实现取的是 currentDataList.get(index)。列表被重排、
+                            // 或者面板搜索后换成搜索结果时，这一行未必还是那份列表里的同一个对象，
+                            // 此时按索引分发会打开错误的条目（例如搜索「计算器」却点开其它应用）。
+                            val aligned =
+                                index != null && item != null && list != null &&
+                                    index in list.indices && list[index] === item
+                            val query = currentQuery()
+                            panelLog(
+                                "PANEL_CLICK index=" + index +
+                                    " alias=" + alias +
+                                    " aligned=" + aligned +
+                                    " clickType=" + clickType +
+                                    " size=" + (list?.size ?: -1) +
+                                    " data=" + (adapterData(adapter)?.size ?: -1) +
+                                    " query=" + query,
+                            )
+                            val data = when {
+                                aligned -> item
+                                alias != null -> list?.firstOrNull { sameAlias(it, alias) }
+                                else -> null
                             }
-                            // 工具（截屏/录屏这类取屏入口）与现造快捷方式都先收起面板、等窗口提交
-                            // 不可见帧后再执行，否则取屏工具会把手里的面板一起截进画面。
-                            onClick(true) { launchEntry(alias, item) }
-                            return@newProxyInstance nativeUnit
-                        }
-                        when {
-                            // 索引对不上：按“屏幕上被点的这一行”直接交给系统 handler。
-                            !aligned && item != null && clickType != null && dataClass.isInstance(item) -> {
-                                panelLog(
-                                    "PANEL_LAUNCH_DISPLAYED " +
-                                        (runCatching { getKey.call(item) }.getOrNull() ?: "?") +
-                                        " type=" + itemType(item),
-                                )
-                                onClick(itemType(item) == 0) {
-                                    dispatchDisplayed(item, clickType)
-                                    closeAction?.invoke()
-                                }
-                            }
-                            aligned && clickType != null -> {
-                                val key = getKey.call(item)
-                                val entry = getEntry.call(item)
-                                val tool = entry != null && getType.call(entry) == 0
-                                panelLog("PANEL_LAUNCH_ALIGNED " + key + " tool=" + tool)
-                                // 「更多」面板点中当前前台应用：原生路径只会弹「该应用已打开」。
-                                // 这里拦下来，请 system_server 把前台任务原地切成小窗。
-                                // 条目 key 形如「包名#Activity#用户id」：分身与主应用包名相同，
-                                // 必须连用户一起比——只比包名会把「点分身」当成「点当前应用」，
-                                // 于是主应用被原地切成小窗，分身根本没打开。
-                                val keyParts = key?.toString()?.split('#').orEmpty()
-                                val panelPackage =
-                                    keyParts.firstOrNull()?.takeIf { it.isNotEmpty() }
-                                val panelUser =
-                                    if (keyParts.size >= 3) {
-                                        keyParts.last().toIntOrNull() ?: 0
-                                    } else {
-                                        0
-                                    }
-                                val focus =
-                                    io.github.hoerire.free.platform.coloros.PanelFocusState
-                                if (tool.not() && panelPackage != null &&
-                                    panelPackage == focus.focusedPackage &&
-                                    panelUser == focus.focusedUserId
-                                ) {
-                                    panelLog("PANEL_SWITCH_ZOOM " + panelPackage + "#" + panelUser)
+                            // 工具（type=0，微信扫一扫/支付宝付款码这类）和现造的快捷方式都不在
+                            // 系统的应用表里，按位置分发会找不到；工具走它自己的 handle()，
+                            // 快捷方式按 pkg/activity 拉起。
+                            if (data == null || itemType(item) == 0) {
+                                // 「最近文件」是主面板内嵌视图，工具 handle() 不负责切换页面；
+                                // 先显示侧边栏主面板，再调用原生文件袋切换方法。
+                                if (alias?.toString() == "recent_files") {
+                                    panelLog("PANEL_RECENT_FILES_VIA_SIDEBAR")
                                     onClick(false) {
                                         runCatching {
-                                            // 必须让系统带上发起方 uid：Android 14 起跨进程广播默认不带身份，
-                                            // 接收侧看到的 sentFromUid 是 -1，会被直接判成陌生来源丢掉
-                                            //（真机日志：SYSTEM_PANEL_ZOOM_FOREIGN_SENDER_-1）。
-                                            val options =
-                                                android.app.BroadcastOptions.makeBasic()
-                                                    .setShareIdentityEnabled(true)
-                                                    .toBundle()
-                                            context.sendBroadcast(
-                                                android.content.Intent(
-                                                    io.github.hoerire.free.config.ModulePreferences
-                                                        .ACTION_PANEL_SWITCH_ZOOM,
-                                                ).putExtra(
-                                                    io.github.hoerire.free.config.ModulePreferences
-                                                        .EXTRA_PANEL_SWITCH_ZOOM_PACKAGE,
-                                                    panelPackage,
-                                                ).putExtra(
-                                                    io.github.hoerire.free.config.ModulePreferences
-                                                        .EXTRA_PANEL_SWITCH_ZOOM_USER,
-                                                    panelUser,
-                                                ),
-                                                null,
-                                                options,
-                                            )
-                                        }
-                                        closeAction?.invoke()
+                                            if (!showMainPanel()) error("PANEL_MAIN_SHOW_UNAVAILABLE")
+                                            panelLog("PANEL_MAIN_SHOW_CALLED")
+                                            scheduleRecentFilesShow()
+                                        }.onFailure { panelLog("PANEL_MAIN_SHOW_FAILED_" + it.message) }
                                     }
                                     return@newProxyInstance nativeUnit
                                 }
-                                onClick(tool) {
-                                    // 动画期间目录随时可能刷新，执行前要按原条目标识重找，旧索引不能再用。
-                                    val latest = getData.call(search) as? List<*>
-                                    val hitIndex = latest?.indexOfFirst {
-                                        it != null && dataClass.isInstance(it) && getKey.call(it) == key
-                                    } ?: -1
-                                    if (!closed && hitIndex >= 0) invokeClick.call(systemClick, hitIndex, clickType)
+                                // 工具（截屏/录屏这类取屏入口）与现造快捷方式都先收起面板、等窗口提交
+                                // 不可见帧后再执行，否则取屏工具会把手里的面板一起截进画面。
+                                onClick(true) { launchEntry(alias, item) }
+                                return@newProxyInstance nativeUnit
+                            }
+                            when {
+                                // 索引对不上：按“屏幕上被点的这一行”直接交给系统 handler。
+                                !aligned && item != null && clickType != null && dataClass.isInstance(item) -> {
+                                    panelLog(
+                                        "PANEL_LAUNCH_DISPLAYED " +
+                                            (runCatching { readLabelKey(item) }.getOrNull() ?: "?") +
+                                            " type=" + itemType(item),
+                                    )
+                                    onClick(itemType(item) == 0) {
+                                        if (dispatchDisplayed(item, clickType)) closeAction?.invoke()
+                                    }
+                                }
+                                aligned && clickType != null -> {
+                                    val key = readLabelKey(item)
+                                    val entry = itemEntryBean(item)
+                                    val type = (readEntryField(entry, "type") as? Number)?.toInt()
+                                    val tool = type == 0
+                                    panelLog("PANEL_LAUNCH_ALIGNED " + key + " tool=" + tool)
+                                    val keyParts = key?.toString()?.split('#').orEmpty()
+                                    val panelPackage =
+                                        keyParts.firstOrNull()?.takeIf { it.isNotEmpty() }
+                                    val panelUser =
+                                        if (keyParts.size >= 3) {
+                                            keyParts.last().toIntOrNull() ?: 0
+                                        } else {
+                                            0
+                                        }
+                                    val focus =
+                                        io.github.hoerire.free.platform.coloros.PanelFocusState
+                                    if (tool.not() && panelPackage != null &&
+                                        panelPackage == focus.focusedPackage &&
+                                        panelUser == focus.focusedUserId
+                                    ) {
+                                        panelLog("PANEL_SWITCH_ZOOM " + panelPackage + "#" + panelUser)
+                                        onClick(false) {
+                                            runCatching {
+                                                val options =
+                                                    android.app.BroadcastOptions.makeBasic()
+                                                        .setShareIdentityEnabled(true)
+                                                        .toBundle()
+                                                context.sendBroadcast(
+                                                    android.content.Intent(
+                                                        io.github.hoerire.free.config.ModulePreferences
+                                                            .ACTION_PANEL_SWITCH_ZOOM,
+                                                    ).putExtra(
+                                                        io.github.hoerire.free.config.ModulePreferences
+                                                            .EXTRA_PANEL_SWITCH_ZOOM_PACKAGE,
+                                                        panelPackage,
+                                                    ).putExtra(
+                                                        io.github.hoerire.free.config.ModulePreferences
+                                                            .EXTRA_PANEL_SWITCH_ZOOM_USER,
+                                                        panelUser,
+                                                    ),
+                                                    null,
+                                                    options,
+                                                )
+                                            }
+                                            closeAction?.invoke()
+                                        }
+                                        return@newProxyInstance nativeUnit
+                                    }
+                                    onClick(tool) {
+                                        // 动画期间目录随时可能刷新，执行前要按原条目标识重找，旧索引不能再用。
+                                        val latest = currentDataList()
+                                        val hitIndex =
+                                            latest?.indexOfFirst {
+                                                it != null && dataClass.isInstance(it) && readLabelKey(it) == key
+                                            } ?: -1
+                                        if (!closed && hitIndex >= 0) invokeClick.call(systemClick, hitIndex, clickType)
+                                    }
                                 }
                             }
                         }
+                        nativeUnit
                     }
-                    nativeUnit
+                    "equals" -> self === arguments?.getOrNull(0)
+                    "hashCode" -> System.identityHashCode(self)
+                    "toString" -> "AllAppsClickCallback"
+                    else -> defaultValue(called.returnType)
                 }
-                "equals" -> self === arguments?.firstOrNull()
-                "hashCode" -> System.identityHashCode(self)
-                "toString" -> "AllAppsClickCallback"
-                else -> throw UnsupportedOperationException(called.name)
             }
-        }
-        setClick.call(adapter, clickProxy)
+        runCatching { clickField.set(adapter, clickProxy) }
+            .onFailure { panelLog("PANEL_CLICK_INSTALL_FAILED_" + it.message) }
     }
 
     /**
-     * 直接按“屏幕上被点的那一行”分发：等价于系统实现里的
-     * 原厂写法 `entry.setClickType(type); handler.onAppItemClicked(data, false)`，
-     * 只是不再经过 currentDataList 的索引。
+     * 直接按“屏幕上被点的那一行”分发：PanelAutoMap 解析出系统点击方法时调用它；
+     * 该逻辑被内联而解析不到时，按解析出的 EntryBean 字段由模块自行启动。
      */
     private fun dispatchDisplayed(item: Any?, clickType: Int?): Boolean = try {
         val data = item?.let { dataClass.cast(it) } ?: return false
-        val entry = getEntry.call(data)
-        if (entry != null && clickType != null) setClickType.invoke(entry, clickType)
-        panelLog("PANEL_SEARCH_ROW_DISPATCH " + (runCatching { getKey.call(data) }.getOrNull() ?: "?"))
-        onAppItemClicked.invoke(router, data, false)
-        true
+        val entry = itemEntryBean(data)
+        if (entry != null && clickType != null) writeClickType(entry, clickType)
+        panelLog("PANEL_SEARCH_ROW_DISPATCH " + (readLabelKey(data) ?: "?"))
+        val dispatch = panel.dataHandler.clickDispatch
+        if (dispatch != null) {
+            val router = appDataHandler() ?: return false
+            val args =
+                dispatch.params.map { desc ->
+                    when {
+                        desc == classes.appLabelData -> data
+                        desc == "Z" -> false
+                        else -> defaultValue(desc)
+                    }
+                }.toMutableList()
+            invokeSymbol(router, router.javaClass, dispatch, args)
+            true
+        } else {
+            dispatchFallback(data, entry)
+        }
     } catch (_: Throwable) {
         false
+    }
+
+    private fun dispatchFallback(data: Any?, entry: Any?): Boolean {
+        if (entry == null) return false
+        val type = (readEntryField(entry, "type") as? Number)?.toInt()
+        val alias = readEntryField(entry, "alias") as? String
+        if (type == 0) {
+            if (!alias.isNullOrEmpty() && launchTool(alias)) return true
+            return launchBean(entry)
+        }
+        if (launchBean(entry)) return true
+        if (!alias.isNullOrEmpty() && launchTool(alias)) return true
+        return false
     }
 
     /** 当前搜索框里的词；面板搜索用的是系统 EditText，遍历视图树取非空输入。 */
@@ -460,64 +990,61 @@ internal class ColorOsAllAppsContent(loader: ClassLoader, target: ColorOsSidebar
         io.github.hoerire.free.log.ModuleLog.debug("FFLAUNCH") { code }
     }
 
-    private fun itemType(item: Any?): Int? = try {
-        val bean = item?.javaClass?.getMethod("getEntryBean")?.invoke(item) ?: return null
-        bean.javaClass.getMethod("getType").invoke(bean) as? Int
-    } catch (_: Throwable) {
-        null
-    }
-
     /**
-     * 工具类入口：从 ToolEntryHelper.mTools 取 AbsTool 实例，调它的 handle()。
-     *
-     * 工具的启动由系统 uid 代发，模块只在面板收起后放行，不插手窗口形态：
-     * 付款码、扫一扫这类入口按全屏打开，避免支付流程被塞进小窗。
+     * 工具类入口：使用 SidebarAutoMap 结构解析出的工具助手单例、按 alias 取工具方法与
+     * 工具处理入口，不写死任何字段/方法名。
      */
     private fun launchTool(alias: String): Boolean = try {
-        val helper = Class.forName(
-            "com.oplus.smartsidebar.panelview.edgepanel.data.entrybeans.ToolEntryHelper",
-            false,
-            view.javaClass.classLoader,
-        )
-        val instance = helper.getMethod("getActiveInstance").invoke(null)
-        val field = helper.getDeclaredField("mTools").apply { isAccessible = true }
-        val map = field.get(instance) as? Map<*, *>
-        val tool = map?.get(alias)
-        if (tool == null) {
-            panelLog("PANEL_TOOL_MISSING_" + alias)
+        val meta = auto
+        val helperDescriptor = meta?.toolHelperClass
+        val lookupName = meta?.getToolByAlias
+        val handleName = meta?.handle
+        if (helperDescriptor == null || lookupName == null || handleName == null) {
             false
         } else {
-            tool.javaClass.getMethod("handle").invoke(tool)
-            panelLog("PANEL_TOOL_HANDLED_" + alias)
-            true
+            val helperClass = view.javaClass.classLoader.loadClass(panelClassName(helperDescriptor)!!)
+            var helper = readStaticNamedField(helperClass, meta.toolSingletonField)
+            if (helper == null && meta.toolSingletonFactory != null) {
+                var method: Method? = null
+                var cur: Class<*>? = helperClass
+                    while (cur != null && method == null) {
+                        val current = cur
+                        method = current.declaredMethods.firstOrNull {
+                            it.name == meta.toolSingletonFactory && it.parameterCount == 0
+                        }
+                        cur = current.superclass
+                    }
+                val factoryMethod = method
+                if (factoryMethod != null) {
+                    factoryMethod.isAccessible = true
+                    helper = factoryMethod.invoke(null)
+                }
+            }
+            if (helper == null) {
+                panelLog("PANEL_TOOL_HELPER_UNAVAILABLE")
+                false
+            } else {
+                val tool = callByName(helper, lookupName, listOf(alias))
+                if (tool == null) {
+                    panelLog("PANEL_TOOL_MISSING_" + alias)
+                    false
+                } else {
+                    callByName(tool, handleName, emptyList())
+                    panelLog("PANEL_TOOL_HANDLED_" + alias)
+                    true
+                }
+            }
         }
     } catch (t: Throwable) {
         false
     }
 
     /** 取 adapter 第 [index] 个条目本身。 */
-    private fun itemAt(adapter: Any, index: Int): Any? = try {
-        (adapter.javaClass.getMethod("getMData").invoke(adapter) as? List<*>)?.getOrNull(index)
-    } catch (_: Throwable) {
-        null
-    }
+    private fun itemAt(adapter: Any, index: Int): Any? = adapterData(adapter)?.getOrNull(index)
 
-    /**
-     * 直接拉起一个条目：
-     * 1. 工具（type=0，如微信扫一扫/支付宝付款码）调它自己的 `handle()`，系统就是这么做；
-     * 2. 应用快捷方式按 pkg/activity 或 intentString 启动。
-     */
-    private fun launchEntry(alias: String?, item: Any?): Boolean {
-        if (!alias.isNullOrEmpty() && launchTool(alias)) return true
-        panelLog("PANEL_TOOL_FALLBACK_" + (alias ?: "?"))
-        val bean = try {
-            item?.javaClass?.getMethod("getEntryBean")?.invoke(item)
-        } catch (_: Throwable) {
-            null
-        } ?: return false
-        val cls = bean.javaClass
-        val pkg = runCatching { cls.getMethod("getPkg").invoke(bean) as? String }.getOrNull()
-        val activity = runCatching { cls.getMethod("getActivity").invoke(bean) as? String }.getOrNull()
+    private fun launchBean(bean: Any): Boolean {
+        val pkg = readEntryField(bean, "pkg") as? String
+        val activity = readEntryField(bean, "activity") as? String
         if (!pkg.isNullOrEmpty() && !activity.isNullOrEmpty()) {
             val done = runCatching {
                 val intent = android.content.Intent()
@@ -533,7 +1060,7 @@ internal class ColorOsAllAppsContent(loader: ClassLoader, target: ColorOsSidebar
             }.getOrElse { false }
             if (done) return true
         }
-        val uri = runCatching { cls.getMethod("getIntentString").invoke(bean) as? String }.getOrNull()
+        val uri = readEntryField(bean, "intentString") as? String
         if (!uri.isNullOrEmpty()) {
             val done = runCatching {
                 val intent = android.content.Intent.parseUri(uri, 0)
@@ -550,65 +1077,159 @@ internal class ColorOsAllAppsContent(loader: ClassLoader, target: ColorOsSidebar
         return false
     }
 
+    /**
+     * 直接拉起一个条目：
+     * 1. 工具（type=0，如微信扫一扫/支付宝付款码）调它自己的 handle，系统就是这么做；
+     * 2. 应用快捷方式按 pkg/activity 或 intentString 启动。
+     */
+    private fun launchEntry(alias: String?, item: Any?): Boolean {
+        if (!alias.isNullOrEmpty() && launchTool(alias)) return true
+        panelLog("PANEL_TOOL_FALLBACK_" + (alias ?: "?"))
+        val bean = itemEntryBean(item) ?: return false
+        return launchBean(bean)
+    }
+
     /** 取 adapter 第 [index] 个条目的 alias（重排后按 alias 回查系统列表）。 */
-    private fun aliasAt(adapter: Any, index: Int): String? = try {
-        val data = adapter.javaClass.getMethod("getMData").invoke(adapter) as? List<*> ?: return null
-        val item = data.getOrNull(index) ?: return null
-        val bean = item.javaClass.getMethod("getEntryBean").invoke(item) ?: return null
-        bean.javaClass.getMethod("getAlias").invoke(bean) as? String
-    } catch (_: Throwable) {
-        null
+    private fun aliasAt(adapter: Any, index: Int): String? {
+        val item = itemAt(adapter, index) ?: return null
+        val bean = itemEntryBean(item) ?: return null
+        return readEntryField(bean, "alias") as? String
     }
 
     private fun sameAlias(data: Any?, alias: String): Boolean = try {
-        val bean = data?.let { dataClass.cast(it) }?.let { getEntry.call(it) } ?: return false
-        bean.javaClass.getMethod("getAlias").invoke(bean) == alias
+        val bean = itemEntryBean(data) ?: return false
+        readEntryField(bean, "alias") == alias
     } catch (_: Throwable) {
         false
     }
 
     /** 系统重灌数据时恢复模块顺序：原地改列表，不触发重建。 */
     private fun attachDataObserver(adapter: Any) {
-        runCatching {
-            // RecyclerView 的类加载器和 adapter 自己的不一定相同（adapter 是侧边栏 dex 里的），
-            // 从 adapter 的父类链上找 RecyclerView.Adapter，再从它的类加载器取内部类。
-            var sup: Class<*>? = adapter.javaClass.superclass
-            while (sup != null && !sup.name.startsWith("androidx.recyclerview")) sup = sup.superclass
-            val rvLoader = sup?.classLoader ?: adapter.javaClass.classLoader
-            val observerCls = Class.forName(
-                "androidx.recyclerview.widget.RecyclerView\$AdapterDataObserver",
-                false,
-                rvLoader,
-            )
-            val observer = java.lang.reflect.Proxy.newProxyInstance(
-                observerCls.classLoader,
-                arrayOf(observerCls),
-            ) { _, method, _ ->
-                if (method.name == "onChanged" || method.name == "onItemRangeInserted") {
-                    // 带上条目数与前三项，搜索前后数据被换成什么一眼可见。
-                    panelLog(
-                        "PANEL_OBSERVER_" + method.name +
-                            " size=" + runCatching {
-                                (getData.call(search) as? List<*>)?.size ?: -1
-                            }.getOrDefault(-1) +
-                            " head=" + runCatching {
-                                (getData.call(search) as? List<*>)
-                                    ?.take(3)
-                                    ?.joinToString(",") { row ->
-                                        (runCatching { getKey.call(dataClass.cast(row)) }.getOrNull() ?: "?") as String
-                                    }
-                            }.getOrDefault(""),
-                    )
-                    // 同上：搜索期间数据变化是系统的过滤结果，不能被收藏组覆盖。
-                    if (currentQuery().isEmpty()) FavoriteGroupInjector.apply(adapter, context)
+        val observerDesc = panel.adapter.observerClass
+        if (observerDesc == null) {
+            panelLog("PANEL_OBSERVER_UNAVAILABLE")
+            return
+        }
+        val observerName = panelClassName(observerDesc) ?: return
+        val observerCls =
+            runCatching { adapter.javaClass.classLoader.loadClass(observerName) }.getOrNull()
+                ?: runCatching { loader.loadClass(observerName) }.getOrNull()
+                ?: return
+        // RecyclerView.AdapterDataObserver 是抽象类而非接口，不能交给 Proxy；
+        // 此时由 SidebarHookInstaller 挂钩 notifyDataSetChanged / notifyItemRangeInserted 转发到
+        // onAdapterMutated，同时保留定时重排兜底，绝不抛异常打断 bindAdapter。
+        if (!observerCls.isInterface) {
+            panelLog("PANEL_OBSERVER_NOT_INTERFACE")
+            return
+        }
+        val observer =
+            Proxy.newProxyInstance(observerCls.classLoader, arrayOf(observerCls)) { self, method, arguments ->
+                when (method.name) {
+                    "equals" -> self === arguments?.getOrNull(0)
+                    "hashCode" -> System.identityHashCode(self)
+                    "toString" -> "AllAppsAdapterObserver"
+                    else -> {
+                        // 观察者接口上的任意回调都代表数据变化（onChanged/ItemRangeChanged/Removed/Moved/Inserted 等）。
+                        onAdapterMutated(adapter, "OBS_" + method.name)
+                        defaultValue(method.returnType)
+                    }
                 }
-                null
             }
-            adapter.javaClass.getMethod("registerAdapterDataObserver", observerCls).invoke(adapter, observer)
+        val registerSymbol = panel.adapter.registerAdapterDataObserver
+        val registerMethod =
+            registerSymbol?.let { resolveMethod(adapter.javaClass, it) }
+                ?.takeIf { m ->
+                    m.parameterCount == 1 && m.parameterTypes[0].isAssignableFrom(observerCls)
+                }
+        if (registerMethod == null) {
+            panelLog("PANEL_OBSERVER_REGISTER_UNAVAILABLE")
+            return
+        }
+        registerMethod.isAccessible = true
+        runCatching { registerMethod.invoke(adapter, observer) }
+            .onFailure { panelLog("PANEL_OBSERVER_REGISTER_FAILED_" + it.message) }
+    }
+
+    private fun dataSizeLog(): Int = currentDataList()?.size ?: -1
+
+    private fun dataHeadLog(): String = runCatching {
+        currentDataList()
+            ?.take(3)
+            ?.joinToString(",") { row ->
+                (runCatching { readLabelKey(dataClass.cast(row)) }.getOrNull() ?: "?") as String
+            }
+    }.getOrDefault("").orEmpty()
+
+    /**
+     * RecyclerView.Adapter 的观察者类是抽象类（非接口）时，由 SidebarHookInstaller 挂钩
+     * RecyclerView.Adapter 超类链上的所有 notify* 方法转发到这里，等价于观察者回调。
+     * 合并同一轮多次通知，在下一帧主线程执行 apply，并在数据变化且面板可见时统一 notify 一次。
+     */
+    fun onAdapterMutated(adapter: Any, source: String) {
+        if (closed || adapter !== boundAdapter) return
+        if (FavoriteGroupInjector.isNotifying()) return
+        pendingMutationSource = source
+        if (pendingMutation) return
+        pendingMutation = true
+        handler.post { handlePendingMutation() }
+    }
+
+    private fun handlePendingMutation() {
+        pendingMutation = false
+        if (closed) return
+        val adapter = boundAdapter ?: return
+        if (FavoriteGroupInjector.isNotifying()) return
+        val source = pendingMutationSource
+        panelLog("PANEL_OBSERVER_HOOK_" + source + " size=" + dataSizeLog() + " head=" + dataHeadLog())
+        if (currentQuery().isEmpty()) {
+            val changed =
+                runCatching { FavoriteGroupInjector.apply(adapter, context) }
+                    .onFailure { panelLog("PANEL_OBSERVER_APPLY_FAILED_" + it.message) }
+                    .getOrDefault(false)
+            if (changed) requestNotify()
+            // 系统重灌/重绑会重建标题视图，重新安排一次标题校正。
+            titlesRenamed = false
+            scheduleTitleRename()
         }
     }
 
+    /** 面板内容真正进入窗口并可见后调用：补一次校验与统一 notify。 */
+    fun onPanelShown() {
+        if (closed) return
+        val adapter = boundAdapter
+        if (adapter != null && currentQuery().isEmpty()) {
+            runCatching {
+                if (FavoriteGroupInjector.applyIfStale(adapter, context)) requestNotify()
+            }
+        }
+        requestNotify()
+        titlesRenamed = false
+        scheduleTitleRename()
+    }
 
+    private fun requestNotify() {
+        if (closed) return
+        notifyPending = true
+        if (notifyPosting) return
+        notifyPosting = true
+        handler.post(flushNotifyRunnable)
+    }
+
+    private val flushNotifyRunnable = Runnable {
+        notifyPosting = false
+        flushNotify()
+    }
+
+    private fun flushNotify() {
+        if (closed || !notifyPending) return
+        val adapter = boundAdapter ?: return
+        if (!view.isAttachedToWindow || !view.isShown) return
+        notifyPending = false
+        val delivered = FavoriteGroupInjector.notifyAdapter(adapter, context)
+        panelLog("PANEL_NOTIFY delivered=" + delivered + " size=" + dataSizeLog())
+        titlesRenamed = false
+        scheduleTitleRename()
+    }
 
     /**
      * 分组标题：数据层的标题在某些布局里不会直接渲染（横屏尤其明显），
@@ -621,8 +1242,7 @@ internal class ColorOsAllAppsContent(loader: ClassLoader, target: ColorOsSidebar
     private var titlesRenamed = false
 
     private fun scheduleTitleRename() {
-        if (titlesRenamed) return
-        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        if (closed || titlesRenamed) return
         listOf(0L, 120L, 400L, 900L, 1600L, 2600L).forEach { delay ->
             handler.postDelayed({ renameGroupTitles() }, delay)
         }
@@ -642,16 +1262,16 @@ internal class ColorOsAllAppsContent(loader: ClassLoader, target: ColorOsSidebar
                 val by = location[1]
                 if (ay != by) ay.compareTo(by) else 0
             }
-            // 竖屏时第二段标题常常还没布局出来：先改第一段为「收藏」，
-            // 等两段都就位再把第二段改成「最近」，全部完成才置位停止重试。
             var renamed = 0
             if (found[0].text?.toString() != GROUP_TITLE_PINNED) {
                 found[0].text = GROUP_TITLE_PINNED
                 renamed++
             }
-            if (found.size > 1 && found[1].text?.toString() != GROUP_TITLE_RECENT) {
-                found[1].text = GROUP_TITLE_RECENT
-                renamed++
+            if (found.size > 1) {
+                if (found[1].text?.toString() != GROUP_TITLE_RECENT) {
+                    found[1].text = GROUP_TITLE_RECENT
+                    renamed++
+                }
                 titlesRenamed = true
             }
             if (renamed > 0) panelLog("PANEL_TITLES_RENAMED_" + renamed)
@@ -669,26 +1289,44 @@ internal class ColorOsAllAppsContent(loader: ClassLoader, target: ColorOsSidebar
         }
     }
 
-    fun leaveSearch(): Boolean = when (getSearchState.call(search)) {
+    fun leaveSearch(): Boolean = when (searchState()) {
         true -> {
-            cancelSearch.call(view, true)
+            val cancel = panel.panel.cancelSearch
+            if (cancel != null) {
+                val args =
+                    cancel.params.map { desc ->
+                        when {
+                            desc == classes.allPanel -> view
+                            desc == "Z" -> true
+                            else -> defaultValue(desc)
+                        }
+                    }.toMutableList()
+                runCatching { invokeSymbol(view, allClass, cancel, args) }
+            }
             true
         }
         else -> false
     }
 
+    private fun userBackgroundColor(): Int? = userPanel()?.let { user ->
+        panel.userPanel.bgColorGetter?.let { getter ->
+            (runCatching { invokeSymbol(user, userClass, getter) }.getOrNull() as? Number)?.toInt()
+        }
+    }
+
     fun createCard(): FrameLayout {
-        val panel = getMain.call(handler)?.let { getUser.call(it) }
-            ?: throw IllegalStateException("SIDEBAR_STYLE_NOT_READY")
+        val panel = userPanel() ?: throw IllegalStateException("SIDEBAR_STYLE_NOT_READY")
         val surface = construct(cardClass) as FrameLayout
         val floatType = Float::class.javaPrimitiveType
         val booleanType = Boolean::class.javaPrimitiveType
         val intType = Int::class.javaPrimitiveType
-        cardClass.getMethod("setRadius", floatType).call(surface, getRadius.call(panel))
-        cardClass.getMethod("setWeight", floatType).call(surface, getWeight.call(panel))
+        cardClass.getMethod("setRadius", floatType).call(surface, cardClass.getMethod("getRadius").call(panel))
+        cardClass.getMethod("setWeight", floatType).call(surface, cardClass.getMethod("getWeight").call(panel))
         cardClass.getMethod("setPreventCornerOverlap", booleanType).call(surface, false)
         cardClass.getMethod("setUseCompatPadding", booleanType).call(surface, false)
-        cardClass.getMethod("setCardBackgroundColor", intType).call(surface, getColor.call(panel))
+        userBackgroundColor()?.let { color ->
+            cardClass.getMethod("setCardBackgroundColor", intType).call(surface, color)
+        }
         surface.clipToOutline = true
         surface.isForceDarkAllowed = false
         shadow?.let { implement ->
@@ -762,20 +1400,17 @@ internal class ColorOsAllAppsContent(loader: ClassLoader, target: ColorOsSidebar
     fun close() {
         if (closed) return
         closed = true
+        boundAdapter = null
+        notifyPending = false
+        notifyPosting = false
+        pendingMutation = false
+        handler.removeCallbacksAndMessages(null)
+        FavoriteGroupInjector.clearApplyObserver(this)
         try {
-            if (view.isNotEmpty()) cancelSearchAnimators()
+            if (loading) runCatching { stopLoading() }
         } finally {
-            try {
-                if (loading) stop.call(search)
-            } finally {
-                releaseBlurResources()
-            }
+            releaseBlurResources()
         }
-    }
-
-    private fun cancelSearchAnimators() {
-        (enterSearch?.call(search) as? Animator)?.cancel()
-        (exitSearch?.call(search) as? Animator)?.cancel()
     }
 
     private fun releaseBlurResources() {
@@ -816,14 +1451,21 @@ internal class ColorOsAllAppsContent(loader: ClassLoader, target: ColorOsSidebar
         }
     }
 
+    private fun appContextFromAuto(): Context? {
+        val meta = auto ?: return null
+        val clsDesc = meta.appContextClass ?: return null
+        val fieldName = meta.appContextField ?: return null
+        val clsName = panelClassName(clsDesc) ?: return null
+        val cls = runCatching { loader.loadClass(clsName) }.getOrNull() ?: return null
+        val field = runCatching { cls.getDeclaredField(fieldName) }.getOrNull() ?: return null
+        field.isAccessible = true
+        return runCatching { field.get(null) as? Context }.getOrNull()
+    }
+
     @Suppress("DiscouragedApi")
-    private fun themedContext(loader: ClassLoader): Context {
-        val fromPanel = (getMain.call(handler) as? View)?.context
-        val fromApp = if (fromPanel == null) {
-            loader.loadClass("com.coloros.common.App").getField("sContext").get(null) as? Context
-        } else {
-            null
-        }
+    private fun themedContext(): Context {
+        val fromPanel = (panelMain() as? View)?.context
+        val fromApp = if (fromPanel == null) appContextFromAuto() else null
         val native = fromPanel ?: fromApp ?: throw IllegalStateException("ALL_APPS_THEME_CONTEXT_UNAVAILABLE")
         val attributes = listOf("couiColorPrimaryTextOnPopup", "couiColorPrimaryNeutral", "couiColorSurfaceWithCard")
         attributes.forEach { name ->
@@ -842,14 +1484,5 @@ internal class ColorOsAllAppsContent(loader: ClassLoader, target: ColorOsSidebar
         private val GROUP_TITLE_LABELS = hashSetOf("工具", "应用", "收藏", "最近")
         private const val GROUP_TITLE_PINNED = "收藏"
         private const val GROUP_TITLE_RECENT = "最近"
-
-        const val ALL_CLASS = "com.oplus.smartsidebar.panelview.edgepanel.allpanel.AllAppPanelView"
-        const val ADAPTER_CLASS = "com.oplus.smartsidebar.panelview.edgepanel.allpanel.AllAppRecyclerAdapter"
-        const val ROUTER_CLASS = "com.oplus.smartsidebar.panelview.edgepanel.data.viewdatahandlers.AllAppDataHandlerImpl"
-        const val DATA_CLASS = "com.oplus.smartsidebar.panelview.edgepanel.data.AppLabelData"
-        const val SEARCH_CLASS = "com.oplus.smartsidebar.panelview.edgepanel.utils.SearchHelper"
-        const val HANDLER_CLASS = "com.oplus.smartsidebar.panelview.edgepanel.data.viewdatahandlers.ViewDataHandlerImpl"
-        const val MAIN_CLASS = "com.oplus.smartsidebar.panelview.edgepanel.PanelMainView"
-        const val USER_CLASS = "com.oplus.smartsidebar.panelview.edgepanel.mainpanel.UserPanelView"
     }
 }

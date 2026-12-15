@@ -4,13 +4,20 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import io.github.hoerire.free.apps.PanelAutoMapResult
+import io.github.hoerire.free.apps.PanelSymbol
+import io.github.hoerire.free.apps.SidebarAutoMap
+import io.github.hoerire.free.apps.panelClassName
 import io.github.hoerire.free.config.ModulePreferences
 import java.io.File
+import java.lang.reflect.Field
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 
 /**
  * 「更多」面板的收藏分组：把系统「全部应用」面板的列表改成「收藏 + 最近」两组。
  *
- * 面板数据来自系统侧边栏，条目本身都在 adapter 的 mData 里（[Title, 工具…, Title, 应用…]）。
+ * 面板数据来自系统侧边栏，条目本身都在适配器结构解析出的列表字段里（[Title, 工具…, Title, 应用…]）。
  * 这里按系统侧边栏的用户设置（coloros_ep_entry_user.xml）的顺序重排成收藏段；
  * 面板里没有的快捷入口用 ToolProxy 现造。
  *
@@ -19,11 +26,11 @@ import java.io.File
  *
  * 工作方式：
  * 1. [prepareAsync] 在后台线程构造行数据（读侧边栏顺序 XML + UsageStats 最近记录），结果缓存在 [prepared]；
- * 2. [apply] 在主线程把结果**原地**写进 adapter 的 mData（不换对象、默认不 notify），避免重建与掉帧；
+ * 2. [apply] 在主线程把结果**原地**写进适配器的列表字段（不换对象、默认不 notify），避免重建与掉帧；
  * 3. adapter 的数据观察者会在系统重灌原厂数据时再次调用 [apply] 覆盖回来；
  *
  * 数据契约：行元素是从侧边栏 dex 反射构造的原生 bean，顺序即最终展示顺序；
- * mData 必须是可变 List，否则退化为 field 赋值 + notifyDataSetChanged。
+ * 列表字段必须是可变 List，否则退化为 field 赋值 + notifyDataSetChanged。
  */
 internal object FavoriteGroupInjector {
     private const val TAG = "FFFAV"
@@ -43,6 +50,24 @@ internal object FavoriteGroupInjector {
     private const val RECENT_WINDOW_MS = 7L * 24 * 60 * 60 * 1000
     private const val PREPARE_TTL_MS = 15_000L
     private val XML = File("/data/user/0/com.coloros.smartsidebar/files/edge_panel/coloros_ep_entry_user.xml")
+
+    @Volatile
+    private var latestPanel: PanelAutoMapResult? = null
+    private val toolLoadAttempted = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun resolvePanel(context: android.content.Context?, allowResolve: Boolean): PanelAutoMapResult? {
+        latestPanel?.let { return it }
+        SidebarAutoMap.cachedResult()?.panel?.let { latestPanel = it; return it }
+        if (allowResolve && context != null) {
+            val ctx: android.content.Context = context
+            val resolved = runCatching { SidebarAutoMap.resolve(ctx)?.panel }.getOrNull()
+            if (resolved != null) {
+                latestPanel = resolved
+                return resolved
+            }
+        }
+        return null
+    }
 
     /** 每个 adapter 第一次注入前的原始列表；后续注入都以它为基准。 */
     private val originals = java.util.WeakHashMap<Any, List<*>>()
@@ -91,15 +116,33 @@ internal object FavoriteGroupInjector {
                 val cl = loader
                     ?: lastGood?.firstOrNull { it != null }?.javaClass?.classLoader
                     ?: return@execute
-                val rows = buildRows(cl, ctx)
+                val panel = resolvePanel(ctx, allowResolve = true)
+                if (panel == null) {
+                    d { "prepareAsync: panel automap unavailable" }
+                    return@execute
+                }
+                val rows = buildRows(cl, ctx, panel)
                 if (rows != null) {
                     prepared = rows
                     preparedAt = System.currentTimeMillis()
                     d { "prepareAsync done size=" + rows.size +
                             " cost=" + (System.currentTimeMillis() - requestedAt) + "ms" }
-                    // 面板已打开时就地回写，无需关闭重开即可看到新顺序。
+                    // 面板已打开时就地回写；由已绑定的面板内容决定是否可见并统一 notify。
                     val adapter = appliedAdapter?.get()
-                    if (adapter != null) mainHandler.post { apply(adapter, ctx, notify = true) }
+                    if (adapter != null) {
+                        mainHandler.post {
+                            val changed = apply(adapter, ctx, notify = false)
+                            if (changed) {
+                                val observer = applyObserver
+                                if (observer != null) {
+                                    runCatching { observer(adapter) }
+                                        .onFailure { d(it) { "prepareAsync: observer callback fail" } }
+                                } else {
+                                    notifyAdapter(adapter, ctx)
+                                }
+                            }
+                        }
+                    }
                 } else {
                     d { "prepareAsync: buildRows 返回 null" }
                 }
@@ -119,12 +162,39 @@ internal object FavoriteGroupInjector {
         null
     }
 
-    private fun notifyChanged(adapter: Any) {
+    @Volatile
+    private var notifying = false
+
+    fun isNotifying(): Boolean = notifying
+
+    /** 原地改写后广播一次数据变更；自身触发的 hook 通过 [notifying] 去重。 */
+    fun notifyAdapter(adapter: Any, context: android.content.Context? = null): Boolean {
+        if (notifying) return false
+        val panel = resolvePanel(context, allowResolve = false) ?: return false
+        val symbol = panel.adapter.notifyDataSetChanged
+        val fallback =
+            if (symbol == null) {
+                adapter.javaClass.methods.firstOrNull { m ->
+                    m.name == "notifyDataSetChanged" && m.parameterCount == 0
+                }?.apply { isAccessible = true }
+            } else {
+                null
+            }
+        if (symbol == null && fallback == null) return false
+        notifying = true
         try {
-            adapter.javaClass.getMethod("notifyDataSetChanged").invoke(adapter)
+            if (symbol != null) {
+                invokeMethod(adapter, adapter.javaClass, symbol)
+            } else {
+                fallback?.invoke(adapter)
+            }
             d { "notify applied" }
+            return true
         } catch (t: Throwable) {
             d(t) { "notify fail" }
+            return false
+        } finally {
+            notifying = false
         }
     }
 
@@ -132,72 +202,138 @@ internal object FavoriteGroupInjector {
     private var appliedAdapter: java.lang.ref.WeakReference<Any>? = null
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
+    @Volatile
+    private var applyObserverToken: Any? = null
+    @Volatile
+    private var applyObserver: ((Any) -> Unit)? = null
+
+    /** 面板内容注册的回写观察者：后台算完写入 adapter 后由它决定是否/何时 notify。 */
+    fun bindApplyObserver(token: Any, observer: (Any) -> Unit) {
+        applyObserverToken = token
+        applyObserver = observer
+    }
+
+    fun clearApplyObserver(token: Any) {
+        if (applyObserverToken === token) {
+            applyObserverToken = null
+            applyObserver = null
+        }
+    }
+
     fun apply(
         adapter: Any,
         context: android.content.Context? = null,
         notify: Boolean = false,
-    ) {
+    ): Boolean {
         val startedAt = System.currentTimeMillis()
         appliedAdapter = java.lang.ref.WeakReference(adapter)
         try {
-            val field = adapter.javaClass.getDeclaredField("mData").apply { isAccessible = true }
+            val resolved = resolvePanel(context, allowResolve = false)
+            if (resolved == null) {
+                d { "apply: panel automap unavailable" }
+                return false
+            }
+            val panel: PanelAutoMapResult = resolved
+            val dataField = panel.adapter.dataField
+            val field = dataField?.let { findFieldByName(adapter.javaClass, it.name) }
+            if (field == null) {
+                d { "apply: adapter data field unavailable" }
+                return false
+            }
             @Suppress("UNCHECKED_CAST")
-            val current = field.get(adapter) as? List<*> ?: return
-            val original = originals[adapter] ?: current.also { originals[adapter] = it }
+            val current = field.get(adapter) as? List<*> ?: return false
+            val original =
+                originals[adapter] ?: current.toList().also {
+                    if (it.isNotEmpty()) originals[adapter] = it
+                }
             // 用后台算好的结果；没有就按当前列表重排。
             val cleaned = prepared
-                ?: reorder(original, adapter, context)
+                ?: reorder(original, adapter, context, panel)
                 ?: lastGood.also {
                     d { "apply: reorder 失败，回落上次结果 " + (it?.size ?: -1) }
-                } ?: return
+                } ?: return false
             if (cleaned == current) {
+                lastGood = cleaned
                 d { "apply: 已是最新，跳过（size=" + current.size + "）" }
-                return
+                return false
             }
-            // 关键：不换列表对象、不调 notifyDataSetChanged，直接原地改这份 ArrayList。
-            // adapter 还没 attach/measure，第一次布局读取到的即最终数据 → 没有重建、没有掉帧。
+            // 不换列表对象，原地改这份 ArrayList；需要可见时再显式 notify 一次。
             @Suppress("UNCHECKED_CAST")
             val mutable = current as? MutableList<Any?>
             if (mutable != null) {
                 mutable.clear()
                 mutable.addAll(cleaned)
-                // 后台算完的回写必须 notify 一次，否则面板整段生命周期里都不会重绘。
-                if (notify) notifyChanged(adapter)
+                if (notify) notifyAdapter(adapter, context)
             } else {
                 field.set(adapter, cleaned)
-                notifyChanged(adapter)
+                if (notify) notifyAdapter(adapter, context)
             }
             lastGood = cleaned
-            // 只原地改内容，不 notify：下一次系统自己 notify 或下次打开面板时就会用上模块数据。
-            // （首次打开仍是原厂数据，这是已知且可接受的代价——notify 会带来重建/掉帧等一堆问题。）
-            val count = runCatching { adapter.javaClass.getMethod("getItemCount").invoke(adapter) }.getOrNull()
-            d { "in-place total=" + cleaned.size + " itemCount=" + count +
+            d { "in-place total=" + cleaned.size +
                     " sameList=" + (mutable != null) +
                     " source=" + (if (prepared != null) "prepared" else "reorder/lastGood") +
                     " notify=" + notify + " cost=" + (System.currentTimeMillis() - startedAt) + "ms" }
+            return true
         } catch (t: Throwable) {
             d(t) { "apply fail" }
+            return false
         }
     }
 
     /**
-     * 廉价校验：只有列表真的被系统换掉（长度或首元素变了）才重新重排。
-     * 后续几个时间点用这个，避免每次都去查 UsageStats、重排 79 条，导致面板发卡。
+     * 廉价校验：列表长度、条目内容、标题或 adapter.itemCount 任一不一致就重新写入并请求 notify。
+     * 返回 true 表示数据被改写或 adapter 计数不一致，调用方应在可见时广播一次。
      */
-    fun applyIfStale(adapter: Any, context: android.content.Context? = null) {
+    fun applyIfStale(adapter: Any, context: android.content.Context? = null): Boolean {
         try {
-            val field = adapter.javaClass.getDeclaredField("mData").apply { isAccessible = true }
+            val panel = resolvePanel(context, allowResolve = false) ?: return false
+            val field = panel.adapter.dataField?.let { findFieldByName(adapter.javaClass, it.name) } ?: return false
             @Suppress("UNCHECKED_CAST")
-            val current = field.get(adapter) as? List<*> ?: return
+            val current = field.get(adapter) as? List<*> ?: return false
             val good = lastGood
-            if (good != null && current.size == good.size && current.firstOrNull() === good.firstOrNull()) {
-                d { "stale check: 未变化（size=" + current.size + "），跳过重排" }
-                return
+            val itemCount = adapterItemCount(adapter)
+            val contentSame = good != null && contentMatches(current, good, panel)
+            val countOk = good == null || itemCount == null || itemCount == good.size
+            if (good != null && contentSame && countOk) {
+                d { "stale check: 未变化（size=" + current.size + " count=" + itemCount + "），跳过重排" }
+                return false
             }
-            apply(adapter, context)
+            val applied = apply(adapter, context)
+            val after = runCatching { field.get(adapter) as? List<*> }.getOrNull()
+            val afterSame = good != null && after != null && contentMatches(after, good, panel)
+            val needNotify = applied || !contentSame || !countOk || !afterSame
+            if (needNotify) {
+                d { "stale check: changed size=" + current.size + " count=" + itemCount +
+                        " applied=" + applied + " notify=" + needNotify }
+            }
+            return needNotify
         } catch (t: Throwable) {
             d(t) { "stale check fail" }
+            return false
         }
+    }
+
+    private fun adapterItemCount(adapter: Any): Int? =
+        runCatching { adapter.javaClass.getMethod("getItemCount").invoke(adapter) as? Int }.getOrNull()
+
+    private fun contentMatches(a: List<*>, b: List<*>, panel: PanelAutoMapResult): Boolean {
+        if (a.size != b.size) return false
+        for (i in a.indices) {
+            if (itemSignature(a[i], panel) != itemSignature(b[i], panel)) return false
+        }
+        return true
+    }
+
+    private fun itemSignature(item: Any?, panel: PanelAutoMapResult): String {
+        if (item == null) return "null"
+        if (isTitleRow(item, panel)) {
+            val text = panel.labels.textField?.name?.let { readInstanceField(item, it) }?.toString()
+                ?: panel.labels.keyField?.name?.let { readInstanceField(item, it) }?.toString()
+                ?: "?"
+            return "T:" + text
+        }
+        aliasOf(item, panel)?.let { return "A:" + it }
+        return "C:" + item.javaClass.name
     }
 
     /** 侧边栏进程拿不到 getRecentTasks，由 system_server 推送补上。 */
@@ -225,30 +361,31 @@ internal object FavoriteGroupInjector {
      * 纯数据构造：只看用户设置 XML + 最近使用，不依赖当前列表内容。
      * 在后台线程调用，主线程只负责把结果原地写进 adapter 的列表。
      */
-    private fun buildRows(loader: ClassLoader, context: android.content.Context?): List<Any?>? {
+    private fun buildRows(loader: ClassLoader, context: android.content.Context?, panel: PanelAutoMapResult): List<Any?>? {
         val order = readOrder() ?: return null
-        val picked = order.mapNotNull { buildAliasItem(loader, context, it) }.distinctBy { aliasOf(it) }
-        // 进程刚起时 ToolProxy/ToolEntryHelper 还没初始化，会造不出工具类条目（只剩应用类），
+        val picked = order.mapNotNull { buildAliasItem(loader, context, it, panel) }.distinctBy { aliasOf(it, panel) }
+        // 进程刚起时工具代理/工具助手还没初始化，会造不出工具类条目（只剩应用类），
         // 该结果不完整，采用会导致收藏条目缺失且无标签。
         if (picked.size < order.size) {
             d { "buildRows: 收藏不完整 picked=" + picked.size + " order=" + order.size }
             return null
         }
-        val recent = recentItems(loader, context)
-        val head = makeTitle(loader, null, "收藏")
+        val recent = recentItems(loader, context, panel)
+        val head = makeTitle(loader, null, "收藏", panel)
         // 收藏区先按面板过滤名单剔除应用，再用它的别名去给「最近」去重：
         // 收藏里已经出现过的条目不该在最近里再出现一次。
-        val favoriteRows = dropHidden(picked)
-        val favoriteAliases = favoriteRows.mapNotNull { aliasOf(it) }
-        val recentRows = dropHidden(recent)
+        val favoriteRows = dropHidden(picked, panel)
+        val favoriteAliases = favoriteRows.mapNotNull { aliasOf(it, panel) }
+        val recentRows = dropHidden(recent, panel)
         val recentKept = keepByAlias(
             recentRows,
             io.github.hoerire.free.logic.PanelListPolicy.dedupeRecent(
-                recentRows.mapNotNull { aliasOf(it) },
+                recentRows.mapNotNull { aliasOf(it, panel) },
                 favoriteAliases,
             ),
+            panel,
         )
-        val recentTitle = if (recentKept.isNotEmpty()) makeTitle(loader, null, "最近") else null
+        val recentTitle = if (recentKept.isNotEmpty()) makeTitle(loader, null, "最近", panel) else null
         val out = ArrayList<Any?>(favoriteRows.size + recentKept.size + 2)
         head?.let { out.add(it) }
         out.addAll(favoriteRows)
@@ -261,41 +398,51 @@ internal object FavoriteGroupInjector {
     }
 
     /** 顺序来自用户设置；返回新列表，顺序无需变化时返回 null。 */
-    private fun reorder(data: List<*>, source: Any, context: android.content.Context?): List<Any?>? {
-        // 优先复用系统主面板 UserListAdapter.mPanelData 的完整数据
-        // （其结构为 [标题 工具, 工具…, 标题 最近, 最近应用…]），仅重命名两个分组标题。
-        systemPanelRows()?.let { rows ->
-            val cleaned = normalize(rows)
-            val titles = cleaned.filter { it?.javaClass?.simpleName == "TitleLabelData" }
+    private fun reorder(data: List<*>, source: Any, context: android.content.Context?, panel: PanelAutoMapResult): List<Any?>? {
+        // 优先复用系统主面板 UserListAdapter 的行数据（结构解析出的数据字段），仅重命名两个分组标题。
+        systemPanelRows(panel)?.let { rows ->
+            val cleaned = normalize(dropHidden(rows, panel), panel)
+            val titles = cleaned.filter { isTitleRow(it, panel) }
             d { "rows=" + cleaned.size + " titles=" + titles.size }
-            // mPanelData 里没有标题行（日志 titles=0，只有工具区条目和占位项），
+            // 主面板行数据里没有标题行（日志 titles=0，只有工具区条目和占位项），
             // 只有它确实带分组标题时才整份采用。
             if (cleaned.size > 1 && titles.size >= 2) {
-                titles.getOrNull(0)?.let { setTitle(it, "收藏") }
-                titles.getOrNull(1)?.let { setTitle(it, "最近") }
+                titles.getOrNull(0)?.let { setTitle(it, "收藏", panel) }
+                titles.getOrNull(1)?.let { setTitle(it, "最近", panel) }
                 return cleaned
             }
         }
-        return reorderByUserXml(data, source, context)
+        return reorderByUserXml(data, source, context, panel)
     }
 
     /** 去掉没有后续条目的空标题；其余原样保留。 */
-    private fun normalize(rows: List<Any?>): List<Any?> {
+    private fun normalize(rows: List<Any?>, panel: PanelAutoMapResult): List<Any?> {
         val cleaned = ArrayList<Any?>(rows.size)
         for (i in rows.indices) {
             val item = rows[i]
-            if (item?.javaClass?.simpleName == "TitleLabelData") {
+            if (isTitleRow(item, panel)) {
                 val next = rows.getOrNull(i + 1)
-                if (next == null || next.javaClass.simpleName != "AppLabelData") continue
+                if (next == null || !isAppRow(next, panel)) continue
             }
             cleaned.add(item)
         }
         return cleaned
     }
 
-    /** 系统主面板的数据：扫描所有窗口，找 UserListAdapter 的 mPanelData。 */
-    private fun systemPanelRows(): List<Any?>? {
+    /** 系统主面板的数据：扫描所有窗口，找结构解析出的 UserListAdapter 数据字段。 */
+    private fun systemPanelRows(panel: PanelAutoMapResult): List<Any?>? {
         try {
+            val ulaDesc = panel.classes.userListAdapter
+            if (ulaDesc == null) {
+                d { "UserListAdapter class unavailable" }
+                return null
+            }
+            val ulaName = panelClassName(ulaDesc) ?: return null
+            val ulaData = panel.userListAdapter.dataField
+            if (ulaData == null) {
+                d { "UserListAdapter data field unavailable" }
+                return null
+            }
             val wmg = Class.forName("android.view.WindowManagerGlobal")
             val instance = wmg.getMethod("getInstance").invoke(null)
             val field = wmg.getDeclaredField("mViews").apply { isAccessible = true }
@@ -303,10 +450,10 @@ internal object FavoriteGroupInjector {
             for (view in views) {
                 if (view !is android.view.View) continue
                 val adapter = findAdapter(view) ?: continue
-                if (!adapter.javaClass.name.contains("UserListAdapter")) continue
-                val rows = panelDataOf(adapter)
+                if (adapter.javaClass.name != ulaName) continue
+                val rows = panelDataOf(adapter, ulaData.name)
                 if (rows != null) {
-                    d { "mPanelData=" + rows.size }
+                    d { "userListRows=" + rows.size }
                     return rows
                 }
             }
@@ -327,68 +474,60 @@ internal object FavoriteGroupInjector {
         return runCatching { view.javaClass.getMethod("getAdapter").invoke(view) }.getOrNull()
     }
 
-    private fun panelDataOf(adapter: Any): List<Any?>? {
-        var cls: Class<*>? = adapter.javaClass
-        while (cls != null && cls != Any::class.java) {
-            val current = cls
-            val field = runCatching { current.getDeclaredField("mPanelData") }.getOrNull()
-            if (field != null) {
-                field.apply { isAccessible = true }
-                @Suppress("UNCHECKED_CAST")
-                return field.get(adapter) as? List<Any?>
-            }
-            cls = current.superclass
-        }
-        return null
+    private fun panelDataOf(adapter: Any, dataFieldName: String): List<Any?>? {
+        val field = findFieldByName(adapter.javaClass, dataFieldName) ?: return null
+        @Suppress("UNCHECKED_CAST")
+        return runCatching { field.get(adapter) as? List<Any?> }.getOrNull()
     }
 
-    private fun reorderByUserXml(data: List<*>, source: Any, context: android.content.Context?): List<Any?>? {
+    private fun reorderByUserXml(data: List<*>, source: Any, context: android.content.Context?, panel: PanelAutoMapResult): List<Any?>? {
         try {
             val order = readOrder() ?: return null
             @Suppress("UNCHECKED_CAST")
             val items = data as List<Any?>
             val byAlias = HashMap<String, Any?>()
             for (item in items) {
-                val alias = aliasOf(item) ?: continue
+                val alias = aliasOf(item, panel) ?: continue
                 byAlias.putIfAbsent(alias, item)
             }
             // 列表对象本身是 java.util.ArrayList（boot loader），类加载器必须取条目自己的，
-            // 否则 Class.forName(TitleLabelData/ToolProxy) 会 ClassNotFoundException。
+            // 否则加载 OEM 类会 ClassNotFoundException。
             val loader = items.firstOrNull { it != null }?.javaClass?.classLoader
                 ?: source.javaClass.classLoader
             val picked = order.mapNotNull { alias ->
-                byAlias[alias] ?: buildAliasItem(loader, context, alias)
-            }.distinctBy { aliasOf(it) }
+                byAlias[alias] ?: buildAliasItem(loader, context, alias, panel)
+            }.distinctBy { aliasOf(it, panel) }
             if (picked.isEmpty()) {
                 d { "no match order=" + order.size + " data=" + items.size }
                 return null
             }
-            val groupTitles = items.filter { it?.javaClass?.simpleName == "TitleLabelData" }
+            val groupTitles = items.filter { isTitleRow(it, panel) }
             val head = groupTitles.getOrNull(0)
             val second = groupTitles.getOrNull(1)
             // 收藏段按面板过滤名单剔除应用，并用它的别名给下面的「最近」去重（同 buildRows）。
-            val favoriteRows = dropHidden(picked)
-            val favoriteAliases = favoriteRows.mapNotNull { aliasOf(it) }
+            val favoriteRows = dropHidden(picked, panel)
+            val favoriteAliases = favoriteRows.mapNotNull { aliasOf(it, panel) }
             // 最近打开：直接采用侧边栏基于使用情况访问权限统计出的名单。
-            val recentItems = recentItems(loader, context)
+            val recentItems = recentItems(loader, context, panel)
             d { "picked=" + picked.size + " recent=" + recentItems.size +
                 " second=" + (second != null) }
-            d { "recentAliases=" + recentItems.mapNotNull { aliasOf(it) } }
+            d { "recentAliases=" + recentItems.mapNotNull { aliasOf(it, panel) } }
             val out = ArrayList<Any?>(picked.size + recentItems.size + 2)
             head?.let { out.add(it) }
             out.addAll(favoriteRows)
             // 最近：先按面板过滤名单剔除应用，再去掉收藏区已有的条目（菜单固定项不参与）。
-            val recentVisible = dropHidden(recentItems)
+            val recentVisible = dropHidden(recentItems, panel)
             val recentKept = keepByAlias(
                 recentVisible,
                 io.github.hoerire.free.logic.PanelListPolicy.dedupeRecent(
-                    recentVisible.mapNotNull { aliasOf(it) },
+                    recentVisible.mapNotNull { aliasOf(it, panel) },
                     favoriteAliases,
                 ),
+                panel,
             )
             if (recentKept.isNotEmpty()) {
                 // 用和「收藏」完全相同的 viewType 新建标题，保证这个头一定按标题布局渲染。
-                val recentTitle = makeTitle(loader, head, "最近") ?: second
+                val recentTitle = makeTitle(loader, head, "最近", panel) ?: second
                 recentTitle?.let { out.add(it) }
                 out.addAll(recentKept)
             }
@@ -396,16 +535,16 @@ internal object FavoriteGroupInjector {
             val cleaned = ArrayList<Any?>(out.size)
             for (i in out.indices) {
                 val item = out[i]
-                if (item?.javaClass?.simpleName == "TitleLabelData") {
+                if (isTitleRow(item, panel)) {
                     val next = out.getOrNull(i + 1)
-                    if (next == null || next.javaClass.simpleName != "AppLabelData") continue
+                    if (next == null || !isAppRow(next, panel)) continue
                 }
                 cleaned.add(item)
             }
             // 分组标题：收藏段与最近段。
-            val titles = cleaned.filter { it?.javaClass?.simpleName == "TitleLabelData" }
-            titles.getOrNull(0)?.let { setTitle(it, "收藏") }
-            titles.getOrNull(1)?.let { setTitle(it, "最近") }
+            val titles = cleaned.filter { isTitleRow(it, panel) }
+            titles.getOrNull(0)?.let { setTitle(it, "收藏", panel) }
+            titles.getOrNull(1)?.let { setTitle(it, "最近", panel) }
             return cleaned
         } catch (t: Throwable) {
             d(t) { "reorder fail" }
@@ -423,6 +562,7 @@ internal object FavoriteGroupInjector {
     private fun recentItems(
         loader: ClassLoader,
         context: android.content.Context?,
+        panel: PanelAutoMapResult,
     ): List<Any?> {
         if (context == null) {
             d { "recent: no context" }
@@ -483,11 +623,11 @@ internal object FavoriteGroupInjector {
         val self = context.packageName
         val picked = ordered.values.asSequence()
             .filterNot { it.packageName == self }
-            .mapNotNull { ref -> buildRecentItem(loader, context, ref) }
+            .mapNotNull { ref -> buildRecentItem(loader, context, ref, panel) }
             .toList()
             // 分身与主应用的 alias 必须不同：分身的 alias 是 `包名#userId`，主应用是 `包名#activity`。
-            .distinctBy { aliasOf(it) }
-        d { "recent built=" + picked.size + " " + picked.mapNotNull { aliasOf(it) }.take(12) }
+            .distinctBy { aliasOf(it, panel) }
+        d { "recent built=" + picked.size + " " + picked.mapNotNull { aliasOf(it, panel) }.take(12) }
         return picked
     }
 
@@ -522,29 +662,31 @@ internal object FavoriteGroupInjector {
         loader: ClassLoader,
         context: android.content.Context,
         ref: RecentRef,
+        panel: PanelAutoMapResult,
     ): Any? {
-        if (ref.userId > 0) return buildCloneItem(loader, context, ref)
+        if (ref.userId > 0) return buildCloneItem(loader, context, ref, panel)
         val activity = activityOf(context, ref.packageName) ?: return null
-        return buildAliasItem(loader, context, ref.packageName + "#" + activity)
+        return buildAliasItem(loader, context, ref.packageName + "#" + activity, panel)
     }
 
     /**
      * 分身条目：必须带上 `mutiUserId`，否则点下去会落回主应用。
      *
-     * 优先让系统的 `LauncherAppProxy` 现造 bean：那正是侧边栏「全部应用」里分身条目
-     * 的来源（`createAndAddEntryBeanForFirstInit(pkg, activity, mutiUserId)`），
-     * 别名、缓存与点击路由都与原生一致。反射失败时才自己拼 EntryBean。
+     * 优先让系统的 LauncherAppProxy 现造 bean：那正是侧边栏「全部应用」里分身条目
+     * 的来源（创建方法及其参数语义由 PanelAutoMap 结构解析），别名、缓存与点击路由
+     * 都与原生一致。反射失败时才按 EntryBean 结构自行构造。
      */
     private fun buildCloneItem(
         loader: ClassLoader,
         context: android.content.Context,
         ref: RecentRef,
+        panel: PanelAutoMapResult,
     ): Any? {
         val activity = ref.activity
             ?: cloneActivityOf(context, ref.packageName, ref.userId)
             ?: return null
-        nativeCloneBean(loader, ref.packageName, activity, ref.userId)?.let { return it }
-        return buildAppItem(loader, context, ref.packageName, activity, ref.userId)
+        nativeCloneBean(loader, ref.packageName, activity, ref.userId, panel)?.let { return it }
+        return buildAppItem(loader, context, ref.packageName, activity, ref.userId, panel)
     }
 
     /** 分身用户里该包的启动入口；拿不到返回 null。 */
@@ -571,39 +713,45 @@ internal object FavoriteGroupInjector {
         pkg: String,
         activity: String,
         userId: Int,
+        panel: PanelAutoMapResult,
     ): Any? = try {
-        val proxyClass = Class.forName(
-            "com.oplus.smartsidebar.panelview.edgepanel.data.entrybeans.proxies.LauncherAppProxy",
-            false,
-            loader,
-        )
-        val proxy = proxyClass.getField("INSTANCE").get(null)
-        runCatching {
-            proxyClass.getMethod("loadAllAppIfNeed").invoke(proxy)
+        val proxyDesc = panel.classes.launcherProxy ?: return null
+        val proxyName = panelClassName(proxyDesc) ?: return null
+        val proxyClass = loader.loadClass(proxyName)
+        val api = panel.launcherProxy
+        val singletonField = api.singletonField
+        val proxy: Any? =
+            singletonField?.let { sf ->
+                runCatching { findFieldByName(proxyClass, sf.name)?.get(null) }.getOrNull()
+            }
+        if (proxy == null) {
+            d { "nativeCloneBean: LauncherAppProxy singleton unavailable" }
+            return null
+        }
+        val proxyObj: Any = proxy
+        runCatching { invokeMethod(proxyObj, proxyClass, api.loadAllIfNeeded) }
+        fun callClone(symbol: PanelSymbol?, roles: List<String>): Any? {
+            if (symbol == null) return null
+            val sym: PanelSymbol = symbol
+            if (roles.size != sym.params.size) return null
+            val argRoles = roles
+            val values = mapOf<String, Any?>(
+                "pkg" to pkg,
+                "activity" to activity,
+                "userId" to userId,
+            )
+            val args = ArrayList<Any?>(argRoles.size)
+            for (role in argRoles) {
+                val value = values[role] ?: return null
+                args.add(value)
+            }
+            return runCatching { invokeMethod(proxyObj, proxyClass, sym, *args.toTypedArray()) }.getOrNull()
         }
         val bean =
-            runCatching {
-                proxyClass
-                    .getMethod(
-                        "findAppEntryBeanFromCache",
-                        String::class.java,
-                        String::class.java,
-                        Int::class.javaPrimitiveType,
-                    )
-                    .invoke(proxy, pkg, activity, userId)
-            }.getOrNull()
-                ?: runCatching {
-                    proxyClass
-                        .getMethod(
-                            "createAndAddEntryBeanForFirstInit",
-                            String::class.java,
-                            String::class.java,
-                            Int::class.javaPrimitiveType,
-                        )
-                        .invoke(proxy, pkg, activity, userId)
-                }.getOrNull()
+            callClone(api.findInCache, api.findParams)
+                ?: callClone(api.createAndAdd, api.createParams)
                 ?: return null
-        wrapAppLabelData(loader, bean)
+        wrapAppLabelData(loader, bean, panel)
     } catch (t: Throwable) {
         d(t) { "nativeCloneBean fail " + pkg }
         null
@@ -625,18 +773,18 @@ internal object FavoriteGroupInjector {
     }
 
     /** 按 alias 造条目：`pkg#activity` 是应用/快捷入口，其它当工具。 */
-    private fun buildAliasItem(loader: ClassLoader, context: android.content.Context?, alias: String): Any? {
+    private fun buildAliasItem(loader: ClassLoader, context: android.content.Context?, alias: String, panel: PanelAutoMapResult): Any? {
         // 优先由系统 ToolProxy 解析（含标签、图标与点击路由），失败时再构造 EntryBean。
-        buildItem(loader, alias)?.let { return it }
+        buildItem(loader, alias, panel)?.let { return it }
         val hash = alias.indexOf('#')
         if (hash <= 0) return null
         val pkg = alias.substring(0, hash)
         val activity = alias.substring(hash + 1)
-        return buildAppItem(loader, context, pkg, activity)
+        return buildAppItem(loader, context, pkg, activity, 0, panel)
     }
 
     /**
-     * 造一个应用条目：EntryBean(alias, pkg, activity, type=2, mutiUserId) → AppLabelData。
+     * 造一个应用条目：按结构解析出的 EntryBean 5 参构造（参数语义顺序）→ AppLabelData。
      *
      * `mutiUserId` 必须写对：0 是主用户，分身要写自己的 userId，否则点击会落回主应用。
      * 分身的 alias 与模块其它地方一致，用 `包名#userId`（见 [PinnedTarget.Sidebar]）。
@@ -647,51 +795,52 @@ internal object FavoriteGroupInjector {
         pkg: String,
         activity: String,
         userId: Int = 0,
+        panel: PanelAutoMapResult,
     ): Any? = try {
-        val beanCls = Class.forName(
-            "com.oplus.smartsidebar.panelview.edgepanel.data.entrybeans.models.beans.EntryBean",
-            false,
-            loader,
-        )
-        // 5 参构造是 private（Kotlin data class 的默认构造），必须走 declared + setAccessible。
-        val ctor = beanCls.declaredConstructors.firstOrNull {
-            it.parameterCount == 5 &&
-                it.parameterTypes[0] == String::class.java &&
-                it.parameterTypes[1] == String::class.java &&
-                it.parameterTypes[2] == String::class.java &&
-                it.parameterTypes[3] == Int::class.javaPrimitiveType &&
-                it.parameterTypes[4] == Int::class.javaPrimitiveType
-        }?.apply { isAccessible = true }
-            ?: throw NoSuchMethodException("EntryBean 5 参构造未找到")
+        val entryDesc = panel.classes.entryBean ?: throw IllegalStateException("EntryBean class unavailable")
+        val entryName = panelClassName(entryDesc) ?: throw IllegalStateException("EntryBean class invalid")
+        val beanCls = loader.loadClass(entryName)
+        val ctorSym = panel.labels.entryFiveArgCtor
+            ?: throw NoSuchMethodException("EntryBean 5 参构造未解析")
+        val semantics = panel.labels.entryFiveArgCtorParams
+        if (semantics.size != ctorSym.params.size) {
+            throw IllegalStateException("EntryBean 5 参构造语义顺序未解析")
+        }
+        val ctor = findCtor(beanCls, ctorSym) ?: throw NoSuchMethodException("EntryBean 5 参构造未找到")
         val alias = if (userId > 0) pkg + "#" + userId else pkg + "#" + activity
-        val bean = ctor.newInstance(alias, pkg, activity, 2, userId)
-        // 面板标签取自 ItemBean.mLabel；构造出的 bean 不含该字段，仅显示图标而无名称。
+        val values = mapOf<String, Any?>(
+            "alias" to alias,
+            "pkg" to pkg,
+            "activity" to activity,
+            "type" to 2,
+            "mutiUserId" to userId,
+        )
+        val args = semantics.map { role -> values[role] ?: throw IllegalStateException("未知构造参数语义 " + role) }
+        val bean = ctor.newInstance(*args.toTypedArray())
+        // 面板标签取自 ItemBean 的 label 字段（结构解析）；构造出的 bean 不含该字段，需单独写入。
         val label = labelOf(context, pkg)
         if (!label.isNullOrEmpty()) {
-            var cls: Class<*>? = bean.javaClass
-            while (cls != null && cls != Any::class.java) {
-                val field = runCatching { cls!!.getDeclaredField("mLabel") }.getOrNull()
-                if (field != null) {
-                    field.apply { isAccessible = true }
-                    field.set(bean, label)
-                    break
-                }
-                cls = cls.superclass
-            }
+            val labelField = panel.labels.entryFields["label"]
+            if (labelField != null) writeInstanceField(bean, labelField, label)
         }
         // 分身图标由系统画角标，主用户不画。侧边栏按 isCloned/mutiUserId 判断，构造时已带上。
-        wrapAppLabelData(loader, bean)
+        wrapAppLabelData(loader, bean, panel)
     } catch (t: Throwable) {
         d(t) { "buildAppItem fail " + pkg }
         null
     }
 
     /** 把 EntryBean 包成面板认识的 AppLabelData。 */
-    private fun wrapAppLabelData(loader: ClassLoader, bean: Any): Any? = try {
-        val ald = Class.forName("com.oplus.smartsidebar.panelview.edgepanel.data.AppLabelData", false, loader)
-        ald.constructors
-            .firstOrNull { it.parameterCount == 1 && it.parameterTypes[0].isInstance(bean) }
-            ?.newInstance(bean)
+    private fun wrapAppLabelData(loader: ClassLoader, bean: Any, panel: PanelAutoMapResult): Any? = try {
+        val dataDesc = panel.classes.appLabelData ?: return null
+        val dataName = panelClassName(dataDesc) ?: return null
+        val ald = loader.loadClass(dataName)
+        val ctor =
+            findCtor(ald, panel.labels.appLabelCtorEntry)
+                ?: ald.declaredConstructors.firstOrNull {
+                    it.parameterCount == 1 && it.parameterTypes[0].isInstance(bean)
+                }?.apply { isAccessible = true }
+        ctor?.newInstance(bean)
     } catch (t: Throwable) {
         d(t) { "wrapAppLabelData fail" }
         null
@@ -699,20 +848,34 @@ internal object FavoriteGroupInjector {
 
     /**
      * 造一个和 [template] 同 viewType 的分组标题。
-     * 系统的 getItemViewType 是按 TitleLabelData.getViewType() 选的布局，
-     * 复用 ViewType.USER_APP 之类的值会被当成普通图标；这里直接拷贝模板的枚举值。
+     * 系统按 viewType 字段选布局，复用普通条目枚举值会被当成普通图标；这里直接拷贝模板的
+     * 枚举值，没有模板时回退到 4 个 APK 均保留的标题枚举常量。
      */
-    private fun makeTitle(loader: ClassLoader, template: Any?, text: String): Any? = try {
-        val cls = Class.forName("com.oplus.smartsidebar.panelview.edgepanel.data.TitleLabelData", false, loader)
-        val item = cls.getConstructor(CharSequence::class.java, String::class.java)
-            .newInstance(text, text)
-        val type = template?.javaClass?.getMethod("getViewType")?.invoke(template)
-            ?: runCatching {
-                Class.forName("com.oplus.smartsidebar.panelview.data.ViewType", false, loader)
-                    .getField("ALL_APP_TABLE_TOOL").get(null)
-            }.getOrNull()
+    private fun makeTitle(loader: ClassLoader, template: Any?, text: String, panel: PanelAutoMapResult): Any? = try {
+        val titleDesc = panel.classes.titleLabelData ?: return null
+        val titleName = panelClassName(titleDesc) ?: return null
+        val cls = loader.loadClass(titleName)
+        val ctor = findCtor(cls, panel.labels.titleCtor)
+            ?: throw NoSuchMethodException("TitleLabelData 构造未解析")
+        val item = ctor.newInstance(text, text)
+        val vtField = panel.labels.viewTypeField
+        val templateType =
+            if (template != null && vtField != null) {
+                readInstanceField(template, vtField.name)
+            } else {
+                null
+            }
+        val type = templateType ?: fallbackTitleViewType(loader, panel)
         if (type != null) {
-            cls.getMethod("setViewType", type.javaClass).invoke(item, type)
+            val viewType: Any = type
+            val setter = panel.labels.setViewType
+            val invoked =
+                if (setter != null) {
+                    runCatching { invokeMethod(item, cls, setter, viewType); true }.getOrDefault(false)
+                } else {
+                    false
+                }
+            if (!invoked && vtField != null) writeInstanceField(item, vtField.name, viewType)
         }
         d { "made title=" + text + " viewType=" + type }
         item
@@ -721,18 +884,21 @@ internal object FavoriteGroupInjector {
         null
     }
 
-    /** 改写分组标题文本：把 TitleLabelData 里的 String 字段改成目标文案。 */
-    private fun setTitle(item: Any, text: String) {
+    private fun fallbackTitleViewType(loader: ClassLoader, panel: PanelAutoMapResult): Any? {
+        val vtField = panel.labels.viewTypeField ?: return null
+        val vtName = panelClassName(vtField.type) ?: return null
+        val vtCls = runCatching { loader.loadClass(vtName) }.getOrNull() ?: return null
+        return runCatching { vtCls.getField("ALL_APP_TABLE_TOOL").get(null) }.getOrNull()
+    }
+
+    /** 改写分组标题文本：只写结构解析出的 TitleLabelData text/key 字段。 */
+    private fun setTitle(item: Any, text: String, panel: PanelAutoMapResult?) {
         try {
-            var cls: Class<*>? = item.javaClass
-            while (cls != null && cls != Any::class.java) {
-                for (field in cls.declaredFields) {
-                    if (field.type != String::class.java && field.type != CharSequence::class.java) continue
-                    field.apply { isAccessible = true }
-                    field.set(item, text)
-                }
-                cls = cls.superclass
-            }
+            if (panel == null) return
+            val textField = panel.labels.textField?.name
+            val keyField = panel.labels.keyField?.name
+            if (textField != null) writeInstanceField(item, textField, text)
+            if (keyField != null) writeInstanceField(item, keyField, text)
             d { "title -> " + text }
         } catch (t: Throwable) {
             d(t) { "set title fail" }
@@ -740,30 +906,85 @@ internal object FavoriteGroupInjector {
     }
 
     /** 用系统 ToolProxy 取 EntryBean，再包成 AppLabelData。 */
-    private fun buildItem(loader: ClassLoader, alias: String): Any? = try {
-        val proxy = Class.forName(
-            "com.oplus.smartsidebar.panelview.edgepanel.data.entrybeans.proxies.ToolProxy",
-            false,
-            loader,
-        )
-        val instance = proxy.getMethod("getInstance").invoke(null)
-        val bean = proxy.getMethod("getBean", String::class.java).invoke(instance, alias)
-        if (bean == null) {
+    private fun buildItem(loader: ClassLoader, alias: String, panel: PanelAutoMapResult): Any? = try {
+        val toolDesc = panel.classes.toolProxy
+        if (toolDesc == null) {
             null
         } else {
-            val ald = Class.forName("com.oplus.smartsidebar.panelview.edgepanel.data.AppLabelData", false, loader)
-            ald.constructors
-                .firstOrNull { it.parameterCount == 1 && it.parameterTypes[0].isInstance(bean) }
-                ?.newInstance(bean)
+            val toolName = panelClassName(toolDesc)
+            if (toolName == null) {
+                null
+            } else {
+                val proxyClass = loader.loadClass(toolName)
+                val api = panel.toolProxy
+                var instance: Any? = null
+                val getInstance = api.getInstance
+                if (getInstance != null) {
+                    instance = runCatching { invokeMethod(null, proxyClass, getInstance) }.getOrNull()
+                }
+                if (instance == null) {
+                    val singleton = api.singletonField
+                    if (singleton != null) {
+                        val sf = singleton
+                        instance = runCatching { findFieldByName(proxyClass, sf.name)?.get(null) }.getOrNull()
+                    }
+                }
+                if (instance == null) {
+                    val init = api.initInstance
+                    if (init != null) {
+                        instance = runCatching { invokeMethod(null, proxyClass, init) }.getOrNull()
+                        if (instance == null) {
+                            val singleton = api.singletonField
+                            if (singleton != null) {
+                                val sf = singleton
+                                instance = runCatching { findFieldByName(proxyClass, sf.name)?.get(null) }.getOrNull()
+                            }
+                        }
+                    }
+                }
+                val inst = instance
+                if (inst == null) {
+                    null
+                } else {
+                    val getBean = api.getBean
+                    var bean: Any? =
+                        if (getBean != null) {
+                            runCatching { invokeMethod(inst, proxyClass, getBean, alias) }.getOrNull()
+                        } else {
+                            null
+                        }
+                    // 仅在工具 alias（不含 #）首次未命中时尝试一次按需加载。
+                    val load = api.loadIfNeeded
+                    if (bean == null && getBean != null && load != null && alias.indexOf('#') < 0 &&
+                        toolLoadAttempted.compareAndSet(false, true)
+                    ) {
+                        runCatching { invokeMethod(inst, proxyClass, load) }
+                        bean = runCatching { invokeMethod(inst, proxyClass, getBean, alias) }.getOrNull()
+                    }
+                    if (bean == null) null else wrapAppLabelData(loader, bean, panel)
+                }
+            }
         }
     } catch (t: Throwable) {
         d(t) { "build fail " + alias }
         null
     }
 
-    private fun aliasOf(item: Any?): String? = try {
-        val bean = item?.javaClass?.getMethod("getEntryBean")?.invoke(item) ?: return null
-        bean.javaClass.getMethod("getAlias").invoke(bean) as? String
+    private fun entryBeanOf(item: Any?, panel: PanelAutoMapResult): Any? {
+        if (item == null) return null
+        val beanField = panel.labels.entryBeanField ?: return null
+        val field = findFieldByName(item.javaClass, beanField.name) ?: return null
+        return runCatching { field.get(item) }.getOrNull()
+    }
+
+    private fun aliasOf(item: Any?, panel: PanelAutoMapResult?): String? = try {
+        if (panel == null) {
+            null
+        } else {
+            val bean = entryBeanOf(item, panel) ?: return null
+            val aliasField = panel.labels.entryFields["alias"] ?: return null
+            readInstanceField(bean, aliasField) as? String
+        }
     } catch (_: Throwable) {
         null
     }
@@ -771,18 +992,24 @@ internal object FavoriteGroupInjector {
     /**
      * 条目所属包名。
      *
-     * 优先读 EntryBean 自己的 getPackageName；取不到时退回 alias 前缀：
+     * 优先读 EntryBean 的 pkg 字段；取不到时退回 alias 前缀：
      * 主应用的 alias 是 包名#Activity，分身是 包名#userId，两种都在第一个 # 之前。
      */
-    private fun packageOf(item: Any?): String? {
-        val fromBean = try {
-            val bean = item?.javaClass?.getMethod("getEntryBean")?.invoke(item)
-            bean?.javaClass?.getMethod("getPackageName")?.invoke(bean) as? String
-        } catch (_: Throwable) {
-            null
-        }
+    private fun packageOf(item: Any?, panel: PanelAutoMapResult?): String? {
+        val fromBean =
+            try {
+                val bean = if (panel != null) entryBeanOf(item, panel) else null
+                val pkgField = panel?.labels?.entryFields?.get("pkg")
+                if (bean != null && pkgField != null) {
+                    readInstanceField(bean, pkgField) as? String
+                } else {
+                    null
+                }
+            } catch (_: Throwable) {
+                null
+            }
         if (!fromBean.isNullOrEmpty()) return fromBean
-        return aliasOf(item)?.substringBefore('#')?.takeIf { it.isNotEmpty() }
+        return aliasOf(item, panel)?.substringBefore('#')?.takeIf { it.isNotEmpty() }
     }
 
     /** 快照提供者：侧边栏进程安装钩子时注入（[bindSettings]），应用进程没有也不影响。 */
@@ -805,24 +1032,24 @@ internal object FavoriteGroupInjector {
         settings?.invoke()?.panelHiddenPackages ?: emptyList()
 
     /** 按允许的别名白名单保留条目，顺序跟随原列表。 */
-    private fun keepByAlias(items: List<Any?>, allowed: List<String>): List<Any?> {
+    private fun keepByAlias(items: List<Any?>, allowed: List<String>, panel: PanelAutoMapResult): List<Any?> {
         if (allowed.isEmpty()) return emptyList()
         val keep = allowed.toHashSet()
         return items.filter { item ->
-            val alias = aliasOf(item) ?: return@filter true
+            val alias = aliasOf(item, panel) ?: return@filter true
             keep.contains(alias)
         }
     }
 
     /** 按面板过滤名单剔除应用；非应用条目（分组标题、工具）原样保留。 */
-    private fun dropHidden(items: List<Any?>): List<Any?> {
+    private fun dropHidden(items: List<Any?>, panel: PanelAutoMapResult): List<Any?> {
         val hidden = hiddenPackages()
         if (hidden.isEmpty()) return items
         val out = ArrayList<Any?>(items.size)
         var dropped = 0
         for (item in items) {
             // 只有应用条目带包名；标题与工具取不到，上游返回 null 时一律保留。
-            if (io.github.hoerire.free.logic.PanelListPolicy.isHidden(packageOf(item), hidden)) {
+            if (io.github.hoerire.free.logic.PanelListPolicy.isHidden(packageOf(item, panel), hidden)) {
                 dropped++
                 continue
             }
@@ -830,6 +1057,104 @@ internal object FavoriteGroupInjector {
         }
         if (dropped > 0) d { "hidden dropped=" + dropped }
         return out
+    }
+
+    private fun isTitleRow(item: Any?, panel: PanelAutoMapResult): Boolean {
+        if (item == null) return false
+        val desc = panel.classes.titleLabelData ?: return false
+        val name = panelClassName(desc) ?: return false
+        return item.javaClass.name == name
+    }
+
+    private fun isAppRow(item: Any?, panel: PanelAutoMapResult): Boolean {
+        if (item == null) return false
+        val desc = panel.classes.appLabelData ?: return false
+        val name = panelClassName(desc) ?: return false
+        return item.javaClass.name == name
+    }
+
+    private fun findFieldByName(cls: Class<*>, name: String): Field? {
+        var current: Class<*>? = cls
+        var guard = 0
+        while (current != null && current != Any::class.java && guard++ < 64) {
+            val c = current
+            val field = runCatching { c.getDeclaredField(name) }.getOrNull()
+            if (field != null) {
+                runCatching { field.isAccessible = true }
+                return field
+            }
+            current = c.superclass
+        }
+        return null
+    }
+
+    private fun readInstanceField(target: Any, name: String): Any? {
+        val field = findFieldByName(target.javaClass, name) ?: return null
+        return runCatching { field.get(target) }.getOrNull()
+    }
+
+    private fun writeInstanceField(target: Any, name: String, value: Any?) {
+        val field = findFieldByName(target.javaClass, name) ?: return
+        runCatching { field.set(target, value) }
+    }
+
+    private fun descriptorOf(type: Class<*>): String = when {
+        type.isPrimitive -> when (type.name) {
+            "int" -> "I"
+            "boolean" -> "Z"
+            "long" -> "J"
+            "float" -> "F"
+            "double" -> "D"
+            "short" -> "S"
+            "byte" -> "B"
+            "char" -> "C"
+            "void" -> "V"
+            else -> "V"
+        }
+        type.isArray -> "[" + descriptorOf(type.componentType!!)
+        else -> "L" + type.name.replace('.', '/') + ";"
+    }
+
+    private fun findCtor(cls: Class<*>, symbol: PanelSymbol?): java.lang.reflect.Constructor<*>? {
+        if (symbol == null) return null
+        val sym: PanelSymbol = symbol
+        val ctor =
+            cls.declaredConstructors.firstOrNull { c ->
+                c.parameterCount == sym.params.size &&
+                    c.parameterTypes.indices.all { i -> descriptorOf(c.parameterTypes[i]) == sym.params[i] }
+            } ?: return null
+        runCatching { ctor.isAccessible = true }
+        return ctor
+    }
+
+    private fun findMethodInHierarchy(cls: Class<*>, symbol: PanelSymbol): Method? {
+        var current: Class<*>? = cls
+        var guard = 0
+        while (current != null && guard++ < 64) {
+            val c = current
+            val methods = runCatching { c.declaredMethods }.getOrNull()
+            if (methods != null) {
+                val found =
+                    methods.firstOrNull { m ->
+                        m.name == symbol.name && m.parameterCount == symbol.params.size &&
+                            descriptorOf(m.returnType) == symbol.ret &&
+                            m.parameterTypes.indices.all { i -> descriptorOf(m.parameterTypes[i]) == symbol.params[i] }
+                    }
+                if (found != null) {
+                    runCatching { found.isAccessible = true }
+                    return found
+                }
+            }
+            current = c.superclass
+        }
+        return null
+    }
+
+    private fun invokeMethod(target: Any?, cls: Class<*>, symbol: PanelSymbol?, vararg args: Any?): Any? {
+        if (symbol == null) return null
+        val method = findMethodInHierarchy(cls, symbol) ?: return null
+        val receiver = if (Modifier.isStatic(method.modifiers)) null else target
+        return method.invoke(receiver, *args)
     }
 
     /** 按文件里的先后顺序返回 alias，只取工具(0)与应用/快捷入口(2)。 */
