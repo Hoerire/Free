@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/doubao_notification_logo,@drawable/honor_of_kings_notification_logo,@drawable/crossfire_notification_logo,@drawable/game_for_peace_notification_logo,@drawable/naruto_notification_logo,@drawable/qq_speed_notification_logo,@drawable/cod_notification_logo,@drawable/dnf_notification_logo,@drawable/golden_spatula_notification_logo,@drawable/lol_mobile_notification_logo" />

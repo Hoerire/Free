@@ -116,9 +116,6 @@ internal object NotificationIconOverrides {
     /** 淘宝：原图标是橙底白「淘」+ 左上黄点，通知里解析不出来，直接描字形。 */
     private val TAOBAO_PACKAGES: Set<String> = setOf("com.taobao.taobao")
 
-    /** Scene（com.omarea.vtools）：原图标是「蓝圆底 + 黄齿轮」压在半个机器人脑袋上。 */
-    private val SCENE_PACKAGES: Set<String> = setOf("com.omarea.vtools")
-
     /** 软件更新 / 系统升级：不同机型包名不同，三个都兜住（channel/tag 里带 ota 的也算）。 */
     private val SOFTWARE_UPDATE_PACKAGES: Set<String> =
         setOf(
@@ -133,7 +130,6 @@ internal object NotificationIconOverrides {
     private var ccPath: Path? = null
     private var softwareUpdatePath: Path? = null
     private var appStorePath: Path? = null
-    private var scenePath: Path? = null
     private var clockPath: Path? = null
     private var taobaoPath: Path? = null
     private var weatherPath: Path? = null
@@ -153,10 +149,10 @@ internal object NotificationIconOverrides {
      * 2. 画字形：用 `Path` 的圆 / 圆角矩 / 二次贝塞尔拼，单色剪影，颜色只能靠挖空
      *    （`Path.Op.DIFFERENCE`）表达；坐标系 **y 向下**，别把半圆裁反；
      * 3. 登记：在下面加 `包名集合 to ::字形函数`，对象里加一个 `xxxPath` 缓存字段
-     *    （写法照 [appStore]、[scene]）。
+     *    （写法照 [appStore]）。
      *
      * ## 预览再进包
-     * `tmp/icongen/` 下有同一套几何的 Java 预览程序（`BagFinal*.java`、`SceneFinal*.java`），
+     * `tmp/icongen/` 下有同一套几何的 Java 预览程序（`BagFinal*.java`），
      * 改完先出预览图，别直接装机试。尺寸由 [render] 按状态栏时钟数字高度对齐，
      * 所以字形坐标不必凑满 24。
      */
@@ -166,7 +162,6 @@ internal object NotificationIconOverrides {
             ONEPLUS_COMMUNITY_PACKAGES to ::oneplusCommunity,
             CC_PACKAGES to ::cc,
             APP_STORE_PACKAGES to ::appStore,
-            SCENE_PACKAGES to ::scene,
             CLOCK_PACKAGES to ::clock,
             TAOBAO_PACKAGES to ::taobao,
             WEATHER_PACKAGES to ::weather,
@@ -194,6 +189,16 @@ internal object NotificationIconOverrides {
      * 表达眼睛/刻度等细节）不受影响，亮色页面也保持原来的 EVEN_ODD 渲染。
      */
     fun isTracedGlyph(pkg: String?): Boolean = pkg != null && pkg in TRACED_GLYPHS
+
+    /**
+     * 该包名是否在按包名登记的手绘 / 描摹 / 软件更新字形表里。
+     *
+     * 只查字符串集合，不构造 [Path]，也不看通知的 category / tag / channel，
+     * 供纯 JVM 单测验证包名表，以及调用方按包名判断是否有 override。
+     */
+    fun hasPackageOverride(pkg: String?): Boolean =
+        pkg != null &&
+            (GLYPHS.any { pkg in it.first } || pkg in TRACED_GLYPHS || pkg in SOFTWARE_UPDATE_PACKAGES)
 
     private fun isMissedCall(category: String?, tag: String?, channel: String?): Boolean {
         if (category == "missed_call") return true
@@ -658,76 +663,6 @@ internal object NotificationIconOverrides {
         path.lineTo(12f + nx, 12f + ny)
         path.close()
         path.addCircle(12f + dx, 12f + dy, width / 2f, Path.Direction.CW)
-        return path
-    }
-
-    /**
-     * Scene：半个安卓机器人脑袋 + 上方齿轮。
-     *
-     * 原图标是「蓝圆底 + 黄齿轮」压在机器人头上；单色下不留圆底（会变成一块实心牌），
-     * 齿轮单独画，天线按原图收在身体两侧、接近竖直（外撇只有 1.5 单位）。
-     * 头部宽 10.4、高 5.2，眼睛 0.92，比例全部取自原图标（432px 底图除以 18）。
-     */
-    private fun scene(): Path {
-        scenePath?.let { return it }
-        val path = head()
-        path.op(gear(12f, 11.2f, 1.45f, 1.95f, 6, 0.8f, 0.58f), Path.Op.UNION)
-        scenePath = path
-        return path
-    }
-
-    /** 机器人脑袋：半圆穹顶（下沿 20.1、半径 5.2）+ 天线 + 两个眼睛挖空。 */
-    private fun head(): Path {
-        val path = Path()
-        // 圆心放在下沿 20.1：裁掉下半后留下的是「顶部拱起」的那半个 —— 圆心写 14.9 会反过来。
-        path.addCircle(12f, 20.1f, 5.2f, Path.Direction.CW)
-        val clip = Path()
-        clip.addRect(RectF(6.8f, 14.9f, 17.2f, 20.1f), Path.Direction.CW)
-        path.op(clip, Path.Op.INTERSECT)
-        // 天线：从穹顶左上/右上斜出，外撇 1.5、长 3.0，粗 0.5。
-        for (sign in floatArrayOf(-1f, 1f)) {
-            val x0 = 12f + sign * 2.55f
-            val y0 = 16.45f
-            val x1 = x0 + sign * 1.5f
-            val y1 = y0 - 3.0f
-            val antenna = archBand(x0, y0, (x0 + x1) / 2f, (y0 + y1) / 2f, x1, y1, 0.25f)
-            path.op(antenna, Path.Op.UNION)
-        }
-        val eyes = Path()
-        eyes.addCircle(9.09f, 17.72f, 0.46f, Path.Direction.CW)
-        eyes.addCircle(14.92f, 17.72f, 0.46f, Path.Direction.CW)
-        path.op(eyes, Path.Op.DIFFERENCE)
-        return path
-    }
-
-    /** 齿轮：环身 + [teeth] 颗齿（顶端在 [rTip]），中心挖 [rHole]。 */
-    private fun gear(
-        cx: Float,
-        cy: Float,
-        rBody: Float,
-        rTip: Float,
-        teeth: Int,
-        toothW: Float,
-        rHole: Float,
-    ): Path {
-        val path = Path()
-        path.addCircle(cx, cy, rBody, Path.Direction.CW)
-        val tooth = Path()
-        tooth.addRect(
-            RectF(cx - toothW / 2f, cy - rTip, cx + toothW / 2f, cy - rBody + 0.12f),
-            Path.Direction.CW,
-        )
-        val matrix = android.graphics.Matrix()
-        for (i in 0 until teeth) {
-            matrix.setRotate(360f / teeth * i, cx, cy)
-            val rotated = Path()
-            rotated.set(tooth)
-            rotated.transform(matrix)
-            path.op(rotated, Path.Op.UNION)
-        }
-        val hole = Path()
-        hole.addCircle(cx, cy, rHole, Path.Direction.CW)
-        path.op(hole, Path.Op.DIFFERENCE)
         return path
     }
 

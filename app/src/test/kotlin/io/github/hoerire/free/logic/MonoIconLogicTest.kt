@@ -17,7 +17,8 @@ import org.junit.Test
  * 6. 豆包原应用图标头像细节掩码（去白底 + 圆形裁剪 + 亮/暗页面明暗公式）；
  * 7. 微信（com.tencent.mm）、DSH（app.dsh.mobile）与未知包名走默认应用图标策略，无任何特殊分支；
  * 8. 王者荣耀 / 穿越火线 / 和平精英（含旧包名）/ 火影忍者 / QQ飞车 / 使命召唤 /
- *    地下城与勇士 / 金铲铲之战 / 英雄联盟手游的包名与内置 logo 资源名映射。
+ *    地下城与勇士 / 金铲铲之战 / 英雄联盟手游的 PROVIDED_LOGO_RESOURCES 包名与内置
+ *    logo 资源名映射，以及 ADAPTED_PACKAGES 总表。
  */
 class MonoIconLogicTest {
 
@@ -209,6 +210,41 @@ class MonoIconLogicTest {
     }
 
     @Test
+    fun meituanForceGrayscaleKeepsLegacyFanqieMapping() {
+        val meituan = MonoIconLogic.MEITUAN_PACKAGE
+        val fanqie = MonoIconLogic.FANQIE_PACKAGE
+        assertEquals("com.sankuai.meituan", meituan)
+        // 美团只走强制灰度，不占用豆包/游戏/QQ 等其它按包名特殊策略
+        assertFalse(MonoIconLogic.isAlwaysSolidSilhouette(meituan))
+        assertFalse(MonoIconLogic.usesProvidedDoubaoLogo(meituan))
+        assertFalse(MonoIconLogic.usesOriginalAppIconSilhouette(meituan))
+        assertFalse(MonoIconLogic.usesProvidedGameLogo(meituan))
+        assertNull(MonoIconLogic.gameLogoResourceName(meituan))
+        // 默认填孔策略不适用于美团（主链路在进入通用链路前已强制灰度返回）
+        assertFalse(MonoIconLogic.shouldFillEnclosedHoles(black, meituan))
+        assertFalse(MonoIconLogic.shouldFillEnclosedHoles(white, meituan))
+        // 灰度映射与 4.2 番茄旧映射完全一致：亮色页面反相、暗色页面原样
+        assertEquals(255, MonoIconLogic.grayscaleValue(0, black, meituan))
+        assertEquals(127, MonoIconLogic.grayscaleValue(128, black, meituan))
+        assertEquals(0, MonoIconLogic.grayscaleValue(0, white, meituan))
+        assertEquals(128, MonoIconLogic.grayscaleValue(128, white, meituan))
+        for (luma in 0..255) {
+            assertEquals(
+                "light luma=$luma",
+                MonoIconLogic.grayscaleValue(luma, black, fanqie),
+                MonoIconLogic.grayscaleValue(luma, black, meituan),
+            )
+            assertEquals(
+                "dark luma=$luma",
+                MonoIconLogic.grayscaleValue(luma, white, fanqie),
+                MonoIconLogic.grayscaleValue(luma, white, meituan),
+            )
+        }
+        // 对照：默认应用在暗色页面仍走暗色抬亮新映射
+        assertEquals(255, MonoIconLogic.grayscaleValue(0, white))
+    }
+
+    @Test
     fun defaultPolicyNeverFillsEnclosedHoles() {
         val other = "com.example.app"
         assertFalse(MonoIconLogic.isAlwaysSolidSilhouette(other))
@@ -277,51 +313,33 @@ class MonoIconLogicTest {
 
     @Test
     fun gamePackagesMapToProvidedLogoResources() {
-        assertEquals("com.tencent.tmgp.sgame", MonoIconLogic.HONOR_OF_KINGS_PACKAGE)
-        assertEquals("com.tencent.tmgp.cf", MonoIconLogic.CROSSFIRE_PACKAGE)
-        assertEquals("com.tencent.tmgp.pubgmhd", MonoIconLogic.GAME_FOR_PEACE_PACKAGE)
-        assertEquals("com.tencent.tmgp.pubgm", MonoIconLogic.GAME_FOR_PEACE_LEGACY_PACKAGE)
-        assertEquals("com.tencent.KiHan", MonoIconLogic.NARUTO_PACKAGE)
-        assertEquals("com.tencent.tmgp.speedmobile", MonoIconLogic.QQ_SPEED_PACKAGE)
-        assertEquals("com.tencent.tmgp.cod", MonoIconLogic.COD_PACKAGE)
-        assertEquals("com.tencent.tmgp.dnf", MonoIconLogic.DNF_PACKAGE)
-        assertEquals("com.tencent.jkchess", MonoIconLogic.GOLDEN_SPATULA_PACKAGE)
-        assertEquals("com.tencent.lolm", MonoIconLogic.LOL_MOBILE_PACKAGE)
-        assertEquals(
-            "honor_of_kings_notification_logo",
-            MonoIconLogic.HONOR_OF_KINGS_LOGO_RESOURCE,
-        )
-        assertEquals("crossfire_notification_logo", MonoIconLogic.CROSSFIRE_LOGO_RESOURCE)
-        assertEquals(
-            "game_for_peace_notification_logo",
-            MonoIconLogic.GAME_FOR_PEACE_LOGO_RESOURCE,
-        )
-        assertEquals("naruto_notification_logo", MonoIconLogic.NARUTO_LOGO_RESOURCE)
-        assertEquals("qq_speed_notification_logo", MonoIconLogic.QQ_SPEED_LOGO_RESOURCE)
-        assertEquals("cod_notification_logo", MonoIconLogic.COD_LOGO_RESOURCE)
-        assertEquals("dnf_notification_logo", MonoIconLogic.DNF_LOGO_RESOURCE)
-        assertEquals(
-            "golden_spatula_notification_logo",
-            MonoIconLogic.GOLDEN_SPATULA_LOGO_RESOURCE,
-        )
-        assertEquals("lol_mobile_notification_logo", MonoIconLogic.LOL_MOBILE_LOGO_RESOURCE)
+        // 唯一的游戏内置 logo 表：10 个包名（9 款游戏 + 和平精英旧包名）→ 资源名
         val expected =
-            mapOf(
-                MonoIconLogic.HONOR_OF_KINGS_PACKAGE to MonoIconLogic.HONOR_OF_KINGS_LOGO_RESOURCE,
-                MonoIconLogic.CROSSFIRE_PACKAGE to MonoIconLogic.CROSSFIRE_LOGO_RESOURCE,
-                MonoIconLogic.GAME_FOR_PEACE_PACKAGE to MonoIconLogic.GAME_FOR_PEACE_LOGO_RESOURCE,
-                MonoIconLogic.GAME_FOR_PEACE_LEGACY_PACKAGE to
-                    MonoIconLogic.GAME_FOR_PEACE_LOGO_RESOURCE,
-                MonoIconLogic.NARUTO_PACKAGE to MonoIconLogic.NARUTO_LOGO_RESOURCE,
-                MonoIconLogic.QQ_SPEED_PACKAGE to MonoIconLogic.QQ_SPEED_LOGO_RESOURCE,
-                MonoIconLogic.COD_PACKAGE to MonoIconLogic.COD_LOGO_RESOURCE,
-                MonoIconLogic.DNF_PACKAGE to MonoIconLogic.DNF_LOGO_RESOURCE,
-                MonoIconLogic.GOLDEN_SPATULA_PACKAGE to
-                    MonoIconLogic.GOLDEN_SPATULA_LOGO_RESOURCE,
-                MonoIconLogic.LOL_MOBILE_PACKAGE to MonoIconLogic.LOL_MOBILE_LOGO_RESOURCE,
+            linkedMapOf(
+                "com.tencent.tmgp.sgame" to "honor_of_kings_notification_logo",
+                "com.tencent.tmgp.cf" to "crossfire_notification_logo",
+                "com.tencent.tmgp.pubgmhd" to "game_for_peace_notification_logo",
+                "com.tencent.tmgp.pubgm" to "game_for_peace_notification_logo",
+                "com.tencent.KiHan" to "naruto_notification_logo",
+                "com.tencent.tmgp.speedmobile" to "qq_speed_notification_logo",
+                "com.tencent.tmgp.cod" to "cod_notification_logo",
+                "com.tencent.tmgp.dnf" to "dnf_notification_logo",
+                "com.tencent.jkchess" to "golden_spatula_notification_logo",
+                "com.tencent.lolm" to "lol_mobile_notification_logo",
             )
+        assertEquals(expected, MonoIconLogic.PROVIDED_LOGO_RESOURCES)
+        assertEquals(10, MonoIconLogic.PROVIDED_LOGO_RESOURCES.size)
         assertEquals(expected.keys, MonoIconLogic.GAME_LOGO_PACKAGES)
         assertEquals(expected.size, MonoIconLogic.GAME_LOGO_PACKAGES.size)
+        // 和平精英新旧包名共用同一张内置 logo
+        assertEquals(
+            "game_for_peace_notification_logo",
+            MonoIconLogic.PROVIDED_LOGO_RESOURCES["com.tencent.tmgp.pubgm"],
+        )
+        assertEquals(
+            MonoIconLogic.PROVIDED_LOGO_RESOURCES["com.tencent.tmgp.pubgmhd"],
+            MonoIconLogic.PROVIDED_LOGO_RESOURCES["com.tencent.tmgp.pubgm"],
+        )
         for ((pkg, resource) in expected) {
             assertTrue(pkg, MonoIconLogic.usesProvidedGameLogo(pkg))
             assertEquals(resource, MonoIconLogic.gameLogoResourceName(pkg))
@@ -340,6 +358,7 @@ class MonoIconLogicTest {
                 MonoIconLogic.DOUBAO_PACKAGE,
                 MonoIconLogic.QQ_PACKAGE,
                 MonoIconLogic.FANQIE_PACKAGE,
+                MonoIconLogic.MEITUAN_PACKAGE,
                 "com.tencent.mm",
                 "app.dsh.mobile",
                 "com.example.app",
@@ -356,19 +375,19 @@ class MonoIconLogicTest {
     fun gameLogoPackagesContainAllNineGamesWithoutNonGameCollisions() {
         val nineGames =
             listOf(
-                MonoIconLogic.HONOR_OF_KINGS_PACKAGE,
-                MonoIconLogic.CROSSFIRE_PACKAGE,
-                MonoIconLogic.GAME_FOR_PEACE_PACKAGE,
-                MonoIconLogic.NARUTO_PACKAGE,
-                MonoIconLogic.QQ_SPEED_PACKAGE,
-                MonoIconLogic.COD_PACKAGE,
-                MonoIconLogic.DNF_PACKAGE,
-                MonoIconLogic.GOLDEN_SPATULA_PACKAGE,
-                MonoIconLogic.LOL_MOBILE_PACKAGE,
+                "com.tencent.tmgp.sgame",
+                "com.tencent.tmgp.cf",
+                "com.tencent.tmgp.pubgmhd",
+                "com.tencent.KiHan",
+                "com.tencent.tmgp.speedmobile",
+                "com.tencent.tmgp.cod",
+                "com.tencent.tmgp.dnf",
+                "com.tencent.jkchess",
+                "com.tencent.lolm",
             )
         // 9 款游戏 + 和平精英旧包名 = 10 个包名，全部登记在 GAME_LOGO_PACKAGES
         assertTrue(MonoIconLogic.GAME_LOGO_PACKAGES.containsAll(nineGames))
-        assertTrue(MonoIconLogic.GAME_LOGO_PACKAGES.contains(MonoIconLogic.GAME_FOR_PEACE_LEGACY_PACKAGE))
+        assertTrue(MonoIconLogic.GAME_LOGO_PACKAGES.contains("com.tencent.tmgp.pubgm"))
         assertEquals(10, MonoIconLogic.GAME_LOGO_PACKAGES.size)
         for (pkg in nineGames) {
             assertTrue(pkg, MonoIconLogic.usesProvidedGameLogo(pkg))
@@ -376,61 +395,31 @@ class MonoIconLogicTest {
             assertNotNull(pkg, resource)
             assertTrue(resource!!.matches(Regex("[a-z][a-z0-9_]*")))
         }
-        // 新六款各自映射到独立资源，且与已有三款游戏不混用
-        assertEquals(
-            "naruto_notification_logo",
-            MonoIconLogic.gameLogoResourceName(MonoIconLogic.NARUTO_PACKAGE),
-        )
-        assertEquals(
-            "qq_speed_notification_logo",
-            MonoIconLogic.gameLogoResourceName(MonoIconLogic.QQ_SPEED_PACKAGE),
-        )
-        assertEquals(
-            "cod_notification_logo",
-            MonoIconLogic.gameLogoResourceName(MonoIconLogic.COD_PACKAGE),
-        )
-        assertEquals(
-            "dnf_notification_logo",
-            MonoIconLogic.gameLogoResourceName(MonoIconLogic.DNF_PACKAGE),
-        )
-        assertEquals(
-            "golden_spatula_notification_logo",
-            MonoIconLogic.gameLogoResourceName(MonoIconLogic.GOLDEN_SPATULA_PACKAGE),
-        )
-        assertEquals(
-            "lol_mobile_notification_logo",
-            MonoIconLogic.gameLogoResourceName(MonoIconLogic.LOL_MOBILE_PACKAGE),
-        )
-        assertEquals(
-            MonoIconLogic.NARUTO_LOGO_RESOURCE,
-            MonoIconLogic.gameLogoResourceName(MonoIconLogic.NARUTO_PACKAGE),
-        )
-        assertEquals(
-            MonoIconLogic.QQ_SPEED_LOGO_RESOURCE,
-            MonoIconLogic.gameLogoResourceName(MonoIconLogic.QQ_SPEED_PACKAGE),
-        )
-        assertEquals(
-            MonoIconLogic.COD_LOGO_RESOURCE,
-            MonoIconLogic.gameLogoResourceName(MonoIconLogic.COD_PACKAGE),
-        )
-        assertEquals(
-            MonoIconLogic.DNF_LOGO_RESOURCE,
-            MonoIconLogic.gameLogoResourceName(MonoIconLogic.DNF_PACKAGE),
-        )
-        assertEquals(
-            MonoIconLogic.GOLDEN_SPATULA_LOGO_RESOURCE,
-            MonoIconLogic.gameLogoResourceName(MonoIconLogic.GOLDEN_SPATULA_PACKAGE),
-        )
-        assertEquals(
-            MonoIconLogic.LOL_MOBILE_LOGO_RESOURCE,
-            MonoIconLogic.gameLogoResourceName(MonoIconLogic.LOL_MOBILE_PACKAGE),
-        )
-        // 豆包 / QQ / 番茄 / 微信 / DSH / 未知包名不会命中游戏 logo 分支
+        // 9 款游戏各自映射到明确的内置资源，互不混用
+        val expectedResources =
+            mapOf(
+                "com.tencent.tmgp.sgame" to "honor_of_kings_notification_logo",
+                "com.tencent.tmgp.cf" to "crossfire_notification_logo",
+                "com.tencent.tmgp.pubgmhd" to "game_for_peace_notification_logo",
+                "com.tencent.KiHan" to "naruto_notification_logo",
+                "com.tencent.tmgp.speedmobile" to "qq_speed_notification_logo",
+                "com.tencent.tmgp.cod" to "cod_notification_logo",
+                "com.tencent.tmgp.dnf" to "dnf_notification_logo",
+                "com.tencent.jkchess" to "golden_spatula_notification_logo",
+                "com.tencent.lolm" to "lol_mobile_notification_logo",
+            )
+        for ((pkg, resource) in expectedResources) {
+            assertEquals(pkg, resource, MonoIconLogic.gameLogoResourceName(pkg))
+            assertEquals(resource, MonoIconLogic.PROVIDED_LOGO_RESOURCES[pkg])
+        }
+        assertEquals(9, expectedResources.values.toSet().size)
+        // 豆包 / QQ / 番茄 / 美团 / 微信 / DSH / 未知包名不会命中游戏 logo 分支
         val nonGame =
             listOf(
                 MonoIconLogic.DOUBAO_PACKAGE,
                 MonoIconLogic.QQ_PACKAGE,
                 MonoIconLogic.FANQIE_PACKAGE,
+                MonoIconLogic.MEITUAN_PACKAGE,
                 "com.tencent.mm",
                 "app.dsh.mobile",
                 "com.example.unknown",
@@ -441,6 +430,92 @@ class MonoIconLogicTest {
         for (pkg in nonGame) {
             assertFalse(pkg ?: "null", MonoIconLogic.usesProvidedGameLogo(pkg))
             assertNull(MonoIconLogic.gameLogoResourceName(pkg))
+        }
+    }
+
+    @Test
+    fun adaptedPackagesCoverSpecialPoliciesGamesAndHandDrawnPackages() {
+        // 总表 = QQ / 豆包 / 番茄 / 美团四个特殊策略包名 + 全部内置 logo 游戏包名 + 手绘/描摹/软件更新包名
+        val special =
+            setOf(
+                "com.tencent.mobileqq",
+                "com.larus.nova",
+                "com.dragon.read",
+                "com.sankuai.meituan",
+            )
+        assertEquals(
+            setOf(
+                MonoIconLogic.QQ_PACKAGE,
+                MonoIconLogic.DOUBAO_PACKAGE,
+                MonoIconLogic.FANQIE_PACKAGE,
+                MonoIconLogic.MEITUAN_PACKAGE,
+            ),
+            special,
+        )
+        val handDrawn =
+            setOf(
+                // 短信
+                "com.android.mms",
+                "com.android.messaging",
+                "com.google.android.apps.messaging",
+                // 一加社区
+                "com.oneplus.member",
+                "com.oneplus.community",
+                // CC 加速器
+                "cn.ccspeed.hw",
+                // 应用商店
+                "com.heytap.market",
+                "com.oppo.market",
+                // 时钟
+                "com.coloros.alarmclock",
+                "com.oplus.alarmclock",
+                "com.android.deskclock",
+                "com.google.android.deskclock",
+                // 淘宝
+                "com.taobao.taobao",
+                // 天气
+                "com.coloros.weather2",
+                "com.coloros.weather",
+                "com.oplus.weather",
+                // 软件更新
+                "com.oplus.ota",
+                "com.oplus.romupdate",
+                "com.oplus.cota",
+                // 描摹字形
+                "com.jingdong.app.mall",
+                "com.sankuai.meituan.takeoutnew",
+                "com.eg.android.AlipayGphone",
+            )
+        assertEquals(22, handDrawn.size)
+        assertEquals(handDrawn, MonoIconLogic.HAND_DRAWN_PACKAGES)
+        val gamePackages = MonoIconLogic.PROVIDED_LOGO_RESOURCES.keys
+        assertEquals(10, gamePackages.size)
+        val expected = special + gamePackages + handDrawn
+        assertEquals(36, expected.size)
+        assertEquals(expected, MonoIconLogic.ADAPTED_PACKAGES)
+        assertEquals(36, MonoIconLogic.ADAPTED_PACKAGES.size)
+        // 三张子表互不重叠
+        assertTrue((special intersect gamePackages).isEmpty())
+        assertTrue((special intersect handDrawn).isEmpty())
+        assertTrue((gamePackages intersect handDrawn).isEmpty())
+        // 特殊策略包名不占用游戏内置 logo 表
+        for (pkg in special) {
+            assertFalse(pkg, MonoIconLogic.PROVIDED_LOGO_RESOURCES.containsKey(pkg))
+            assertFalse(pkg, MonoIconLogic.GAME_LOGO_PACKAGES.contains(pkg))
+        }
+        // 未适配的 Scene、微信、DSH、未知包名不在总表/手绘表内
+        val notAdapted =
+            listOf(
+                "com.omarea.vtools",
+                "com.tencent.mm",
+                "app.dsh.mobile",
+                "com.example.app",
+                "com.tencent.tmgp.pubg",
+                "",
+            )
+        for (pkg in notAdapted) {
+            assertFalse(pkg, MonoIconLogic.ADAPTED_PACKAGES.contains(pkg))
+            assertFalse(pkg, MonoIconLogic.HAND_DRAWN_PACKAGES.contains(pkg))
         }
     }
 

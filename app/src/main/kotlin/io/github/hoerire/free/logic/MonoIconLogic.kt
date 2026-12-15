@@ -12,8 +12,8 @@ import kotlin.math.roundToInt
  * 4. 豆包优先使用内置用户提供 logo 的包名策略；资源不可用时回退从原应用图标提取头像细节的
  *    单色 alpha 掩码（去白底、圆形裁剪、按亮/暗页面公式）；
  * 5. 王者荣耀 / 穿越火线 / 和平精英 / 火影忍者 / QQ飞车 / 使命召唤 / 地下城与勇士 /
- *    金铲铲之战 / 英雄联盟手游优先使用内置用户提供 logo 的包名与资源名映射，
- *    资源只提供 alpha 墨迹掩码，上色与适配由调用方按当前目标色完成。
+ *    金铲铲之战 / 英雄联盟手游统一登记在 [PROVIDED_LOGO_RESOURCES]（包名 → 内置 logo
+ *    资源名），资源只提供 alpha 墨迹掩码，上色与适配由调用方按当前目标色完成。
  *
  * 亮色页面（`targetLuma < 128`）下，灰度映射与旧算法逐像素一致；是否填内部孔由调用方
  * 按包名策略 [shouldFillEnclosedHoles] 决定：仅 QQ 亮暗页面都填并以实心剪影呈现；
@@ -25,64 +25,100 @@ internal object MonoIconLogic {
     const val QQ_PACKAGE = "com.tencent.mobileqq"
     const val DOUBAO_PACKAGE = "com.larus.nova"
     const val FANQIE_PACKAGE = "com.dragon.read"
-    const val HONOR_OF_KINGS_PACKAGE = "com.tencent.tmgp.sgame"
-    const val CROSSFIRE_PACKAGE = "com.tencent.tmgp.cf"
-    const val GAME_FOR_PEACE_PACKAGE = "com.tencent.tmgp.pubgmhd"
 
-    /** 和平精英旧版/渠道包名，同样指向同一张用户提供 logo。 */
-    const val GAME_FOR_PEACE_LEGACY_PACKAGE = "com.tencent.tmgp.pubgm"
-
-    /** 火影忍者。 */
-    const val NARUTO_PACKAGE = "com.tencent.KiHan"
-
-    /** QQ飞车。 */
-    const val QQ_SPEED_PACKAGE = "com.tencent.tmgp.speedmobile"
-
-    /** 使命召唤手游。 */
-    const val COD_PACKAGE = "com.tencent.tmgp.cod"
-
-    /** 地下城与勇士手游。 */
-    const val DNF_PACKAGE = "com.tencent.tmgp.dnf"
-
-    /** 金铲铲之战。 */
-    const val GOLDEN_SPATULA_PACKAGE = "com.tencent.jkchess"
-
-    /** 英雄联盟手游。 */
-    const val LOL_MOBILE_PACKAGE = "com.tencent.lolm"
+    /** 美团：强制走应用图标黑白灰，不做抠图/剪影，沿用 4.2 旧灰度映射。 */
+    const val MEITUAN_PACKAGE = "com.sankuai.meituan"
 
     /** 豆包通知图标优先使用的内置用户提供 logo 资源名（res/drawable-nodpi/<name>.webp）。 */
     const val DOUBAO_LOGO_RESOURCE = "doubao_notification_logo"
-    const val HONOR_OF_KINGS_LOGO_RESOURCE = "honor_of_kings_notification_logo"
-    const val CROSSFIRE_LOGO_RESOURCE = "crossfire_notification_logo"
-    const val GAME_FOR_PEACE_LOGO_RESOURCE = "game_for_peace_notification_logo"
-    const val NARUTO_LOGO_RESOURCE = "naruto_notification_logo"
-    const val QQ_SPEED_LOGO_RESOURCE = "qq_speed_notification_logo"
-    const val COD_LOGO_RESOURCE = "cod_notification_logo"
-    const val DNF_LOGO_RESOURCE = "dnf_notification_logo"
-    const val GOLDEN_SPATULA_LOGO_RESOURCE = "golden_spatula_notification_logo"
-    const val LOL_MOBILE_LOGO_RESOURCE = "lol_mobile_notification_logo"
 
     /**
-     * 游戏包名 → 内置用户提供 logo 资源名；纯 Kotlin 映射，供调用方与单测共享。
+     * 内置用户提供 logo 的唯一包名表：包名 → 资源名（res/drawable-nodpi/<资源名>.webp）。
      *
-     * 覆盖 9 款游戏（含和平精英旧包名共 10 个包名）。
+     * 覆盖 9 款游戏（含和平精英旧包名共 10 个包名），只提供 alpha 墨迹掩码，由调用方按当前
+     * 目标色上色。新增游戏/内置 logo 时只需：
+     * 1. 在下面加一行「包名 to 资源名」（行尾注释应用名）；
+     * 2. 把对应的 <资源名>.webp 放进 app/src/main/res/drawable-nodpi/；
+     * 3. 新增内置 logo 时还需把资源名加入 res/raw/keep.xml 的 tools:keep，避免 R8 资源收缩删除动态引用资源。
+     * 调用方通过 resources.getIdentifier 按资源名解析，不需要再改 when / R.drawable 映射。
      */
-    private val GAME_LOGO_RESOURCES: Map<String, String> =
-        mapOf(
-            HONOR_OF_KINGS_PACKAGE to HONOR_OF_KINGS_LOGO_RESOURCE,
-            CROSSFIRE_PACKAGE to CROSSFIRE_LOGO_RESOURCE,
-            GAME_FOR_PEACE_PACKAGE to GAME_FOR_PEACE_LOGO_RESOURCE,
-            GAME_FOR_PEACE_LEGACY_PACKAGE to GAME_FOR_PEACE_LOGO_RESOURCE,
-            NARUTO_PACKAGE to NARUTO_LOGO_RESOURCE,
-            QQ_SPEED_PACKAGE to QQ_SPEED_LOGO_RESOURCE,
-            COD_PACKAGE to COD_LOGO_RESOURCE,
-            DNF_PACKAGE to DNF_LOGO_RESOURCE,
-            GOLDEN_SPATULA_PACKAGE to GOLDEN_SPATULA_LOGO_RESOURCE,
-            LOL_MOBILE_PACKAGE to LOL_MOBILE_LOGO_RESOURCE,
+    val PROVIDED_LOGO_RESOURCES: Map<String, String> =
+        linkedMapOf(
+            "com.tencent.tmgp.sgame" to "honor_of_kings_notification_logo", // 王者荣耀
+            "com.tencent.tmgp.cf" to "crossfire_notification_logo", // 穿越火线
+            "com.tencent.tmgp.pubgmhd" to "game_for_peace_notification_logo", // 和平精英
+            "com.tencent.tmgp.pubgm" to "game_for_peace_notification_logo", // 和平精英（旧版/渠道包名）
+            "com.tencent.KiHan" to "naruto_notification_logo", // 火影忍者
+            "com.tencent.tmgp.speedmobile" to "qq_speed_notification_logo", // QQ飞车
+            "com.tencent.tmgp.cod" to "cod_notification_logo", // 使命召唤手游
+            "com.tencent.tmgp.dnf" to "dnf_notification_logo", // 地下城与勇士手游
+            "com.tencent.jkchess" to "golden_spatula_notification_logo", // 金铲铲之战
+            "com.tencent.lolm" to "lol_mobile_notification_logo", // 英雄联盟手游
         )
 
-    /** 所有使用内置游戏 logo 的包名集合（9 款游戏，含和平精英旧包名共 10 个）。 */
-    val GAME_LOGO_PACKAGES: Set<String> = GAME_LOGO_RESOURCES.keys
+    /** 所有使用内置游戏 logo 的包名集合（9 款游戏，含和平精英旧包名共 10 个），派生自 [PROVIDED_LOGO_RESOURCES]。 */
+    val GAME_LOGO_PACKAGES: Set<String> = PROVIDED_LOGO_RESOURCES.keys
+
+    /**
+     * 手绘 / 描摹字形 / 软件更新字形使用的包名（仅用于集中登记与核对）。
+     *
+     * 字形数据本身仍维护在 NotificationIconOverrides 中（GLYPHS / TRACED_GLYPHS /
+     * SOFTWARE_UPDATE_PACKAGES），本表只是便于在一处查看所有按包名适配的应用；
+     * 增删字形时请同步更新这里，避免漏登记。
+     */
+    val HAND_DRAWN_PACKAGES: Set<String> =
+        setOf(
+            // 短信
+            "com.android.mms",
+            "com.android.messaging",
+            "com.google.android.apps.messaging",
+            // 一加社区
+            "com.oneplus.member",
+            "com.oneplus.community",
+            // CC 加速器
+            "cn.ccspeed.hw",
+            // 应用商店
+            "com.heytap.market",
+            "com.oppo.market",
+            // 时钟
+            "com.coloros.alarmclock",
+            "com.oplus.alarmclock",
+            "com.android.deskclock",
+            "com.google.android.deskclock",
+            // 淘宝
+            "com.taobao.taobao",
+            // 天气
+            "com.coloros.weather2",
+            "com.coloros.weather",
+            "com.oplus.weather",
+            // 软件更新
+            "com.oplus.ota",
+            "com.oplus.romupdate",
+            "com.oplus.cota",
+            // 描摹字形：京东 / 美团外卖 / 支付宝
+            "com.jingdong.app.mall",
+            "com.sankuai.meituan.takeoutnew",
+            "com.eg.android.AlipayGphone",
+        )
+
+    /**
+     * 所有按包名适配的应用包名总表（供核对/排查/单测使用，不参与运行时判断）。
+     *
+     * 汇总所有按包名适配的应用：
+     * - QQ / 豆包 / 番茄 / 美团：各有独立的特殊策略常量与函数，见本对象上方常量；
+     * - 内置 logo 游戏：全部派生自 [PROVIDED_LOGO_RESOURCES] 的 keys，新增时只改这张表；
+     * - 手绘 / 描摹 / 软件更新字形：派生自 [HAND_DRAWN_PACKAGES]，字形自身数据仍在
+     *   NotificationIconOverrides 中维护。
+     */
+    val ADAPTED_PACKAGES: Set<String> =
+        buildSet {
+            add(QQ_PACKAGE)
+            add(DOUBAO_PACKAGE)
+            add(FANQIE_PACKAGE)
+            add(MEITUAN_PACKAGE)
+            addAll(PROVIDED_LOGO_RESOURCES.keys)
+            addAll(HAND_DRAWN_PACKAGES)
+        }
 
     /** `targetLuma` 达到该值即视为亮色目标（暗色状态栏/页面）。 */
     const val LIGHT_TARGET_LUMA = 128
@@ -141,11 +177,11 @@ internal object MonoIconLogic {
      * 与豆包不同，游戏 logo 是透明底黑色墨迹，只取 alpha 作为掩码，由调用方按当前 tint 上色。
      */
     fun usesProvidedGameLogo(pkg: String?): Boolean =
-        pkg != null && GAME_LOGO_RESOURCES.containsKey(pkg)
+        pkg != null && PROVIDED_LOGO_RESOURCES.containsKey(pkg)
 
     /** 游戏包名对应的内置 logo 资源名（res/drawable-nodpi/<name>.webp）；非游戏返回 null。 */
     fun gameLogoResourceName(pkg: String?): String? =
-        if (pkg == null) null else GAME_LOGO_RESOURCES[pkg]
+        if (pkg == null) null else PROVIDED_LOGO_RESOURCES[pkg]
 
     /** 豆包：logo 资源不可用时的回退，从原应用图标生成保留头像细节的单色掩码。 */
     fun usesOriginalAppIconSilhouette(pkg: String?): Boolean = pkg == DOUBAO_PACKAGE
@@ -184,12 +220,14 @@ internal object MonoIconLogic {
      * - 亮色页面（深 tint，`targetLuma < 128`）：保持 4.1.22 的既有反相映射，逐像素不变；
      * - 暗色页面（亮 tint，`targetLuma >= 128`）：仍以反相保证深色主体变亮，同时把整段
      *   输出抬到 [GRAYSCALE_DARK_FLOOR]..255，避免浅色笔画在深底上直接消失。
+     * - 番茄小说与美团：保持 4.2 旧映射（亮色页面反相、暗色页面原样），不受暗色抬亮
+     *   新逻辑影响；美团在调用方强制走灰度，不进入抠图/剪影/填孔链路。
      */
     fun grayscaleValue(sourceLuma: Int, targetColor: Int, pkg: String? = null): Int {
         val luma = sourceLuma.coerceIn(0, 255)
         val shaped = ((luma - 128) * 1.55f + 128f).toInt().coerceIn(0, 255)
-        if (pkg == FANQIE_PACKAGE) {
-            // 番茄小说：保持原有映射（亮色页面反相、暗色页面原样），不受暗色抬亮新逻辑影响。
+        if (pkg == FANQIE_PACKAGE || pkg == MEITUAN_PACKAGE) {
+            // 番茄小说 / 美团：保持原有映射（亮色页面反相、暗色页面原样），不受暗色抬亮新逻辑影响。
             return if (isLightTarget(targetColor)) shaped else 255 - shaped
         }
         if (!isLightTarget(targetColor)) return 255 - shaped

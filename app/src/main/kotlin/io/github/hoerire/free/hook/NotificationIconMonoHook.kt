@@ -70,6 +70,12 @@ internal class NotificationIconMonoHook(
          */
         const val HEIGHT_FILL = 0.78f
 
+        /**
+         * 强制走黑白灰的应用：这些图标的主体抠不干净，抠出来会丢细节（美团的袋鼠就是
+         * 典型），所以不做抠图/重绘，直接用原应用图标做黑白灰。
+         */
+        val FORCE_GRAYSCALE_PACKAGES: Set<String> = setOf(MonoIconLogic.MEITUAN_PACKAGE)
+
         /** 覆盖率低于它 → 图标本身是线稿/剪影，直接用 alpha。 */
         const val GLYPH_COVERAGE = 70
 
@@ -541,6 +547,11 @@ internal class NotificationIconMonoHook(
      * 1. 只从 PackageManager.getApplicationIcon(pkg) 取应用图标并完整渲染到像素
      *    （包含自适应图标的背景 + 前景，不再从通知 smallIcon / 通知图标取图）；
      * 2. 按包名策略处理：
+     *    - 美团 com.sankuai.meituan：强制对应用图标做黑白灰（沿用 4.2 旧灰度映射），
+     *      不做抠图/剪影；
+     *    - 手绘 / 描摹字形包名特例（NotificationIconOverrides）：只按 pkg 匹配
+     *      （不读通知 category / tag / channel），命中即直接渲染字形，不恢复
+     *      旧的通知内容解析 / smallIcon / 旧抠图逻辑；
      *    - 豆包 com.larus.nova：优先直接渲染内置的用户提供 logo（doubao_notification_logo，
      *      原样保留白底/脸部/黑发/灰围巾与透明背景，不上 tint）；资源不可用时回退头像细节
      *      单色（doubaoDetailMask）再走默认链路；
@@ -620,6 +631,30 @@ internal class NotificationIconMonoHook(
             if (avatar != null && hasVisiblePixels(avatar)) {
                 report("MONO_ICON_DOUBAO_AVATAR")
                 return avatar
+            }
+        }
+        // 美团：强制走黑白灰，不做抠图/剪影；沿用 4.2 旧灰度映射（见 grayscaleValue）。
+        if (pkg in FORCE_GRAYSCALE_PACKAGES) {
+            val gray =
+                runCatching {
+                    grayscale(pixels, canvas, canvas, canvas, color, pkg, targetHeight)
+                }.getOrNull()
+            if (gray != null && hasVisiblePixels(gray)) {
+                report("MONO_ICON_GRAYSCALE")
+                return gray
+            }
+        }
+        // 按包名匹配的通知图标手绘 / 描摹字形（沿用 4.2 的包名特例，只按 pkg 匹配，
+        // 不读通知 category / tag / channel，也不读通知自带的 smallIcon）。
+        val override = NotificationIconOverrides.pathFor(pkg, null, null, null)
+        if (override != null) {
+            val drawn =
+                runCatching {
+                    NotificationIconOverrides.render(override, color, canvas, targetHeight)
+                }.getOrNull()
+            if (drawn != null && hasVisiblePixels(drawn)) {
+                report("MONO_ICON_OVERRIDE")
+                return drawn
             }
         }
         val fillHoles = MonoIconLogic.shouldFillEnclosedHoles(color, pkg)
@@ -744,30 +779,6 @@ internal class NotificationIconMonoHook(
         return fitted
     }
 
-    /** 游戏包名 → 编译期 R.drawable 资源 id；非游戏返回 0。 */
-    private fun gameLogoDrawableId(pkg: String?): Int =
-        when (MonoIconLogic.gameLogoResourceName(pkg)) {
-            MonoIconLogic.HONOR_OF_KINGS_LOGO_RESOURCE ->
-                R.drawable.honor_of_kings_notification_logo
-            MonoIconLogic.CROSSFIRE_LOGO_RESOURCE ->
-                R.drawable.crossfire_notification_logo
-            MonoIconLogic.GAME_FOR_PEACE_LOGO_RESOURCE ->
-                R.drawable.game_for_peace_notification_logo
-            MonoIconLogic.NARUTO_LOGO_RESOURCE ->
-                R.drawable.naruto_notification_logo
-            MonoIconLogic.QQ_SPEED_LOGO_RESOURCE ->
-                R.drawable.qq_speed_notification_logo
-            MonoIconLogic.COD_LOGO_RESOURCE ->
-                R.drawable.cod_notification_logo
-            MonoIconLogic.DNF_LOGO_RESOURCE ->
-                R.drawable.dnf_notification_logo
-            MonoIconLogic.GOLDEN_SPATULA_LOGO_RESOURCE ->
-                R.drawable.golden_spatula_notification_logo
-            MonoIconLogic.LOL_MOBILE_LOGO_RESOURCE ->
-                R.drawable.lol_mobile_notification_logo
-            else -> 0
-        }
-
     /**
      * 王者荣耀 / 穿越火线 / 和平精英 / 火影忍者 / QQ飞车 / 使命召唤 / 地下城与勇士 /
      * 金铲铲之战 / 英雄联盟手游内置的用户提供 logo（res/drawable-nodpi/<name>.webp）。
@@ -792,13 +803,24 @@ internal class NotificationIconMonoHook(
         targetHeight: Int,
     ): Bitmap? {
         if (canvas <= 0) return null
-        val drawableId = gameLogoDrawableId(pkg)
-        if (drawableId == 0) return null
+        // 包名 → 资源名来自 MonoIconLogic.PROVIDED_LOGO_RESOURCES；新增游戏只改那张表 + 放 webp，
+        // 这里按资源名从模块 APK 的资源表解析 drawable id，不再维护 when / R.drawable 映射。
+        val resourceName = MonoIconLogic.gameLogoResourceName(pkg) ?: return null
+        val moduleInfo = runCatching { module.getModuleApplicationInfo() }.getOrNull() ?: return null
         val resources =
             runCatching {
-                val info = module.getModuleApplicationInfo()
-                context.packageManager.getResourcesForApplication(info)
+                context.packageManager.getResourcesForApplication(moduleInfo)
             }.getOrNull() ?: return null
+        val drawableId =
+            runCatching {
+                resources.getIdentifier(resourceName, "drawable", moduleInfo.packageName)
+            }.getOrDefault(0)
+        if (drawableId == 0) {
+            ModuleLog.debug("Free") {
+                "MONO_ICON_GAME_LOGO_RESOURCE_MISSING pkg=" + pkg + " res=" + resourceName
+            }
+            return null
+        }
         val options =
             BitmapFactory.Options().apply {
                 inPreferredConfig = Bitmap.Config.ARGB_8888
