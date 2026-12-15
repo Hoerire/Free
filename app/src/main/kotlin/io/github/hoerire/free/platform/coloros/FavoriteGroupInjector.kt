@@ -9,6 +9,8 @@ import io.github.hoerire.free.apps.PanelSymbol
 import io.github.hoerire.free.apps.SidebarAutoMap
 import io.github.hoerire.free.apps.panelClassName
 import io.github.hoerire.free.config.ModulePreferences
+import io.github.hoerire.free.logic.FavoriteItemSpec
+import io.github.hoerire.free.logic.PanelFavoriteEntryPolicy
 import java.io.File
 import java.lang.reflect.Field
 import java.lang.reflect.Method
@@ -362,8 +364,11 @@ internal object FavoriteGroupInjector {
      * 在后台线程调用，主线程只负责把结果原地写进 adapter 的列表。
      */
     private fun buildRows(loader: ClassLoader, context: android.content.Context?, panel: PanelAutoMapResult): List<Any?>? {
-        val order = readOrder() ?: return null
-        val picked = order.mapNotNull { buildAliasItem(loader, context, it, panel) }.distinctBy { aliasOf(it, panel) }
+        val rawOrder = readOrder() ?: return null
+        // 稳定去重：重复 alias 不应被误判为「有条目构造失败」。
+        val order = rawOrder.distinctBy { it.alias }
+        val picked = order.mapNotNull { spec -> buildFavoriteItem(loader, context, spec, panel) }
+            .distinctBy { aliasOf(it, panel) }
         // 进程刚起时工具代理/工具助手还没初始化，会造不出工具类条目（只剩应用类），
         // 该结果不完整，采用会导致收藏条目缺失且无标签。
         if (picked.size < order.size) {
@@ -482,7 +487,8 @@ internal object FavoriteGroupInjector {
 
     private fun reorderByUserXml(data: List<*>, source: Any, context: android.content.Context?, panel: PanelAutoMapResult): List<Any?>? {
         try {
-            val order = readOrder() ?: return null
+            val rawOrder = readOrder() ?: return null
+            val order = rawOrder.distinctBy { it.alias }
             @Suppress("UNCHECKED_CAST")
             val items = data as List<Any?>
             val byAlias = HashMap<String, Any?>()
@@ -494,8 +500,8 @@ internal object FavoriteGroupInjector {
             // 否则加载 OEM 类会 ClassNotFoundException。
             val loader = items.firstOrNull { it != null }?.javaClass?.classLoader
                 ?: source.javaClass.classLoader
-            val picked = order.mapNotNull { alias ->
-                byAlias[alias] ?: buildAliasItem(loader, context, alias, panel)
+            val picked = order.mapNotNull { spec ->
+                findExistingRow(byAlias, spec) ?: buildFavoriteItem(loader, context, spec, panel)
             }.distinctBy { aliasOf(it, panel) }
             if (picked.isEmpty()) {
                 d { "no match order=" + order.size + " data=" + items.size }
@@ -681,12 +687,22 @@ internal object FavoriteGroupInjector {
         context: android.content.Context,
         ref: RecentRef,
         panel: PanelAutoMapResult,
+    ): Any? = buildCloneItem(loader, context, ref.packageName, ref.userId, ref.activity, panel)
+
+    /** 分身条目：按 pkg / userId / activityHint 构造，activityHint 缺省时才查启动入口。 */
+    private fun buildCloneItem(
+        loader: ClassLoader,
+        context: android.content.Context?,
+        pkg: String,
+        userId: Int,
+        activityHint: String?,
+        panel: PanelAutoMapResult,
     ): Any? {
-        val activity = ref.activity
-            ?: cloneActivityOf(context, ref.packageName, ref.userId)
+        val activity = activityHint?.takeIf { it.isNotEmpty() && it != "null" }
+            ?: context?.let { cloneActivityOf(it, pkg, userId) }
             ?: return null
-        nativeCloneBean(loader, ref.packageName, activity, ref.userId, panel)?.let { return it }
-        return buildAppItem(loader, context, ref.packageName, activity, ref.userId, panel)
+        nativeCloneBean(loader, pkg, activity, userId, panel)?.let { return it }
+        return buildAppItem(loader, context, pkg, activity, userId, panel)
     }
 
     /** 分身用户里该包的启动入口；拿不到返回 null。 */
@@ -772,22 +788,104 @@ internal object FavoriteGroupInjector {
         null
     }
 
-    /** 按 alias 造条目：`pkg#activity` 是应用/快捷入口，其它当工具。 */
+    /** 按 alias 造条目：`pkg#activity` 是应用/快捷入口，`pkg#userId`/`pkg#activity#userId` 是分身，无 # 的是工具。 */
     private fun buildAliasItem(loader: ClassLoader, context: android.content.Context?, alias: String, panel: PanelAutoMapResult): Any? {
-        // 优先由系统 ToolProxy 解析（含标签、图标与点击路由），失败时再构造 EntryBean。
+        val parsed = PanelFavoriteEntryPolicy.parseAlias(alias)
+        if (parsed.hasSeparator && parsed.userId > 0) {
+            val pkg = parsed.pkg.takeIf { it.isNotEmpty() && it != "null" }
+            if (pkg == null) {
+                d { "buildAliasItem: clone missing pkg alias=" + alias }
+                return null
+            }
+            val hint = parsed.activity
+            val item = buildCloneItem(loader, context, pkg, parsed.userId, hint, panel)
+            if (item == null) {
+                d { "buildAliasItem: clone fail alias=" + alias + " pkg=" + pkg + " userId=" + parsed.userId + " hint=" + hint }
+            }
+            return item
+        }
+        // 工具（无 #）与普通条目优先由系统 ToolProxy 解析（含标签、图标与点击路由），失败时再构造 EntryBean。
         buildItem(loader, alias, panel)?.let { return it }
-        val hash = alias.indexOf('#')
-        if (hash <= 0) return null
-        val pkg = alias.substring(0, hash)
-        val activity = alias.substring(hash + 1)
+        if (!parsed.hasSeparator) return null
+        val pkg = parsed.pkg.takeIf { it.isNotEmpty() && it != "null" } ?: return null
+        val activity = parsed.activity?.takeIf { it.isNotEmpty() && it != "null" } ?: return null
         return buildAppItem(loader, context, pkg, activity, 0, panel)
+    }
+
+    /**
+     * 按收藏 XML 条目构造面板行：分身必须带 mutiUserId 与其 Activity，主应用保留 ToolProxy 优先。
+     */
+    private fun buildFavoriteItem(
+        loader: ClassLoader,
+        context: android.content.Context?,
+        spec: FavoriteItemSpec,
+        panel: PanelAutoMapResult,
+    ): Any? {
+        val target = try {
+            PanelFavoriteEntryPolicy.resolve(spec)
+        } catch (t: Throwable) {
+            d(t) { "buildFavoriteItem: resolve fail alias=" + spec.alias }
+            return null
+        }
+        if (target == null) {
+            d { "buildFavoriteItem: resolve null alias=" + spec.alias + " type=" + spec.type }
+            return null
+        }
+        if (target.isTool) {
+            val tool = buildAliasItem(loader, context, target.alias, panel)
+            if (tool == null) d { "buildFavoriteItem: tool fail alias=" + target.alias }
+            return tool
+        }
+        val pkg = target.pkg?.takeIf { it.isNotEmpty() && it != "null" }
+        if (pkg == null) {
+            d { "buildFavoriteItem: no pkg alias=" + target.alias + " type=" + spec.type }
+            return null
+        }
+        if (target.userId > 0) {
+            val item = buildCloneItem(loader, context, pkg, target.userId, target.activity, panel)
+            if (item == null) {
+                d {
+                    "buildFavoriteItem: clone fail alias=" + target.alias +
+                        " pkg=" + pkg + " userId=" + target.userId + " hint=" + target.activity
+                }
+            }
+            return item
+        }
+        // 主应用：先保留 ToolProxy 优先，失败再用解析出的 pkg/activity 构造 EntryBean。
+        buildItem(loader, target.alias, panel)?.let { return it }
+        val activity = target.activity?.takeIf { it.isNotEmpty() && it != "null" }
+            ?: context?.let { activityOf(it, pkg) }
+        if (activity == null) {
+            d { "buildFavoriteItem: app missing activity alias=" + target.alias + " pkg=" + pkg }
+            return null
+        }
+        val app = buildAppItem(loader, context, pkg, activity, 0, panel)
+        if (app == null) d { "buildFavoriteItem: app fail alias=" + target.alias + " pkg=" + pkg }
+        return app
+    }
+
+    /** 在系统现有行里按 XML alias 查找，找不到时再尝试原生三段 alias。 */
+    private fun findExistingRow(byAlias: Map<String, Any?>, spec: FavoriteItemSpec): Any? {
+        byAlias[spec.alias]?.let { return it }
+        val target = try {
+            PanelFavoriteEntryPolicy.resolve(spec)
+        } catch (t: Throwable) {
+            d(t) { "findExistingRow: resolve fail alias=" + spec.alias }
+            return null
+        } ?: return null
+        if (target.isTool) return null
+        val pkg = target.pkg?.takeIf { it.isNotEmpty() && it != "null" } ?: return null
+        val canonical = PanelFavoriteEntryPolicy.canonicalAlias(pkg, target.activity, target.userId)
+        if (canonical == spec.alias) return null
+        return byAlias[canonical]
     }
 
     /**
      * 造一个应用条目：按结构解析出的 EntryBean 5 参构造（参数语义顺序）→ AppLabelData。
      *
      * `mutiUserId` 必须写对：0 是主用户，分身要写自己的 userId，否则点击会落回主应用。
-     * 分身的 alias 与模块其它地方一致，用 `包名#userId`（见 [PinnedTarget.Sidebar]）。
+     * 分身 alias 与系统原生一致，用 `包名#activity#userId`（ColorOsAllAppsContent 按三段解析 userId）；
+     * 模块 PinnedTarget.Sidebar 的 `包名#userId` 是另一套 identity，不在这里改动。
      */
     private fun buildAppItem(
         loader: ClassLoader,
@@ -807,7 +905,7 @@ internal object FavoriteGroupInjector {
             throw IllegalStateException("EntryBean 5 参构造语义顺序未解析")
         }
         val ctor = findCtor(beanCls, ctorSym) ?: throw NoSuchMethodException("EntryBean 5 参构造未找到")
-        val alias = if (userId > 0) pkg + "#" + userId else pkg + "#" + activity
+        val alias = PanelFavoriteEntryPolicy.canonicalAlias(pkg, activity, userId)
         val values = mapOf<String, Any?>(
             "alias" to alias,
             "pkg" to pkg,
@@ -993,7 +1091,7 @@ internal object FavoriteGroupInjector {
      * 条目所属包名。
      *
      * 优先读 EntryBean 的 pkg 字段；取不到时退回 alias 前缀：
-     * 主应用的 alias 是 包名#Activity，分身是 包名#userId，两种都在第一个 # 之前。
+     * 主应用的 alias 是 包名#Activity，分身是 包名#Activity#userId（旧推送别名 包名#userId），都在第一个 # 之前。
      */
     private fun packageOf(item: Any?, panel: PanelAutoMapResult?): String? {
         val fromBean =
@@ -1157,28 +1255,18 @@ internal object FavoriteGroupInjector {
         return method.invoke(receiver, *args)
     }
 
-    /** 按文件里的先后顺序返回 alias，只取工具(0)与应用/快捷入口(2)。 */
-    private fun readOrder(): List<String>? = try {
+    /** 按文件里的先后顺序返回收藏条目属性（工具 0 / 应用与快捷入口 2），保留分身相关字段。 */
+    private fun readOrder(): List<FavoriteItemSpec>? = try {
         if (!XML.exists()) {
             d { "xml missing: " + XML }
             null
         } else {
-            Regex("<item([^>]*)>").findAll(XML.readText()).mapNotNull { m ->
-                val attrs = m.groupValues[1]
-                val type = attr(attrs, "type")
-                val alias = attr(attrs, "alias")
-                if (alias.isNullOrEmpty()) null
-                else if (type == null || type == "0" || type == "2") alias
-                else null
-            }.toList()
+            PanelFavoriteEntryPolicy.parseUserXml(XML.readText())
         }
     } catch (t: Throwable) {
         d(t) { "read xml fail" }
         null
     }
-
-    private fun attr(attrs: String, name: String): String? =
-        Regex(name + "=\"([^\"]*)\"").find(attrs)?.groupValues?.getOrNull(1)
 
     /** Android 每个用户占用的 uid 区间：`uid / 100000` 即 userId。 */
     private const val PER_USER_RANGE = 100_000
