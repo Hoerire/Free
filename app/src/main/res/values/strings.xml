@@ -435,8 +435,8 @@
     <string name="bubble_preview_fixed_dwell">停 3 秒</string>
     <string name="bubble_suggestions_summary_on">开 · 场景建议气泡</string>
     <string name="bubble_suggestions_summary_off">关</string>
-    <string name="bubble_suggestion_master_title">即时建议</string>
-    <string name="bubble_suggestion_master_summary">根据场景弹出临时建议气泡（手电筒/耳机/安装/剪贴板/常亮）</string>
+    <string name="bubble_suggestion_master_title">场景提示</string>
+    <string name="bubble_suggestion_master_summary">特定场景弹出临时提示气泡</string>
     <string name="bubble_suggestion_flashlight_title">打开手电</string>
     <string name="bubble_suggestion_flashlight_summary">手电筒亮起 5 秒后建议关闭</string>
     <string name="bubble_suggestion_music_title">耳机音乐</string>

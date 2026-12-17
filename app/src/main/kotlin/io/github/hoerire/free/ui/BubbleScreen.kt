@@ -509,7 +509,7 @@ internal fun BubbleSuggestionsPage(
                     title = stringResource(R.string.bubble_suggestion_flashlight_title),
                     summary = stringResource(R.string.bubble_suggestion_flashlight_summary),
                     enabled = bubbleEditable && settings.suggestionsEnabled,
-                    startAction = { PreferenceIcon(FreeIcons.Lightbulb, bubbleEditable) },
+                    startAction = { PreferenceIcon(FreeIcons.Flashlight, bubbleEditable) },
                 )
                 SwitchPreference(
                     checked = settings.suggestionMusic,

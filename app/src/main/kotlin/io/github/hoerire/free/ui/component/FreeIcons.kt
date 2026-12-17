@@ -1406,6 +1406,20 @@ internal object FreeIcons {
         roundRect(12.2f, 10.2f, 20.8f, 13.8f, 1.8f, filled = true)
     }
 
+    /** 手电筒：宽灯头 + 灯颈 + 圆头手柄，三段之间留白 */
+    val Flashlight = FreeIconSpec {
+        roundRect(4.6f, 2.4f, 19.4f, 5.2f, 1.4f, filled = true)
+        path(
+            listOf(
+                5.2f to 6.4f, 18.8f to 6.4f, 17.2f to 9.2f, 13.7f to 11.6f,
+                10.3f to 11.6f, 6.8f to 9.2f,
+            ),
+            closed = true,
+            filled = true,
+        )
+        roundRect(9.0f, 12.9f, 15.0f, 20.8f, 3.0f, filled = true)
+    }
+
     /** 横条沉浸：手势指示条（横向细长圆条）被斜向留白切开，表示隐藏指示条 */
     val NavBarImmersive = FreeIconSpec {
         path(
