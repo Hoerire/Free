@@ -228,7 +228,7 @@ internal fun NotificationsScreen(
                                 title = stringResource(R.string.bubble_suppress_banner_title),
                                 summary = stringResource(R.string.bubble_suppress_banner_summary),
                                 enabled = bubbleEditable,
-                                startAction = { PreferenceIcon(FreeIcons.Block, bubbleEditable) },
+                                startAction = { PreferenceIcon(FreeIcons.Banner, bubbleEditable) },
                             )
                             ArrowPreference(
                                 title = stringResource(R.string.bubble_group_apps),
@@ -280,7 +280,7 @@ internal fun NotificationsScreen(
                                 summary = stringResource(R.string.takeover_fullscreen_summary),
                                 enabled = masterEditable,
                                 startAction = {
-                                    PreferenceIcon(FreeIcons.Block, masterEditable)
+                                    PreferenceIcon(FreeIcons.Phone, masterEditable)
                                 },
                             )
                             ArrowPreference(

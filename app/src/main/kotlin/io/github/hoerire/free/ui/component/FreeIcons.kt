@@ -1445,4 +1445,38 @@ internal object FreeIcons {
             filled = true,
         )
     }
+
+    /** 横幅通知：圆角横幅外框 + 两道圆头文本条，条与框之间留白 */
+    val Banner = FreeIconSpec {
+        roundRect(2.8f, 5.2f, 21.2f, 7.6f, 1.2f, filled = true)
+        roundRect(2.8f, 16.4f, 21.2f, 18.8f, 1.2f, filled = true)
+        roundRect(2.8f, 5.2f, 5.2f, 18.8f, 1.2f, filled = true)
+        roundRect(18.8f, 5.2f, 21.2f, 18.8f, 1.2f, filled = true)
+        roundRect(7.2f, 8.6f, 16.8f, 10.8f, 1.1f, filled = true)
+        roundRect(7.2f, 13.2f, 14f, 15.4f, 1.1f, filled = true)
+    }
+
+    /** 电话：斜置实心听筒（上下圆角盖 + 中间弯柄），与未接来电通知同形 */
+    val Phone = FreeIconSpec {
+        path(
+            listOf(
+                7.0f to 12.2f, 6.2f to 10.9f, 5.8f to 9.5f, 5.6f to 8.3f,
+                5.8f to 7.1f, 6.2f to 6.2f, 6.7f to 5.7f, 7.3f to 5.4f,
+                7.9f to 5.3f, 8.6f to 5.4f, 9.2f to 5.6f, 10.8f to 6.3f,
+                11.3f to 6.6f, 11.6f to 7.0f, 11.8f to 7.6f, 11.9f to 8.1f,
+                11.7f to 8.7f, 11.1f to 10.3f, 11.0f to 10.5f, 11.0f to 10.8f,
+                11.0f to 11.1f, 11.2f to 11.3f, 11.4f to 11.5f, 11.9f to 12.0f,
+                12.4f to 12.4f, 12.9f to 12.8f, 13.5f to 13.2f, 14.1f to 13.5f,
+                14.4f to 13.6f, 14.7f to 13.6f, 15.0f to 13.6f, 15.3f to 13.5f,
+                15.6f to 13.3f, 17.2f to 12.2f, 17.7f to 11.9f, 18.2f to 11.9f,
+                18.8f to 11.9f, 19.3f to 12.2f, 19.7f to 12.6f, 20.6f to 13.7f,
+                20.9f to 14.3f, 21.0f to 14.9f, 21.0f to 15.4f, 20.7f to 16.0f,
+                20.3f to 16.4f, 19.5f to 16.9f, 18.7f to 17.3f, 17.9f to 17.5f,
+                17.0f to 17.6f, 16.0f to 17.6f, 14.0f to 17.2f, 12.0f to 16.4f,
+                10.2f to 15.3f, 8.5f to 13.9f,
+            ),
+            closed = true,
+            filled = true,
+        )
+    }
 }
