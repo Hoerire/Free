@@ -1,0 +1,92 @@
+package io.github.hoerire.free.logic
+
+/**
+ * 按包名适配单色通知图标的包名总表（纯 JVM，单一来源）。
+ *
+ * - 手绘 / 系统更新 / 描摹字形的包名由 [io.github.hoerire.free.hook.NotificationIconOverrides]
+ *   使用，字形数据本身仍维护在该对象的 GLYPHS / TRACED_GLYPHS 中；
+ * - [HAND_DRAWN_PACKAGES] 供 [MonoIconLogic.HAND_DRAWN_PACKAGES] 与核对/单测使用；
+ * - 新增按包名适配的应用时只改这一张表，并同步在 NotificationIconOverrides 中添加字形数据。
+ */
+internal object NotificationIconPackages {
+    /** 短信。 */
+    val SMS_PACKAGES: Set<String> =
+        setOf(
+            "com.android.mms",
+            "com.android.messaging",
+            "com.google.android.apps.messaging",
+        )
+
+    /** 一加社区（老版本包名是 com.oneplus.community，一并兜住）。 */
+    val ONEPLUS_COMMUNITY_PACKAGES: Set<String> =
+        setOf(
+            "com.oneplus.member",
+            "com.oneplus.community",
+        )
+
+    /** CC 加速器。 */
+    const val CC_SPEED_PACKAGE = "cn.ccspeed.hw"
+
+    /** 应用商店：ColorOS（可可商店）与老 OPPO 机型。 */
+    val APP_STORE_PACKAGES: Set<String> =
+        setOf(
+            "com.heytap.market",
+            "com.oppo.market",
+        )
+
+    /** 时钟：ColorOS / OPLUS / AOSP / Google。 */
+    val CLOCK_PACKAGES: Set<String> =
+        setOf(
+            "com.coloros.alarmclock",
+            "com.oplus.alarmclock",
+            "com.android.deskclock",
+            "com.google.android.deskclock",
+        )
+
+    /** 淘宝。 */
+    const val TAOBAO_PACKAGE = "com.taobao.taobao"
+
+    /** 天气。 */
+    val WEATHER_PACKAGES: Set<String> =
+        setOf(
+            "com.coloros.weather2",
+            "com.coloros.weather",
+            "com.oplus.weather",
+        )
+
+    /** 软件更新 / 系统升级。 */
+    val SOFTWARE_UPDATE_PACKAGES: Set<String> =
+        setOf(
+            "com.oplus.ota",
+            "com.oplus.romupdate",
+            "com.oplus.cota",
+        )
+
+    /** 描摹字形：京东 / 美团外卖 / 支付宝 / FinShell 钱包。 */
+    const val JD_PACKAGE = "com.jingdong.app.mall"
+    const val MEITUAN_TAKEOUT_PACKAGE = "com.sankuai.meituan.takeoutnew"
+    const val ALIPAY_PACKAGE = "com.eg.android.AlipayGphone"
+    const val FINSHELL_WALLET_PACKAGE = "com.finshell.wallet"
+
+    val TRACED_PACKAGES: Set<String> =
+        setOf(
+            JD_PACKAGE,
+            MEITUAN_TAKEOUT_PACKAGE,
+            ALIPAY_PACKAGE,
+            FINSHELL_WALLET_PACKAGE,
+        )
+
+    /** 所有登记了手绘 / 描摹 / 软件更新字形 override 的包名。 */
+    val HAND_DRAWN_PACKAGES: Set<String> =
+        buildSet {
+            addAll(SMS_PACKAGES)
+            addAll(ONEPLUS_COMMUNITY_PACKAGES)
+            add(CC_SPEED_PACKAGE)
+            addAll(APP_STORE_PACKAGES)
+            addAll(CLOCK_PACKAGES)
+            add(TAOBAO_PACKAGE)
+            addAll(WEATHER_PACKAGES)
+            addAll(SOFTWARE_UPDATE_PACKAGES)
+            addAll(TRACED_PACKAGES)
+        }
+}

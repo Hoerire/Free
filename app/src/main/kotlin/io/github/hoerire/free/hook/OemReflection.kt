@@ -1,5 +1,8 @@
 package io.github.hoerire.free.hook
 
+import android.annotation.SuppressLint
+import android.content.Context
+import android.os.UserHandle
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 
@@ -20,6 +23,46 @@ internal object OemReflection {
 
     fun loadOrNull(loader: ClassLoader, name: String): Class<*>? =
         runCatching { loader.loadClass(name) }.getOrNull()
+
+    /**
+     * 当前进程的 Application 上下文（`ActivityThread.currentApplication()`）。
+     * 应用尚未创建时为 null，调用方自行决定是否回退到 [systemContext]。
+     */
+    @SuppressLint("PrivateApi")
+    fun currentApplicationContext(): Context? =
+        runCatching {
+            Class.forName("android.app.ActivityThread")
+                .getMethod("currentApplication")
+                .invoke(null) as? Context
+        }.getOrNull()
+
+    /**
+     * system_server 等无现成 Context 的进程里，`ActivityThread.getSystemContext()` 是唯一稳定来源。
+     * 任何反射失败都返回 null，不向调用方抛异常。
+     */
+    @SuppressLint("PrivateApi")
+    fun systemContext(): Context? =
+        runCatching {
+            val threadClass = Class.forName("android.app.ActivityThread")
+            val thread =
+                threadClass.getDeclaredMethod("currentActivityThread").invoke(null)
+                    ?: return@runCatching null
+            threadClass.getDeclaredMethod("getSystemContext").invoke(thread) as? Context
+        }.getOrNull()
+
+    /** 以指定用户身份获取 Context；隐藏 API `Context.createContextAsUser` 失败时返回 null。 */
+    @SuppressLint("PrivateApi")
+    fun contextAsUser(context: Context, user: UserHandle): Context? =
+        runCatching {
+            val method =
+                Context::class.java.getMethod(
+                    "createContextAsUser",
+                    UserHandle::class.java,
+                    Int::class.javaPrimitiveType,
+                )
+            method.apply { isAccessible = true }
+            method.invoke(context, user, 0) as? Context
+        }.getOrNull()
 
     fun readField(instance: Any?, name: String): Any? {
         if (instance == null) return null

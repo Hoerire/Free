@@ -30,6 +30,7 @@ import android.view.ViewTreeObserver
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.util.Locale
+import io.github.hoerire.free.config.KnownPackages
 
 /** 滚动条左右两端渐隐的宽度（dp）：窄屏上按可视宽度的 1/2 再收。 */
 private const val STATUS_TICKER_EDGE_FADE_DP = 10f
@@ -1886,10 +1887,10 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         // 优先按 id 查找状态栏时钟
         var clockId = resources.getIdentifier("status_bar_clock", "id", "android")
         if (clockId == 0) {
-            clockId = resources.getIdentifier("clock", "id", "com.android.systemui")
+            clockId = resources.getIdentifier("clock", "id", KnownPackages.SYSTEM_UI)
         }
         if (clockId == 0) {
-            clockId = resources.getIdentifier("status_bar_clock", "id", "com.android.systemui")
+            clockId = resources.getIdentifier("status_bar_clock", "id", KnownPackages.SYSTEM_UI)
         }
         if (clockId == 0) {
             clockId = resources.getIdentifier("status_bar_elapsed_time", "id", "android")

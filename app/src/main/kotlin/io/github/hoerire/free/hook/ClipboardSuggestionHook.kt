@@ -10,6 +10,7 @@ import io.github.hoerire.free.bubble.ClipboardClassifier
 import io.github.hoerire.free.config.ModulePreferences
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
+import io.github.hoerire.free.config.KnownPackages
 
 /**
  * system_server 侧的剪贴板分类。
@@ -118,14 +119,7 @@ internal class ClipboardSuggestionHook(
     /** system_server 里没有现成 Context，`ActivityThread#getSystemContext` 是唯一稳定来源。 */
     private fun systemContext(): Context? {
         cachedSystemContext?.let { return it }
-        val context =
-            runCatching {
-                val threadClass = Class.forName("android.app.ActivityThread")
-                val thread =
-                    threadClass.getDeclaredMethod("currentActivityThread").invoke(null)
-                        ?: return null
-                threadClass.getDeclaredMethod("getSystemContext").invoke(thread) as? Context
-            }.getOrNull()
+        val context = OemReflection.systemContext()
         cachedSystemContext = context
         return context
     }
@@ -156,7 +150,7 @@ internal class ClipboardSuggestionHook(
         lastAt = now
         val intent =
             Intent(ModulePreferences.ACTION_CLIPBOARD_SUGGESTION)
-                .setPackage("com.android.systemui")
+                .setPackage(KnownPackages.SYSTEM_UI)
                 .putExtra(
                     ModulePreferences.EXTRA_CLIP_KINDS,
                     results.map { it.kind }.toIntArray(),

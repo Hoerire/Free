@@ -9,6 +9,7 @@ import io.github.hoerire.free.apps.PanelSymbol
 import io.github.hoerire.free.apps.SidebarAutoMap
 import io.github.hoerire.free.apps.panelClassName
 import io.github.hoerire.free.config.ModulePreferences
+import io.github.hoerire.free.hook.OemReflection
 import io.github.hoerire.free.logic.FavoriteItemSpec
 import io.github.hoerire.free.logic.PanelFavoriteEntryPolicy
 import java.io.File
@@ -157,12 +158,7 @@ internal object FavoriteGroupInjector {
     }
 
     /** 侧边栏进程自己的 Application，用作 UsageStatsManager 的 context。 */
-    private fun appContext(): android.content.Context? = try {
-        Class.forName("android.app.ActivityThread").getMethod("currentApplication").invoke(null)
-            as? android.content.Context
-    } catch (_: Throwable) {
-        null
-    }
+    private fun appContext(): android.content.Context? = OemReflection.currentApplicationContext()
 
     @Volatile
     private var notifying = false

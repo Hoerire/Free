@@ -27,6 +27,7 @@ import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import java.util.Collections
 import java.util.WeakHashMap
+import io.github.hoerire.free.config.KnownPackages
 
 /**
  * 单色通知图标（"系统相关 → 状态图标 → 单色图标"）。
@@ -329,7 +330,7 @@ internal class NotificationIconMonoHook(
     private fun hookEgNotificationView(view: View) {
         val type = view.javaClass
         if (!egHooked.add(type.name)) return
-        ModuleLog.debug("Free") { "MONO_ICON_AOD_EG_HOOK " + type.name }
+        ModuleLog.debug(ModuleLog.TAG) { "MONO_ICON_AOD_EG_HOOK " + type.name }
         runCatching {
             val method =
                 OemReflection.findMethod(
@@ -397,7 +398,7 @@ internal class NotificationIconMonoHook(
         map[pkg] = mono
         host.postInvalidate()
         if (diagSeen.add("aod:" + pkg)) {
-            ModuleLog.debug("Free") { "MONO_ICON_AOD_ICON pkg=" + pkg + " src=update" }
+            ModuleLog.debug(ModuleLog.TAG) { "MONO_ICON_AOD_ICON pkg=" + pkg + " src=update" }
         }
     }
 
@@ -419,7 +420,7 @@ internal class NotificationIconMonoHook(
                 ?: Color.WHITE
         val bitmap = renderMonoIcon(host.context, null, pkg, color, size) ?: return null
         if (diagSeen.add("aod:" + pkg)) {
-            ModuleLog.debug("Free") {
+            ModuleLog.debug(ModuleLog.TAG) {
                 "MONO_ICON_AOD_ICON pkg=" + pkg +
                     " size=" + size +
                     " color=" + Integer.toHexString(color) +
@@ -557,7 +558,7 @@ internal class NotificationIconMonoHook(
             ) ?: return null
         val diagPkg = pkg?.takeIf { it.isNotEmpty() } ?: "?"
         if (diagSeen.add("render:" + diagPkg)) {
-            ModuleLog.debug("Free") {
+            ModuleLog.debug(ModuleLog.TAG) {
                 "MONO_ICON_SRC pkg=" + diagPkg +
                     " src=appIcon canvas=" + canvas +
                     " ink=" + inkMaxDimension(bitmap) * 100 / bitmap.width + "%"
@@ -947,7 +948,7 @@ internal class NotificationIconMonoHook(
                 resources.getIdentifier(resourceName, "drawable", moduleInfo.packageName)
             }.getOrDefault(0)
         if (drawableId == 0) {
-            ModuleLog.debug("Free") {
+            ModuleLog.debug(ModuleLog.TAG) {
                 "MONO_ICON_GAME_LOGO_RESOURCE_MISSING pkg=" + pkg + " res=" + resourceName
             }
             return null
@@ -1114,7 +1115,7 @@ internal class NotificationIconMonoHook(
         replace(view, source, color, bitmap)
         val diagPkg = pkg ?: "?"
         if (diagSeen.add(diagKey(view, diagPkg))) {
-            ModuleLog.debug("Free") {
+            ModuleLog.debug(ModuleLog.TAG) {
                 "MONO_ICON_SRC pkg=" + diagPkg +
                     " root=" + view.rootView.javaClass.simpleName +
                     " src=appIcon" +
@@ -1708,7 +1709,7 @@ internal class NotificationIconMonoHook(
                     resources.getIdentifier(
                         "status_bar_icon_drawing_size",
                         "dimen",
-                        "com.android.systemui",
+                        KnownPackages.SYSTEM_UI,
                     )
                 if (id == 0) 0 else resources.getDimensionPixelSize(id)
             }.getOrDefault(0)
@@ -1924,7 +1925,7 @@ internal class NotificationIconMonoHook(
             depth++
         }
         if (keyguardSeen.add(chain.toString())) {
-            ModuleLog.debug("Free") { "MONO_ICON_KG_VIEW " + chain }
+            ModuleLog.debug(ModuleLog.TAG) { "MONO_ICON_KG_VIEW " + chain }
         }
     }
 
@@ -1948,6 +1949,6 @@ internal class NotificationIconMonoHook(
     }
 
     private fun report(code: String) {
-        if (reported.add(code)) ModuleLog.debug("Free") { code }
+        if (reported.add(code)) ModuleLog.debug(ModuleLog.TAG) { code }
     }
 }

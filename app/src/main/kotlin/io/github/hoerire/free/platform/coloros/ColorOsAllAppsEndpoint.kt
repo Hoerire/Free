@@ -23,6 +23,7 @@ import io.github.hoerire.free.config.ModuleSettingsSnapshot
 import io.github.hoerire.free.hook.ModuleEnvironmentState
 import io.github.hoerire.free.hook.ProcessConfiguration
 import io.github.hoerire.free.window.AllAppsActionHandoff
+import io.github.hoerire.free.config.ColorOsSystemSettings
 
 /**
  * 「全部应用」面板的跨进程端点。
@@ -598,7 +599,7 @@ internal class ColorOsAllAppsEndpoint(
     }
 
     private companion object {
-        const val EDGE_PANEL_KEY = "edge_panel_toggle"
+        const val EDGE_PANEL_KEY = ColorOsSystemSettings.EDGE_PANEL_TOGGLE
         const val LOG_INTERVAL_MS = 5_000L
         val BIND_FALLBACK_DELAYS_MS = longArrayOf(60L, 150L, 350L, 700L, 1300L, 2200L)
     }

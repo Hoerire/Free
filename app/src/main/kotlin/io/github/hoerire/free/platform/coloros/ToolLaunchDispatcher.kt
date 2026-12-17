@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import io.github.hoerire.free.bubble.TranslationRelay
 import io.github.hoerire.free.log.ModuleLog
 import java.util.UUID
+import io.github.hoerire.free.config.KnownPackages
 
 /**
  * 工具区统一启动器（system_server 进程）。
@@ -18,8 +19,8 @@ import java.util.UUID
  * 调用方在收到 false 时继续走原厂逻辑（安全回退）。
  */
 internal object ToolLaunchDispatcher {
-    private const val TAG = "Free"
-    private const val SYSTEM_UI_PACKAGE = "com.android.systemui"
+    private const val TAG = ModuleLog.TAG
+    private const val SYSTEM_UI_PACKAGE = KnownPackages.SYSTEM_UI
 
     @Volatile
     private var appContext: Context? = null

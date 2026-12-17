@@ -1,4 +1,5 @@
 package io.github.hoerire.free.logic
+import io.github.hoerire.free.config.KnownPackages
 
 /**
  * 自动贴边：选中的应用**回到后台**时自动收成贴边浮标。
@@ -23,7 +24,7 @@ internal object AutoDockPolicy {
     val TRANSIENT_FOREGROUND_PACKAGES =
         setOf(
             "android",
-            "com.android.systemui",
+            KnownPackages.SYSTEM_UI,
             "com.android.permissioncontroller",
             "com.google.android.permissioncontroller",
             "com.android.intentresolver",

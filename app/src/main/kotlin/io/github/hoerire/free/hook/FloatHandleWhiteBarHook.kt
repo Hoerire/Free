@@ -388,7 +388,7 @@ internal class FloatHandleWhiteBarHook(
                             val state = OemReflection.readField(view, "mScrollState") as? Int
                             if (state != 1) {
                                 OemReflection.writeField(view, "mScrollState", 1)
-                                ModuleLog.debug("Free") {
+                                ModuleLog.debug(ModuleLog.TAG) {
                                     "FLOAT_WHITE_BAR_SCROLL_dx" + dx.toInt() + "_dy" + dy.toInt()
                                 }
                             }

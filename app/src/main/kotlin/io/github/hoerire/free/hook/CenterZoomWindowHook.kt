@@ -351,7 +351,7 @@ internal class CenterZoomWindowHook(
     )
 
     private companion object {
-        const val TAG = "Free"
+        const val TAG = ModuleLog.TAG
         const val POLICY_CLASS = "com.android.server.wm.OplusFlexibleTaskLayoutPolicy"
         const val AVOID_METHOD = "avoidOverlappingAreas"
         const val CALC_METHOD = "calcLaunchBounds"

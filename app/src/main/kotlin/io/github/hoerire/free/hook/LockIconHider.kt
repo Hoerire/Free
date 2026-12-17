@@ -41,7 +41,7 @@ internal class LockIconHider(
     fun install(classLoader: ClassLoader) {
         val type = OemReflection.loadOrNull(classLoader, LOCK_ICON_VIEW)
         if (type == null) {
-            ModuleLog.debug("Free") { "LOCK_ICON_VIEW_ABSENT" }
+            ModuleLog.debug(ModuleLog.TAG) { "LOCK_ICON_VIEW_ABSENT" }
             return
         }
         // 主方案：改写 updateIcon 的 type 参数。
@@ -101,7 +101,7 @@ internal class LockIconHider(
     private fun remember(view: View) {
         views.add(view)
         if (reported.add(view.javaClass.name)) {
-            ModuleLog.debug("Free") { "LOCK_ICON_VIEW_SEEN " + view.javaClass.name }
+            ModuleLog.debug(ModuleLog.TAG) { "LOCK_ICON_VIEW_SEEN " + view.javaClass.name }
         }
     }
 

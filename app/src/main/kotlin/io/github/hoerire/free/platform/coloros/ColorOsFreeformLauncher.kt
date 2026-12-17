@@ -47,7 +47,7 @@ internal class ColorOsFreeformLauncher(
 ) {
     /** 诊断模式：仅在「诊断模式」开启时输出，与其他模块日志同一出口。 */
     private fun debug(code: String) {
-        io.github.hoerire.free.log.ModuleLog.debug("Free") { code }
+        io.github.hoerire.free.log.ModuleLog.debug(io.github.hoerire.free.log.ModuleLog.TAG) { code }
     }
 
     fun launch(
@@ -215,14 +215,17 @@ internal class ColorOsFreeformLauncher(
     private fun createLaunchOptions(atLeft: Boolean): Bundle =
         Bundle().apply {
             createPlatformOptions()?.let(::putAll)
-            putInt(ZOOM_FLAGS_KEY, 0)
-            putInt(LAUNCH_DISPLAY_KEY, 0)
-            putInt(SPLASH_SCREEN_STYLE_KEY, 1)
-            putInt(EXTRA_WINDOW_MODE_KEY, FLEXIBLE_WINDOWING_MODE)
+            putInt(OplusZoomWindow.EXTRA_ZOOM_LAUNCH_FLAGS, 0)
+            putInt(OplusZoomWindow.EXTRA_LAUNCH_DISPLAY_ID, 0)
+            putInt(OplusZoomWindow.EXTRA_SPLASH_SCREEN_STYLE, 1)
+            putInt(OplusZoomWindow.EXTRA_WINDOW_MODE, OplusZoomWindow.WINDOW_MODE_ZOOM)
             // start_zoom_at_other_side 会让系统按指定方向摆放；
             // 只保留一个小窗时不指定，交给系统的默认落点。
             if (!centerPlacement()) {
-                putInt(LAUNCH_SIDE_KEY, if (atLeft) LAUNCH_AT_LEFT else LAUNCH_AT_RIGHT)
+                putInt(
+                    OplusZoomWindow.EXTRA_LAUNCH_SIDE,
+                    if (atLeft) OplusZoomWindow.LAUNCH_SIDE_LEFT else OplusZoomWindow.LAUNCH_SIDE_RIGHT,
+                )
             }
         }
 
@@ -230,17 +233,7 @@ internal class ColorOsFreeformLauncher(
     @SuppressLint("PrivateApi", "DiscouragedPrivateApi")
     private fun startAsZoomWindow(intent: Intent, options: Bundle): Boolean =
         try {
-            val managerClass = Class.forName(ZOOM_MANAGER_CLASS)
-            val instance = managerClass.getMethod("getInstance").invoke(null) ?: return false
-            val start = managerClass.getMethod(
-                "startZoomWindow",
-                Intent::class.java,
-                Bundle::class.java,
-                Int::class.javaPrimitiveType,
-                String::class.java,
-            )
-            val result = start.invoke(instance, intent, options, currentUserId(), context.packageName) as? Int
-            result != null && result >= 0
+            OplusZoomWindow.start(intent, options, currentUserId(), context.packageName)
         } catch (_: ReflectiveOperationException) {
             false
         } catch (_: RuntimeException) {
@@ -252,7 +245,7 @@ internal class ColorOsFreeformLauncher(
     /** `UserHandle.myUserId` 不在公开 SDK，交给反射取；取不到就按 0 号用户。 */
     private fun currentUserId(): Int =
         try {
-            (Class.forName("android.os.UserHandle").getMethod("myUserId").invoke(null) as? Int) ?: 0
+            (Class.forName(USER_HANDLE_CLASS).getMethod("myUserId").invoke(null) as? Int) ?: 0
         } catch (_: ReflectiveOperationException) {
             0
         } catch (_: RuntimeException) {
@@ -268,15 +261,7 @@ internal class ColorOsFreeformLauncher(
             null
         }
     private companion object {
-        const val FLEXIBLE_WINDOWING_MODE = 100
-        const val LAUNCH_DISPLAY_KEY = "android.activity.launchDisplayId"
-        const val ZOOM_FLAGS_KEY = "android:activity.mZoomLaunchFlags"
-        const val EXTRA_WINDOW_MODE_KEY = "extra_window_mode"
-        const val SPLASH_SCREEN_STYLE_KEY = "android.activity.splashScreenStyle"
-        const val LAUNCH_SIDE_KEY = "start_zoom_at_other_side"
-        const val LAUNCH_AT_LEFT = 13
-        const val LAUNCH_AT_RIGHT = 14
-        const val ZOOM_MANAGER_CLASS = "com.oplus.zoomwindow.OplusZoomWindowManager"
+        const val USER_HANDLE_CLASS = "android.os.UserHandle"
     }
 }
 

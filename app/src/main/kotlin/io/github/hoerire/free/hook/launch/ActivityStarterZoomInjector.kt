@@ -12,9 +12,11 @@ import io.github.hoerire.free.hook.ProcessConfiguration
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.log.VerboseLog
 import io.github.hoerire.free.config.CallNotificationGuard
+import io.github.hoerire.free.config.KnownPackages
 import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.config.ZoomScenario
 import io.github.hoerire.free.platform.coloros.ColorOsFreeformRuntime
+import io.github.hoerire.free.platform.coloros.OplusZoomWindow
 import io.github.hoerire.free.hook.OemReflection
 import io.github.hoerire.free.hook.ZoomLaunchMoment
 
@@ -429,30 +431,18 @@ internal class ActivityStarterZoomInjector(
 
     private fun startZoomWindow(intent: Intent, targetPackage: String): Boolean =
         runCatching {
-            val managerClass = Class.forName(ZOOM_MANAGER_CLASS)
-            val instance = managerClass.getMethod("getInstance").invoke(null) ?: return false
-            val start =
-                managerClass.getMethod(
-                    "startZoomWindow",
-                    Intent::class.java,
-                    Bundle::class.java,
-                    Int::class.javaPrimitiveType,
-                    String::class.java,
-                )
             // 必须**在** startZoomWindow 之前打时间戳：复用已有任务时，系统在
             // startZoomWindow 内部同步走 layoutLaunchBounds / setLaunchBounds，
             // 等调用返回再记就已经错过（21:13 日志里第三次点击就是这样漏掉的）。
             ZoomLaunchMoment.note()
-            val result =
-                start.invoke(instance, intent, zoomBundle(), userId(), targetPackage) as? Int
-            val started = result != null && result >= 0
+            val started = OplusZoomWindow.start(intent, zoomBundle(), userId(), targetPackage)
             if (!started) ZoomLaunchMoment.clear()
             started
         }.getOrDefault(false)
 
     private fun zoomBundle(): Bundle =
         ZoomLaunchSpec.bundle(null).apply {
-            putInt("android.activity.splashScreenStyle", 1)
+            putInt(OplusZoomWindow.EXTRA_SPLASH_SCREEN_STYLE, 1)
             // 与 ColorOsFreeformLauncher.createLaunchOptions 同一口径：只允许一个小窗时
             // **不指定出场方向**，把落点交给系统默认值，再由 CenterZoomWindowHook 按竖屏居中修正。
             //
@@ -464,7 +454,7 @@ internal class ActivityStarterZoomInjector(
             val singleWindowCentered =
                 settings.zoomInteractionActive && settings.zoomMaxWindowCountEffective == 1
             if (!singleWindowCentered) {
-                putInt("start_zoom_at_other_side", LAUNCH_AT_RIGHT)
+                putInt(OplusZoomWindow.EXTRA_LAUNCH_SIDE, OplusZoomWindow.LAUNCH_SIDE_RIGHT)
             }
         }
 
@@ -930,12 +920,7 @@ internal class ActivityStarterZoomInjector(
         )
     }
 
-    private fun systemContext(): android.content.Context? =
-        runCatching {
-            val activityThread = Class.forName("android.app.ActivityThread")
-            val current = activityThread.getMethod("currentActivityThread").invoke(null)
-            activityThread.getMethod("getSystemContext").invoke(current) as android.content.Context
-        }.getOrNull()
+    private fun systemContext(): android.content.Context? = OemReflection.systemContext()
 
     /** 查询系统记录的「来自控制中心」包名。 */
     private fun fromControlCenter(packageName: String): Boolean =
@@ -1038,12 +1023,12 @@ internal class ActivityStarterZoomInjector(
 
     private companion object {
         /** 分身实例的用户标记（与气泡启动链路一致）。 */
-        const val MULTI_APP_CACHED_USER_ID_EXTRA = "oplus.intent.extra.cached_userId"
+        const val MULTI_APP_CACHED_USER_ID_EXTRA = OplusZoomWindow.EXTRA_CACHED_USER_ID
 
         /** 气泡点击到系统真正开始启动之间的最大间隔。 */
         const val BUBBLE_OPEN_WINDOW_MS = 2_500L
 
-        const val TAG = "Free"
+        const val TAG = ModuleLog.TAG
         const val ACTIVITY_STARTER_CLASS = "com.android.server.wm.ActivityStarter"
 
         /** 系统全局搜索：桌面下滑呼出的搜索页，始终全屏。 */
@@ -1052,13 +1037,13 @@ internal class ActivityStarterZoomInjector(
         /** 控制中心启动应用时携带的字段。 */
         const val EXTRA_QUICK_SETTINGS = "start_from_systemui_qs"
 
-        const val SYSTEM_UI_PACKAGE = "com.android.systemui"
+        const val SYSTEM_UI_PACKAGE = KnownPackages.SYSTEM_UI
 
         /** 桌面进程：其发起的启动属于图标点击，不计入应用间跳转。 */
-        const val LAUNCHER_PACKAGE = "com.android.launcher"
+        const val LAUNCHER_PACKAGE = KnownPackages.LAUNCHER
 
         /** ColorOS 17 上桌面还可能是 ohome，两套包名都要认。 */
-        val LAUNCHER_PACKAGES = setOf(LAUNCHER_PACKAGE, "com.oplus.ohome")
+        val LAUNCHER_PACKAGES = KnownPackages.LAUNCHERS_OHOME
 
         /** 分享流程相关动作：不参与小窗改写（含文件分享与选择器）。 */
         val SHARE_FLOW_ACTIONS =
@@ -1096,8 +1081,6 @@ internal class ActivityStarterZoomInjector(
         val GUARD_CALLERS = setOf("com.oplus.safecenter", "com.coloros.safecenter")
 
         const val OPLUS_LIST_MANAGER = "com.android.server.OplusListManagerImpl"
-        const val ZOOM_MANAGER_CLASS = "com.oplus.zoomwindow.OplusZoomWindowManager"
-        const val LAUNCH_AT_RIGHT = 14
 
         /** 中转页二次启动的时间窗：超过这个时间就不再视为同一次点击的后续启动。 */
         const val TRAMPOLINE_WINDOW_MS = 3000L
@@ -1108,7 +1091,7 @@ internal class ActivityStarterZoomInjector(
         /** 磁贴长按场景允许小窗化系统设置页，仅排除界面自身。 */
         val SKIP_TARGETS_FOR_TILES =
             setOf(
-                "com.android.systemui",
+                KnownPackages.SYSTEM_UI,
                 "android",
                 "com.android.permissioncontroller",
                 "com.google.android.permissioncontroller",
@@ -1117,7 +1100,7 @@ internal class ActivityStarterZoomInjector(
         /** 不参与启动改写的目标包。 */
         val SKIP_TARGETS =
             setOf(
-                "com.android.systemui",
+                KnownPackages.SYSTEM_UI,
                 "com.android.settings",
                 "com.coloros.settings",
                 "com.android.permissioncontroller",

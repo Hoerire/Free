@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Parcel
 import android.util.Log
+import io.github.hoerire.free.config.KnownPackages
 
 /**
  * 让系统自己弹出原生「全部」面板。
@@ -87,7 +88,7 @@ internal class NativeSidebarPanel(
     }
 
     private companion object {
-        const val SIDEBAR_PACKAGE = "com.coloros.smartsidebar"
+        const val SIDEBAR_PACKAGE = KnownPackages.SIDEBAR
         const val ACTION = "oplus.intent.action.EDGE_PANEL_UI_SERVICE"
         const val DESCRIPTOR = "com.oplus.smartsidebar.aidl.IUiProcessHandler"
         val TRANSACT_CODES = intArrayOf(0x0c, 0x0b, 0x0d)

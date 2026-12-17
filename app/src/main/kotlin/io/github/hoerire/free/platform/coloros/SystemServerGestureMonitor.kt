@@ -209,7 +209,7 @@ internal class SystemServerGestureMonitor(
     }
 
     private companion object {
-        const val MONITOR_TAG = "Free"
+        const val MONITOR_TAG = io.github.hoerire.free.log.ModuleLog.TAG
 
         /** 单帧处理超过这个毫秒数就打一行诊断（触摸卡顿定位）。 */
         const val SLOW_DISPATCH_MS = 8L

@@ -4,10 +4,11 @@ import android.app.BroadcastOptions
 import android.content.Context
 import android.content.Intent
 import io.github.hoerire.free.log.ModuleLog
+import io.github.hoerire.free.config.KnownPackages
 
 /** Android Intent 与 [ToolLaunchPolicy] 之间的适配层，以及两条广播中继的发送端。 */
 internal object ToolLaunchRelay {
-    private const val TAG = "Free"
+    private const val TAG = ModuleLog.TAG
 
     fun facts(intent: Intent, kind: ToolLaunchPolicy.Kind): ToolLaunchPolicy.Facts {
         val component = intent.component
@@ -76,7 +77,7 @@ internal object ToolLaunchRelay {
         try {
             val message =
                 Intent(ToolLaunchPolicy.COLD_START_ACTION)
-                    .setPackage("com.android.systemui")
+                    .setPackage(KnownPackages.SYSTEM_UI)
                     .putExtra(ToolLaunchPolicy.EXTRA_ROUTE, ToolLaunchPolicy.ROUTE_SYSTEM_UI)
                     .putExtra(ToolLaunchPolicy.EXTRA_KIND, kind.wire)
                     .putExtra(ToolLaunchPolicy.EXTRA_LAUNCH_APP_FALLBACK, launchAppIfIntentFails)

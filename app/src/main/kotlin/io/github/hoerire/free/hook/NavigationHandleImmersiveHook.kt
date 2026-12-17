@@ -127,7 +127,7 @@ internal class NavigationHandleImmersiveHook(
                 if (io.github.hoerire.free.log.VerboseLog.enabled) {
                     val motion = hookCall.getArg(0) as? MotionEvent
                     if (motion != null) {
-                        io.github.hoerire.free.log.ModuleLog.debug("Free") {
+                        io.github.hoerire.free.log.ModuleLog.debug(io.github.hoerire.free.log.ModuleLog.TAG) {
                             "NAV_HANDLE_TOUCH_a" + motion.actionMasked +
                                 "_x" + motion.rawX.toInt() + "_y" + motion.rawY.toInt() +
                                 "_v" + (if (revealed) 1 else 0)

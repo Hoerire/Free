@@ -8,6 +8,7 @@ import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import io.github.hoerire.free.config.KnownPackages
 
 /** 一个分身条目：包名 + 用户 + 标签 + 图标。 */
 internal data class CloneApp(
@@ -32,7 +33,7 @@ internal object CloneCatalogProtocol {
     const val ACTION_REQUEST = "io.github.hoerire.free.action.CLONE_CATALOG_REQUEST"
     const val EXTRA_ENTRIES = "clone_entries"
     const val EXTRA_REQUESTER_PACKAGE = "requester_package"
-    const val MODULE_PACKAGE = "io.github.hoerire.free"
+    const val MODULE_PACKAGE = KnownPackages.MODULE
 
     private const val SEPARATOR = '\u0001'
     private const val MAX_ENTRIES = 64
@@ -131,7 +132,7 @@ internal class CloneCatalogRepository(context: Context) {
             appContext.sendBroadcast(
                 android.content.Intent(CloneCatalogProtocol.ACTION_REQUEST)
                     // 扫描在 SystemUI 进程（持有 MANAGE_USERS），不经过 system_server。
-                    .setPackage("com.android.systemui")
+                    .setPackage(KnownPackages.SYSTEM_UI)
                     .putExtra(
                         CloneCatalogProtocol.EXTRA_REQUESTER_PACKAGE,
                         CloneCatalogProtocol.MODULE_PACKAGE,

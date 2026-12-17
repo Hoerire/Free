@@ -4,6 +4,7 @@ import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.log.VerboseLog
+import io.github.hoerire.free.config.KnownPackages
 
 /**
  * 内容拖拽：解除内容传送门的长按拖拽准入限制。
@@ -318,11 +319,11 @@ internal class DragUnlockHookInstaller(
          */
         val EXCLUDED_PACKAGES = setOf(
             "android",
-            "com.android.systemui",
+            KnownPackages.SYSTEM_UI,
             "com.android.settings",
-            "com.android.launcher",
-            "com.android.launcher3",
-            "com.oplus.launcher",
+            KnownPackages.LAUNCHER,
+            KnownPackages.LAUNCHER3,
+            KnownPackages.OPLUS_LAUNCHER,
         )
 
         /**

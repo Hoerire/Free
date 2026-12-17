@@ -75,7 +75,7 @@ internal class ProcessConfiguration {
         if (initial) {
             if (!next.enabled || !isAvailable) ModuleLog.warn("MODULE_STATE_DISABLED")
         } else if (changed) {
-            ModuleLog.debug("Free") { "MODULE_STATE_CHANGED_" + (if (next.enabled && isAvailable) "ON" else "OFF") }
+            ModuleLog.debug(ModuleLog.TAG) { "MODULE_STATE_CHANGED_" + (if (next.enabled && isAvailable) "ON" else "OFF") }
         }
         // 启动时无条件回灌一次，让订阅方拿到初始快照。
         if (initial || changed) notifyWatchers(next)

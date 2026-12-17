@@ -1912,7 +1912,7 @@ internal class FloatKeepAliveHook(
 
 
     private companion object {
-        const val TAG = "Free"
+        const val TAG = ModuleLog.TAG
 
         /**
          * 基线自带回归：`eeea93b` 误删了这一行，导致 `loadClass(RECORD_CLASS)` 无法解析。

@@ -186,12 +186,7 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
 
     private fun relayContext(): android.content.Context? {
         hostContext?.let { return it }
-        val current =
-            runCatching {
-                Class.forName("android.app.ActivityThread")
-                    .getMethod("currentApplication")
-                    .invoke(null) as? android.content.Context
-            }.getOrNull()
+        val current = OemReflection.currentApplicationContext()
         rememberContext(current)
         return hostContext
     }
@@ -456,19 +451,11 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
             log(Log.INFO, "ALL_APPS_BRIDGE_INSTALLED", null)
             // 能拿到应用 Context 时补注册设置同步通道（bind 回调里也会按需注册）。
             runCatching {
-                val app = Class.forName("android.app.ActivityThread")
-                    .getMethod("currentApplication")
-                    .invoke(null) as? android.content.Context
+                val app = OemReflection.currentApplicationContext()
                 if (app != null) installSettingsSync(app)
             }.onFailure { log(Log.WARN, "SIDEBAR_SETTINGS_SYNC_INSTALL_FAILED", it) }
             // 工具区统一启动抓取：所有工具的 Context / AppPlatformUtils 启动都转 system_server 代发。
-            rememberContext(
-                runCatching {
-                    Class.forName("android.app.ActivityThread")
-                        .getMethod("currentApplication")
-                        .invoke(null) as? android.content.Context
-                }.getOrNull(),
-            )
+            rememberContext(OemReflection.currentApplicationContext())
             runCatching { installToolLaunchRelay(loader, auto) }
                 .onFailure { log(Log.WARN, "SIDEBAR_TOOL_LAUNCH_RELAY_FAILED", it) }
             // 「更多」面板里的工具（付款码、扫一扫这类）保持系统行为：原样交给系统 uid 代发，

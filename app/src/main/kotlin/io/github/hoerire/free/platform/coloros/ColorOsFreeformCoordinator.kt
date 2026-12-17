@@ -47,6 +47,8 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import io.github.hoerire.free.hook.OemReflection
 import io.github.hoerire.free.hook.OemClasses
+import io.github.hoerire.free.log.ModuleLog
+import io.github.hoerire.free.config.KnownPackages
 
 /**
  * system_server 侧的手势与浮层协调器，本进程内唯一长期所有者：
@@ -329,7 +331,7 @@ internal class ColorOsFreeformCoordinator(
             try {
                 context.packageManager
                     .getApplicationInfo(
-                        "com.coloros.smartsidebar",
+                        KnownPackages.SIDEBAR,
                         android.content.pm.PackageManager.ApplicationInfoFlags.of(0),
                     )
                     .uid
@@ -2953,7 +2955,7 @@ internal class ColorOsFreeformCoordinator(
             try {
                 context.packageManager
                     .getApplicationInfo(
-                        "com.android.systemui",
+                        KnownPackages.SYSTEM_UI,
                         android.content.pm.PackageManager.ApplicationInfoFlags.of(0),
                     )
                     .uid
@@ -3374,7 +3376,7 @@ internal class ColorOsFreeformCoordinator(
         const val CATALOG_THREAD_NAME = "Free-Catalog"
 
         /** 桌面返回手势：起手必须在前台应用为桌面之一。 */
-        val LAUNCHER_PACKAGES = setOf("com.android.launcher", "com.android.launcher3", "com.oplus.launcher")
+        val LAUNCHER_PACKAGES = setOf(KnownPackages.LAUNCHER, KnownPackages.LAUNCHER3, KnownPackages.OPLUS_LAUNCHER)
 
         /** 桌面返回手势的角区禁区倍数：底角热区半径 × 这个值。 */
         const val CORNER_BLOCK_MARGIN = 1.6f
@@ -3513,7 +3515,7 @@ internal class ColorOsFreeformCoordinator(
 
         val CRITICAL_PACKAGES =
             setOf(
-                "com.android.systemui",
+                KnownPackages.SYSTEM_UI,
                 "com.android.permissionwindowController",
                 "com.google.android.permissionwindowController",
                 "com.android.packageinstaller",

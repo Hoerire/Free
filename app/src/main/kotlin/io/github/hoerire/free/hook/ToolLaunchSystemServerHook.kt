@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import io.github.hoerire.free.log.ModuleLog
+import io.github.hoerire.free.platform.coloros.OplusZoomWindow
 import io.github.hoerire.free.platform.coloros.ToolLaunchDispatcher
 import io.github.hoerire.free.platform.coloros.ToolLaunchPolicy
 import io.github.hoerire.free.platform.coloros.ToolLaunchRelay
@@ -120,13 +121,13 @@ internal class ToolLaunchSystemServerHook(
                     }
                     hookCall.proceed()
                 }
-            ModuleLog.debug("Free") { "TOOL_LAUNCH_SYS_ZOOM_HOOKED" }
+            ModuleLog.debug(ModuleLog.TAG) { "TOOL_LAUNCH_SYS_ZOOM_HOOKED" }
         }.onFailure {
             ModuleLog.warn("TOOL_LAUNCH_SYS_ZOOM_HOOK_FAILED", it)
         }
     }
 
     private companion object {
-        const val ZOOM_MANAGER_CLASS = "com.oplus.zoomwindow.OplusZoomWindowManager"
+        const val ZOOM_MANAGER_CLASS = OplusZoomWindow.MANAGER_CLASS
     }
 }

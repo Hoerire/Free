@@ -471,4 +471,15 @@
     <string name="scope_restart_block_disabled">模块已停用</string>
     <string name="scope_restart_block_no_scopes">没有可重启的作用域</string>
 
+    <!-- 用户协议：仅首次打开（无同意记录）时全屏展示，正文滚到底部后才允许同意。 -->
+    <string name="user_agreement_title">用户协议</string>
+    <string name="user_agreement_subtitle">首次使用 Free 前，请完整阅读并同意以下协议</string>
+    <string name="user_agreement_loading">正在加载协议内容…</string>
+    <string name="user_agreement_load_failed">协议内容加载失败，请重试或退出应用</string>
+    <string name="user_agreement_retry_action">重试</string>
+    <string name="user_agreement_scroll_hint">请向下滚动阅读至协议底部，再点击“同意并继续”</string>
+    <string name="user_agreement_agree_action">同意并继续</string>
+    <string name="user_agreement_decline_action">不同意并退出</string>
+    <string name="user_agreement_agree_disabled_a11y">请先滚动阅读至协议底部</string>
+
 </resources>

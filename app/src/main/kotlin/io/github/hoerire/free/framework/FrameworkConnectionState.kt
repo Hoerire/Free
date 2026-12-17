@@ -2,6 +2,7 @@ package io.github.hoerire.free.framework
 
 import androidx.compose.runtime.Immutable
 import io.github.hoerire.free.config.ModuleSettingsSnapshot
+import io.github.hoerire.free.config.KnownPackages
 
 /**
  * 模块侧保存的「与框架的连接」快照。
@@ -74,7 +75,7 @@ internal data class FrameworkConnectionState(
     companion object {
         /** 必须被授权的三个作用域，顺序即申请单与诊断页的展示顺序。 */
         val REQUIRED_SCOPES: Set<String> = linkedSetOf(
-            "system", "com.android.launcher", "com.coloros.smartsidebar",
+            KnownPackages.SYSTEM, KnownPackages.LAUNCHER, KnownPackages.SIDEBAR,
         )
     }
 }

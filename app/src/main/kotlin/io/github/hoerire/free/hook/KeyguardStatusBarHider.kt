@@ -34,7 +34,7 @@ internal class KeyguardStatusBarHider(
     fun install(classLoader: ClassLoader) {
         val type = OemReflection.loadOrNull(classLoader, KEYGUARD_STATUS_BAR)
         if (type == null) {
-            ModuleLog.debug("Free") { "KEYGUARD_STATUS_BAR_ABSENT" }
+            ModuleLog.debug(ModuleLog.TAG) { "KEYGUARD_STATUS_BAR_ABSENT" }
             return
         }
         for (constructor in type.declaredConstructors) {
@@ -87,7 +87,7 @@ internal class KeyguardStatusBarHider(
     private fun remember(view: View) {
         views.add(view)
         if (reported.add(view.javaClass.name)) {
-            ModuleLog.debug("Free") { "KGSB_VIEW_SEEN " + view.javaClass.name }
+            ModuleLog.debug(ModuleLog.TAG) { "KGSB_VIEW_SEEN " + view.javaClass.name }
         }
         if (enabled) hide(view)
     }

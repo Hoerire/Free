@@ -13,6 +13,7 @@ import io.github.hoerire.free.config.StatusTickerIconMode
 import io.github.hoerire.free.hook.ShadePanelState
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
+import io.github.hoerire.free.config.KnownPackages
 
 /**
  * 状态栏滚动：把最新通知的「应用·标题 正文」塞进状态栏时钟的位置滚动一遍。
@@ -433,7 +434,7 @@ internal class StatusTickerController(
 
     private fun systemUiResourceId(name: String, type: String): Int =
         runCatching {
-            context.resources.getIdentifier(name, type, "com.android.systemui")
+            context.resources.getIdentifier(name, type, KnownPackages.SYSTEM_UI)
         }.getOrDefault(0)
 
     // ---- 钩子 -----------------------------------------------------------------

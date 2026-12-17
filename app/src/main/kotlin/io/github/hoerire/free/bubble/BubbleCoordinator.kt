@@ -17,6 +17,8 @@ import io.github.hoerire.free.config.ModuleSettingsSnapshot
 import io.github.hoerire.free.hook.ProcessConfiguration
 import io.github.libxposed.api.XposedModule
 import java.util.concurrent.atomic.AtomicBoolean
+import io.github.hoerire.free.log.ModuleLog
+import io.github.hoerire.free.config.KnownPackages
 
 /**
  * 气泡通知的状态机。
@@ -1205,7 +1207,7 @@ internal class BubbleCoordinator(
 
     private fun isIgnoredPackage(packageName: String): Boolean =
         packageName == "android" ||
-            packageName == "com.android.systemui" ||
+            packageName == KnownPackages.SYSTEM_UI ||
             packageName == "com.oplus.systemui" ||
             packageName == context.packageName
 

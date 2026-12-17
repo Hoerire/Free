@@ -1,4 +1,5 @@
 package io.github.hoerire.free.logic
+import io.github.hoerire.free.config.KnownPackages
 
 /** 重启所有作用域被拦截的原因；null 表示可以执行。 */
 internal enum class ScopeRestartBlock {
@@ -30,7 +31,12 @@ internal data class ScopeRestartReadiness(
 internal object ScopeRestartPolicy {
     /** 硬限制：系统框架（system_server）与模块应用自身不参与重启。 */
     private val EXCLUDED_SCOPES =
-        setOf("system", "android", "system_server", "io.github.hoerire.free")
+        setOf(
+            KnownPackages.SYSTEM,
+            KnownPackages.ANDROID,
+            KnownPackages.SYSTEM_SERVER,
+            KnownPackages.MODULE,
+        )
 
     /** 过滤出可重启的作用域（包名）：只排除系统框架、模块自身、空项与重复项；桌面照常纳入。 */
     fun restartableScopes(scopes: Collection<String>): List<String> =

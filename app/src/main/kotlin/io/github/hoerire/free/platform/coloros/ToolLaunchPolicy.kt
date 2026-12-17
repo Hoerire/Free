@@ -1,4 +1,5 @@
 package io.github.hoerire.free.platform.coloros
+import io.github.hoerire.free.config.KnownPackages
 
 /**
  * 侧边栏「工具区」所有启动请求的统一策略（纯逻辑，方便 JVM 单测）。
@@ -20,8 +21,8 @@ package io.github.hoerire.free.platform.coloros
  * 4. 启动失败时可先纠正目标应用的 RUN_ANY_IN_BACKGROUND，再回退到 SystemUI 进程代发。
  */
 internal object ToolLaunchPolicy {
-    const val SIDEBAR_PACKAGE = "com.coloros.smartsidebar"
-    const val MODULE_PACKAGE = "io.github.hoerire.free"
+    const val SIDEBAR_PACKAGE = KnownPackages.SIDEBAR
+    const val MODULE_PACKAGE = KnownPackages.MODULE
     const val SYSTEM_UID = 1000
 
     const val DIRECT_SERVICE_PACKAGE = "com.coloros.colordirectservice"

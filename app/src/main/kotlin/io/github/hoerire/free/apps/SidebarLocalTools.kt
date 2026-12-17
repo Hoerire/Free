@@ -19,6 +19,7 @@ import io.github.hoerire.free.platform.coloros.SidebarEntryProtocol
 import io.github.hoerire.free.platform.coloros.ToolLaunchPolicy
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Modifier
+import io.github.hoerire.free.config.KnownPackages
 
 /**
  * 在本进程内直接加载侧边栏 APK 的 dex，读出工具 / 快捷方式 / 分身应用三类条目，
@@ -746,7 +747,7 @@ internal class SidebarLocalTools(private val context: Context) {
 
     private companion object {
         const val TAG = "FreeSidebarLocal"
-        const val SIDEBAR_PACKAGE = "com.coloros.smartsidebar"
+        const val SIDEBAR_PACKAGE = KnownPackages.SIDEBAR
         /** 已经报过「助手方法缺失」的类，避免每次刷新都刷一行。 */
         val reportedMissing = java.util.Collections.synchronizedSet(HashSet<String>())
 

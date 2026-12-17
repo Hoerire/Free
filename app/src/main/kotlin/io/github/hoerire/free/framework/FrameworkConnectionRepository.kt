@@ -34,17 +34,19 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import io.github.hoerire.free.config.KnownPackages
+import io.github.hoerire.free.log.ModuleLog
 
-private const val TAG = "Free"
+private const val TAG = ModuleLog.TAG
 private const val QUEUE_THREAD_NAME = "Free-Service"
 private const val METADATA_LIMIT = 80
 
 /** 设置快照要推给哪些进程；目标没在跑时由它启动后自己来取。 */
 private val SNAPSHOT_TARGETS = listOf(
-    "android",
-    "com.android.launcher",
-    "com.android.systemui",
-    "com.coloros.smartsidebar",
+    KnownPackages.ANDROID,
+    KnownPackages.LAUNCHER,
+    KnownPackages.SYSTEM_UI,
+    KnownPackages.SIDEBAR,
 )
 
 /** 身份语义的集合：服务句柄只能按引用比较，不能走 equals。 */

@@ -32,7 +32,7 @@ class FreeApplication : Application() {
         // 应用进程自己的 ModuleLog 出口：始终保持 logcat 输出；
         // 仅诊断模式开启时写入本地日志文件，关闭时不保存任何日志。
         ModuleLog.attach { priority, code, throwable ->
-            Log.println(priority, "Free", code + (throwable?.let { " | " + it } ?: ""))
+            Log.println(priority, ModuleLog.TAG, code + (throwable?.let { " | " + it } ?: ""))
             if (LogPolicy.shouldStore(VerboseLog.enabled)) {
                 ModuleLogStore.submitLocal(this, priority, code, throwable)
             }

@@ -24,6 +24,7 @@ import java.text.Collator
 import java.util.Locale
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicLong
+import io.github.hoerire.free.config.KnownPackages
 
 /**
  * 菜单里的固定项顺序 = 用户在设置页拖出来的顺序，不做任何重排。
@@ -105,7 +106,7 @@ internal class ColorOsAppCatalog(
         // 侧边栏目录暂时不可用时不要用空表覆盖：固定位的工具/快捷项解析不到就会被最近应用顶替，
         // 用户会看到「快捷项变成空格」。保留上一次成功的目录，等恢复后自然替换。
         if (entries.isEmpty()) {
-            io.github.hoerire.free.log.ModuleLog.debug("Free") {
+            io.github.hoerire.free.log.ModuleLog.debug(io.github.hoerire.free.log.ModuleLog.TAG) {
                 "SIDEBAR_ENTRIES_EMPTY_KEPT_CACHED_" + sidebarEntries.size
             }
             return
@@ -372,6 +373,6 @@ internal class ColorOsAppCatalog(
 
     private companion object {
         const val RECENT_LIMIT = 48
-        const val MODULE_PACKAGE = "io.github.hoerire.free"
+        const val MODULE_PACKAGE = KnownPackages.MODULE
     }
 }

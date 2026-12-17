@@ -36,7 +36,7 @@ internal class ToolLaunchSystemUiRelay(private val context: Context) {
                 Context.RECEIVER_EXPORTED,
             )
         }.onSuccess {
-            ModuleLog.debug("Free") { "SYSTEMUI_TOOL_LAUNCH_RELAY_REGISTERED" }
+            ModuleLog.debug(ModuleLog.TAG) { "SYSTEMUI_TOOL_LAUNCH_RELAY_REGISTERED" }
         }.onFailure {
             ModuleLog.warn("SYSTEMUI_TOOL_LAUNCH_RELAY_REGISTER_FAILED", it)
         }
@@ -95,7 +95,7 @@ internal class ToolLaunchSystemUiRelay(private val context: Context) {
                 ToolLaunchPolicy.Kind.FOREGROUND_SERVICE -> context.startForegroundService(intent)
                 ToolLaunchPolicy.Kind.SERVICE -> context.startService(intent)
             }
-            ModuleLog.debug("Free") { "SYSTEMUI_TOOL_LAUNCH_OK_" + code }
+            ModuleLog.debug(ModuleLog.TAG) { "SYSTEMUI_TOOL_LAUNCH_OK_" + code }
             true
         }.getOrElse {
             ModuleLog.warn("SYSTEMUI_TOOL_LAUNCH_FAILED_" + code, it)
@@ -130,7 +130,7 @@ internal class ToolLaunchSystemUiRelay(private val context: Context) {
         val started =
             runCatching { context.startActivity(launch) }
                 .onSuccess {
-                    ModuleLog.debug("Free") {
+                    ModuleLog.debug(ModuleLog.TAG) {
                         "SYSTEMUI_TOOL_LAUNCH_APP_FALLBACK_OK_" + pkg + "_" +
                             ToolLaunchPolicy.COLD_START_ACTION
                     }

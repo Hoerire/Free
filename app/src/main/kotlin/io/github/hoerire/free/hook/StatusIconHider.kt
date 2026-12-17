@@ -12,6 +12,7 @@ import io.github.libxposed.api.XposedModule
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import io.github.hoerire.free.config.KnownPackages
 
 /**
  * 隐藏图标：状态栏收起时隐藏选中的图标，通知面板一开始下拉就全部恢复。
@@ -512,7 +513,7 @@ internal class StatusIconHider(
                         ?: return@intercept hookCall.proceed()
                     val empty =
                         runCatching {
-                            if (res.getResourcePackageName(id) != "com.android.systemui") {
+                            if (res.getResourcePackageName(id) != KnownPackages.SYSTEM_UI) {
                                 null
                             } else {
                                 val name = res.getResourceEntryName(id)
@@ -1327,7 +1328,7 @@ internal class StatusIconHider(
                 .append(child.translationX.toInt()).append(':')
                 .append(child.width)
         }
-        ModuleLog.debug("Free") { builder.toString() }
+        ModuleLog.debug(ModuleLog.TAG) { builder.toString() }
     }
 
     /**
@@ -1440,7 +1441,7 @@ internal class StatusIconHider(
             "_c" + cancelled + "_r" + rebased + "_f" + (if (factor >= 0.999f) 1 else 0)
         if (signature != shiftApplySignature) {
             shiftApplySignature = signature
-            ModuleLog.debug("Free") {
+            ModuleLog.debug(ModuleLog.TAG) {
                 "HIDE_ICON_SHIFT_APPLY_" + signature + "_w" + group.width +
                     "_n" + group.childCount
             }
@@ -1502,7 +1503,7 @@ internal class StatusIconHider(
                 group.resources.getIdentifier(
                     "translation_x_animator_tag",
                     "id",
-                    "com.android.systemui",
+                    KnownPackages.SYSTEM_UI,
                 )
             }.getOrDefault(0)
         }
@@ -1566,7 +1567,7 @@ internal class StatusIconHider(
                 null,
             )
         }
-        val id = group.rootView.resources.getIdentifier("battery", "id", "com.android.systemui")
+        val id = group.rootView.resources.getIdentifier("battery", "id", KnownPackages.SYSTEM_UI)
         if (id != 0) {
             val battery = runCatching { group.rootView.findViewById<View>(id) }.getOrNull()
             if (battery != null) {
@@ -1595,11 +1596,8 @@ internal class StatusIconHider(
     /** 锁屏上状态栏图标要照常显示，不参与隐藏。 */
     private fun isKeyguardLocked(): Boolean =
         runCatching {
-            val app =
-                Class.forName("android.app.ActivityThread")
-                    .getMethod("currentApplication")
-                    .invoke(null) as? android.app.Application
-            app?.getSystemService(android.app.KeyguardManager::class.java)
+            OemReflection.currentApplicationContext()
+                ?.getSystemService(android.app.KeyguardManager::class.java)
                 ?.isKeyguardLocked == true
         }.getOrDefault(false)
 
@@ -1686,7 +1684,7 @@ internal class StatusIconHider(
                 root.rootView.resources.getIdentifier(
                     NET_SPEED_ID,
                     "id",
-                    "com.android.systemui",
+                    KnownPackages.SYSTEM_UI,
                 )
             }.getOrDefault(0)
         if (speedId != 0) {
@@ -1721,7 +1719,7 @@ internal class StatusIconHider(
         ) {
             lastApplyHiddenCount = hidden.size
             lastApplyCollapsed = collapsed
-            ModuleLog.debug("Free") { "HIDE_ICON_APPLY_n" + hidden.size + "_c" + collapsed }
+            ModuleLog.debug(ModuleLog.TAG) { "HIDE_ICON_APPLY_n" + hidden.size + "_c" + collapsed }
         }
     }
 
@@ -1863,7 +1861,7 @@ internal class StatusIconHider(
                 root.rootView.resources.getIdentifier(
                     "mobile_type_text",
                     "id",
-                    "com.android.systemui",
+                    KnownPackages.SYSTEM_UI,
                 )
             }.getOrDefault(0)
         if (typeId == 0) return
@@ -1963,7 +1961,7 @@ internal class StatusIconHider(
     private fun hideByAlpha(root: View, idName: String, key: String, collapsed: Boolean) {
         val id =
             runCatching {
-                root.rootView.resources.getIdentifier(idName, "id", "com.android.systemui")
+                root.rootView.resources.getIdentifier(idName, "id", KnownPackages.SYSTEM_UI)
             }.getOrDefault(0)
         if (id == 0) return
         val view = runCatching { root.rootView.findViewById<View>(id) }.getOrNull() ?: return
@@ -1986,7 +1984,7 @@ internal class StatusIconHider(
     private fun hideByIdVisibility(root: View, idName: String, key: String, collapsed: Boolean) {
         val id =
             runCatching {
-                root.rootView.resources.getIdentifier(idName, "id", "com.android.systemui")
+                root.rootView.resources.getIdentifier(idName, "id", KnownPackages.SYSTEM_UI)
             }.getOrDefault(0)
         if (id == 0) return
         val view = runCatching { root.rootView.findViewById<View>(id) }.getOrNull() ?: return
@@ -2049,7 +2047,7 @@ internal class StatusIconHider(
     private fun hideById(root: View, idName: String, key: String, collapsed: Boolean) {
         val id =
             runCatching {
-                root.rootView.resources.getIdentifier(idName, "id", "com.android.systemui")
+                root.rootView.resources.getIdentifier(idName, "id", KnownPackages.SYSTEM_UI)
             }.getOrDefault(0)
         if (id == 0) return
         val view = runCatching { root.rootView.findViewById<View>(id) }.getOrNull()

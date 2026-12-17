@@ -17,7 +17,7 @@ import io.github.hoerire.free.log.ModuleLog
  * 模块跑在 system_server 内，持有 `MANAGE_APP_OPS_MODES`；`setMode` 是系统接口，走反射。
  */
 internal object ScreenIdentifyAppOps {
-    private const val TAG = "Free"
+    private const val TAG = ModuleLog.TAG
     private const val OP_RUN_ANY_IN_BACKGROUND = "android:run_any_in_background"
 
     /** 开机给识屏宿主保底一次（保持原有诊断码不变）。 */

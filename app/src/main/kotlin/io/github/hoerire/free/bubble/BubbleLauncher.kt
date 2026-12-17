@@ -10,7 +10,10 @@ import android.os.Process
 import android.os.SystemClock
 import android.os.UserHandle
 import android.provider.Settings
+import io.github.hoerire.free.config.KnownPackages
 import io.github.hoerire.free.config.ModulePreferences
+import io.github.hoerire.free.hook.OemReflection
+import io.github.hoerire.free.platform.coloros.OplusZoomWindow
 
 /**
  * 按身份打开通知对应的实例。
@@ -212,24 +215,12 @@ internal class BubbleLauncher(
             // 注意：这里**不加** cached_userId / SKIP_CHOOSER。
             // 这两个标记会让 ROM 跳过解析器并选「默认实例」（= 主应用）；
             // 分身身份只靠 startZoomWindow 的第三个参数 userId 传下去。
-            val managerClass = Class.forName(ZOOM_MANAGER_CLASS)
-            val manager = managerClass.getMethod("getInstance").invoke(null) ?: return false
-            val method =
-                managerClass.getMethod(
-                    "startZoomWindow",
-                    Intent::class.java,
-                    Bundle::class.java,
-                    Int::class.javaPrimitiveType,
-                    String::class.java,
-                )
             val options =
                 Bundle().apply {
-                    putInt("android.activity.launchDisplayId", 0)
-                    putInt("extra_window_mode", 100)
+                    putInt(OplusZoomWindow.EXTRA_LAUNCH_DISPLAY_ID, 0)
+                    putInt(OplusZoomWindow.EXTRA_WINDOW_MODE, OplusZoomWindow.WINDOW_MODE_ZOOM)
                 }
-            val result =
-                method.invoke(manager, intent, options, identity.userId, ZOOM_CALLER) as? Int
-            if (result != null && result >= 0) {
+            if (OplusZoomWindow.start(intent, options, identity.userId, ZOOM_CALLER)) {
                 logger("BUBBLE_OPEN_ZOOM_WINDOW_" + identity.whitelistKey, null)
                 true
             } else {
@@ -309,16 +300,7 @@ internal class BubbleLauncher(
 
     private fun contextForUser(userId: Int): Context {
         if (userId <= 0) return context
-        return runCatching {
-            val method =
-                Context::class.java.getMethod(
-                    "createContextAsUser",
-                    UserHandle::class.java,
-                    Int::class.javaPrimitiveType,
-                )
-            method.apply { isAccessible = true }
-            method.invoke(context, userOf(userId), 0) as? Context
-        }.getOrNull().also {
+        return OemReflection.contextAsUser(context, userOf(userId)).also {
             logger("BUBBLE_CONTEXT_U" + userId + "_" + (it != null), null)
         } ?: context
     }
@@ -343,10 +325,9 @@ internal class BubbleLauncher(
     }
 
     private companion object {
-        const val MULTI_APP_CACHED_USER_ID_EXTRA = "oplus.intent.extra.cached_userId"
+        const val MULTI_APP_CACHED_USER_ID_EXTRA = OplusZoomWindow.EXTRA_CACHED_USER_ID
         const val PER_USER_RANGE = 100000
-        const val ZOOM_MANAGER_CLASS = "com.oplus.zoomwindow.OplusZoomWindowManager"
         /** 系统侧边栏：ROM 的 zoom 入口只认这个调用方。 */
-        const val ZOOM_CALLER = "com.coloros.smartsidebar"
+        const val ZOOM_CALLER = KnownPackages.SIDEBAR
     }
 }

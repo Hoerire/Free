@@ -334,7 +334,7 @@ internal class CornerRadialOverlayView(
         fingerY.floatValue = y
          radialImages.value = catalog.radialApps.map(::RadialImage)
         // 诊断：「更多」圆盘这次按图标内容占比画到多少（主题图标带内边距时会小于 100）。
-        io.github.hoerire.free.log.ModuleLog.debug("Free") {
+        io.github.hoerire.free.log.ModuleLog.debug(io.github.hoerire.free.log.ModuleLog.TAG) {
             "RADIAL_MORE_PLATE_PCT_" + (morePlateScale() * 100f).roundToInt()
         }
         panelImages = catalog.panelApps.associate { entry -> entry.target to entry.icon.asImageBitmap() }

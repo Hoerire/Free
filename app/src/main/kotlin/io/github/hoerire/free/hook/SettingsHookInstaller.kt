@@ -6,6 +6,7 @@ import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import io.github.hoerire.free.config.KnownPackages
 
 /**
  * 系统设置首页入口。
@@ -319,8 +320,8 @@ internal class SettingsHookInstaller(
 
         /** 自由浮窗的操作引导页：点「操作教程」进入，hook 其 onCreate 改道。 */
         const val OPERATION_ACTIVITY_CLASS = "com.oplus.flexibletask.setting.OperationActivity"
-        const val MODULE_PACKAGE = "io.github.hoerire.free"
-        const val MODULE_ACTIVITY_CLASS = "io.github.hoerire.free.MainActivity"
+        const val MODULE_PACKAGE = KnownPackages.MODULE
+        const val MODULE_ACTIVITY_CLASS = "$MODULE_PACKAGE.MainActivity"
         /** 自由浮窗设置页的偏好 Fragment（com.oplus.pscanvas，独立实现）。 */
         const val ZOOM_SETTING_FRAGMENT = "com.oplus.flexibletask.setting.fragment.SettingFragment"
         /** pscanvas 侧的老版偏好 Fragment 基类（android.app.Fragment 系）。 */

@@ -6,8 +6,10 @@ import android.os.Bundle
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.hoerire.free.config.CallNotificationGuard
+import io.github.hoerire.free.config.KnownPackages
 import io.github.hoerire.free.config.ZoomScenario
 import io.github.hoerire.free.log.ModuleLog
+import io.github.hoerire.free.platform.coloros.OplusZoomWindow
 import io.github.hoerire.free.hook.OemReflection
 
 /**
@@ -111,7 +113,7 @@ internal class NotifBundleHook(
         val dropped = dropRemoteTransition(bundle)
 
         bundle.putInt(KEY_EXTRA_WINDOW_MODE, VALUE_FREEFORM)
-        bundle.putInt(KEY_ZOOM_LAUNCH_FLAGS, 5)
+        bundle.putInt(KEY_ZOOM_LAUNCH_FLAGS, VALUE_ZOOM_LAUNCH_FLAGS)
         bundle.putInt(KEY_LAUNCH_SCENARIO, 1)
         bundle.putInt(KEY_WINDOWING_MODE, VALUE_FREEFORM)
 
@@ -280,16 +282,19 @@ internal class NotifBundleHook(
     }
 
     private companion object {
-        const val TAG = "Free"
+        const val TAG = ModuleLog.TAG
         const val METHOD_NAME = "setNotificationTypeStarterLog"
         const val HEADS_UP_CLASS =
             "com.android.systemui.statusbar.notification.headsup.HeadsUpManagerImpl"
-        const val KEY_EXTRA_WINDOW_MODE = "extra_window_mode"
-        const val KEY_ZOOM_LAUNCH_FLAGS = "android:activity.mZoomLaunchFlags"
-        const val KEY_LAUNCH_SCENARIO = "androidx.activity.LaunchScenario"
-        const val KEY_WINDOWING_MODE = "android:activity.windowingMode"
-        const val VALUE_FREEFORM = 100
-        val SKIP_PACKAGES = setOf("com.android.systemui", "android")
+        const val KEY_EXTRA_WINDOW_MODE = OplusZoomWindow.EXTRA_WINDOW_MODE
+        const val KEY_ZOOM_LAUNCH_FLAGS = OplusZoomWindow.EXTRA_ZOOM_LAUNCH_FLAGS
+
+        /** 通知点击走的是带 zoomFlags=5 的自由窗参数，与普通启动的 0 不同。 */
+        const val VALUE_ZOOM_LAUNCH_FLAGS = 5
+        const val KEY_LAUNCH_SCENARIO = OplusZoomWindow.EXTRA_LAUNCH_SCENARIO
+        const val KEY_WINDOWING_MODE = OplusZoomWindow.EXTRA_WINDOWING_MODE
+        const val VALUE_FREEFORM = OplusZoomWindow.WINDOW_MODE_ZOOM
+        val SKIP_PACKAGES = setOf(KnownPackages.SYSTEM_UI, KnownPackages.ANDROID)
         val CANDIDATES = listOf(
             "com.oplus.systemui.statusbar.phone.OplusStatusBarNotificationActivityStarterExImpl",
             "com.android.systemui.statusbar.phone.OplusStatusBarNotificationActivityStarterExImpl",

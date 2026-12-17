@@ -7,6 +7,7 @@ import android.content.pm.ApplicationInfo
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
+import io.github.hoerire.free.config.ColorOsSystemSettings
 
 /**
  * 显示环境的统一判定：前台应用、锁屏、息屏、游戏模式。
@@ -133,6 +134,6 @@ internal class BubbleEnvironmentGate(context: Context) {
         private const val LOCKED_TTL_MS = 200L
 
         /** ColorOS 游戏模式开关；游戏空间内为 1。 */
-        private const val GAME_MODE_KEY = "debug_gamemode_value"
+        private const val GAME_MODE_KEY = ColorOsSystemSettings.GAME_MODE
     }
 }

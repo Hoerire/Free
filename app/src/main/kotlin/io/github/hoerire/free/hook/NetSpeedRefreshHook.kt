@@ -325,12 +325,12 @@ internal class NetSpeedRefreshHook(
             if (!noViewLogged) {
                 noViewLogged = true
                 // 不是错误：用户可能没在系统设置里打开网速显示（本功能不创建图标）。
-                ModuleLog.debug("Free") { "NET_SPEED_NO_VIEW_n" + views.size }
+                ModuleLog.debug(ModuleLog.TAG) { "NET_SPEED_NO_VIEW_n" + views.size }
             }
         } else {
             noViewLogged = false
         }
-        ModuleLog.debug("Free") {
+        ModuleLog.debug(ModuleLog.TAG) {
             "NET_SPEED_TICK_s" + speedBps + "_n" + views.size + "_a" + applied +
                 "_sh" + visibleCount() +
                 "_v" + views.keys.count { it.visibility == View.VISIBLE } +
@@ -476,7 +476,7 @@ internal class NetSpeedRefreshHook(
             if (params.width == maxCellWidth) {
                 params.width = original
                 view.layoutParams = params
-                ModuleLog.debug("Free") { "NET_SPEED_UNPIN_WIDTH_$original" }
+                ModuleLog.debug(ModuleLog.TAG) { "NET_SPEED_UNPIN_WIDTH_$original" }
             }
             return
         }
@@ -488,7 +488,7 @@ internal class NetSpeedRefreshHook(
         if (!pinnedWidths.containsKey(view)) pinnedWidths[view] = params.width
         params.width = maxCellWidth
         view.layoutParams = params
-        ModuleLog.debug("Free") { "NET_SPEED_PIN_WIDTH_$maxCellWidth" }
+        ModuleLog.debug(ModuleLog.TAG) { "NET_SPEED_PIN_WIDTH_$maxCellWidth" }
     }
 
     /** 关闭网速刷新时把所有钉过的宽度还原（原厂会按自己的布局重新量）。 */

@@ -231,28 +231,20 @@ internal class ColorOsEntryCatalog(
     /** 小窗启动参数，逐项对齐原生侧边栏（不传 windowingMode，见 ColorOsFreeformLauncher）。 */
     private fun zoomOptions(): Bundle = Bundle().apply {
         runCatching { ActivityOptions.makeBasic().toBundle() }.getOrNull()?.let(::putAll)
-        putInt("android:activity.mZoomLaunchFlags", 0)
-        putInt("android.activity.launchDisplayId", 0)
-        putInt("android.activity.splashScreenStyle", 1)
-        putInt("extra_window_mode", 100)
+        putInt(OplusZoomWindow.EXTRA_ZOOM_LAUNCH_FLAGS, 0)
+        putInt(OplusZoomWindow.EXTRA_LAUNCH_DISPLAY_ID, 0)
+        putInt(OplusZoomWindow.EXTRA_SPLASH_SCREEN_STYLE, 1)
+        putInt(OplusZoomWindow.EXTRA_WINDOW_MODE, OplusZoomWindow.WINDOW_MODE_ZOOM)
     }
 
     /**
      * 厂商平台服务入口：`startZoomWindow(Intent, Bundle, userId, callingPackage)`，返回码 <0 即失败。
      * 这是 ColorOS 框架服务 API（不在 SmartSideBar APK dex 内），作为平台契约保留。
      */
-    private fun startZoomWindow(intent: Intent, userId: Int): Boolean = runCatching {
-        val managerClass = Class.forName("com.oplus.zoomwindow.OplusZoomWindowManager")
-        val instance = managerClass.getMethod("getInstance").invoke(null) ?: return@runCatching false
-        val result = managerClass.getMethod(
-            "startZoomWindow",
-            Intent::class.java,
-            Bundle::class.java,
-            Int::class.javaPrimitiveType,
-            String::class.java,
-        ).invoke(instance, intent, zoomOptions(), userId, context.packageName) as? Int
-        result != null && result >= 0
-    }.getOrDefault(false)
+    private fun startZoomWindow(intent: Intent, userId: Int): Boolean =
+        runCatching {
+            OplusZoomWindow.start(intent, zoomOptions(), userId, context.packageName)
+        }.getOrDefault(false)
 
     /** 按目标用户解析启动组件；取不到时退回「只给包名」。 */
     private fun resolveCloneComponent(packageName: String, user: UserHandle): ComponentName? =

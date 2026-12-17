@@ -93,7 +93,7 @@ internal class EdgeDragFullScreenHook(
                     val edge = ((EDGE_DP * density) / scale).toInt()
                     if (x <= edge || x >= width - edge) {
                         if (io.github.hoerire.free.log.VerboseLog.enabled) {
-                            ModuleLog.debug("Free") {
+                            ModuleLog.debug(ModuleLog.TAG) {
                                 "EDGE_DRAG_FLAG_x" + x + "_y" + y + "_w" + width + "_h" + height
                             }
                         }
@@ -157,7 +157,7 @@ internal class EdgeDragFullScreenHook(
                         hit = true
                     }
                     if (io.github.hoerire.free.log.VerboseLog.enabled) {
-                        ModuleLog.debug("Free") {
+                        ModuleLog.debug(ModuleLog.TAG) {
                             "EDGE_DRAG_EVAL_x" + point.x + "_sx" + startX + "_w" + width +
                                 "_m" + movedOut.toInt() + "_hit" + (if (hit) 1 else 0)
                         }
@@ -212,7 +212,7 @@ internal class EdgeDragFullScreenHook(
                             android.graphics.Region.Op.UNION,
                         )
                         if (io.github.hoerire.free.log.VerboseLog.enabled) {
-                            ModuleLog.debug("Free") {
+                            ModuleLog.debug(ModuleLog.TAG) {
                                 "EDGE_DRAG_REGION_w" + width + "_h" + height + "_band" + band
                             }
                         }

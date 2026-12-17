@@ -47,7 +47,7 @@ internal object CallNotificationGuard {
             "com.android.dialer",
             "com.google.android.dialer",
             "com.android.settings",
-            "com.android.systemui",
+            KnownPackages.SYSTEM_UI,
             "com.android.deskclock",
             "com.coloros.alarmclock",
             "com.oplus.alarmclock",

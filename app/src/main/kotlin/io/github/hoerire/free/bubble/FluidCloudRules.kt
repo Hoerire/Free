@@ -1,6 +1,7 @@
 package io.github.hoerire.free.bubble
 
 import java.util.Locale
+import io.github.hoerire.free.config.KnownPackages
 
 /**
  * 流体云候选视图的纯判定规则（不依赖 Android View，可在 JVM 单测里直接验证）。
@@ -21,7 +22,7 @@ internal object FluidCloudRules {
     /** 这些名字代表承载流体云的布局容器/占位，不是胶囊本体。 */
     private val CONTAINER_KEYWORDS = listOf("container", "fake", "stub")
 
-    private const val OWN_PACKAGE = "io.github.hoerire.free"
+    private const val OWN_PACKAGE = KnownPackages.MODULE
 
     /** 与检测器里“忽略几乎透明视图”的阈值保持一致。 */
     const val MIN_VISIBLE_ALPHA = 0.05f

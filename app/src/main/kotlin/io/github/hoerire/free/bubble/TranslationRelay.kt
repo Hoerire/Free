@@ -8,6 +8,8 @@ import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import io.github.hoerire.free.config.KnownPackages
+import io.github.hoerire.free.platform.coloros.ToolLaunchPolicy
 
 /**
  * 屏幕翻译的系统侧代启。
@@ -71,9 +73,9 @@ internal class TranslationRelay(private val context: Context) {
     internal companion object {
         const val ACTION_REQUEST = "io.github.hoerire.free.action.START_SCREEN_TRANSLATION"
         const val EXTRA_REQUESTER = "requester"
-        const val REQUESTER_PACKAGE = "io.github.hoerire.free"
+        const val REQUESTER_PACKAGE = KnownPackages.MODULE
 
-        private const val ACTION_TRANSLATE = "oplus.intent.action.GLOBAL_TRANSLATION"
+        private const val ACTION_TRANSLATE = ToolLaunchPolicy.ACTION_GLOBAL_TRANSLATION
         private const val ACTION_EXIT = "oplus.intent.action.GLOBAL_TRANSLATION_EXIT"
         private const val RESTART_DELAY_MS = 350L
     }

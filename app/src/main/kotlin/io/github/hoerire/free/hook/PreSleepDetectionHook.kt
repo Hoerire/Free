@@ -166,13 +166,7 @@ internal class PreSleepDetectionHook(
     }
 
     /** system_server 里没有现成 Context，ActivityThread 的系统上下文是唯一稳定来源。 */
-    private fun systemContext(): Context? =
-        runCatching {
-            val threadClass = Class.forName("android.app.ActivityThread")
-            val thread = threadClass.getDeclaredMethod("currentActivityThread").invoke(null)
-                ?: return null
-            threadClass.getDeclaredMethod("getSystemContext").invoke(thread) as? Context
-        }.getOrNull()
+    private fun systemContext(): Context? = OemReflection.systemContext()
 
     private companion object {
         /** 用户活动汇总里的 DIMMED 位。 */

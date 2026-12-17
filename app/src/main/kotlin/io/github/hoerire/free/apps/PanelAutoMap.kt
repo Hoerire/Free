@@ -206,88 +206,22 @@ internal fun panelClassName(descriptor: String?): String? {
 
 internal object PanelAutoMap {
     private const val TAG = "FreePanelAutoMap"
-    private const val MAX_DEX_BYTES = 128 * 1024 * 1024
-    private const val MAX_DEX_FILES = 32
+    private const val MAX_DEX_BYTES = DexAutoMapConstants.MAX_DEX_BYTES
+    private const val MAX_DEX_FILES = DexAutoMapConstants.MAX_DEX_FILES
 
-    private const val DESC_CONTEXT = "Landroid/content/Context;"
+    private const val DESC_CONTEXT = DexAutoMapConstants.DESC_CONTEXT
     private const val DESC_VIEW_GROUP = "Landroid/view/ViewGroup;"
     private const val DESC_LIST = "Ljava/util/List;"
-    private const val DESC_STRING = "Ljava/lang/String;"
+    private const val DESC_STRING = DexAutoMapConstants.DESC_STRING
     private const val DESC_CHAR_SEQUENCE = "Ljava/lang/CharSequence;"
     private const val DESC_KEY_EVENT = "Landroid/view/KeyEvent;"
-    private const val DESC_OBJECT = "Ljava/lang/Object;"
+    private const val DESC_OBJECT = DexAutoMapConstants.DESC_OBJECT
     private const val DESC_Z = "Z"
 
-    private val COLLECTION_TYPES =
-        setOf(
-            "Ljava/util/List;",
-            "Ljava/util/Collection;",
-            "Ljava/util/concurrent/CopyOnWriteArrayList;",
-            "Ljava/util/ArrayList;",
-        )
-
-    private val PARCEL_SEMANTICS =
-        listOf(
-            "alias",
-            "label",
-            "iconRes",
-            "lottieAsset",
-            "lottieNight",
-            "lottieScale",
-            "type",
-            "pkg",
-            "activity",
-            "recommendOrder",
-            "category",
-            "isZoomWindow",
-            "isHidden",
-            "mutiUserId",
-            "isZoomCloneEnable",
-            "intentString",
-            "lastVisibleTimeMs",
-        )
-
-    private val PARCEL_TYPES =
-        listOf(
-            "Ljava/lang/String;",
-            "Ljava/lang/String;",
-            "I",
-            "Ljava/lang/String;",
-            "Ljava/lang/String;",
-            "F",
-            "I",
-            "Ljava/lang/String;",
-            "Ljava/lang/String;",
-            "J",
-            "I",
-            "Z",
-            "Z",
-            "I",
-            "Z",
-            "Ljava/lang/String;",
-            "J",
-        )
-
-    private val INSN_WIDTH: IntArray = IntArray(256) { 1 }.also { width ->
-        intArrayOf(
-            0x02, 0x05, 0x08, 0x13, 0x15, 0x16, 0x19, 0x1a, 0x1c, 0x1f,
-            0x20, 0x22, 0x23, 0x29, 0x2d, 0x2e, 0x2f, 0x30, 0x31,
-        ).forEach { width[it] = 2 }
-        for (op in 0x32..0x3d) width[op] = 2
-        for (op in 0x44..0x6d) width[op] = 2
-        for (op in 0xd0..0xe2) width[op] = 2
-        for (op in 0x6e..0x72) width[op] = 3
-        for (op in 0x74..0x78) width[op] = 3
-        intArrayOf(0x03, 0x06, 0x09, 0x14, 0x17, 0x1b, 0x24, 0x25, 0x26, 0x2a, 0x2b, 0x2c)
-            .forEach { width[it] = 3 }
-        width[0x18] = 5
-        width[0xfa] = 4
-        width[0xfb] = 4
-        width[0xfc] = 3
-        width[0xfd] = 3
-        width[0xfe] = 2
-        width[0xff] = 2
-    }
+    private val COLLECTION_TYPES = DexAutoMapConstants.COLLECTION_TYPES
+    private val PARCEL_SEMANTICS = DexAutoMapConstants.PARCEL_SEMANTICS
+    private val PARCEL_TYPES = DexAutoMapConstants.PARCEL_TYPES
+    private val INSN_WIDTH = DexAutoMapConstants.INSN_WIDTH
 
     @Volatile
     private var cached: PanelAutoMapResult? = null
@@ -534,8 +468,8 @@ internal object PanelAutoMap {
         ZipFile(File(path)).use { zip ->
             val entries =
                 zip.entries().asSequence()
-                    .filter { entry -> !entry.isDirectory && DEX_ENTRY.matches(entry.name) }
-                    .sortedBy { entry -> dexOrder(entry.name) }
+                    .filter { entry -> !entry.isDirectory && DexAutoMapConstants.DEX_ENTRY.matches(entry.name) }
+                    .sortedBy { entry -> DexAutoMapConstants.dexOrder(entry.name) }
                     .take(MAX_DEX_FILES)
                     .toList()
             for (entry in entries) {
@@ -556,9 +490,6 @@ internal object PanelAutoMap {
         }
         return result
     }
-
-    private fun dexOrder(name: String): Int =
-        if (name == "classes.dex") 1 else name.removePrefix("classes").removeSuffix(".dex").toIntOrNull() ?: Int.MAX_VALUE
 
     private fun parseDex(data: ByteArray): List<DClass> {
         if (data.size < 112) throw AutoMapException("BAD_DEX")
@@ -2569,5 +2500,4 @@ internal object PanelAutoMap {
         }
     }
 
-    private val DEX_ENTRY = Regex("^classes\\d*\\.dex$")
 }

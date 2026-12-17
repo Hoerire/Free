@@ -16,6 +16,7 @@ import io.github.hoerire.free.hook.SystemUiHookInstaller
 import io.github.hoerire.free.log.InstallReport
 import io.github.hoerire.free.log.LogMirror
 import io.github.hoerire.free.log.ModuleLog
+import io.github.hoerire.free.config.KnownPackages
 
 /** libxposed API 102 的入口点；手势、窗口与厂商接口各有专门实现，这里只做装配。 */
 class ModuleMain : XposedModule() {
@@ -47,7 +48,7 @@ class ModuleMain : XposedModule() {
         // 所有作用域进程统一走本地诊断日志：不再把日志写入 LSPosed 日志。
         io.github.hoerire.free.settings.ModuleRuntime.module = this
         io.github.hoerire.free.settings.HookRuntimeFlag.active = true
-        io.github.hoerire.free.log.ModuleLog.debug("Free") {
+        io.github.hoerire.free.log.ModuleLog.debug(io.github.hoerire.free.log.ModuleLog.TAG) {
             "MODULE_LOG_ATTACHED_" + LogTag.of(param.processName)
         }
 
@@ -71,7 +72,7 @@ class ModuleMain : XposedModule() {
         configuration?.snapshot?.let { settings ->
             // 配置摘要仅在诊断模式开启时输出，
             // 每个进程只留一条安装汇总（见 InstallReport）。
-            io.github.hoerire.free.log.ModuleLog.debug("Free") {
+            io.github.hoerire.free.log.ModuleLog.debug(io.github.hoerire.free.log.ModuleLog.TAG) {
                 "MODULE_CONFIG_READY_" + LogTag.of(processName) +
                     "_en" + settings.enabled +
                     "_zcount" + settings.zoomMaxWindowCount +
@@ -278,14 +279,14 @@ class ModuleMain : XposedModule() {
     }
 
     private companion object {
-        const val PROCESS_SYSTEM_UI = "com.android.systemui"
-        const val PROCESS_LAUNCHER = "com.android.launcher"
+        const val PROCESS_SYSTEM_UI = KnownPackages.SYSTEM_UI
+        const val PROCESS_LAUNCHER = KnownPackages.LAUNCHER
 
         /**
          * 自由浮窗的设置页独立成包（辅助与关怀 > 自由浮窗 的宿主），
          * 入口注入与偏好树转储都挂在这个进程，不再依赖设置应用。
          */
-        const val PROCESS_ZOOM_SETTINGS = "com.oplus.pscanvas"
+        const val PROCESS_ZOOM_SETTINGS = KnownPackages.ZOOM_SETTINGS
 
         /** 安装收尾的汇总点：等异步安装（dex 解析、systemReady 等）落定后再统计。 */
         const val INSTALL_REPORT_SETTLE_MS = 10_000L

@@ -62,45 +62,11 @@ internal object MonoIconLogic {
     /**
      * 手绘 / 描摹字形 / 软件更新字形使用的包名（仅用于集中登记与核对）。
      *
-     * 字形数据本身仍维护在 NotificationIconOverrides 中（GLYPHS / TRACED_GLYPHS /
-     * SOFTWARE_UPDATE_PACKAGES），本表只是便于在一处查看所有按包名适配的应用；
-     * 增删字形时请同步更新这里，避免漏登记。
+     * 包名唯一来源是 [NotificationIconPackages.HAND_DRAWN_PACKAGES]；字形数据本身仍维护在
+     * NotificationIconOverrides 中（GLYPHS / TRACED_GLYPHS / SOFTWARE_UPDATE_PACKAGES），
+     * 增删字形时只改包名表与 NotificationIconOverrides，本表自动跟随。
      */
-    val HAND_DRAWN_PACKAGES: Set<String> =
-        setOf(
-            // 短信
-            "com.android.mms",
-            "com.android.messaging",
-            "com.google.android.apps.messaging",
-            // 一加社区
-            "com.oneplus.member",
-            "com.oneplus.community",
-            // CC 加速器
-            "cn.ccspeed.hw",
-            // 应用商店
-            "com.heytap.market",
-            "com.oppo.market",
-            // 时钟
-            "com.coloros.alarmclock",
-            "com.oplus.alarmclock",
-            "com.android.deskclock",
-            "com.google.android.deskclock",
-            // 淘宝
-            "com.taobao.taobao",
-            // 天气
-            "com.coloros.weather2",
-            "com.coloros.weather",
-            "com.oplus.weather",
-            // 软件更新
-            "com.oplus.ota",
-            "com.oplus.romupdate",
-            "com.oplus.cota",
-            // 描摹字形：京东 / 美团外卖 / 支付宝 / FinShell 钱包
-            "com.jingdong.app.mall",
-            "com.sankuai.meituan.takeoutnew",
-            "com.eg.android.AlipayGphone",
-            "com.finshell.wallet",
-        )
+    val HAND_DRAWN_PACKAGES: Set<String> = NotificationIconPackages.HAND_DRAWN_PACKAGES
 
     /**
      * 所有按包名适配的应用包名总表（供核对/排查/单测使用，不参与运行时判断）。

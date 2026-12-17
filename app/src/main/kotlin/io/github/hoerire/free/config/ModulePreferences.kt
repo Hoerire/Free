@@ -43,7 +43,7 @@ internal object ModulePreferences {
     const val EXTRA_RECENT_PACKAGES = "recent_packages"
 
     /** 侧边栏应用：接收上面的最近任务推送。 */
-    const val SIDEBAR_PACKAGE = "com.coloros.smartsidebar"
+    const val SIDEBAR_PACKAGE = KnownPackages.SIDEBAR
     const val EXTRA_PINNED_TARGETS = "pinned_targets"
     const val EXTRA_PINS_SAVED = "pins_saved"
     const val EXTRA_MODULE_ENABLED = "module_enabled"

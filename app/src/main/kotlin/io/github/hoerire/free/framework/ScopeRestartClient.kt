@@ -122,7 +122,7 @@ internal class ScopeRestartClient(private val context: Context) {
                 context.startActivity(intent)
             }
             .onSuccess {
-                ModuleLog.debug("Free") {
+                ModuleLog.debug(ModuleLog.TAG) {
                     "SYSTEM_UI_HELPER_STARTED_" + component.className
                 }
             }

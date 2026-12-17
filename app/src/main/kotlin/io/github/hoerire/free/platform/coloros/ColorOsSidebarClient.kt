@@ -34,6 +34,7 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import io.github.hoerire.free.config.ColorOsSystemSettings
 
 private typealias OpenGate = () -> Boolean
 private typealias ResultSink = (ColorOsSidebarClient.Outcome) -> Unit
@@ -676,7 +677,7 @@ internal class ColorOsSidebarClient(
     }
 
     private companion object {
-        const val EDGE_PANEL_TOGGLE = "edge_panel_toggle"
+        const val EDGE_PANEL_TOGGLE = ColorOsSystemSettings.EDGE_PANEL_TOGGLE
         const val FAILURE_LOG_INTERVAL_MS = 5_000L
         const val CONFIRMED_MAX_ATTEMPTS = 5
         const val NATIVE_CONFIRMED_KEY = "free_more_panel_native_confirmed_v1"

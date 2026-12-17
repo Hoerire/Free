@@ -475,7 +475,7 @@ internal class FlexibleWindowLimitHook(
     private fun shortName(className: String): String = className.substringAfterLast('.')
 
     private companion object {
-        const val TAG = "Free"
+        const val TAG = ModuleLog.TAG
         const val MANAGER_CLASS = OemClasses.FLEXIBLE_WINDOW_SERVICE
         const val CONTROLLER_CLASS = OemClasses.FLEXIBLE_TASK_CONTROLLER
         const val UTILS_CLASS = "com.android.server.wm.FlexibleWindowUtils"

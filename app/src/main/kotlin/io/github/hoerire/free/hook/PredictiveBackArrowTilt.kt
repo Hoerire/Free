@@ -78,7 +78,7 @@ internal object PredictiveBackArrowTilt {
     fun drawTilted(view: View, canvas: Canvas): Boolean {
         val tilt = frame()
         if (loggedFrames.add((tilt / 5f).toInt() * 5f)) {
-            ModuleLog.debug("Free") { "PREDICTIVE_BACK_TILT_FRAME_" + tilt.toInt() }
+            ModuleLog.debug(ModuleLog.TAG) { "PREDICTIVE_BACK_TILT_FRAME_" + tilt.toInt() }
         }
         return runCatching {
             val edge = pos(view, "backgroundEdgeCornerRadius") ?: return false
@@ -95,7 +95,7 @@ internal object PredictiveBackArrowTilt {
             val arrowHeight = pos(view, "arrowHeight") ?: return false
             val isLeftPanel = OemReflection.readField(view, "isLeftPanel") as? Boolean ?: return false
             if (loggedSides.add("panel" + isLeftPanel)) {
-                ModuleLog.debug("Free") {
+                ModuleLog.debug(ModuleLog.TAG) {
                     "PREDICTIVE_BACK_TILT_PANEL_" + (if (isLeftPanel) "left" else "right")
                 }
             }
@@ -154,7 +154,7 @@ internal object PredictiveBackArrowTilt {
             }
             true
         }.getOrElse {
-            ModuleLog.debug("Free") { "PREDICTIVE_BACK_TILT_DRAW_FAILED " + it }
+            ModuleLog.debug(ModuleLog.TAG) { "PREDICTIVE_BACK_TILT_DRAW_FAILED " + it }
             false
         }
     }
@@ -221,7 +221,7 @@ internal object PredictiveBackArrowTilt {
                 val mirror = basePointsRight != wantRight
                 mirrored = mirror
                 if (loggedSides.add("vendor" + position)) {
-                    ModuleLog.debug("Free") {
+                    ModuleLog.debug(ModuleLog.TAG) {
                         "PREDICTIVE_BACK_TILT_VENDOR_SIDE_p" + position +
                             "_ld" + view.layoutDirection +
                             "_baseRight" + basePointsRight +
@@ -240,14 +240,14 @@ internal object PredictiveBackArrowTilt {
             }
             canvas.restore()
             if (loggedFrames.add((tilt / 5f).toInt() * 5f + 1000f + position * 100f)) {
-                ModuleLog.debug("Free") {
+                ModuleLog.debug(ModuleLog.TAG) {
                     "PREDICTIVE_BACK_TILT_VENDOR_" + tilt.toInt() + "_p" + position +
                         (if (mirrored) "_m" else "_n")
                 }
             }
             true
         }.getOrElse {
-            ModuleLog.debug("Free") { "PREDICTIVE_BACK_TILT_VENDOR_FAILED " + it }
+            ModuleLog.debug(ModuleLog.TAG) { "PREDICTIVE_BACK_TILT_VENDOR_FAILED " + it }
             false
         }
     }

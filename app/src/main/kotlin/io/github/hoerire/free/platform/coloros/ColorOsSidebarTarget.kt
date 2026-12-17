@@ -5,10 +5,11 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import io.github.hoerire.free.log.ModuleLog
+import io.github.hoerire.free.config.KnownPackages
 
 /** 这里只校验系统包身份与组件权限；能不能用还要看宿主接口与 DexKit 查询结果。 */
 internal object ColorOsSidebarTarget {
-    const val PACKAGE_NAME = "com.coloros.smartsidebar"
+    const val PACKAGE_NAME = KnownPackages.SIDEBAR
     const val PROCESS_NAME = "$PACKAGE_NAME:ui"
     const val SERVICE_CLASS = "com.oplus.smartsidebar.panelview.edgepanel.UIService"
     const val BIND_ACTION = "io.github.hoerire.free.action.BIND_ALL_APPS_V1"

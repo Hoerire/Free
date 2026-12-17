@@ -15,6 +15,9 @@ import android.util.Log
  * 安装阶段：成功项不逐条打印，由 [InstallReport] 汇总成一行数量。
  */
 internal object ModuleLog {
+    /** 模块统一的 logcat 标签。 */
+    const val TAG = "Free"
+
     /** 仅由应用进程注入本地出口；Hook 进程不注入，日志退回 android.util.Log。 */
     @Volatile
     private var sink: ((priority: Int, code: String, throwable: Throwable?) -> Unit)? = null
@@ -123,7 +126,7 @@ internal object ModuleLog {
         if (target != null) {
             target(priority, code, throwable)
         } else {
-            Log.println(priority, "Free", code + (throwable?.let { " | " + it } ?: ""))
+            Log.println(priority, TAG, code + (throwable?.let { " | " + it } ?: ""))
         }
         if (LogPolicy.shouldStore(VerboseLog.enabled)) {
             try {

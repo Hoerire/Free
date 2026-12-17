@@ -1,0 +1,331 @@
+package io.github.hoerire.free.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.hoerire.free.R
+import io.github.hoerire.free.agreement.AgreementBlock
+import io.github.hoerire.free.agreement.AgreementGate
+import io.github.hoerire.free.agreement.AgreementText
+import io.github.hoerire.free.ui.component.FreeText
+import io.github.hoerire.free.ui.theme.FreeUI
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** 协议正文的加载状态。 */
+private sealed interface AgreementUiState {
+    data object Loading : AgreementUiState
+
+    data object Failed : AgreementUiState
+
+    data class Loaded(val blocks: List<AgreementBlock>) : AgreementUiState
+}
+
+/**
+ * 首次启动的用户协议页。
+ *
+ * 全屏展示（不进入主界面），协议正文来自 res/raw/user_agreement.txt：顶部标题、中部可滚动正文、
+ * 底部操作栏。正文必须滚动到最底部（带少量像素容错）后「同意并继续」才可用；在同意之前
+ * 点击返回与点击「不同意并退出」一样退出应用，不能绕过。
+ */
+@Composable
+internal fun UserAgreementScreen(
+    onAgree: () -> Unit,
+    onDecline: () -> Unit,
+) {
+    BackHandler(onBack = onDecline)
+
+    val context = LocalContext.current
+    var reloadToken by remember { mutableIntStateOf(0) }
+    val uiState by
+        produceState<AgreementUiState>(AgreementUiState.Loading, reloadToken) {
+            value = AgreementUiState.Loading
+            value =
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.resources
+                            .openRawResource(R.raw.user_agreement)
+                            .bufferedReader(Charsets.UTF_8)
+                            .use { reader -> AgreementText.parse(reader.readText()) }
+                    }.fold(
+                        onSuccess = { blocks ->
+                            if (blocks.isEmpty()) {
+                                AgreementUiState.Failed
+                            } else {
+                                AgreementUiState.Loaded(blocks)
+                            }
+                        },
+                        onFailure = { AgreementUiState.Failed },
+                    )
+                }
+        }
+    val loadedBlocks = (uiState as? AgreementUiState.Loaded)?.blocks
+
+    val colors = FreeUI.colors
+    val scrollState = rememberScrollState()
+    // 视口与正文的实际测量高度：据此自行算出最大滚动距离，避免正文尚未加载/测量时
+    // ScrollState.maxValue 仍为 0 被误判成「已经到底」。
+    var viewportHeight by remember { mutableIntStateOf(0) }
+    var contentHeight by remember { mutableIntStateOf(0) }
+    val canAgree by
+        remember(loadedBlocks) {
+            derivedStateOf {
+                AgreementGate.canAccept(
+                    contentLoaded = loadedBlocks != null && viewportHeight > 0 && contentHeight > 0,
+                    scrollOffsetPx = scrollState.value,
+                    maxScrollPx = (contentHeight - viewportHeight).coerceAtLeast(0),
+                    tolerancePx = AgreementGate.DEFAULT_BOTTOM_TOLERANCE_PX,
+                )
+            }
+        }
+
+    Column(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(colors.background)
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 12.dp),
+        ) {
+            FreeText(
+                text = stringResource(R.string.user_agreement_title),
+                style = FreeUI.textStyles.pageTitle,
+                color = colors.labelPrimary,
+                modifier = Modifier.semantics { heading() },
+            )
+            Spacer(Modifier.height(8.dp))
+            FreeText(
+                text = stringResource(R.string.user_agreement_subtitle),
+                style = FreeUI.textStyles.bodyS,
+                color = colors.labelSecondary,
+            )
+        }
+
+        Box(
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .onSizeChanged { viewportHeight = it.height },
+        ) {
+            when (val state = uiState) {
+                AgreementUiState.Loading -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        FreeText(
+                            text = stringResource(R.string.user_agreement_loading),
+                            style = FreeUI.textStyles.bodyM,
+                            color = colors.labelSecondary,
+                        )
+                    }
+                }
+                AgreementUiState.Failed -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.padding(horizontal = 24.dp),
+                        ) {
+                            FreeText(
+                                text = stringResource(R.string.user_agreement_load_failed),
+                                style = FreeUI.textStyles.bodyM,
+                                color = colors.labelSecondary,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            AgreementActionButton(
+                                text = stringResource(R.string.user_agreement_retry_action),
+                                onClick = { reloadToken += 1 },
+                                modifier = Modifier.width(140.dp),
+                            )
+                        }
+                    }
+                }
+                is AgreementUiState.Loaded -> {
+                    // 只把滚动偏移交给 derivedStateOf 读取：滚动时不会逐帧重组整页内容。
+                    Column(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(scrollState)
+                                .onSizeChanged { contentHeight = it.height }
+                                .padding(horizontal = 24.dp),
+                    ) {
+                        state.blocks.forEach { block -> AgreementBlockView(block) }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
+            }
+        }
+
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 12.dp),
+        ) {
+            if (loadedBlocks != null && !canAgree) {
+                FreeText(
+                    text = stringResource(R.string.user_agreement_scroll_hint),
+                    style = FreeUI.textStyles.bodyS,
+                    color = colors.labelSecondary,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    textAlign = TextAlign.Center,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                AgreementActionButton(
+                    text = stringResource(R.string.user_agreement_decline_action),
+                    onClick = onDecline,
+                    modifier = Modifier.weight(1f),
+                )
+                AgreementActionButton(
+                    text = stringResource(R.string.user_agreement_agree_action),
+                    onClick = onAgree,
+                    modifier = Modifier.weight(1f),
+                    enabled = canAgree,
+                    primary = true,
+                    disabledStateDescription =
+                        stringResource(R.string.user_agreement_agree_disabled_a11y),
+                )
+            }
+        }
+    }
+}
+
+/** 协议页的一段：章节标题加粗并带段前距，正文按 15sp / 22sp 行高排版。 */
+@Composable
+private fun AgreementBlockView(block: AgreementBlock) {
+    val colors = FreeUI.colors
+    if (block.heading) {
+        Spacer(Modifier.height(14.dp))
+        FreeText(
+            text = block.text,
+            style = FreeUI.textStyles.rowTitle,
+            color = colors.labelPrimary,
+            modifier = Modifier.semantics { heading() },
+        )
+        Spacer(Modifier.height(8.dp))
+    } else {
+        FreeText(
+            text = block.text,
+            style = FreeUI.textStyles.bodyM,
+            color = colors.labelPrimary,
+            lineHeight = 22.sp,
+        )
+        Spacer(Modifier.height(10.dp))
+    }
+}
+
+/**
+ * 协议页操作按钮：等宽 48dp 高。「同意」主按钮禁用时整块转为灰色并带无障碍禁用语义，
+ * 与可用状态有明确区分。
+ */
+@Composable
+private fun AgreementActionButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    primary: Boolean = false,
+    disabledStateDescription: String? = null,
+) {
+    val colors = FreeUI.colors
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val background =
+        when {
+            primary && enabled -> colors.primary
+            primary -> colors.switchOff
+            else -> Color.Transparent
+        }
+    val pressedOverlay by
+        animateColorAsState(
+            targetValue =
+                when {
+                    !enabled || !pressed -> Color.Transparent
+                    primary -> colors.onPrimary.copy(alpha = 0.12f)
+                    else -> colors.labelPrimary.copy(alpha = 0.06f)
+                },
+            label = "agreement-button-press",
+        )
+    val contentColor =
+        when {
+            primary && enabled -> colors.onPrimary
+            primary -> colors.labelSecondary
+            enabled -> colors.labelSecondary
+            else -> colors.disabledNeutral
+        }
+    val lockedHint = disabledStateDescription.orEmpty()
+    Box(
+        modifier =
+            modifier
+                .height(48.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(background)
+                .background(pressedOverlay)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    enabled = enabled,
+                    role = Role.Button,
+                    onClick = onClick,
+                )
+                .semantics {
+                    if (!enabled) {
+                        disabled()
+                        if (lockedHint.isNotEmpty()) stateDescription = lockedHint
+                    }
+                },
+        contentAlignment = Alignment.Center,
+    ) {
+        FreeText(text = text, style = FreeUI.textStyles.bodyM, color = contentColor)
+    }
+}

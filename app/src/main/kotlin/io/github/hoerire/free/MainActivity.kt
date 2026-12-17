@@ -7,7 +7,13 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import io.github.hoerire.free.agreement.AgreementStore
 import io.github.hoerire.free.ui.FreeNavHost
+import io.github.hoerire.free.ui.UserAgreementScreen
 import io.github.hoerire.free.ui.theme.FreeTheme
 
 class MainActivity : ComponentActivity() {
@@ -48,13 +54,17 @@ class MainActivity : ComponentActivity() {
             val apps = appRepository.apps.collectAsState().value
             val appsLoading = appRepository.loading.collectAsState().value
             val update = updateChecker.state.collectAsState().value
+            // 用户协议只在从未同意过时展示；同意记录保存在应用私有的独立偏好文件中。
+            val agreementStore = remember { AgreementStore.from(applicationContext) }
+            var agreementAccepted by remember { mutableStateOf(!agreementStore.shouldShow()) }
             // 应用列表包含全部已安装应用，使没有桌面图标的组件也能加入排除名单。
             androidx.compose.runtime.LaunchedEffect(Unit) {
                 appRepository.refresh()
                 cloneCatalogRepository.refresh()
             }
             FreeTheme {
-                FreeNavHost(
+                if (agreementAccepted) {
+                    FreeNavHost(
                     stateFlow = repository.state,
                     appsFlow = appRepository.apps,
                     appsLoadingFlow = appRepository.loading,
@@ -131,7 +141,21 @@ class MainActivity : ComponentActivity() {
                     updateFlow = updateChecker.state,
                     onCheckUpdate = { updateChecker.check(force = true) },
                     onDismissUpdate = updateChecker::dismiss,
-                )
+                    )
+                } else {
+                    // 未同意前不组合主界面，避免通过返回键、分屏等方式绕过协议。
+                    // 点击返回与「不同意并退出」相同：直接退出应用，下次打开仍会看到协议。
+                    UserAgreementScreen(
+                        onAgree = {
+                            agreementStore.accept(
+                                versionCode = BuildConfig.VERSION_CODE.toLong(),
+                                versionName = BuildConfig.VERSION_NAME,
+                            )
+                            agreementAccepted = true
+                        },
+                        onDecline = { finishAndRemoveTask() },
+                    )
+                }
             }
         }
     }

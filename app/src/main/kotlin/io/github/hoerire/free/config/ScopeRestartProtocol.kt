@@ -18,10 +18,10 @@ package io.github.hoerire.free.config
  * 由系统自动重新拉起新进程并加载新版模块。全程不碰 system_server。
  */
 internal object ScopeRestartProtocol {
-    const val MODULE_PACKAGE = "io.github.hoerire.free"
-    const val SYSTEM_SCOPE = "system"
-    const val ANDROID_PACKAGE = "android"
-    const val SYSTEM_UI_PACKAGE = "com.android.systemui"
+    const val MODULE_PACKAGE = KnownPackages.MODULE
+    const val SYSTEM_SCOPE = KnownPackages.SYSTEM
+    const val ANDROID_PACKAGE = KnownPackages.ANDROID
+    const val SYSTEM_UI_PACKAGE = KnownPackages.SYSTEM_UI
 
     /** 模块应用 → 作用域进程：探测进程内模块是否在线。 */
     const val ACTION_PROBE = "io.github.hoerire.free.action.PROBE_SCOPE"

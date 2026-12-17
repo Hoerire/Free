@@ -12,6 +12,7 @@ import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.log.VerboseLog
 import io.github.hoerire.free.logic.PredictiveBackSwipeTracker
 import java.lang.reflect.Method
+import io.github.hoerire.free.config.KnownPackages
 
 /**
  * 返回手势·侧滑：边缘内滑开始返回手势后，手指**上滑或下拉**超过设定距离执行对应动作。
@@ -127,7 +128,7 @@ internal class PredictiveBackSwipeHook(
         val desktop = desktopEnabled && isLauncherForeground()
         tiltOnly = desktop
         if (desktopEnabled && !desktop) {
-            ModuleLog.debug("Free") { "PREDICTIVE_BACK_DESKTOP_CHECK_FALSE" }
+            ModuleLog.debug(ModuleLog.TAG) { "PREDICTIVE_BACK_DESKTOP_CHECK_FALSE" }
         }
         swipe.start(
             x = downX,
@@ -138,10 +139,10 @@ internal class PredictiveBackSwipeHook(
         )
         if (!active) return
         if (desktop) {
-            ModuleLog.debug("Free") { "PREDICTIVE_BACK_TILT_ONLY" }
+            ModuleLog.debug(ModuleLog.TAG) { "PREDICTIVE_BACK_TILT_ONLY" }
             return
         }
-        ModuleLog.debug("Free") { "PREDICTIVE_BACK_ARMED" }
+        ModuleLog.debug(ModuleLog.TAG) { "PREDICTIVE_BACK_ARMED" }
     }
 
     /**
@@ -184,7 +185,7 @@ internal class PredictiveBackSwipeHook(
         val action = step.action
         if (action == null) {
             if (step.angleRejected && VerboseLog.enabled) {
-                ModuleLog.debug("Free") {
+                ModuleLog.debug(ModuleLog.TAG) {
                     "PREDICTIVE_BACK_ANGLE_REJECT_t" +
                         step.totalDegrees + "_r" + step.recentDegrees
                 }
@@ -197,11 +198,11 @@ internal class PredictiveBackSwipeHook(
         // 则会提前收回系统原生预览。
         if (configuration.snapshot.predictiveBackDesktopEffective && isLauncherForeground()) {
             tiltOnly = true
-            ModuleLog.debug("Free") { "PREDICTIVE_BACK_TILT_ONLY_LATE" }
+            ModuleLog.debug(ModuleLog.TAG) { "PREDICTIVE_BACK_TILT_ONLY_LATE" }
             return
         }
         if (VerboseLog.enabled) {
-            ModuleLog.debug("Free") {
+            ModuleLog.debug(ModuleLog.TAG) {
                 "PREDICTIVE_BACK_FIRE_dy" + (y - swipe.downY).toInt() + "_thr" + threshold.toInt()
             }
         }
@@ -245,7 +246,7 @@ internal class PredictiveBackSwipeHook(
                     .toBundle()
             val intent = Intent(action).apply(buildExtras)
             context.sendBroadcast(intent, null, options)
-            ModuleLog.debug("Free") {
+            ModuleLog.debug(ModuleLog.TAG) {
                 "PREDICTIVE_BACK_BROADCAST_SENT_" + action.substringAfterLast('.')
             }
         } catch (caught: RuntimeException) {
@@ -265,7 +266,7 @@ internal class PredictiveBackSwipeHook(
         injecting = true
         try {
             method.invoke(target, swipe.lastX, swipe.lastY, ACTION_CANCEL, lastIndex, lastDisplay)
-            ModuleLog.debug("Free") { "PREDICTIVE_BACK_CANCEL_INJECTED" }
+            ModuleLog.debug(ModuleLog.TAG) { "PREDICTIVE_BACK_CANCEL_INJECTED" }
         } catch (caught: ReflectiveOperationException) {
             ModuleLog.warn("PREDICTIVE_BACK_CANCEL_FAILED", caught)
         } catch (caught: RuntimeException) {
@@ -330,7 +331,7 @@ internal class PredictiveBackSwipeHook(
             .setId("free.systemui.side_gesture.tilt")
             .intercept { hookCall ->
                 if (vendorHit.compareAndSet(false, true)) {
-                    ModuleLog.debug("Free") { "PREDICTIVE_BACK_TILT_VENDOR_HIT" }
+                    ModuleLog.debug(ModuleLog.TAG) { "PREDICTIVE_BACK_TILT_VENDOR_HIT" }
                 }
                 val view = hookCall.thisObject as? View
                 val canvas = hookCall.getArg(0) as? Canvas
@@ -365,7 +366,7 @@ internal class PredictiveBackSwipeHook(
         if (kotlin.math.abs(next - PredictiveBackArrowTilt.target()) >= 1f) {
             PredictiveBackArrowTilt.set(next)
             if (VerboseLog.enabled) {
-                ModuleLog.debug("Free") {
+                ModuleLog.debug(ModuleLog.TAG) {
                     "PREDICTIVE_BACK_TILT_deg" + next.toInt() + "_dy" + delta.toInt()
                 }
             }
@@ -407,7 +408,7 @@ internal class PredictiveBackSwipeHook(
         const val CONTROLLER_CLASS = "com.android.wm.shell.back.BackAnimationController"
 
         /** 桌面包名：与 system_server 侧桌面判定保持一致。 */
-        val LAUNCHER_PACKAGES = setOf("com.android.launcher", "com.android.launcher3", "com.oplus.launcher")
+        val LAUNCHER_PACKAGES = KnownPackages.LAUNCHERS_COLOROS3
 
         /** 倾斜死区（dp）：小于它完全不倾斜，避免手一抖箭头就歪。 */
         const val TILT_UP_DEAD_DP = 5f

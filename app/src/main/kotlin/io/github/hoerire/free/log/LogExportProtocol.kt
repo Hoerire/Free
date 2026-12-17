@@ -1,4 +1,5 @@
 package io.github.hoerire.free.log
+import io.github.hoerire.free.config.KnownPackages
 
 /**
  * 模块日志从各作用域进程镜像到模块应用本地存储所用的协议常量。
@@ -8,7 +9,7 @@ package io.github.hoerire.free.log
  */
 internal object LogExportProtocol {
     const val ACTION_LOG_BATCH = "io.github.hoerire.free.action.LOG_BATCH"
-    const val RECEIVER_PACKAGE = "io.github.hoerire.free"
+    const val RECEIVER_PACKAGE = KnownPackages.MODULE
     const val RECEIVER_CLASS = "io.github.hoerire.free.log.LogIngestReceiver"
 
     const val EXTRA_PROCESS = "log_process"
@@ -31,11 +32,11 @@ internal object LogExportProtocol {
      * 接收端据此校验广播发送者身份（share identity），防止任意应用伪造日志。
      */
     val TRUSTED_SENDER_PACKAGES = setOf(
-        "android",
-        "com.android.systemui",
-        "com.android.launcher",
-        "com.coloros.smartsidebar",
-        "com.oplus.pscanvas",
+        KnownPackages.ANDROID,
+        KnownPackages.SYSTEM_UI,
+        KnownPackages.LAUNCHER,
+        KnownPackages.SIDEBAR,
+        KnownPackages.ZOOM_SETTINGS,
     )
 
     fun sanitizeProcess(name: String?): String {

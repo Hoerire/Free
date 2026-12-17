@@ -29,6 +29,10 @@ android {
             optimization {
                 enable = true
             }
+            // APK 里的 VCS 修订元数据（META-INF/version-control-info.textproto）运行时不读取，不随包分发。
+            vcsInfo {
+                include = false
+            }
         }
     }
 
@@ -71,6 +75,8 @@ android {
                 "META-INF/*.version",
                 "kotlin/*.kotlin_builtins",
                 "kotlin/**/*.kotlin_builtins",
+                // 协程调试探针的类名索引：只有外部协程调试器会读，R8 已把 DebugKt.getDEBUG() 定死为 false。
+                "DebugProbesKt.bin",
             )
         }
     }

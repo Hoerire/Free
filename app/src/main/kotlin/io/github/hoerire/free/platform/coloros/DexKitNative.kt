@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.os.Process
+import io.github.hoerire.free.config.KnownPackages
+import io.github.hoerire.free.hook.OemReflection
 import io.github.hoerire.free.log.ModuleLog
 import java.io.File
 import java.util.zip.ZipFile
@@ -33,7 +35,7 @@ import java.util.zip.ZipFile
  */
 internal object DexKitNative {
 
-    private const val MODULE_PACKAGE = "io.github.hoerire.free"
+    private const val MODULE_PACKAGE = KnownPackages.MODULE
     private const val LIB_ENTRY = "lib/arm64-v8a/libdexkit.so"
     private const val LIB_NAME = "libdexkit.so"
 
@@ -163,10 +165,5 @@ internal object DexKitNative {
             .invoke(null, Process.myUid()) as Int
     }.getOrDefault(0)
 
-    @SuppressLint("PrivateApi")
-    private fun currentApplication(): Context? = runCatching {
-        Class.forName("android.app.ActivityThread")
-            .getMethod("currentApplication")
-            .invoke(null) as? Context
-    }.getOrNull()
+    private fun currentApplication(): Context? = OemReflection.currentApplicationContext()
 }

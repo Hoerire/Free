@@ -15,6 +15,8 @@ import android.provider.Settings
 import android.view.Display
 import io.github.hoerire.free.log.LogMirror
 import java.util.concurrent.CopyOnWriteArraySet
+import io.github.hoerire.free.config.KnownPackages
+import io.github.hoerire.free.config.ColorOsSystemSettings
 
 /**
  * 进程内共享的运行环境。
@@ -384,10 +386,10 @@ internal class ModuleEnvironmentState(
 
     private companion object {
         const val FAILURE_WINDOW_MS = 10_000L
-        const val GAME_MODE_SETTING = "debug_gamemode_value"
-        const val NAV_MODE_SETTING = "navigation_mode"
+        const val GAME_MODE_SETTING = ColorOsSystemSettings.GAME_MODE
+        const val NAV_MODE_SETTING = ColorOsSystemSettings.NAVIGATION_MODE
         const val ASSISTANT_SCREEN = "com.coloros.assistantscreen"
-        val LAUNCHER_PACKAGES = setOf("com.android.launcher", "com.oplus.launcher")
+        val LAUNCHER_PACKAGES = KnownPackages.LAUNCHERS_COLOROS
         val PANEL_ACTIVITY_MARKERS = arrayOf("Recents", "Overview")
         val LAUNCHER_PANEL_MARKERS = arrayOf("Assistant", "MinusScreen")
         val KEYGUARD_ACTIONS = setOf(

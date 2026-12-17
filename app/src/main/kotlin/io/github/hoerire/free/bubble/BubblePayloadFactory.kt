@@ -10,6 +10,7 @@ import android.os.Process
 import android.os.UserHandle
 import android.service.notification.StatusBarNotification
 import android.text.TextUtils
+import io.github.hoerire.free.hook.OemReflection
 
 /**
  * 通知 → 气泡内容的唯一转换点。
@@ -140,16 +141,7 @@ internal class BubblePayloadFactory(private val context: Context) {
      */
     private fun userContext(user: UserHandle): Context {
         if (user == Process.myUserHandle()) return context
-        return runCatching {
-            val method =
-                Context::class.java.getMethod(
-                    "createContextAsUser",
-                    UserHandle::class.java,
-                    Int::class.javaPrimitiveType,
-                )
-            method.apply { isAccessible = true }
-            method.invoke(context, user, 0) as? Context
-        }.getOrNull() ?: context
+        return OemReflection.contextAsUser(context, user) ?: context
     }
 
     private fun personIcon(notification: Notification, packageContext: Context): Drawable? {
