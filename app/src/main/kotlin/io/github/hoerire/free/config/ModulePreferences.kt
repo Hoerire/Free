@@ -144,6 +144,7 @@ internal object ModulePreferences {
      * 状态栏收起时隐藏选中的图标，下拉面板一展开就全部恢复；空串 = 全部显示。
      */
     const val KEY_HIDDEN_STATUS_ICONS = "hidden_status_icons_v1"
+
     const val KEY_PAUSE_IN_LANDSCAPE = "pause_in_landscape"
     const val KEY_PAUSE_IN_GAME_MODE = "pause_in_game_mode"
 

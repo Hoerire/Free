@@ -63,7 +63,7 @@ internal class BubbleSurfaceView(
     /** 气泡内通知图标的半径缩放（1.0 对应 20dp）。 */
     private var iconScale = 1f
 
-    /** 右下角应用角标的缩放（1.0 对应 16dp）。 */
+    /** 角标缩放（1.0 对应 16dp；应用角标边长与未读数量徽标外径共用这一缩放）。 */
     private var badgeSizeScale = 1f
     private var clickAction: (() -> Unit)? = null
     private var dismissedAction: (() -> Unit)? = null
@@ -165,7 +165,7 @@ internal class BubbleSurfaceView(
             Configuration.UI_MODE_NIGHT_YES
 
         iconScale = clampIconPercent(visual.iconSizePercent()) / 100f
-        badgeSizeScale = clampBadgePercent(visual.badgeSizePercent()) / 100f
+        badgeSizeScale = BubbleBadgeGeometry.scaleForPercent(visual.badgeSizePercent())
         bubbleScale = clampBubblePercent(visual.bubbleSizePercent()) / 100f
         designSize = dp(BubbleGeometry.VIEW_DP)
         viewSize = BubbleGeometry.windowSizePx(designSize, bubbleScale)
@@ -240,11 +240,6 @@ internal class BubbleSurfaceView(
         Math.min(BubbleMetrics.MAX_BUBBLE_SIZE_PERCENT, percent),
     )
 
-    private fun clampBadgePercent(percent: Int): Int = Math.max(
-        BubbleMetrics.MIN_BADGE_SIZE_PERCENT,
-        Math.min(BubbleMetrics.MAX_BADGE_SIZE_PERCENT, percent),
-    )
-
     fun setIconAnimated(nextIcon: Drawable?) {
         if (nextIcon == null) return
         if (notificationIcon == null || !attached) {
@@ -285,6 +280,12 @@ internal class BubbleSurfaceView(
     fun setAppBadge(nextIcon: Drawable?) {
         appBadgeAnimator?.cancel()
         appBadgeIcon = nextIcon
+        // 已有角标时直接满尺寸显示（不重播缩放动画）；首次出现/移除才做过渡。
+        if (nextIcon != null && appBadgeScale > 0.999f) {
+            appBadgeScale = 1f
+            invalidate()
+            return
+        }
         val start = appBadgeScale
         val animator = ValueAnimator.ofFloat(start, if (nextIcon == null) 0f else 1f)
         animator.duration = 220L
@@ -317,6 +318,14 @@ internal class BubbleSurfaceView(
 
     fun setStackCount(count: Int) {
         stackedCount = Math.max(0, count)
+        invalidate()
+    }
+
+    /** 设置实时变化时同步「角标大小」，未读数量徽标与应用角标立即重绘。 */
+    fun applyBadgeSizePercent(percent: Int) {
+        val next = BubbleBadgeGeometry.scaleForPercent(percent)
+        if (next == badgeSizeScale) return
+        badgeSizeScale = next
         invalidate()
     }
 
@@ -823,28 +832,36 @@ internal class BubbleSurfaceView(
 
     private fun drawStackBadge(canvas: Canvas, cx: Float, cy: Float) {
         if (stackedCount <= 0 || badgeScale <= 0.001f) return
+        // 未读数量徽标保持原右上角位置（与应用角标分开、不重叠；贴边到左侧时水平镜像）；
+        // 只把圆面外径统一到与应用角标边长同尺寸（16dp × 缩放）。
         val x = stackBadgeCenterX()
-        val y = cy - dp(22f)
-        val radius = dp(12f).toFloat()
+        val y = cy + dp(BubbleBadgeGeometry.STACK_CENTER_OFFSET_Y_DP)
+        val label = if (stackedCount > 99) "99+" else stackedCount.toString()
+        val metrics = BubbleBadgeGeometry.stackBadge(label.length, badgeSizeScale)
+        val radius = dp(metrics.radiusDp).toFloat()
+        val shadowOffsetY = dp(metrics.shadowOffsetYDp)
+        val shadowRadius = radius + dp(metrics.shadowExtraRadiusDp)
         val checkpoint = canvas.save()
         canvas.scale(badgeScale, badgeScale, x, y)
         val badgeColors = BubbleStackBadgePalette.colors(darkMode)
         badgeShadowPaint.shader = RadialGradient(
-            x, y + dp(1.5f), radius + dp(4f),
+            x, y + shadowOffsetY, shadowRadius,
             badgeColors.shadow, Color.TRANSPARENT, Shader.TileMode.CLAMP,
         )
         badgeCorePaint.shader = RadialGradient(
-            x - dp(3f), y - dp(4f), radius * 1.45f,
+            x - dp(metrics.highlightOffsetXDp), y - dp(metrics.highlightOffsetYDp),
+            radius * metrics.highlightRadiusFactor,
             badgeColors.coreInner, badgeColors.coreOuter,
             Shader.TileMode.CLAMP,
         )
-        canvas.drawCircle(x, y + dp(1.5f), radius + dp(4f), badgeShadowPaint)
+        badgeRingPaint.strokeWidth = dp(metrics.ringStrokeDp).toFloat()
+        canvas.drawCircle(x, y + shadowOffsetY, shadowRadius, badgeShadowPaint)
         canvas.drawCircle(x, y, radius, badgeCorePaint)
-        canvas.drawCircle(x, y, radius - dp(0.8f), badgeRingPaint)
-        val label = if (stackedCount > 99) "99+" else stackedCount.toString()
-        val textSize = dp(if (label.length >= 3) 8f else if (label.length == 2) 9f else 10f)
-        badgeTextPaint.textSize = textSize.toFloat()
-        badgeTextOutlinePaint.textSize = textSize.toFloat()
+        canvas.drawCircle(x, y, radius - dp(metrics.ringInsetDp), badgeRingPaint)
+        val textSize = dp(metrics.textSizeDp).toFloat()
+        badgeTextPaint.textSize = textSize
+        badgeTextOutlinePaint.textSize = textSize
+        badgeTextOutlinePaint.strokeWidth = dp(metrics.textOutlineStrokeDp).toFloat()
         val baseline = y - (badgeTextPaint.ascent() + badgeTextPaint.descent()) / 2f
         canvas.drawText(label, x, baseline, badgeTextOutlinePaint)
         canvas.drawText(label, x, baseline, badgeTextPaint)
@@ -854,7 +871,7 @@ internal class BubbleSurfaceView(
     private fun drawAppBadge(canvas: Canvas, cx: Float, cy: Float) {
         val badge = appBadgeIcon
         if (badge == null || appBadgeScale <= 0.001f) return
-        val size = dp(BubbleGeometry.BADGE_BASE_DP) * badgeSizeScale
+        val size = dp(BubbleBadgeGeometry.appBadgeSizeDp(badgeSizeScale))
         val half = size / 2f
         // 角标的圆心正好落在气泡边缘上，而不是浮在玻璃里。
         // 对角线偏移沿用历史上的取值并做归一化，
@@ -913,7 +930,9 @@ internal class BubbleSurfaceView(
 
     private fun stackBadgeCenterX(): Float =
         // 设计空间坐标；整个画布在 onDraw 里按 bubbleScale 缩放。
-        designSize / 2f + (if (dockedEdge > 0) -dp(22f) else dp(22f))
+        designSize / 2f +
+            (if (dockedEdge > 0) -dp(BubbleBadgeGeometry.STACK_CENTER_OFFSET_DP)
+            else dp(BubbleBadgeGeometry.STACK_CENTER_OFFSET_DP))
 
     private fun drawMainBubble(canvas: Canvas, cx: Float, cy: Float) {
         val coreRadius = dp(BubbleGeometry.CORE_RADIUS_DP).toFloat()

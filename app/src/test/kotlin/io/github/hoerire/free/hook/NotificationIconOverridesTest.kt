@@ -31,6 +31,8 @@ class NotificationIconOverridesTest {
         assertTrue(NotificationIconOverrides.isTracedGlyph("com.eg.android.AlipayGphone"))
         assertTrue(NotificationIconOverrides.isTracedGlyph("com.finshell.wallet"))
         assertTrue(NotificationIconOverrides.isTracedGlyph("com.ct.client"))
+        // 拼多多：写死包名的描摹字形，不随应用图标/通知内容图标更新变化
+        assertTrue(NotificationIconOverrides.isTracedGlyph("com.xunmeng.pinduoduo"))
         // QQ / 番茄不在 override 表里（走自动链路 + 按包策略）
         assertFalse(NotificationIconOverrides.isTracedGlyph("com.tencent.mobileqq"))
         assertFalse(NotificationIconOverrides.isTracedGlyph("com.dragon.read"))
@@ -73,6 +75,8 @@ class NotificationIconOverridesTest {
                 "com.eg.android.AlipayGphone",
                 "com.finshell.wallet",
                 "com.ct.client",
+                // 拼多多（写死手绘/描摹字形）
+                "com.xunmeng.pinduoduo",
             )
         for (pkg in registered) {
             assertTrue("expected override for " + pkg, NotificationIconOverrides.hasPackageOverride(pkg))
@@ -184,5 +188,43 @@ class NotificationIconOverridesTest {
         assertFalse("顶部两瓣之间的开口不能填死", inside(14.55f, 3.2f))
         assertFalse("右上角留白", inside(18.5f, 2.8f))
         assertFalse("左下角留白", inside(6.0f, 14.0f))
+    }
+
+    @Test
+    fun pinduoduoGlyphTracesFourCharacterLogoWithoutPromoBanner() {
+        val data = NotificationIconOverrides.tracedGlyphData("com.xunmeng.pinduoduo")
+        assertNotNull(data)
+        // 环分隔符 | 可能与相邻坐标粘在一起（如 10.5|8.94），与 [NotificationIconOverrides.traced]
+        // 的解析口径一致：先按 | 拆分环，再按空白拆坐标点。
+        val loops = data!!.replace(" M", "|M").split("|")
+        assertTrue("应描摹出多个连通环（4 字主体 + 内部镂空）：" + loops.size, loops.size >= 20)
+        val tokens = loops.flatMap { it.trim().split(Regex("\\s+")).filter { t -> t.isNotEmpty() } }
+        assertTrue("字形点数过多会导致渲染变慢：" + tokens.size, tokens.size in 100..260)
+        val tokenPattern = Regex("-?\\d+(?:\\.\\d+)?,-?\\d+(?:\\.\\d+)?")
+        var maxX = 0f
+        var maxY = 0f
+        var minX = Float.MAX_VALUE
+        var minY = Float.MAX_VALUE
+        for (token in tokens) {
+            assertTrue("坐标 token 畸形（相邻段粘连？）：" + token, tokenPattern.matches(token))
+            val (xs, ys) = token.split(',')
+            val x = xs.toFloat()
+            val y = ys.toFloat()
+            assertTrue("x 超出 24 网格：" + x, x in 0f..24f)
+            assertTrue("y 超出 24 网格：" + y, y in 0f..24f)
+            if (x > maxX) maxX = x
+            if (y > maxY) maxY = y
+            if (x < minX) minX = x
+            if (y < minY) minY = y
+        }
+        // 「拼多多」四字标志（来自 ColorOS 单色图标的 alpha 掩码）：宽高比约 1.14，横向 4 字排开
+        val width = maxX - minX
+        val height = maxY - minY
+        assertEquals(1.14f, width / height, 0.06f)
+        assertTrue("字形宽度应约 12 格：$width", width in 11f..13f)
+        assertTrue("字形高度应约 10.5 格：$height", height in 9.5f..11.5f)
+        // 没有任何覆盖整幅的底板/横幅：最外圈坐标远离画布边缘
+        assertTrue("顶部不应有底板/横幅：$minY", minY > 4f)
+        assertTrue("底部不应有底板/横幅：$maxY", maxY < 20f)
     }
 }

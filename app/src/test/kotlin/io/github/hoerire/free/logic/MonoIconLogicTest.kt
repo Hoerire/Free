@@ -14,7 +14,7 @@ import org.junit.Test
  * 3. Tiger 类「不透明亮色底板 + 深色线稿」前景的线稿提取（含完整 108dp 前景低覆盖率）；
  * 4. 常规透明底剪影/白底图标不会被误判成多色底板；
  * 5. 按包名策略：QQ 亮/暗都填孔，番茄 / 豆包 / 其它默认应用亮暗都不填孔，保留原始透明细节；
- * 6. 豆包原应用图标头像细节掩码（去白底 + 圆形裁剪 + 亮/暗页面明暗公式）；
+ * 6. 豆包原应用图标头像细节掩码（去白底 + 圆形裁剪；亮/暗目标同一形状掩码，只换 tint）；
  * 7. 微信（com.tencent.mm）、DSH（app.dsh.mobile）与未知包名走默认应用图标策略，无任何特殊分支；
  * 8. 王者荣耀 / 穿越火线 / 和平精英（含旧包名）/ 火影忍者 / QQ飞车 / 使命召唤 /
  *    地下城与勇士 / 金铲铲之战 / 英雄联盟手游的 PROVIDED_LOGO_RESOURCES 包名与内置
@@ -487,15 +487,17 @@ class MonoIconLogicTest {
                 "com.eg.android.AlipayGphone",
                 "com.finshell.wallet",
                 "com.ct.client",
+                // 拼多多（写死包名手绘/描摹字形）
+                "com.xunmeng.pinduoduo",
             )
-        assertEquals(24, handDrawn.size)
+        assertEquals(25, handDrawn.size)
         assertEquals(handDrawn, MonoIconLogic.HAND_DRAWN_PACKAGES)
         val gamePackages = MonoIconLogic.PROVIDED_LOGO_RESOURCES.keys
         assertEquals(10, gamePackages.size)
         val expected = special + gamePackages + handDrawn
-        assertEquals(38, expected.size)
+        assertEquals(39, expected.size)
         assertEquals(expected, MonoIconLogic.ADAPTED_PACKAGES)
-        assertEquals(38, MonoIconLogic.ADAPTED_PACKAGES.size)
+        assertEquals(39, MonoIconLogic.ADAPTED_PACKAGES.size)
         // 三张子表互不重叠
         assertTrue((special intersect gamePackages).isEmpty())
         assertTrue((special intersect handDrawn).isEmpty())
@@ -641,18 +643,22 @@ class MonoIconLogicTest {
     }
 
     @Test
-    fun doubaoDetailMaskDarkPageKeepsLightInkAndDropsDarkAreas() {
+    fun doubaoDetailMaskUsesSameShapeForDarkAndLightTargets() {
         val size = 24
         val pixels = syntheticDoubaoPixels(size)
-        val mask = MonoIconLogic.doubaoDetailMask(pixels, size, size, white)
-        assertNotNull(mask)
-        val out = mask!!
-        // 暗色页面（亮 tint）：浅色脸部/浅蓝底高 alpha，深色头发/围巾低或透明
-        assertTrue(out[11 * size + 12] > 200)
-        assertTrue(out[12 * size + 5] > 150)
-        assertTrue(out[6 * size + 12] < 40)
-        assertTrue(out[16 * size + 12] < 80)
-        // 圆外的白色圆角底板与透明外底保持透明（白底不会在暗色页面变成亮块）
+        val lightMask = MonoIconLogic.doubaoDetailMask(pixels, size, size, black)
+        val darkMask = MonoIconLogic.doubaoDetailMask(pixels, size, size, white)
+        assertNotNull(lightMask)
+        assertNotNull(darkMask)
+        // 暗色目标（亮 tint）与亮色目标（深 tint）必须得到同一形状掩码，只在上色时不同
+        assertTrue(lightMask!!.contentEquals(darkMask!!))
+        val out = darkMask
+        // 形状沿用统一公式：深色头发/围巾高 alpha，浅色脸部/蓝底接近透明
+        assertTrue(out[6 * size + 12] > 200)
+        assertTrue(out[16 * size + 12] > 180)
+        assertTrue(out[11 * size + 12] < 40)
+        assertTrue(out[12 * size + 5] < 40)
+        // 圆外的白色圆角底板与透明外底保持透明
         assertEquals(0, out[3 * size + 3])
         assertEquals(0, out[0])
     }
@@ -1104,6 +1110,398 @@ class MonoIconLogicTest {
         assertNotNull(mask)
         assertEquals(0, mask!![0])
         assertTrue(mask[16 * size + 16] > 8)
+    }
+
+    /** 合成白底企鹅图标：白底 + 黑色轮廓/头身 + 白眼 + 白肚 + 橙嘴（QQ 同类结构）。 */
+    private fun syntheticQqLikePixels(size: Int): IntArray {
+        val pixels = IntArray(size * size) { white }
+        val blackInk = 0xFF101010.toInt()
+        val beak = 0xFFFFA000.toInt()
+        for (y in 4 until size - 2) {
+            for (x in 5 until size - 5) {
+                // 黑色头身轮廓
+                val insideHead = y in 4..15 && x in 8..size - 9
+                val insideBody = y in 14..size - 3 && x in 6..size - 7
+                if (insideHead || insideBody) pixels[y * size + x] = blackInk
+            }
+        }
+        // 白眼（被黑色头部包住）
+        for (y in 7..10) {
+            for (x in 11..13) pixels[y * size + x] = white
+            for (x in size - 14 until size - 11) pixels[y * size + x] = white
+        }
+        // 橙色嘴
+        for (y in 10..12) {
+            for (x in 12 until size - 12) pixels[y * size + x] = beak
+        }
+        // 白肚（被黑色身体包住）
+        for (y in 17..size - 5) {
+            for (x in 10 until size - 10) pixels[y * size + x] = white
+        }
+        return pixels
+    }
+
+    @Test
+    fun qqLikeWhiteBackdropIconFillsEyesAndBellyIntoSolidSilhouette() {
+        val size = 32
+        val pixels = syntheticQqLikePixels(size)
+        val filled = MonoIconLogic.extractFlatBackgroundMask(pixels, size, size, fillHoles = true)
+        val unfilled = MonoIconLogic.extractFlatBackgroundMask(pixels, size, size, fillHoles = false)
+        assertNotNull(filled)
+        assertNotNull(unfilled)
+        // 外部白底被去掉
+        assertEquals(0, filled!![0])
+        // 眼睛与肚子在不填孔时是透明的，填孔后变成不透明实心
+        val eye = 9 * size + 12
+        val belly = 22 * size + 16
+        assertEquals(0, unfilled!![eye])
+        assertEquals(0, unfilled[belly])
+        assertEquals(255, filled[eye])
+        assertEquals(255, filled[belly])
+        // 实心剪影不应被误判成整块底板
+        assertFalse(MonoIconLogic.isBackdropPlateMask(filled, size, size))
+    }
+
+    @Test
+    fun qqLikeIconProducesIdenticalShapeForLightAndDarkTints() {
+        val size = 32
+        val pixels = syntheticQqLikePixels(size)
+        val lightShape = MonoIconLogic.extractFlatBackgroundMask(
+            pixels,
+            size,
+            size,
+            fillHoles = MonoIconLogic.shouldFillEnclosedHoles(black, MonoIconLogic.QQ_PACKAGE),
+        )
+        val darkShape = MonoIconLogic.extractFlatBackgroundMask(
+            pixels,
+            size,
+            size,
+            fillHoles = MonoIconLogic.shouldFillEnclosedHoles(white, MonoIconLogic.QQ_PACKAGE),
+        )
+        assertNotNull(lightShape)
+        assertNotNull(darkShape)
+        assertTrue(lightShape!!.contentEquals(darkShape!!))
+        // 嘴（橙色）同样保留，形状与目标 tint 无关
+        assertTrue(lightShape[11 * size + 16] > 8)
+    }
+
+    /** 复刻默认链路中与颜色无关的纯逻辑候选顺序，用于验证亮/暗目标形状一致。 */
+    private fun extractPureShape(
+        pixels: IntArray,
+        size: Int,
+        tint: Int,
+        pkg: String?,
+    ): IntArray? {
+        val fillHoles = MonoIconLogic.shouldFillEnclosedHoles(tint, pkg)
+        val plateInkAllowed = MonoIconLogic.allowsPlateInkExtraction(pkg)
+        if (plateInkAllowed) {
+            val plateInk = MonoIconLogic.extractPlateInkMask(pixels, size, size)
+            if (plateInk != null && !MonoIconLogic.isBackdropPlateMask(plateInk, size, size)) {
+                return plateInk
+            }
+        }
+        val alpha = IntArray(size * size) { (pixels[it] ushr 24) and 0xFF }
+        val negative = MonoIconLogic.extractNegativePlateGlyph(alpha, size, size)
+        if (negative != null) {
+            if (fillHoles) MonoIconLogic.fillEnclosedTransparent(negative, size, size)
+            return negative
+        }
+        var opaque = 0
+        for (pixel in pixels) if ((pixel ushr 24) >= 250) opaque++
+        if (opaque * 100 / (size * size) >= 70) {
+            val flat = MonoIconLogic.extractFlatBackgroundMask(pixels, size, size, fillHoles)
+            if (flat != null && !MonoIconLogic.isBackdropPlateMask(flat, size, size)) return flat
+        } else {
+            // glyph 透明底分支：覆盖率 < 70% 直接用 alpha 当掩码
+            if (fillHoles) return MonoIconLogic.fillEnclosedTransparent(alpha, size, size)
+            return alpha
+        }
+        if (opaque * 100 / (size * size) >= 70) {
+            val themeFlat =
+                MonoIconLogic.extractFlatBackgroundMask(
+                    pixels,
+                    size,
+                    size,
+                    fillHoles,
+                    requireLightBase = false,
+                )
+            if (themeFlat != null && !MonoIconLogic.isBackdropPlateMask(themeFlat, size, size)) {
+                return themeFlat
+            }
+        }
+        val stencil = MonoIconLogic.extractStencilMask(pixels, size, size)
+        if (stencil != null) {
+            if (fillHoles) MonoIconLogic.fillEnclosedTransparent(stencil, size, size)
+            if (!MonoIconLogic.isBackdropPlateMask(stencil, size, size)) return stencil
+        }
+        return null
+    }
+
+    /** 自适应图标前景层：透明底 + 实心企鹅剪影（对应 ColorOS rec_night.png 这类透明底前景）。 */
+    private fun adaptiveForegroundFromWhiteBackdrop(size: Int): IntArray {
+        val filled = MonoIconLogic.extractFlatBackgroundMask(
+            syntheticQqLikePixels(size),
+            size,
+            size,
+            fillHoles = true,
+        )!!
+        val foreground = IntArray(size * size)
+        for (index in foreground.indices) {
+            if (filled[index] > 8) foreground[index] = 0xFF000000.toInt()
+        }
+        return foreground
+    }
+
+    @Test
+    fun adaptiveForegroundMatchesRawQqIconSilhouetteInBothTints() {
+        val size = 32
+        val rawPixels = syntheticQqLikePixels(size)
+        val foregroundPixels = adaptiveForegroundFromWhiteBackdrop(size)
+        val rawLight = extractPureShape(rawPixels, size, black, MonoIconLogic.QQ_PACKAGE)
+        val rawDark = extractPureShape(rawPixels, size, white, MonoIconLogic.QQ_PACKAGE)
+        val fgLight = extractPureShape(foregroundPixels, size, black, MonoIconLogic.QQ_PACKAGE)
+        val fgDark = extractPureShape(foregroundPixels, size, white, MonoIconLogic.QQ_PACKAGE)
+        assertNotNull(rawLight)
+        assertNotNull(rawDark)
+        assertNotNull(fgLight)
+        assertNotNull(fgDark)
+        // 原始白底图标与自适应前景层，在亮/暗 tint 下都得到同一份实心剪影
+        assertTrue(rawLight!!.contentEquals(rawDark!!))
+        assertTrue(fgLight!!.contentEquals(fgDark!!))
+        assertTrue(rawLight.contentEquals(fgLight))
+        // 前景层是透明底，覆盖率 < 70%，走 alpha 分支后仍是实心企鹅
+        val coverageAlpha = foregroundPixels.count { (it ushr 24) >= 250 } * 100 / (size * size)
+        assertTrue(coverageAlpha < 70)
+        assertEquals(255, fgLight[22 * size + 16])
+        assertEquals(0, fgLight[0])
+    }
+
+    @Test
+    fun shapeExtractionIsIdenticalForLightAndDarkTintsAcrossIconSamples() {
+        val size = 32
+        val samples = linkedMapOf<String, Pair<IntArray, String?>>(
+            "qq-white-backdrop" to (syntheticQqLikePixels(size) to MonoIconLogic.QQ_PACKAGE),
+            "generic-white-backdrop" to (syntheticQqLikePixels(size) to "com.example.app"),
+        )
+        // 透明底黑色剪影
+        val silhouette = IntArray(size * size) { index ->
+            val x = index % size
+            val y = index / size
+            if (x in 8..23 && y in 6..25) 0xFF000000.toInt() else 0
+        }
+        samples["transparent-silhouette"] = silhouette to "com.example.app"
+        // 负片底板：整块不透明白底板挖空一个十字图案
+        val negativePlate = IntArray(size * size) { white }
+        for (y in 12..19) {
+            for (x in 12..19) negativePlate[y * size + x] = 0
+        }
+        samples["negative-plate"] = negativePlate to "com.example.theme"
+        // 深色底板 + 浅色图案（主题/图标包）
+        val darkPlate = IntArray(size * size) { 0xFF202020.toInt() }
+        for (y in 8..23) {
+            for (x in 8..23) darkPlate[y * size + x] = white
+        }
+        samples["dark-plate"] = darkPlate to "com.example.theme"
+
+        for ((name, sample) in samples) {
+            val (pixels, pkg) = sample
+            val light = extractPureShape(pixels, size, black, pkg)
+            val dark = extractPureShape(pixels, size, white, pkg)
+            assertNotNull(name, light)
+            assertNotNull(name, dark)
+            assertTrue(name + " shape must match between light and dark tint", light!!.contentEquals(dark!!))
+        }
+    }
+
+    @Test
+    fun systemAndShellNotificationsUseOwnIconPolicy() {
+        // framework / Shell / SystemUI：即使调用方判不出系统包也强制使用通知自带图标
+        for (pkg in listOf("android", "com.android.shell", "com.android.systemui")) {
+            assertTrue(pkg, MonoIconLogic.usesNotificationIconSource(pkg, false))
+            assertTrue(pkg, MonoIconLogic.usesNotificationIconSource(pkg, true))
+        }
+        // 其它预装系统应用（PackageManager 判定为系统包）同样使用通知自带 smallIcon
+        assertTrue(MonoIconLogic.usesNotificationIconSource("com.heytap.cloud", true))
+        // 普通第三方应用（含拼多多等）：坚持应用图标唯一来源，不走通知 smallIcon
+        for (pkg in
+            listOf(
+                "com.tencent.mm",
+                "app.dsh.mobile",
+                "com.omarea.vtools",
+                "com.gaeul.allin",
+                "com.xunmeng.pinduoduo",
+            )
+        ) {
+            assertFalse(pkg, MonoIconLogic.usesNotificationIconSource(pkg, false))
+        }
+        // 已登记包名适配的包即使预装在系统分区也不被系统通知分支抢走
+        val adapted =
+            listOf(
+                MonoIconLogic.QQ_PACKAGE,
+                MonoIconLogic.DOUBAO_PACKAGE,
+                MonoIconLogic.FANQIE_PACKAGE,
+                MonoIconLogic.MEITUAN_PACKAGE,
+                "com.tencent.tmgp.sgame",
+                "com.android.mms",
+                "com.oplus.ota",
+                "com.coloros.weather2",
+                "com.eg.android.AlipayGphone",
+            )
+        for (pkg in adapted) {
+            assertTrue(pkg, pkg in MonoIconLogic.ADAPTED_PACKAGES)
+            assertFalse(pkg, MonoIconLogic.usesNotificationIconSource(pkg, true))
+        }
+        assertFalse(MonoIconLogic.usesNotificationIconSource(null, true))
+        assertFalse(MonoIconLogic.usesNotificationIconSource("", true))
+    }
+
+    @Test
+    fun tintMaskKeepsTargetColorOnEveryVisiblePixel() {
+        val mask = intArrayOf(0, 1, 8, 64, 128, 254, 255)
+        val tints =
+            listOf(
+                black,
+                white,
+                0xFF3366CC.toInt(),
+                0x80FFFFFF.toInt(),
+                0xFF000000.toInt(),
+            )
+        for (tint in tints) {
+            val out = MonoIconLogic.tintMask(mask, tint)
+            val rgb = tint and 0x00FFFFFF
+            val targetAlpha = (tint ushr 24) and 0xFF
+            for (index in mask.indices) {
+                val expectedAlpha = if (mask[index] <= 0) 0 else mask[index] * targetAlpha / 255
+                assertEquals(expectedAlpha, out[index] ushr 24)
+                if (mask[index] > 0 && expectedAlpha > 0) {
+                    // 可见像素 RGB 只能是目标 tint 色（绝不保留灰色/原图 RGB）
+                    assertEquals(rgb, out[index] and 0x00FFFFFF)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun grayscaleFallbackOutputsUniformTintWithoutGrayRgb() {
+        val size = 16
+        val pixels =
+            IntArray(size * size) { index ->
+                val x = index % size
+                val y = index / size
+                if (x == 0 || y == 0 || x == size - 1 || y == size - 1) {
+                    0
+                } else {
+                    val luma = ((x - 1) * 16 + (y - 1) * 8) % 256
+                    (0xFF shl 24) or (luma shl 16) or (luma shl 8) or luma
+                }
+            }
+        val cases =
+            listOf(
+                black to null,
+                white to null,
+                black to MonoIconLogic.FANQIE_PACKAGE,
+                white to MonoIconLogic.FANQIE_PACKAGE,
+                black to MonoIconLogic.MEITUAN_PACKAGE,
+                white to MonoIconLogic.MEITUAN_PACKAGE,
+            )
+        for ((tint, pkg) in cases) {
+            val mask = MonoIconLogic.grayscaleAlphaMask(pixels, tint, pkg)
+            assertNotNull("grayscale mask must be non-null for $pkg", mask)
+            val tinted = MonoIconLogic.tintMask(mask!!, tint)
+            var visible = 0
+            var minAlpha = 255
+            var maxAlpha = 0
+            for (pixel in tinted) {
+                val alpha = pixel ushr 24
+                if (alpha <= 0) continue
+                visible++
+                assertEquals(
+                    "visible pixel must use target tint RGB (pkg=$pkg)",
+                    tint and 0x00FFFFFF,
+                    pixel and 0x00FFFFFF,
+                )
+                minAlpha = minOf(minAlpha, alpha)
+                maxAlpha = maxOf(maxAlpha, alpha)
+            }
+            assertTrue("grayscale fallback must keep visible ink (pkg=$pkg)", visible > 0)
+            // 照片式/渐变源保留明暗层次（alpha 不止一个值），不是一整块实心
+            assertTrue("gradient must keep several alpha levels (pkg=$pkg)", maxAlpha > minAlpha)
+        }
+        // 全透明输入没有可见墨迹
+        assertNull(MonoIconLogic.grayscaleAlphaMask(IntArray(size * size), white))
+    }
+
+    @Test
+    fun notificationSmallIconGlyphKeepsAlphaAndTintsUniformly() {
+        // 模拟 LSPosed 的 84x84 BITMAP smallIcon：透明底 + 白色 X/圆点图案（覆盖率远低于 70%）
+        val size = 64
+        val pixels = IntArray(size * size)
+        fun put(x: Int, y: Int, alpha: Int = 255) {
+            if (x in 0 until size && y in 0 until size) {
+                pixels[y * size + x] = (alpha shl 24) or 0x00FFFFFF
+            }
+        }
+        for (i in 12 until 52) {
+            for (t in -2..2) {
+                put(i, 12 + (i - 12) + t)
+                put(i, 51 - (i - 12) + t)
+            }
+        }
+        for ((cx, cy) in listOf(28 to 28, 36 to 28, 28 to 36, 36 to 36)) {
+            for (dy in -2..2) for (dx in -2..2) if (dx * dx + dy * dy <= 4) put(cx + dx, cy + dy)
+        }
+        // 一个半透明抗锯齿像素
+        put(20, 20, 120)
+
+        val mask = MonoIconLogic.transparentGlyphMask(pixels, size, size)
+        assertNotNull("transparent smallIcon must yield alpha mask", mask)
+        for (index in pixels.indices) {
+            assertEquals(pixels[index] ushr 24, mask!![index])
+        }
+        for (tint in listOf(black, white)) {
+            val tinted = MonoIconLogic.tintMask(mask!!, tint)
+            var visible = 0
+            for (index in tinted.indices) {
+                val pixel = tinted[index]
+                if ((pixel ushr 24) > 0) {
+                    visible++
+                    assertEquals(tint and 0x00FFFFFF, pixel and 0x00FFFFFF)
+                }
+            }
+            assertTrue(visible > 0)
+        }
+        // 四角透明背景保持透明
+        assertEquals(0, mask!![0])
+        assertEquals(0, mask[size * size - 1])
+    }
+
+    @Test
+    fun opaquePlateNotificationIconExtractsGlyphAndTintsUniformly() {
+        // 模拟 SystemUI stat_notification_developer 这类系统通知图标：不透明橙色底板 + 白色图案
+        val size = 16
+        val plate = 0xFFFFAA00.toInt()
+        val pixels = IntArray(size * size) { plate }
+        for (y in 3..12) {
+            for (x in 6..9) pixels[y * size + x] = white
+        }
+        // 不透明覆盖率 100%：透明底快捷路径不命中，交给去底/区域生长链路
+        assertNull(MonoIconLogic.transparentGlyphMask(pixels, size, size))
+        val mask = MonoIconLogic.extractFlatBackgroundMask(pixels, size, size, false, requireLightBase = false)
+        assertNotNull("colored plate + glyph icon must extract glyph mask", mask)
+        for (tint in listOf(black, white)) {
+            val tinted = MonoIconLogic.tintMask(mask!!, tint)
+            var visible = 0
+            for (pixel in tinted) {
+                if ((pixel ushr 24) > 0) {
+                    visible++
+                    assertEquals(tint and 0x00FFFFFF, pixel and 0x00FFFFFF)
+                }
+            }
+            assertTrue(visible > 0)
+        }
+        // 底板像素不进掩码（被去掉），只留白色图案
+        assertEquals(0, mask!![0])
+        assertTrue(mask[6 * size + 7] > 0)
     }
 
 }

@@ -1,5 +1,6 @@
 package io.github.hoerire.free.logic
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -170,6 +171,125 @@ class NotificationIconScopeTest {
         )
         // AOD/锁屏根不是主状态栏窗口
         assertFalse(NotificationIconScope.isMainStatusBarRoot("com.android.systemui.keyguard.ui.view.KeyguardRootView"))
+    }
+
+    @Test
+    fun statusBarIconViewWithBoundNotificationMatchesWithoutKnownContainerId() {
+        // ColorOS 17 的通知图标视图（StatIconView 继承 StatusBarIconView）即使换了容器 id /
+        // 布局类名，只要仍在主状态栏根下且已绑定通知，就必须命中（修复新版本漏覆盖）。
+        val ancestors =
+            listOf(
+                "com.android.systemui.statusbar.phone.PhoneStatusBarView",
+                "android.widget.LinearLayout",
+                "com.oplus.systemui.statusbar.widget.OplusNotificationIconHost",
+            )
+        assertTrue(
+            NotificationIconScope.isMainStatusBarNotification(
+                rootClassName = mainRoot,
+                ancestorClassNames = ancestors,
+                ancestorIds = listOf(null, null, "new_notification_container"),
+                selfClassName = "com.oplus.systemui.statusbar.widget.StatIconView",
+                hasNotification = true,
+                notificationIconView = true,
+            )
+        )
+        // 没有绑定通知（系统图标 / 动态图标 / 普通 ImageView）不走这条捷径
+        assertFalse(
+            NotificationIconScope.isMainStatusBarNotification(
+                rootClassName = mainRoot,
+                ancestorClassNames = ancestors,
+                ancestorIds = listOf(null, null, "new_notification_container"),
+                selfClassName = "com.oplus.systemui.statusbar.widget.StatIconView",
+                hasNotification = false,
+                notificationIconView = true,
+            )
+        )
+        // 即使带通知，只要在通知中心/面板/锁屏根下仍然排除（只改主状态栏）
+        assertFalse(
+            NotificationIconScope.isMainStatusBarNotification(
+                rootClassName = shadeRoot,
+                ancestorClassNames = listOf("com.android.systemui.shade.NotificationPanelView"),
+                ancestorIds = listOf(null),
+                selfClassName = "com.oplus.systemui.statusbar.widget.StatIconView",
+                hasNotification = true,
+                notificationIconView = true,
+            )
+        )
+        assertFalse(
+            NotificationIconScope.isMainStatusBarNotification(
+                rootClassName = mainRoot,
+                ancestorClassNames = listOf("com.android.systemui.shade.NotificationPanelView"),
+                ancestorIds = listOf(null),
+                selfClassName = "com.oplus.systemui.statusbar.widget.StatIconView",
+                hasNotification = true,
+                notificationIconView = true,
+            )
+        )
+        assertFalse(
+            NotificationIconScope.isMainStatusBarNotification(
+                rootClassName = mainRoot,
+                ancestorClassNames = listOf("com.android.systemui.keyguard.KeyguardRootView"),
+                ancestorIds = listOf(null),
+                selfClassName = "com.android.systemui.statusbar.StatusBarIconView",
+                hasNotification = true,
+                notificationIconView = true,
+            )
+        )
+    }
+
+    @Test
+    fun notificationIconsIdAndContainerSubclassesMatch() {
+        assertTrue(NotificationIconScope.isNotificationAreaId("notification_icons"))
+        assertTrue(
+            NotificationIconScope.isMainStatusBarNotification(
+                rootClassName = mainRoot,
+                ancestorClassNames = listOf("android.widget.FrameLayout"),
+                ancestorIds = listOf("notification_icons"),
+                selfClassName = "android.widget.ImageView",
+            )
+        )
+        // 厂商子类容器（名称以 NotificationIconContainer 结尾）也命中
+        assertTrue(
+            NotificationIconScope.isMainStatusBarNotification(
+                rootClassName = mainRoot,
+                ancestorClassNames = listOf("com.oplus.systemui.statusbar.OplusNotificationIconContainer"),
+                ancestorIds = listOf(null),
+                selfClassName = "android.widget.ImageView",
+            )
+        )
+        // Fake 容器 / 通知架容器不因类名后缀被误放行
+        assertFalse(NotificationIconScope.isMainIconContainerClass("com.android.systemui.statusbar.FakeNotificationIconContainer"))
+        assertFalse(
+            NotificationIconScope.isMainStatusBarNotification(
+                rootClassName = mainRoot,
+                ancestorClassNames = listOf("com.android.systemui.statusbar.FakeNotificationIconContainer"),
+                ancestorIds = listOf(null),
+                selfClassName = "android.widget.ImageView",
+            )
+        )
+    }
+
+    @Test
+    fun packageFromSlotParsesNotificationKeyAndPackagePrefix() {
+        assertEquals(
+            "com.tencent.mm",
+            NotificationIconScope.packageFromSlot("0|com.tencent.mm|-746636409|null|10393"),
+        )
+        assertEquals("android", NotificationIconScope.packageFromSlot("0|android|2000|null|1000"))
+        assertEquals(
+            "com.xunmeng.pinduoduo",
+            NotificationIconScope.packageFromSlot("com.xunmeng.pinduoduo|123|null|0"),
+        )
+        assertEquals(
+            "com.tencent.mobileqq",
+            NotificationIconScope.packageFromSlot("0|com.tencent.mobileqq|513|null|10395"),
+        )
+        // 系统图标 slot 没有包名形态，不解析（避免误当通知图标包名）
+        org.junit.Assert.assertNull(NotificationIconScope.packageFromSlot("wifi"))
+        org.junit.Assert.assertNull(NotificationIconScope.packageFromSlot("mobile"))
+        org.junit.Assert.assertNull(NotificationIconScope.packageFromSlot(null))
+        org.junit.Assert.assertNull(NotificationIconScope.packageFromSlot(""))
+        org.junit.Assert.assertNull(NotificationIconScope.packageFromSlot("0|null|null|null|0"))
     }
 
     @Test

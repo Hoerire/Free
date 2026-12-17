@@ -62,12 +62,21 @@ internal object NotificationIconPackages {
             "com.oplus.cota",
         )
 
-    /** 描摹字形：京东 / 美团外卖 / 支付宝 / FinShell 钱包 / 中国电信。 */
+    /** 描摹字形：京东 / 美团外卖 / 支付宝 / FinShell 钱包 / 中国电信 / 拼多多。 */
     const val JD_PACKAGE = "com.jingdong.app.mall"
     const val MEITUAN_TAKEOUT_PACKAGE = "com.sankuai.meituan.takeoutnew"
     const val ALIPAY_PACKAGE = "com.eg.android.AlipayGphone"
     const val FINSHELL_WALLET_PACKAGE = "com.finshell.wallet"
     const val CHINA_TELECOM_PACKAGE = "com.ct.client"
+
+    /**
+     * 拼多多：按包名写死手绘/描摹字形。
+     *
+     * 用户要求「不管拼多多怎么更新、图标怎么变化都用这个」：新版本启动图/应用图标/
+     * 通知内容图标再怎么换，单色通知图标始终渲染这张描摹好的「拼多多」字样，
+     * 不会再被应用图标更新或通知自带图标覆盖。
+     */
+    const val PINDUODUO_PACKAGE = "com.xunmeng.pinduoduo"
 
     val TRACED_PACKAGES: Set<String> =
         setOf(
@@ -76,6 +85,7 @@ internal object NotificationIconPackages {
             ALIPAY_PACKAGE,
             FINSHELL_WALLET_PACKAGE,
             CHINA_TELECOM_PACKAGE,
+            PINDUODUO_PACKAGE,
         )
 
     /** 所有登记了手绘 / 描摹 / 软件更新字形 override 的包名。 */

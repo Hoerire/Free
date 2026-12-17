@@ -2907,9 +2907,10 @@ internal class ColorOsFreeformCoordinator(
             view = CornerRadialOverlayView(context, this, ::debug)
             view.setBackdropAlpha(ModulePreferences.backdropShadeAlpha(lastSettings.backdropLevel))
             view.setHideMore(lastSettings.radialHideMore)
+            val backdropCatalog = radialCatalogFor(side, catalogSnapshot)
             view.begin(
                 side = side,
-                catalog = catalogSnapshot,
+                catalog = backdropCatalog,
                 x = x,
                 y = y,
                 keepOpen = true,

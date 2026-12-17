@@ -150,6 +150,8 @@ internal class CornerRadialOverlayView(
     private val lifecycleRegistry = LifecycleRegistry(this)
     private val savedStateController = SavedStateRegistryController.create(this)
     private val metricsState = mutableStateOf<AdaptiveOverlayMetrics?>(null)
+    private var lastLayoutWidthPx = 0
+    private var lastLayoutHeightPx = 0
     private val layoutState = mutableStateOf(EMPTY_LAYOUT)
     private val selectedIndexState = mutableIntStateOf(NO_SELECTION)
     private val panelModeState = mutableStateOf(false)
@@ -352,8 +354,8 @@ internal class CornerRadialOverlayView(
         dismissing = false
         dismissNotified = false
         retracting.value = false
-        val displayMetrics = resources.displayMetrics
-        updateLayout(displayMetrics.widthPixels, displayMetrics.heightPixels, OverlaySafeInsets())
+        val (layoutWidth, layoutHeight) = resolvedLayoutSize()
+        updateLayout(layoutWidth, layoutHeight, OverlaySafeInsets())
         removeCallbacks(timeout)
         // 面板背景由面板自己的状态机收场；菜单超时只属于手还没松开的菜单。
         if (!keepOpen && !backdropOnly) postDelayed(timeout, GESTURE_TIMEOUT_MS)
@@ -1475,24 +1477,48 @@ internal class CornerRadialOverlayView(
         updateLayout(width, height, currentSafeInsets())
     }
 
+    private fun resolvedLayoutSize(): Pair<Int, Int> {
+        if (width > 0 && height > 0) return width to height
+        if (lastLayoutWidthPx > 0 && lastLayoutHeightPx > 0) {
+            return lastLayoutWidthPx to lastLayoutHeightPx
+        }
+        val displayMetrics = resources.displayMetrics
+        val fallbackWidth = if (displayMetrics.widthPixels > 0) displayMetrics.widthPixels else 0
+        val fallbackHeight = if (displayMetrics.heightPixels > 0) displayMetrics.heightPixels else 0
+        return fallbackWidth to fallbackHeight
+    }
+
     private fun updateLayout(
         widthPx: Int,
         heightPx: Int,
         safeArea: OverlaySafeInsets,
     ) {
-        if (widthPx <= 0 || heightPx <= 0 || disposed) return
+        if (disposed) return
+        val rawRadialSlots = catalog.radialApps.size + if (hideMore) 0 else 1
+        // 底角菜单的目录为空且隐藏了「更多」：没有任何可画的格子。
+        // 不再往下算（RadialIconGeometry.fit 的 require(itemCount in 1..8) 会抛 "Failed requirement."）。
+        if (rawRadialSlots <= 0 && !backdropOnlyState.value) {
+            metricsState.value = null
+            layoutState.value = EMPTY_LAYOUT
+            return
+        }
+        val displayMetrics = resources.displayMetrics
+        val density = displayMetrics.density
+        if (widthPx <= 0 || heightPx <= 0 || !density.isFinite() || density <= 0f) return
+        // 背景层只需要一个合法槽位（空目录 / hideMore 时的 0 格会让 fit 抛 require）；
+        // 几何最多支持 8 格，超出时截到 8。
+        val radialSlots = rawRadialSlots.coerceIn(1, MAX_RADIAL_SLOTS)
         val radialInsets = currentRadialInsets()
         val safeWidth = (widthPx - radialInsets.left - radialInsets.right).coerceAtLeast(1f)
         val safeHeight = (heightPx - radialInsets.top - radialInsets.bottom).coerceAtLeast(1f)
         val systemIconDiameter = systemIconSize()
-        val radialSlots = catalog.radialApps.size + if (hideMore) 0 else 1
         val metrics =
             AdaptiveOverlayGeometry.calculate(
                 width = widthPx.toFloat(),
                 height = heightPx.toFloat(),
                 safeInsets = safeArea,
                 systemIconSize = systemIconDiameter,
-                density = resources.displayMetrics.density,
+                density = density,
                 radialItemCount = radialSlots,
                 radialHitRangeDp = radialHitRangeDp.toFloat(),
                 radialIconSizeDp = radialIconSizeDp.toFloat(),
@@ -1502,6 +1528,8 @@ internal class CornerRadialOverlayView(
                 panelItemCount = catalog.panelApps.size,
                 anchorOnLeft = side == CornerSide.Left,
             )
+        lastLayoutWidthPx = widthPx
+        lastLayoutHeightPx = heightPx
         metricsState.value = metrics
         layoutState.value =
             RadialGeometry.layout(
@@ -1872,6 +1900,7 @@ internal class CornerRadialOverlayView(
                 itemCenters = emptyList(),
             )
         const val NO_SELECTION = -1
+        const val MAX_RADIAL_SLOTS = 8
         /** 选中项放大幅度：1f → 1.2f，与每格 0→1 的进度动画相乘。 */
 
         const val FULL_TURN_DEGREES = 360f
@@ -2026,11 +2055,18 @@ private fun Modifier.squircleSurface(
 private class RadialImage(entry: RadialEntry) {
     // 绘制侧兜底再裁一次圆：目录那份可能来自缓存或旧的塑形结果，
     // 这里保证真正交给 Canvas 的位图一定是圆的。
-    val icon: ImageBitmap = IconContentMetrics.circular(entry.icon).asImageBitmap()
-    val badge: ImageBitmap? = entry.badge?.asImageBitmap()
+    // 图标位图可能为空/全透明：裁圆与量内容占比都可能触发库内 require（"bitmap must not be empty" /
+    // "Failed requirement."），目录早期或 Provider 未就绪时就会把整个浮层炸掉，这里一律容错。
+    val icon: ImageBitmap =
+        (runCatching { IconContentMetrics.circular(entry.icon) }.getOrNull() ?: entry.icon).asImageBitmap()
+    val badge: ImageBitmap? = runCatching { entry.badge?.asImageBitmap() }.getOrNull()
     val badgeLeftOffsetFraction: Float = entry.badgeLeftOffsetFraction
 
     /** 这一格的图形占外框多大：绘制侧据此把「更多」圆盘对齐到同一视觉直径。 */
     val contentRatio: Float =
-        if (entry.iconContentRatio > 0f) entry.iconContentRatio else IconContentMetrics.contentDiameterRatio(entry.icon)
+        if (entry.iconContentRatio > 0f) {
+            entry.iconContentRatio
+        } else {
+            runCatching { IconContentMetrics.contentDiameterRatio(entry.icon) }.getOrDefault(1f)
+        }
 }

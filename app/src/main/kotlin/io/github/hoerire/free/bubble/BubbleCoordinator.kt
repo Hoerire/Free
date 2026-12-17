@@ -579,7 +579,7 @@ internal class BubbleCoordinator(
                 BubbleStackAppearance(
                     bubbleScale = settings.sizePercent / 100f,
                     iconScale = settings.iconPercent / 100f,
-                    badgeScale = settings.badgePercent / 100f,
+                    badgeScale = BubbleBadgeGeometry.scaleForPercent(settings.badgePercent),
                     animate = settings.continuousMotion,
                 ),
                 bubble.getCoreBounds(),
@@ -1149,6 +1149,8 @@ internal class BubbleCoordinator(
             return
         }
         if (bubble != null && head != null) {
+            // 「角标大小」滑条实时生效：未读数量徽标与应用角标一起等比缩放。
+            bubble.applyBadgeSizePercent(updated.badgePercent)
             // 「只通知」等开关实时变化时，吸附能力也要跟着当前条目重算。
             applyItemPolicy(bubble, head)
             val timeout = timeoutFor(queue.head)

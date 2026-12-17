@@ -673,6 +673,7 @@ private fun panelFilterSummary(state: FrameworkConnectionState): String {
     }
 }
 
+
 /** 更多面板入口：摘要直接显示当前数据来源。 */
 @Composable
 private fun morePanelSummary(state: FrameworkConnectionState): String =

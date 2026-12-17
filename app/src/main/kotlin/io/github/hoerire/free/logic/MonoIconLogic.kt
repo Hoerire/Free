@@ -15,10 +15,11 @@ import kotlin.math.roundToInt
  *    金铲铲之战 / 英雄联盟手游统一登记在 [PROVIDED_LOGO_RESOURCES]（包名 → 内置 logo
  *    资源名），资源只提供 alpha 墨迹掩码，上色与适配由调用方按当前目标色完成。
  *
- * 亮色页面（`targetLuma < 128`）下，灰度映射与旧算法逐像素一致；是否填内部孔由调用方
+ * 形状提取（去底 / 负片反转 / 实心剪影 / 填孔 / 线稿 / 头像细节）与目标色无关：
+ * 亮色与暗色模式对同一应用走同一套掩码，目标 tint 只负责最终上色。是否填内部孔由调用方
  * 按包名策略 [shouldFillEnclosedHoles] 决定：仅 QQ 亮暗页面都填并以实心剪影呈现；
- * 番茄小说、豆包与其它所有应用（含微信、DSH 等默认应用）都不填，保留原始透明细节，
- * 因此不会丢失图标里的镂空/透明细节，也不会改变亮色页面的既有输出。
+ * 番茄小说、豆包与其它所有应用（含微信、DSH 等默认应用）都不填，保留原始透明细节。
+ * 灰度兜底（[grayscaleValue]）只改变最终颜色映射，不改变 alpha 形状。
  */
 internal object MonoIconLogic {
     /** 按包名定制的单色策略用到的包名（调用方与纯 JVM 单测共享）。 */
@@ -153,10 +154,8 @@ internal object MonoIconLogic {
     private const val WHITE_BACKDROP_MAX_CHROMA = 32
     private const val DOUBAO_MIN_SUBJECT_PERCENT = 3
     private const val DOUBAO_MAX_SUBJECT_PERCENT = 80
-    private const val DOUBAO_DETAIL_LIGHT_PIVOT = 200
-    private const val DOUBAO_DETAIL_LIGHT_SPAN = 170
-    private const val DOUBAO_DETAIL_DARK_PIVOT = 40
-    private const val DOUBAO_DETAIL_DARK_SPAN = 190
+    private const val DOUBAO_DETAIL_PIVOT = 200
+    private const val DOUBAO_DETAIL_SPAN = 170
 
     /** 白底/浅色底去底（[extractFlatBackgroundMask]）的阈值。 */
     private const val FLAT_MIN_COVERAGE_PERCENT = 70
@@ -231,6 +230,83 @@ internal object MonoIconLogic {
         return packages.any { it == QQ_PACKAGE }
     }
 
+    /** 透明底单色图案（通知 smallIcon / 线稿 / 剪影）的覆盖率上限（百分比）：低于它直接用 alpha。 */
+    const val GLYPH_COVERAGE_PERCENT = 70
+
+    /**
+     * 透明底单色图案（通知 smallIcon / 线稿 / 剪影）的 alpha 掩码。
+     *
+     * 不透明覆盖率（alpha ≥ 250 的像素占比）低于 [GLYPH_COVERAGE_PERCENT] 时说明图标本身
+     * 是透明底图案（LSPosed BITMAP、系统 stat_* 资源图标等），直接保留原始 alpha；
+     * 否则返回 null，交给调用方的带底板 / 区域生长链路。纯逻辑，可直接在 JVM 单测验证。
+     */
+    fun transparentGlyphMask(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        fillHoles: Boolean = false,
+    ): IntArray? {
+        if (width <= 0 || height <= 0) return null
+        val total = width * height
+        if (pixels.size < total) return null
+        var opaque = 0
+        for (index in 0 until total) {
+            if ((pixels[index] ushr 24) >= 250) opaque++
+        }
+        if (opaque * 100 / total >= GLYPH_COVERAGE_PERCENT) return null
+        val mask = IntArray(total) { index -> pixels[index] ushr 24 }
+        if (fillHoles) fillEnclosedTransparent(mask, width, height)
+        return mask
+    }
+
+    /**
+     * 灰度 / 照片式兜底的 **alpha 掩码**：亮度经 [grayscaleValue] 映射成强度，再乘源 alpha。
+     *
+     * 与旧灰度输出的视觉保持一致：暗色页面（亮 tint，深色背景）强度直接作 alpha；
+     * 亮色页面（深 tint，浅色背景）取反后作 alpha。这样旧灰度里"灰 RGB 相对背景的可见度"
+     * 变成"目标 tint 的 alpha"，所有可见像素都由调用方用统一目标色上色（不再输出灰色 RGB）。
+     *
+     * 可见像素不足 2% 返回 null；完全透明或纯色无对比的输入由调用方决定是否兜底。
+     */
+    fun grayscaleAlphaMask(
+        pixels: IntArray,
+        targetColor: Int,
+        pkg: String? = null,
+    ): IntArray? {
+        val out = IntArray(pixels.size)
+        var visible = 0
+        val lightTarget = isLightTarget(targetColor)
+        for (index in pixels.indices) {
+            val pixel = pixels[index]
+            val alpha = pixel ushr 24
+            if (alpha <= TRANSPARENT_ALPHA) continue
+            val value = grayscaleValue(lumaOf(pixel), targetColor, pkg)
+            val strength = if (lightTarget) value else 255 - value
+            val outAlpha = strength * alpha / 255
+            if (outAlpha <= TRANSPARENT_ALPHA) continue
+            out[index] = outAlpha
+            visible++
+        }
+        if (visible * 100 / pixels.size.coerceAtLeast(1) < 2) return null
+        return out
+    }
+
+    /**
+     * 用统一目标色给 alpha 掩码上色：可见像素的 RGB 恒等于 `targetColor` 的 RGB，
+     * 绝不保留原图 / 灰度的 RGB（避免状态栏出现灰蒙蒙的灰色图标）。
+     */
+    fun tintMask(mask: IntArray, color: Int): IntArray {
+        val out = IntArray(mask.size)
+        val targetAlpha = (color ushr 24) and 0xFF
+        val rgb = color and 0x00FFFFFF
+        for (index in mask.indices) {
+            val alpha = mask[index]
+            if (alpha <= 0) continue
+            out[index] = ((alpha * targetAlpha / 255) shl 24) or rgb
+        }
+        return out
+    }
+
     /**
      * 是否允许走「不透明多色底板 + 深色线稿」提取分支（Tiger Trade）。
      *
@@ -239,8 +315,44 @@ internal object MonoIconLogic {
     fun allowsPlateInkExtraction(vararg packages: String?): Boolean =
         packages.none { it == FANQIE_PACKAGE || it == QQ_PACKAGE || it == DOUBAO_PACKAGE }
 
+    /** 框架包（framework-res）：系统服务以该包名发通知（如 LSPosed 状态/模块更新通知）。 */
+    const val ANDROID_PACKAGE = "android"
+
+    /** Shell：常代发其它模块/工具的通知（如 BatteryRecorder）。 */
+    const val SHELL_PACKAGE = "com.android.shell"
+
+    /** SystemUI：开发者选项、截图等系统提示通知。 */
+    const val SYSTEMUI_PACKAGE = "com.android.systemui"
+
     /**
-     * 灰度兜底的亮度映射。
+     * 系统 / Shell / 框架通知是否改用「通知自带的 smallIcon」作为单色来源。
+     *
+     * 普通第三方应用仍保持「应用图标唯一来源」；但系统组件（framework pkg=android、
+     * Shell、SystemUI，以及 PackageManager 判定为系统包/系统 uid 的预装系统应用）发出的
+     * 通知，其 PackageManager 应用图标往往只是通用系统图标（framework 的
+     * android.R.mipmap.ic_launcher_android、Shell 无自带图标时的默认图标等），并不代表
+     * 通知身份；真正身份在通知自己的 smallIcon 里（LSPosed 的 BITMAP 图标、Shell 代发
+     * 的 BatteryRecorder 资源图标、SystemUI 的 stat_* 图标等）。这类通知改用通知自带图标，
+     * 保留其 alpha / 图案做统一单色 tint，不套用 PackageManager 应用图标。
+     *
+     * 已登记包名适配的包（[ADAPTED_PACKAGES]：QQ/豆包/番茄/美团/游戏/手绘/描摹/软件更新等）
+     * 即使预装在系统分区也仍走各自既有链路，避免系统包判定抢走既有适配。
+     *
+     * @param isSystemPackage 调用方按 PackageManager 判定的系统包（FLAG_SYSTEM /
+     *   FLAG_UPDATED_SYSTEM_APP 或系统 uid）；纯逻辑单测直接传入。
+     */
+    fun usesNotificationIconSource(pkg: String?, isSystemPackage: Boolean): Boolean {
+        if (pkg.isNullOrEmpty()) return false
+        if (pkg in ADAPTED_PACKAGES) return false
+        return isSystemPackage ||
+            pkg == ANDROID_PACKAGE ||
+            pkg == SHELL_PACKAGE ||
+            pkg == SYSTEMUI_PACKAGE
+    }
+
+    /**
+     * 灰度兜底的亮度映射：返回 0..255 的**明暗强度**（由 [grayscaleAlphaMask] 转成 alpha，
+     * 再由调用方统一用目标 tint 上色；不再作为灰色 RGB 直接输出）。
      *
      * - 亮色页面（深 tint，`targetLuma < 128`）：保持 4.1.22 的既有反相映射，逐像素不变；
      * - 暗色页面（亮 tint，`targetLuma >= 128`）：仍以反相保证深色主体变亮，同时把整段
@@ -321,17 +433,17 @@ internal object MonoIconLogic {
      *    由剩下的非白主体得到蓝圆头像区域的包围盒；
      * 2. 以主体包围盒中心为圆心、半径 = min(bboxW, bboxH) / 2 做圆形裁剪，
      *    圆外透明，去掉圆角白底残留；
-     * 3. 圆内像素按亮度生成 alpha 掩码，并乘以原像素 alpha 比例：
-     *    - 亮色页面（`targetLuma < 128`，深 tint）：`(200 - luma) * 255 / 170`，
-     *      深色头发/眼睛/围巾为高 alpha，浅色皮肤/蓝底接近透明；
-     *    - 暗色页面（`targetLuma >= 128`，亮 tint）：`(luma - 40) * 255 / 190`，
-     *      浅色脸部等亮部为高 alpha，深发/暗部透出深底；
+     * 3. 圆内像素按亮度生成 alpha 掩码，并乘以原像素 alpha 比例：`(200 - luma) * 255 / 170`，
+     *    深色头发/眼睛/围巾为高 alpha，浅色皮肤/蓝底接近透明；亮/暗页面使用同一形状掩码，
+     *    只由调用方按当前 tint 上色，避免暗色模式换成亮部导致头像形状翻转。
      *    结果四舍五入并裁剪到 0..255（与预览脚本的 Math.round 一致）。
+     *    [targetColor] 仅为调用签名/测试兼容保留，不再影响掩码形状。
      *
      * 返回的只是 alpha 掩码，具体颜色由调用方用当前 targetColor 上色再适配画布。
      * 找不到合适主体（纯白图、全透明图、主体过小/过大）或没有可见墨迹时返回 null，
      * 以便调用方回退到原有链路。
      */
+    @Suppress("UNUSED_PARAMETER")
     fun doubaoDetailMask(
         pixels: IntArray,
         width: Int,
@@ -369,7 +481,6 @@ internal object MonoIconLogic {
         val radius = minOf(boxWidth, boxHeight) / 2.0
         if (radius <= 0.0) return null
         val radiusSq = radius * radius
-        val lightPage = !isLightTarget(targetColor)
         val mask = IntArray(total)
         var ink = 0
         for (y in top..bottom) {
@@ -383,12 +494,7 @@ internal object MonoIconLogic {
                 if (alpha <= TRANSPARENT_ALPHA) continue
                 if (isNearWhite(pixel)) continue
                 val luma = lumaOf(pixel)
-                val raw =
-                    if (lightPage) {
-                        (DOUBAO_DETAIL_LIGHT_PIVOT - luma) * 255.0 / DOUBAO_DETAIL_LIGHT_SPAN
-                    } else {
-                        (luma - DOUBAO_DETAIL_DARK_PIVOT) * 255.0 / DOUBAO_DETAIL_DARK_SPAN
-                    }
+                val raw = (DOUBAO_DETAIL_PIVOT - luma) * 255.0 / DOUBAO_DETAIL_SPAN
                 val strength = raw.roundToInt().coerceIn(0, 255)
                 if (strength <= TRANSPARENT_ALPHA) continue
                 val outAlpha = strength * alpha / 255

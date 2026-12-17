@@ -1,5 +1,6 @@
 package io.github.hoerire.free.hook
 
+import android.content.pm.ApplicationInfo
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -33,9 +34,14 @@ import io.github.hoerire.free.config.KnownPackages
 /**
  * 单色通知图标（"系统相关 → 状态图标 → 单色图标"）。
  *
- * 只做一件事：按包名从 PackageManager 取**应用图标**（唯一来源，不解析通知内容 /
+ * 只做一件事：按包名从 PackageManager 取**应用图标**（普通应用的唯一来源，不解析通知内容 /
  * 通知 smallIcon / 群头像 / category / tag / channel），把其中的**图案**取出来，
  * 涂成状态栏自己的图标色。
+ *
+ * 例外：系统 / Shell / 框架通知（pkg=android、com.android.shell、com.android.systemui、
+ * 系统包/系统 uid，见 [MonoIconLogic.usesNotificationIconSource]）的应用图标只是通用
+ * 系统图标，不代表通知身份，改为取**通知自带的 smallIcon**（保留其 alpha / 图案）走同一套
+ * 单色提取与超采样链路；已登记包名适配的包不受影响。
  *
  * 1. 透明底的线稿/剪影（覆盖率 < 70%）→ 原样保留 alpha；
  * 2. 带底板的（ColorOS 会把应用图标画成圆角方块）→ 从包围盒四边向内区域生长，
@@ -80,7 +86,7 @@ internal class NotificationIconMonoHook(
         val FORCE_GRAYSCALE_PACKAGES: Set<String> = setOf(MonoIconLogic.MEITUAN_PACKAGE)
 
         /** 覆盖率低于它 → 图标本身是线稿/剪影，直接用 alpha。 */
-        const val GLYPH_COVERAGE = 70
+        const val GLYPH_COVERAGE = MonoIconLogic.GLYPH_COVERAGE_PERCENT
 
         /** 区域生长步进容差：吃掉渐变底板和柔光阴影。 */
         const val GROW_TOLERANCE = 20
@@ -138,6 +144,58 @@ internal class NotificationIconMonoHook(
     private val lastColors = WeakHashMap<ImageView, Int>()
     /** view → 命中时的根视图；根视图变化（如被挪进通知架/面板）后缓存自动失效。 */
     private val notificationIcons = WeakHashMap<ImageView, View>()
+    /** 见过但还没/不需要替换的 StatusBarIconView 候选：开关打开时整体补刷，避免漏网。 */
+    private val candidateIcons =
+        Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<ImageView, Boolean>()))
+    /** StatusBarIconView.setNotification 捕获到的通知对象：packageOf 的最可靠来源。 */
+    private val boundNotifications = Collections.synchronizedMap(WeakHashMap<View, Any>())
+    /** 视图类是否属于 StatusBarIconView 系（StatusBarIconView / StatIconView 等子类）。 */
+    private val statusBarIconViewClasses = java.util.concurrent.ConcurrentHashMap<Class<*>, Boolean>()
+    /** 作用域未命中的诊断去重（只对 StatusBarIconView 系记录，避免刷屏）。 */
+    private val scopeMissSeen = Collections.synchronizedSet(HashSet<String>())
+    /** onView 提前返回原因的诊断去重。 */
+    private val skipSeen = Collections.synchronizedSet(HashSet<String>())
+
+    /** 作用域未命中日志：[isNotificationIcon] 里对 StatusBarIconView 系视图首次出现时记录。 */
+    private fun diagnoseScopeMiss(view: View) {
+        if (!isStatusBarIconView(view)) return
+        val rootName = view.rootView?.javaClass?.name
+        var parent: ViewParent? = view.parent
+        val chain = StringBuilder()
+        var depth = 0
+        while (parent is View && depth < 6) {
+            if (depth > 0) chain.append(" < ")
+            chain.append(parent.javaClass.simpleName)
+            val idName =
+                if (parent.id != View.NO_ID) {
+                    runCatching { parent.resources.getResourceEntryName(parent.id) }.getOrNull()
+                } else {
+                    null
+                }
+            if (!idName.isNullOrEmpty()) chain.append('#').append(idName)
+            parent = parent.parent
+            depth++
+        }
+        val key = "miss:" + rootName + ":" + view.javaClass.name + ":" + chain
+        if (scopeMissSeen.add(key)) {
+            ModuleLog.debug(ModuleLog.TAG) {
+                "MONO_ICON_SCOPE_MISS self=" + view.javaClass.name +
+                    " root=" + rootName +
+                    " chain=" + chain
+            }
+        }
+    }
+
+    private fun noteSkip(view: ImageView, reason: String) {
+        val key = reason + ":" + view.javaClass.name + ":" + view.rootView?.javaClass?.name
+        if (skipSeen.add(key)) {
+            ModuleLog.debug(ModuleLog.TAG) {
+                "MONO_ICON_SKIP reason=" + reason +
+                    " self=" + view.javaClass.name +
+                    " root=" + view.rootView?.javaClass?.name
+            }
+        }
+    }
     private val keyguardSeen = Collections.synchronizedSet(HashSet<String>())
 
     /** 已挂钩的 AOD 图标行类（由插件 APK 的 ClassLoader 加载，按类名去重）。 */
@@ -168,6 +226,12 @@ internal class NotificationIconMonoHook(
         }
         runCatching { hookImageView(classLoader) }.onFailure {
             ModuleLog.warn("MONO_ICON_IMAGE_HOOK_FAILED", it)
+        }
+        // 通知绑定入口：ColorOS 17 的 StatusBarIconViewBinder 通过 setNotification 绑定
+        // 通知对象，部分图标在挂进通知区之前就已 setImageDrawable；这里捕获通知并延迟补刷，
+        // 同时保证 packageOf 能拿到通知的真实 packageName（不依赖 mSlot 格式）。
+        runCatching { hookNotificationBind(viewClass) }.onFailure {
+            ModuleLog.warn("MONO_ICON_BIND_HOOK_FAILED", it)
         }
         // 息屏显示（AOD）：AOD 内容挂在 NotificationShade 窗口里，既有判据都认不出来；
         // 展示时定位图标行（VariUIEngine 的自定义 View）并挂钩。
@@ -263,13 +327,124 @@ internal class NotificationIconMonoHook(
                 .intercept { hookCall ->
                     val proceeded = hookCall.proceed()
                     val view = hookCall.thisObject as? ImageView
-                    if (enabled && view != null && isNotificationIcon(view)) {
-                        if (Looper.myLooper() === mainLooper) onView(view) else mainHandler.post { onView(view) }
-                    }
+                    if (view != null) onImageChanged(view)
                     proceeded
                 }
         }.onFailure { ModuleLog.warn("MONO_ICON_DRAWABLE_HOOK_FAILED", it) }
+        // AnimatedImageView.setImageResource → ImageView.setImageResource 走私有
+        // resolveUri/updateDrawable，**不会**经过 setImageDrawable；ColorOS 的
+        // OplusStatusBarIconView.applyDynamicIcon 等路径用 setImageResource 设图。
+        // 补挂 setImageResource，避免这类图标永远不触发 onView。
+        runCatching {
+            val method = imageViewClass.getDeclaredMethod("setImageResource", Int::class.javaPrimitiveType)
+            method.apply { isAccessible = true }
+            module
+                .hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId("free.systemui.mono_icon.resource")
+                .intercept { hookCall ->
+                    val proceeded = hookCall.proceed()
+                    val view = hookCall.thisObject as? ImageView
+                    if (view != null) onImageChanged(view)
+                    proceeded
+                }
+        }.onFailure { ModuleLog.warn("MONO_ICON_RESOURCE_HOOK_FAILED", it) }
     }
+
+    /**
+     * 图标设置后的统一入口（setImageDrawable / setImageResource 都走这里）。
+     *
+     * - 开关打开且作用域命中：立即 onView；
+     * - 开关打开但当前未命中：对 StatusBarIconView 系视图在挂载后补一次（View.post 在
+     *   未挂载时会排到 attach 之后），覆盖“先设图、后挂进通知区”的绑定顺序；
+     * - 开关关闭：仍把 StatusBarIconView 系视图记入候选表，开关打开时整体补刷。
+     */
+    private fun onImageChanged(view: ImageView) {
+        val isBarIcon = isStatusBarIconView(view)
+        if (enabled) {
+            if (isNotificationIcon(view)) {
+                candidateIcons.add(view)
+                if (Looper.myLooper() === mainLooper) onView(view) else mainHandler.post { onView(view) }
+            } else if (isBarIcon) {
+                scheduleAfterAttach(view)
+            }
+        } else if (isBarIcon) {
+            candidateIcons.add(view)
+        }
+    }
+
+    /** 挂载后再判一次作用域并替换（只在主线程安全地触碰视图树）。 */
+    private fun scheduleAfterAttach(view: ImageView) {
+        view.post {
+            if (!enabled) {
+                candidateIcons.add(view)
+                return@post
+            }
+            if (isNotificationIcon(view)) {
+                candidateIcons.add(view)
+                onView(view)
+            }
+        }
+    }
+
+    /**
+     * 挂钩 StatusBarIconView.setNotification(StatusBarNotification[, CharSequence])。
+     * ColorOS 17 的 StatusBarIconViewBinder 绑定通知时走这里；捕获通知对象后延迟一次
+     * onView，覆盖 setNotification 早于挂载 / 早于单色开关生效的时序。
+     */
+    private fun hookNotificationBind(viewClass: Class<*>) {
+        val methods =
+            runCatching {
+                viewClass.declaredMethods.filter {
+                    it.name == "setNotification" &&
+                        it.parameterTypes.isNotEmpty() &&
+                        it.parameterTypes[0].name == "android.service.notification.StatusBarNotification"
+                }
+            }.getOrDefault(emptyList())
+        if (methods.isEmpty()) {
+            // 目标方法不存在（ROM 改签名/类名变化）：留诊断码，便于用户日志定位漏覆盖。
+            ModuleLog.warn("MONO_ICON_BIND_HOOK_NOT_FOUND")
+        } else {
+            ModuleLog.debug(ModuleLog.TAG) { "MONO_ICON_BIND_HOOK n=" + methods.size }
+        }
+        for ((index, method) in methods.withIndex()) {
+            runCatching {
+                method.apply { isAccessible = true }
+                module
+                    .hook(method)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId("free.systemui.mono_icon.bind_" + index)
+                    .intercept { hookCall ->
+                        val proceeded = hookCall.proceed()
+                        val view = hookCall.thisObject as? ImageView
+                        val sbn = hookCall.args.getOrNull(0)
+                        if (view != null && sbn != null) {
+                            boundNotifications[view] = sbn
+                            candidateIcons.add(view)
+                            view.post {
+                                if (enabled && isNotificationIcon(view)) onView(view)
+                            }
+                        }
+                        proceeded
+                    }
+            }.onFailure { ModuleLog.warn("MONO_ICON_BIND_HOOK_FAILED", it) }
+        }
+    }
+
+    /** 视图类是否属于 StatusBarIconView 系（含 StatIconView 等子类，按类缓存）。 */
+    private fun isStatusBarIconView(view: View): Boolean =
+        statusBarIconViewClasses.getOrPut(view.javaClass) {
+            var type: Class<*>? = view.javaClass
+            var found = false
+            while (type != null && type != View::class.java && type != ImageView::class.java) {
+                if (type.name.contains("StatusBarIconView")) {
+                    found = true
+                    break
+                }
+                type = type.superclass
+            }
+            found
+        }
 
     /**
      * AOD 展示时定位图标行并挂钩。
@@ -354,11 +529,26 @@ internal class NotificationIconMonoHook(
                     val proceeded = hookCall.proceed()
                     val host = hookCall.thisObject as? View
                     val pkg = hookCall.args.getOrNull(1) as? String
-                    val source = proceeded as? Drawable
-                    if (aodEnabled && host != null && pkg != null && source != null &&
+                    val sbn = hookCall.args.getOrNull(2)
+                    val appSource = proceeded as? Drawable
+                    if (aodEnabled && host != null && pkg != null && appSource != null &&
                         !aodIconRowFull(host)
                     ) {
-                        val mono = runCatching { monoAodDrawable(host, pkg) }.getOrNull()
+                        // 系统 / Shell / 框架通知在这个入口拿到的是应用图标（通用系统图标），
+                        // 改用 StatusBarNotification 自带的 smallIcon 作单色来源；这里没解析到时，
+                        // monoAodDrawable/renderNotificationIconMono 会用同一个 SBN 再兜底解析一次。
+                        val source =
+                            if (MonoIconLogic.usesNotificationIconSource(
+                                    pkg,
+                                    isSystemNotificationPackage(host.context, pkg),
+                                )
+                            ) {
+                                notificationSmallIconDrawable(host.context, sbn)
+                            } else {
+                                appSource
+                            }
+                        val mono =
+                            runCatching { monoAodDrawable(host, pkg, source, sbn) }.getOrNull()
                         if (mono != null) return@intercept mono
                     }
                     proceeded
@@ -384,7 +574,7 @@ internal class NotificationIconMonoHook(
                     if (aodEnabled && host != null && pkg != null && source != null &&
                         !aodIconRowFull(host)
                     ) {
-                        runCatching { replaceEgIcon(host, pkg) }
+                        runCatching { replaceEgIcon(host, pkg, source, null) }
                     }
                     proceeded
                 }
@@ -398,9 +588,9 @@ internal class NotificationIconMonoHook(
         return shown.size >= 6
     }
 
-    private fun replaceEgIcon(host: View, pkg: String) {
+    private fun replaceEgIcon(host: View, pkg: String, source: Drawable?, notification: Any?) {
         val map = OemReflection.readField(host, "mIconMap") as? MutableMap<Any?, Any?> ?: return
-        val mono = monoAodDrawable(host, pkg) ?: return
+        val mono = monoAodDrawable(host, pkg, source, notification) ?: return
         map[pkg] = mono
         host.postInvalidate()
         if (diagSeen.add("aod:" + pkg)) {
@@ -412,10 +602,15 @@ internal class NotificationIconMonoHook(
      * 一条通知的图标 → 单色 Drawable。
      *
      * 尺寸取 NotificationView 自己的 mIconSize（dp_16 对应的像素），颜色取它的
-     * 「更多」文字色（AOD 前景色，通常纯白）。只按包名取应用图标，不再读取通知图标内容；
-     * 取图完全复用状态栏/滚动通知那一套。
+     * 「更多」文字色（AOD 前景色，通常纯白）。普通应用只按包名取应用图标；系统 / Shell /
+     * 框架通知用 [source]（通知自带 smallIcon），取图完全复用状态栏/滚动通知那一套。
      */
-    private fun monoAodDrawable(host: View, pkg: String): Drawable? {
+    private fun monoAodDrawable(
+        host: View,
+        pkg: String,
+        source: Drawable?,
+        notification: Any? = null,
+    ): Drawable? {
         val fallbackSize = (16f * host.resources.displayMetrics.density).toInt().coerceIn(8, 512)
         val size =
             (OemReflection.readField(host, "mIconSize") as? Int)?.takeIf { it in 8..512 }
@@ -424,7 +619,9 @@ internal class NotificationIconMonoHook(
             (OemReflection.readField(host, "mMoreTextPaint") as? Paint)?.color
                 ?.takeIf { Color.alpha(it) != 0 }
                 ?: Color.WHITE
-        val bitmap = renderMonoIcon(host.context, null, pkg, color, size) ?: return null
+        val bitmap =
+            renderMonoIcon(host.context, source, pkg, color, size, notification = notification)
+                ?: return null
         if (diagSeen.add("aod:" + pkg)) {
             ModuleLog.debug(ModuleLog.TAG) {
                 "MONO_ICON_AOD_ICON pkg=" + pkg +
@@ -435,6 +632,24 @@ internal class NotificationIconMonoHook(
         }
         return SizedBitmapDrawable(host.resources, bitmap, bitmap.width, bitmap.height)
     }
+
+    /**
+     * 从 StatusBarNotification 解析通知自带的 smallIcon drawable（AOD 系统 / Shell /
+     * 框架通知路径用）。取不到返回 null，调用方保留原图标。
+     */
+    private fun notificationSmallIconDrawable(
+        context: android.content.Context,
+        sbn: Any?,
+    ): Drawable? =
+        runCatching {
+            val notification =
+                sbn?.javaClass?.getMethod("getNotification")?.invoke(sbn)
+                    ?: return@runCatching null
+            val icon =
+                notification.javaClass.getMethod("getSmallIcon")?.invoke(notification)
+                    as? android.graphics.drawable.Icon ?: return@runCatching null
+            icon.loadDrawable(context)
+        }.getOrNull()
 
     /**
      * 息屏显示的颜色来源补丁。
@@ -506,7 +721,10 @@ internal class NotificationIconMonoHook(
         val action =
             Runnable {
                 if (enabled) {
-                    for (view in ArrayList(lastColors.keys)) onView(view)
+                    val views = ArrayList<ImageView>(lastColors.size + candidateIcons.size)
+                    views.addAll(lastColors.keys)
+                    views.addAll(candidateIcons)
+                    for (view in views) onView(view)
                 } else {
                     for ((view, state) in ArrayList(replacements.entries)) {
                         runCatching {
@@ -524,39 +742,72 @@ internal class NotificationIconMonoHook(
      * 单色图标的唯一渲染入口：状态栏通知图标（[onView]）、滚动通知、AOD 全部走这里。
      *
      * 统一链路：
-     * 1. 只按包名从 PackageManager 取应用图标（完全忽略通知自带的 source 图标内容），
+     * 1. 普通应用只按包名从 PackageManager 取应用图标（忽略通知自带的 source 图标内容），
      *    统一经过包名适配（QQ/豆包/番茄/美团/游戏/手绘描摹等）与 [renderAppIconMono]；
+     *    系统 / Shell / 框架通知（[MonoIconLogic.usesNotificationIconSource]）改用通知
+     *    自带的 smallIcon（[source]，由调用方传入状态栏图标视图的原图 / 滚动通知原图 /
+     *    AOD 通知的 smallIcon），走 [renderNotificationIconMono]；通知图标取不到或提取
+     *    失败时返回 null，由调用方保留原图标，不退回错误的包名应用图标；
      * 2. 统一按 [MonoIconLogic.SUPERSAMPLE] 倍超采样出图，再用预乘 alpha 方框下采样
      *    回目标画布（各表面的 canvas 尺寸、targetHeight 与颜色由调用方决定）；
      *    方块拦截和抗锯齿/毛边修复因此同时覆盖状态栏与滚动通知；
-     * 3. 包名为空或应用图标取不到时返回统一占位气泡。
+     * 3. 普通应用包名为空或应用图标取不到时返回统一占位气泡。
      *
+     * @param source 通知自带的原始图标（状态栏/滚动通知为原 smallIcon drawable，AOD 为
+     *   系统解析出的通知图标）；仅系统 / Shell / 框架通知会用到。
      * @param pkg 应用包名。
      * @param color 目标颜色（状态栏 tint / 滚动条前景色 / AOD 前景色）。
      * @param canvas 最终位图边长（各表面自己的图标槽栅格尺寸）。
      * @param targetHeight 最终位图里图形包围盒的目标高度；0 表示按 HEIGHT_FILL 自适应
      *   （滚动通知/AOD 保持原尺寸比例，状态栏传 drawing size）。
+     * @param notification 可选的 StatusBarNotification（状态栏/AOD 入口有就传）：
+     *   系统 / Shell / 框架通知的 source 为 null 时，用它兜底解析通知自带的 smallIcon。
      */
     fun renderMonoIcon(
         context: android.content.Context,
-        @Suppress("UNUSED_PARAMETER") source: Drawable?,
+        source: Drawable?,
         pkg: String?,
         color: Int,
         canvas: Int,
         targetHeight: Int = 0,
+        notification: Any? = null,
     ): Bitmap? {
         if (canvas <= 0) return null
         // 运行时兜底：即使旧配置/旧引用调用到渲染入口，15/16 也不做任何单色转换。
         if (!ColorOsPlatform.isMonoIconSupported) return null
         val surface = MonoIconLogic.planMonoIconSurface(canvas, targetHeight)
-        val rendered =
-            renderAppIconMono(
-                context = context,
-                pkg = pkg,
-                color = color,
-                canvas = surface.renderCanvasPx,
-                targetHeight = surface.renderTargetHeightPx,
-            ) ?: return null
+        val useNotificationIcon =
+            MonoIconLogic.usesNotificationIconSource(pkg, isSystemNotificationPackage(context, pkg))
+        val diagPkg = pkg?.takeIf { it.isNotEmpty() } ?: "?"
+        val rendered: Bitmap? =
+            if (useNotificationIcon) {
+                val fromSource =
+                    renderNotificationIconMono(
+                        context = context,
+                        source = source,
+                        notification = notification,
+                        pkg = pkg,
+                        color = color,
+                        canvas = surface.renderCanvasPx,
+                        targetHeight = surface.renderTargetHeightPx,
+                    )
+                if (fromSource == null && reported.add("MONO_ICON_NOTIF_FALLBACK_" + diagPkg)) {
+                    ModuleLog.debug(ModuleLog.TAG) {
+                        "MONO_ICON_NOTIF_ICON_FALLBACK pkg=" + diagPkg +
+                            " source=" + (source != null)
+                    }
+                }
+                fromSource
+            } else {
+                renderAppIconMono(
+                    context = context,
+                    pkg = pkg,
+                    color = color,
+                    canvas = surface.renderCanvasPx,
+                    targetHeight = surface.renderTargetHeightPx,
+                )
+            }
+        if (rendered == null) return null
         val bitmap =
             downsampleToCanvas(
                 source = rendered,
@@ -564,15 +815,80 @@ internal class NotificationIconMonoHook(
                 factor = surface.factor,
                 resources = context.resources,
             ) ?: return null
-        val diagPkg = pkg?.takeIf { it.isNotEmpty() } ?: "?"
         if (diagSeen.add("render:" + diagPkg)) {
             ModuleLog.debug(ModuleLog.TAG) {
                 "MONO_ICON_SRC pkg=" + diagPkg +
-                    " src=appIcon canvas=" + canvas +
+                    " src=" + (if (useNotificationIcon) "notificationIcon" else "appIcon") +
+                    " canvas=" + canvas +
                     " ink=" + inkMaxDimension(bitmap) * 100 / bitmap.width + "%"
             }
         }
         return bitmap
+    }
+
+    /**
+     * 系统 / Shell / 框架通知的单色渲染：用通知自带的 smallIcon（保留 alpha / 图案），
+     * 走与应用图标相同的形状提取（去底 / 负片 / 区域生长 / 线稿 / 灰度兜底），再按当前
+     * tint 上色并适配画布与目标高度；不做亮/暗形状分支（由 [shouldFillEnclosedHoles]
+     * 的包名策略统一决定）。提取失败返回 null，由调用方保留原图标，绝不退回包名应用图标。
+     */
+    private fun renderNotificationIconMono(
+        context: android.content.Context,
+        source: Drawable?,
+        notification: Any?,
+        pkg: String?,
+        color: Int,
+        canvas: Int,
+        targetHeight: Int,
+    ): Bitmap? {
+        if (canvas <= 0) return null
+        // source 为 null（如 AOD/滚动通知调用方未带原图）时，用通知对象兜底解析 smallIcon；
+        // 仍取不到就返回 null，由调用方保留原图标，不退回包名的通用应用图标。
+        val drawable = source ?: notificationSmallIconDrawable(context, notification) ?: return null
+        val pixels = renderAppIconDrawablePixels(context, drawable, canvas) ?: return null
+        if (!pixels.any { (it ushr 24) > 8 }) return null
+        val fillHoles = MonoIconLogic.shouldFillEnclosedHoles(color, pkg)
+        val plateInkAllowed = MonoIconLogic.allowsPlateInkExtraction(pkg)
+        val extracted =
+            extractDefaultMono(pixels, canvas, color, fillHoles, plateInkAllowed, targetHeight)
+        if (extracted != null && hasVisiblePixels(extracted)) return extracted
+        // 通知 smallIcon 按 Android 约定本就是单色掩码（透明底 + alpha 图案）：
+        // 上面链路没命中时保留原始 alpha 上色；整块底板（实心方块/圆形底板）拒绝，
+        // 避免把一个彩色方形通知图标画成实心方块。
+        val alphaMask = IntArray(canvas * canvas) { index -> pixels[index] ushr 24 }
+        if (fillHoles) MonoIconLogic.fillEnclosedTransparent(alphaMask, canvas, canvas)
+        if (MonoIconLogic.isBackdropPlateMask(alphaMask, canvas, canvas)) return null
+        return paint(alphaMask, canvas, canvas, color, canvas, targetHeight)
+            ?.takeIf { hasVisiblePixels(it) }
+    }
+
+    /** 已判定的系统包缓存（包名 → 是否系统包）。 */
+    private val systemPackages = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+    /**
+     * 通知包是否为系统 / Shell / 框架包：
+     * - framework（android）、Shell、SystemUI 固定视为系统通知来源；
+     * - 其它包按 PackageManager：FLAG_SYSTEM / FLAG_UPDATED_SYSTEM_APP，或系统 uid（< 10000）。
+     * 判断失败按非系统包处理（third-party 走应用图标唯一来源）。
+     */
+    private fun isSystemNotificationPackage(context: android.content.Context, pkg: String?): Boolean {
+        if (pkg.isNullOrEmpty()) return false
+        if (pkg == MonoIconLogic.ANDROID_PACKAGE ||
+            pkg == MonoIconLogic.SHELL_PACKAGE ||
+            pkg == MonoIconLogic.SYSTEMUI_PACKAGE
+        ) {
+            return true
+        }
+        systemPackages[pkg]?.let { return it }
+        val system =
+            runCatching {
+                val info = context.packageManager.getApplicationInfo(pkg, 0)
+                (info.flags and
+                    (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0 ||
+                    info.uid < 10000
+            }.getOrDefault(false)
+        systemPackages[pkg] = system
+        return system
     }
 
     /**
@@ -692,10 +1008,28 @@ internal class NotificationIconMonoHook(
     }
 
     /**
+     * 直接读取应用清单 icon 资源（不经 ColorOS UX 图标样式/暗色主题包装），保证亮/暗模式拿到同一份
+     * 原始图层。取不到（资源不可访问、icon 资源为 0 等）返回 null，由调用方回退 PackageManager。
+     */
+    private fun loadRawApplicationIcon(
+        context: android.content.Context,
+        pkg: String,
+    ): Drawable? =
+        runCatching {
+            val packageManager = context.packageManager
+            val appInfo = packageManager.getApplicationInfo(pkg, 0)
+            if (appInfo.icon == 0) return@runCatching null
+            val resources = packageManager.getResourcesForApplication(appInfo)
+            resources.getDrawable(appInfo.icon, null)
+        }.getOrNull()
+
+    /**
      * 应用图标唯一来源的单色渲染链路。
      *
-     * 1. 只从 PackageManager.getApplicationIcon(pkg) 取应用图标并完整渲染到像素
-     *    （包含自适应图标的背景 + 前景，不再从通知 smallIcon / 通知图标取图）；
+     * 1. 只从应用自己的 icon 资源取应用图标并完整渲染到像素：优先直接读
+     *    PackageManager.getResourcesForApplication(appInfo).getDrawable(appInfo.icon)，绕过 ColorOS
+     *    UX 图标的明暗主题层；读不到再退回 PackageManager.getApplicationIcon(pkg)。
+     *    不再从通知 smallIcon / 通知图标取图，亮/暗模式使用同一份原始图层；
      * 2. 按包名策略处理：
      *    - 美团 com.sankuai.meituan：强制对应用图标做黑白灰（沿用 4.2 旧灰度映射），
      *      不做抠图/剪影；
@@ -715,7 +1049,7 @@ internal class NotificationIconMonoHook(
      *    - QQ com.tencent.mobileqq：亮/暗页面都填内部孔，实心企鹅剪影；
      *    - 番茄 com.dragon.read：恒不填孔、跳过 plateInk、旧灰度映射；
      *    - 其它（含微信 / Tiger）：默认算法（允许 plateInk 提取线稿，extractFlatBackgroundMask /
-     *      glyph / stencil / grayscale 兜底）；
+     *      glyph / stencil / grayscale 兜底）；所有应用形状提取均与目标色无关，亮/暗只换 tint；
      * 3. 只有包名为空、应用图标取不到或渲染失败时才使用统一占位气泡。
      */
     fun renderAppIconMono(
@@ -761,7 +1095,12 @@ internal class NotificationIconMonoHook(
             }
             report("MONO_ICON_GAME_LOGO_FALLBACK pkg=" + pkg)
         }
-        val icon = runCatching { context.packageManager.getApplicationIcon(pkg) }.getOrNull()
+        // 优先直接读应用自己的 icon 资源，绕过 ColorOS UX 图标的明暗主题层（RectangleStyle 等在暗色
+        // 模式下会把背景换成深色渐变、前景换成 rec_night 等主题前景，系统改版后同一个应用在亮/暗
+        // 下拿到的 Drawable 结构完全不同）。取不到时再退回 PackageManager.getApplicationIcon。
+        val icon =
+            loadRawApplicationIcon(context, pkg)
+                ?: runCatching { context.packageManager.getApplicationIcon(pkg) }.getOrNull()
         if (icon == null) {
             report("MONO_ICON_FALLBACK")
             return bubble(color, canvas)
@@ -809,11 +1148,21 @@ internal class NotificationIconMonoHook(
         }
         val fillHoles = MonoIconLogic.shouldFillEnclosedHoles(color, pkg)
         val plateInkAllowed = MonoIconLogic.allowsPlateInkExtraction(pkg)
-        // Android 13+ 主题单色层（monochrome）：应用/主题提供的单色形态，优先于完整图标，
-        // 避免第三方主题或图标包改掉完整图标背景（深色底板/负片/反相）后把整块底板当图案。
-        // 仍按包名策略应用 QQ 填孔等规则，且仍只来自应用图标。
-        var bitmap: Bitmap? = null
+        // 形状统一：先按完整应用图标走同一套提取（去底 / 负片 / 区域生长 / 线稿 / 填孔），
+        // 这套流程与目标色无关，亮色与暗色只在上色时不同。Android 13+ 的 monochrome 层
+        // 只作为完整图标取不出图形时的回退，避免系统/主题生成的单色层（例如把白底企鹅图
+        // 转成亮部掩码）顶替掉应用自己的图形而被当成 QQ 等应用的真实剪影。
         val adaptive = icon as? AdaptiveIconDrawable
+        if (reported.add("MONO_ICON_KIND_" + pkg)) {
+            ModuleLog.debug(ModuleLog.TAG) {
+                "MONO_ICON_KIND pkg=" + pkg +
+                    " drawable=" + icon.javaClass.name +
+                    " mono=" + (adaptive?.monochrome != null)
+            }
+        }
+        // 保持与亮色页面一致的原有候选顺序：优先应用自己的 monochrome 层，再完整图标，
+        // 最后自适应前景层；所有分支的形状提取都与目标色无关，亮/暗只换上色 tint。
+        var bitmap: Bitmap? = null
         val monoLayerPixels =
             adaptive?.monochrome?.let { layer ->
                 runCatching { renderAppIconDrawablePixels(context, layer, canvas) }.getOrNull()
@@ -832,9 +1181,6 @@ internal class NotificationIconMonoHook(
                 }
             }
         }
-        // Tiger 这类「不透明彩色底板 + 深色线稿」的图标：先按对比度抽出线稿再上色，
-        // 否则只取 alpha 会把整块圆盘涂成实心球。完整图标没命中时，再用同一份应用图标的
-        // 自适应前景/单色层作为候选（仍不读通知内容）。
         if (bitmap == null) {
             bitmap = extractDefaultMono(pixels, canvas, color, fillHoles, plateInkAllowed, targetHeight)
         }
@@ -1103,9 +1449,16 @@ internal class NotificationIconMonoHook(
 
     private fun onView(view: ImageView) {
         if (!enabled || !isNotificationIcon(view)) return
-        val current = view.drawable ?: return
-        val color = colorOf(view) ?: return
+        val current = view.drawable ?: run {
+            noteSkip(view, "no_drawable")
+            return
+        }
+        val color = colorOf(view) ?: mainStatusBarFallbackColor(view) ?: run {
+            noteSkip(view, "no_color")
+            return
+        }
         lastColors[view] = color
+        candidateIcons.add(view)
         val previous = replacements[view]
         val source = if (previous != null && current === previous.drawable) previous.source else current
         if (previous != null && current === previous.drawable && previous.color == color) return
@@ -1114,20 +1467,34 @@ internal class NotificationIconMonoHook(
         // 直接交给系统做 4 倍双线性缩小）。
         val baseCanvas = targetCanvas(view)
         val targetHeight = targetHeightPx(view, baseCanvas)
-        // 只解析应用包名（通知的 packageName 优先，其次图标视图 mSlot 的包名），
-        // 不读 smallIcon / 通知图标像素 / category / tag / channel / override。
+        // 只解析应用包名（通知的 packageName 优先，其次图标视图 mSlot 的包名）；
+        // 普通应用不读 smallIcon / 通知图标像素 / category / tag / channel / override，
+        // 系统 / Shell / 框架通知才用视图原始 drawable（通知自带 smallIcon）作单色来源。
         val pkg = packageOf(view)
+        val useNotificationIcon =
+            MonoIconLogic.usesNotificationIconSource(pkg, isSystemNotificationPackage(view.context, pkg))
         val bitmap =
             runCatching {
-                renderMonoIcon(view.context, null, pkg, color, baseCanvas, targetHeight)
-            }.getOrNull() ?: return
+                renderMonoIcon(
+                    view.context,
+                    source,
+                    pkg,
+                    color,
+                    baseCanvas,
+                    targetHeight,
+                    notification = boundNotifications[view] ?: notificationOf(view),
+                )
+            }.getOrNull() ?: run {
+                noteSkip(view, "render_null:" + (pkg ?: "?"))
+                return
+            }
         replace(view, source, color, bitmap)
         val diagPkg = pkg ?: "?"
         if (diagSeen.add(diagKey(view, diagPkg))) {
             ModuleLog.debug(ModuleLog.TAG) {
                 "MONO_ICON_SRC pkg=" + diagPkg +
                     " root=" + view.rootView.javaClass.simpleName +
-                    " src=appIcon" +
+                    " src=" + (if (useNotificationIcon) "notificationIcon" else "appIcon") +
                     " canvas=" + (baseCanvas * SUPERSAMPLE) +
                     " ink=" + inkMaxDimension(bitmap) * 100 / bitmap.width + "%"
             }
@@ -1174,7 +1541,7 @@ internal class NotificationIconMonoHook(
         height: Int,
         color: Int,
         canvas: Int,
-        fillHoles: Boolean = MonoIconLogic.isLightTarget(color),
+        fillHoles: Boolean = false,
         targetHeight: Int = 0,
     ): Bitmap? {
         // 纯逻辑（只把三个通道都接近纯白的像素当底板；饱和亮色保留）放在 MonoIconLogic，
@@ -1233,17 +1600,10 @@ internal class NotificationIconMonoHook(
         height: Int,
         fillHoles: Boolean = false,
     ): IntArray? {
+        if (width <= 0 || height <= 0) return null
         val total = width * height
-        var opaque = 0
-        for (pixel in pixels) if ((pixel ushr 24) >= 250) opaque++
-        if (opaque * 100 / total < GLYPH_COVERAGE) {
-            val mask = IntArray(total) { pixels[it] ushr 24 }
-            return if (fillHoles) {
-                MonoIconLogic.fillEnclosedTransparent(mask, width, height)
-            } else {
-                mask
-            }
-        }
+        // 透明底单色图案（线稿 / 通知 smallIcon）：覆盖率低于阈值直接保留 alpha。
+        MonoIconLogic.transparentGlyphMask(pixels, width, height, fillHoles)?.let { return it }
         var left = width
         var top = height
         var right = -1
@@ -1417,7 +1777,7 @@ internal class NotificationIconMonoHook(
         height: Int,
         color: Int,
         canvas: Int,
-        fillHoles: Boolean = MonoIconLogic.isLightTarget(color),
+        fillHoles: Boolean = false,
         targetHeight: Int = 0,
     ): Bitmap? {
         val mask = glyphMask(pixels, width, height, fillHoles) ?: return null
@@ -1448,14 +1808,8 @@ internal class NotificationIconMonoHook(
             }
         }
         if (right < left || bottom < top) return null
-        val colorAlpha = Color.alpha(color)
-        val rgb = color and 0x00FFFFFF
-        val out = IntArray(mask.size)
-        for (index in mask.indices) {
-            val alpha = mask[index]
-            if (alpha <= 0) continue
-            out[index] = ((alpha * colorAlpha / 255) shl 24) or rgb
-        }
+        // 统一上色：可见像素 RGB 恒为目标 tint（绝不出灰色 RGB），alpha 保留掩码细节。
+        val out = MonoIconLogic.tintMask(mask, color)
         val source = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         source.setPixels(out, 0, width, 0, 0, width, height)
         return fit(source, canvas, targetHeight)
@@ -1507,12 +1861,13 @@ internal class NotificationIconMonoHook(
     }
 
     /**
-     * 兜底：把原图标转成黑白灰三阶，保留原图长相。
+     * 兜底：把原图标转成**单色剪影**（亮度映射成 alpha，统一用当前 target tint 上色），
+     * 保留原图长相但不再输出灰 RGB / 灰阶外观——状态栏里所有通知图标都是同一种纯色风格。
      *
      * 用户 2026-12-12 定：抠不到主体的图标（照片式 launcher 图）不要一个个适配，
-     * 直接用原图标做黑白灰。亮度换灰阶、保留 alpha；以中灰为轴拉高对比（1.55），
-     * 暗部压黑、亮部提亮，否则整块发灰在状态栏里看不清；
-     * 状态栏是浅色（目标色为深色）时整体反相，保证在浅底状态栏也能看清。
+     * 直接用原图标按亮度生成掩码：以中灰为轴拉高对比（1.55），暗部压暗、亮部提亮；
+     * 暗色页面（亮 tint）直接以亮度作 alpha，亮色页面（深 tint）取反作 alpha，
+     * 与旧灰度相对背景的可见度一致；具体掩码映射在 MonoIconLogic.grayscaleAlphaMask。
      */
     private fun grayscale(
         pixels: IntArray,
@@ -1524,26 +1879,8 @@ internal class NotificationIconMonoHook(
         targetHeight: Int = 0,
     ): Bitmap? {
         if (width <= 0 || height <= 0) return null
-        val out = IntArray(pixels.size)
-        var visible = 0
-        for (index in pixels.indices) {
-            val pixel = pixels[index]
-            val alpha = pixel ushr 24
-            if (alpha <= 8) continue
-            val r = (pixel shr 16) and 0xFF
-            val g = (pixel shr 8) and 0xFF
-            val b = pixel and 0xFF
-            val luma = (r * 299 + g * 587 + b * 114) / 1000
-            // 加深：以中灰为轴拉高对比；亮/暗页面映射见 MonoIconLogic.grayscaleValue。
-            // 亮色页面保持既有逐像素结果；暗色页面保证深色主体在亮色 tint 下可见。
-            val value = MonoIconLogic.grayscaleValue(luma, color, pkg)
-            out[index] = (alpha shl 24) or (value shl 16) or (value shl 8) or value
-            visible++
-        }
-        if (visible * 100 / pixels.size < 2) return null
-        val source = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        source.setPixels(out, 0, width, 0, 0, width, height)
-        return fit(source, canvas, targetHeight)
+        val mask = MonoIconLogic.grayscaleAlphaMask(pixels, color, pkg) ?: return null
+        return paint(mask, width, height, color, canvas, targetHeight)
     }
 
     /** 统一占位图形：一个气泡（圆形 + 左下小尾巴）。 */
@@ -1735,14 +2072,18 @@ internal class NotificationIconMonoHook(
      * 其次图标视图 mSlot 的包名前缀。
      */
     private fun packageOf(view: View): String? {
-        notificationString(notificationOf(view), "getPackageName")?.let { return it }
+        // 1) setNotification 钩子捕获的通知对象；2) 视图字段里的 StatusBarNotification。
+        notificationString(boundNotifications[view] ?: notificationOf(view), "getPackageName")
+            ?.let { return it }
+        // 3) 视图 mSlot 兜底：兼容 "pkg|..." 与通知 key "0|pkg|id|tag|user" 两种格式
+        //    （旧实现只取第一段，通知 key 会被解析成 "0"）。
         var type: Class<*>? = view.javaClass
         while (type != null && type != View::class.java) {
             val field = runCatching { type.getDeclaredField("mSlot") }.getOrNull()
             if (field != null) {
                 field.apply { isAccessible = true }
                 val slot = runCatching { field.get(view) as? String }.getOrNull()
-                if (!slot.isNullOrEmpty()) return slot.substringBefore('|').takeIf { it.isNotEmpty() }
+                NotificationIconScope.packageFromSlot(slot)?.let { return it }
             }
             type = type.superclass
         }
@@ -1760,7 +2101,7 @@ internal class NotificationIconMonoHook(
         val ancestorClasses = ArrayList<String>(8)
         val ancestorIds = ArrayList<String?>(8)
         var depth = 0
-        while (parent is View && depth < 16) {
+        while (parent is View && depth < 32) {
             val candidate = parent
             val className = candidate.javaClass.name
             ancestorClasses.add(className)
@@ -1782,6 +2123,10 @@ internal class NotificationIconMonoHook(
         // notification_icon_area 子树内，且父链不能命中通知中心/控制中心/通知架/锁屏面板。
         // 息屏显示（AOD）：图标挂在 KeyguardRootView 下，容器名可能是厂商自己的，
         // 只认「钥匙屏根 + 通知区 / StatusBarIconView」——钥匙屏里只有通知图标是这个类。
+        // 通知图标视图 + 已绑定 StatusBarNotification：不再依赖容器 id 名（覆盖新版本/
+        // 新容器/深层包装布局），但仍要求主状态栏根且父链不在面板/锁屏里（只改主状态栏）。
+        val barIcon = isStatusBarIconView(view)
+        val hasNotification = barIcon && (boundNotifications[view] != null || notificationOf(view) != null)
         val matched =
             if (keyguard) {
                 NotificationIconScope.isKeyguardNotification(inArea, view.javaClass.name)
@@ -1791,10 +2136,13 @@ internal class NotificationIconMonoHook(
                     ancestorClassNames = ancestorClasses,
                     ancestorIds = ancestorIds,
                     selfClassName = view.javaClass.name,
+                    hasNotification = hasNotification,
+                    notificationIconView = barIcon,
                 )
             }
         if (!matched) {
             diagnoseKeyguardIcon(view)
+            diagnoseScopeMiss(view)
             return false
         }
         if (root != null) notificationIcons[view] = root
@@ -1830,6 +2178,18 @@ internal class NotificationIconMonoHook(
             if (Color.alpha(value) != 0) return value
         }
         return if (isKeyguardIcon(view)) Color.WHITE else null
+    }
+
+    /**
+     * 主状态栏通知图标颜色兜底：个别图标只绑了图、还没收到 setDecorColor（或走的是
+     * 未挂钩的颜色入口）时，沿用最近一次主状态栏下发的图标色，保证仍能替换成单色。
+     * 钥匙屏/AOD 保持原来的“只认自身字段/纯白”语义，不借用状态栏颜色。
+     */
+    private fun mainStatusBarFallbackColor(view: View): Int? {
+        if (isKeyguardIcon(view)) return null
+        if (!NotificationIconScope.isMainStatusBarRoot(view.rootView.javaClass.name)) return null
+        val color = lastStatusBarColor
+        return color.takeIf { it != Int.MIN_VALUE && Color.alpha(it) != 0 }
     }
 
     /**

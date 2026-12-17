@@ -328,7 +328,7 @@ internal class BubbleStackOverlay(
      * 展开的一排里每颗都画角标，用户才认得出哪一颗来自哪个应用。
      */
     private fun drawBadge(canvas: Canvas, badge: Drawable, x: Float, y: Float, radius: Float) {
-        val size = dp(BubbleGeometry.BADGE_BASE_DP) * appearance.badgeScale *
+        val size = dp(BubbleBadgeGeometry.appBadgeSizeDp(appearance.badgeScale)) *
             (radius / dp(BubbleGeometry.CORE_RADIUS_DP))
         if (size <= 0.5f) return
         val length = Math.hypot(
