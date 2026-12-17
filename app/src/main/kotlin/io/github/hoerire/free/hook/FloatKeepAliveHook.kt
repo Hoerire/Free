@@ -8,6 +8,7 @@ import android.os.Looper
 import android.os.SystemClock
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.logic.AutoDockPolicy
+import io.github.hoerire.free.platform.coloros.ColorOsPlatform
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import java.lang.ref.WeakReference
@@ -64,6 +65,11 @@ internal class FloatKeepAliveHook(
     private val unfloatAllAt = java.util.concurrent.atomic.AtomicLong(0)
 
     fun install(classLoader: ClassLoader) {
+        // 贴边挂机只在 ColorOS 16+ 启用：ColorOS 15 贴边不可用，旧开关配置也不接线。
+        if (!ColorOsPlatform.isDockingSupported) {
+            ModuleLog.info("FLOAT_KEEP_ALIVE_SKIPPED_UNSUPPORTED_ROM")
+            return
+        }
         serverLoader = classLoader
         val recordClass =
             runCatching { classLoader.loadClass(RECORD_CLASS) }.getOrElse {
@@ -97,6 +103,7 @@ internal class FloatKeepAliveHook(
      * 「换集后浮标自己展开」到底走哪条路径。
      */
     fun installFullScreenDiagnostics(classLoader: ClassLoader) {
+        if (!ColorOsPlatform.isDockingSupported) return
         if (!configuration.snapshot.floatKeepAliveEffective) return
         val flexibleClass = runCatching { classLoader.loadClass(FLEXIBLE_CONTROLLER_CLASS) }.getOrNull() ?: return
         val seen = ConcurrentHashMap.newKeySet<String>()
@@ -715,6 +722,7 @@ internal class FloatKeepAliveHook(
      * 任务放行，正常全屏应用不受影响。
      */
     fun onForeground(record: Any?, packageName: String?) {
+        if (!ColorOsPlatform.isDockingSupported) return
         if (record == null || packageName == null) return
         val snapshot = configuration.snapshot
         if (!snapshot.floatKeepAliveEffective) return
@@ -1791,7 +1799,11 @@ internal class FloatKeepAliveHook(
             // 名单应用的暂停却判定保活未生效：可能是设置广播没同步到 system_server
             // 的快照（界面上已开、这里还是旧值）。节流重读一次再判定。
             val pkg = packageOfRecord(record)
-            if (userLeaving && pkg != null && pkg in configuration.snapshot.autoDockPackages) {
+            if (ColorOsPlatform.isDockingSupported &&
+                userLeaving &&
+                pkg != null &&
+                pkg in configuration.snapshot.autoDockPackages
+            ) {
                 maybeReloadSnapshot()
             }
             if (!configuration.snapshot.floatKeepAliveEffective) return false
@@ -1809,6 +1821,7 @@ internal class FloatKeepAliveHook(
             val pkg = packageOfRecord(record)
             var pending = PendingAutoDock.matches(pkg)
             if (!pending &&
+                ColorOsPlatform.isDockingSupported &&
                 AutoDockPolicy.shouldKeepAliveOnPause(
                     keepAliveEffective = true,
                     packages = configuration.snapshot.autoDockPackages,

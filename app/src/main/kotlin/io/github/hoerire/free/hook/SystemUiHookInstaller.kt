@@ -131,6 +131,10 @@ internal class SystemUiHookInstaller(
                             // 当前手势路径的诊断未命中该分支，
                             // 而跳过它的 cancelGesture 会连带跳过 injectAllEvent()，
                             // 那正是应用侧接收被扣事件的放行点——会让小窗内无法滚动。
+                        } else {
+                            // 单色图标、网速刷新、锁屏隐藏等 SystemUI 增强只在 ColorOS 17+ 接线；
+                            // 单色图标单独留诊断码，便于确认 15/16 是版本门禁跳过而非安装失败。
+                            ModuleLog.info("NOTIFICATION_ICON_MONO_SKIPPED_UNSUPPORTED_ROM")
                         }
                         // 角区抢流（SystemUI 侧 InputMonitor + pilferPointers）**只在 ColorOS 17+ 启用**。
                         //

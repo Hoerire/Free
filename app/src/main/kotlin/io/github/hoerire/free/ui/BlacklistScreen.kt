@@ -47,9 +47,11 @@ internal fun PackageListScreen(
     emptyTitle: String,
     emptySummary: String,
     subtitle: String? = null,
+    /** 额外功能门禁（例如自动贴边在 ColorOS 15 不可用）：与 settingsEditable 取与。 */
+    featureEnabled: Boolean = true,
 ) {
     val blacklist = packages
-    val enabled = state.settingsEditable
+    val enabled = state.settingsEditable && featureEnabled
     val byPackage = remember(apps) {
         apps.filter { it.pinned is PinnedTarget.App }.associateBy { it.pkg }
     }
@@ -161,9 +163,11 @@ internal fun PackagePickerScreen(
     packages: List<String>,
     onChange: (List<String>) -> Unit,
     title: String,
+    /** 额外功能门禁（例如自动贴边在 ColorOS 15 不可用）：与 settingsEditable 取与。 */
+    featureEnabled: Boolean = true,
 ) {
     val blacklist = packages
-    val enabled = state.settingsEditable
+    val enabled = state.settingsEditable && featureEnabled
     var query by remember { mutableStateOf("") }
     val appEntries = remember(apps) { apps.filter { it.pinned is PinnedTarget.App } }
     val candidates =

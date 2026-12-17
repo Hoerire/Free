@@ -4,6 +4,7 @@ import io.github.hoerire.free.hook.ModuleEnvironmentState
 import io.github.hoerire.free.hook.OemClasses
 import io.github.hoerire.free.hook.ProcessConfiguration
 import io.github.hoerire.free.log.ModuleLog
+import io.github.hoerire.free.platform.coloros.ColorOsPlatform
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Field
@@ -25,6 +26,11 @@ internal class FloatHandleLimitHook(
     private val reported = AtomicBoolean(false)
 
     fun install(classLoader: ClassLoader) {
+        // 贴边数量只在 ColorOS 16+ 启用：ColorOS 15 不接管系统浮标数量上限。
+        if (!ColorOsPlatform.isDockingSupported) {
+            ModuleLog.info("FLOAT_HANDLE_LIMIT_SKIPPED_UNSUPPORTED_ROM")
+            return
+        }
         val controller =
             runCatching { classLoader.loadClass(OemClasses.FLOAT_HANDLE_CONTROLLER) }.getOrNull()
         if (controller == null) {
@@ -89,6 +95,7 @@ internal class FloatHandleLimitHook(
 
     /** 当前应当生效的上限；模块关闭或前台被排除时保持系统原值。 */
     private fun wantedLimit(): Int? {
+        if (!ColorOsPlatform.isDockingSupported) return null
         val settings = configuration.snapshot
         // 贴边浮标不受「启用交互」总闸管理：只跟模块总开关走。
         if (!settings.enabled) return null

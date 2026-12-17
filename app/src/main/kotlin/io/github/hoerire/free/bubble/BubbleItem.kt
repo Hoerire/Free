@@ -47,6 +47,15 @@ internal data class BubbleItem(
      */
     val isCall: Boolean = false,
 ) {
+    /**
+     * 是否仍允许自动展示内容卡。
+     *
+     * 新到达的通知为 true；一旦用户点开/展开堆叠/点击堆叠条目/打开内容卡/滑走，或该气泡
+     * 只是队首离开后顶上来的旧条目，就置为 false。被消费后的气泡仍可点击、仍留在队列/堆叠里，
+     * 但后续 promotion、堆叠收起、贴边补弹、设置同步都不得再自动弹出内容卡。
+     */
+    var previewEligible: Boolean = true
+
     val notificationKey: String? get() = identity.notificationKey
     val packageName: String get() = identity.packageName
     val userId: Int get() = identity.userId

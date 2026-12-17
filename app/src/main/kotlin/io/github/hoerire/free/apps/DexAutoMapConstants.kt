@@ -80,6 +80,69 @@ internal object DexAutoMapConstants {
         )
 
     /**
+     * ColorOS 15（侧边栏 15.5.7 实证）的 EntryBean Parcel 字段顺序。
+     * ItemBean 多一个 mIconLink；EntryBean 用布尔 mIsCloned 代替 mutiUserId /
+     * isZoomCloneEnable / lastVisibleTimeMs，并多出 mExtraData；mIsCloned 在
+     * writeToParcel 里按两个位置各写一次。
+     */
+    val LEGACY_PARCEL_SEMANTICS: List<String> =
+        listOf(
+            "alias",
+            "label",
+            "iconRes",
+            "iconLink",
+            "lottieAsset",
+            "lottieNight",
+            "lottieScale",
+            "type",
+            "pkg",
+            "activity",
+            "isCloned",
+            "recommendOrder",
+            "category",
+            "isZoomWindow",
+            "isHidden",
+            "isZoomCloneEnable",
+            "extraData",
+            "intentString",
+        )
+
+    /** ColorOS 15 EntryBean Parcelable 18 次读取的类型序列，与 LEGACY_PARCEL_SEMANTICS 对齐。 */
+    val LEGACY_PARCEL_TYPES: List<String> =
+        listOf(
+            "Ljava/lang/String;",
+            "Ljava/lang/String;",
+            "I",
+            "Ljava/lang/String;",
+            "Ljava/lang/String;",
+            "Ljava/lang/String;",
+            "F",
+            "I",
+            "Ljava/lang/String;",
+            "Ljava/lang/String;",
+            "Z",
+            "J",
+            "I",
+            "Z",
+            "Z",
+            "Z",
+            "Ljava/lang/String;",
+            "Ljava/lang/String;",
+        )
+
+    class ParcelSchema(val semantics: List<String>, val types: List<String>)
+
+    /** 已知的 EntryBean writeToParcel 字段读取形态；按完整类型序列匹配，不依赖版本号。 */
+    val PARCEL_SCHEMAS: List<ParcelSchema> =
+        listOf(
+            ParcelSchema(PARCEL_SEMANTICS, PARCEL_TYPES),
+            ParcelSchema(LEGACY_PARCEL_SEMANTICS, LEGACY_PARCEL_TYPES),
+        )
+
+    fun parcelSchemaFor(types: List<String>): ParcelSchema? =
+        PARCEL_SCHEMAS.firstOrNull { schema -> schema.types == types }
+
+    /**
      * 每条 Dalvik 指令占用的 16-bit code unit 数（不包含内联的 switch / array payload）。
      * 共享只读表：调用方不得修改。
      */

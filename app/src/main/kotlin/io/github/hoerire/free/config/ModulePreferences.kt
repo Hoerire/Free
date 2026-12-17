@@ -235,6 +235,15 @@ internal object ModulePreferences {
     const val KEY_PREDICTIVE_BACK_DESKTOP = "predictive_back_desktop_v1"
     const val DEFAULT_PREDICTIVE_BACK_DESKTOP = false
 
+    /**
+     * 桌面手势：桌面下快速上滑再折返下滑，打开「更多」面板。
+     *
+     * 沿用旧键 desktop_swipe_panel_v1（4.2 移除功能时未清理该键，旧用户的值原样复用）；
+     * 默认关闭，与旧版一致。旧版还受已移除的「手势相关」页总闸约束，现在只跟模块总开关走。
+     */
+    const val KEY_DESKTOP_SWIPE_PANEL = "desktop_swipe_panel_v1"
+    const val DEFAULT_DESKTOP_SWIPE_PANEL = false
+
     const val KEY_PREDICTIVE_BACK_MODE = "predictive_back_mode_v1"
 
     /**

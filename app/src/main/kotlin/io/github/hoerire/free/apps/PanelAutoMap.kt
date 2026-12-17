@@ -219,8 +219,6 @@ internal object PanelAutoMap {
     private const val DESC_Z = "Z"
 
     private val COLLECTION_TYPES = DexAutoMapConstants.COLLECTION_TYPES
-    private val PARCEL_SEMANTICS = DexAutoMapConstants.PARCEL_SEMANTICS
-    private val PARCEL_TYPES = DexAutoMapConstants.PARCEL_TYPES
     private val INSN_WIDTH = DexAutoMapConstants.INSN_WIDTH
 
     @Volatile
@@ -977,15 +975,23 @@ internal object PanelAutoMap {
         private fun resolveEntryCtorParams(entryCls: DClass, entryFields: Map<String, String>): List<String> {
             if (entryFields.isEmpty()) return emptyList()
             val cands = methods(entryCls).filter { m ->
-                m.name == "<init>" && m.params.size == 5 &&
-                    m.params.count { it == DESC_STRING } == 3 &&
-                    m.params.count { it == "I" } == 2
+                if (m.name != "<init>" || m.params.size != 5) return@filter false
+                if (m.params.count { it == DESC_STRING } != 3) return@filter false
+                // 17：3 String + 2 int（alias/pkg/activity/type/mutiUserId）；
+                // ColorOS 15：3 String + int + boolean（最后一个参数写 mIsCloned）。
+                (m.params.count { it == "I" } == 2) ||
+                    (m.params.count { it == "I" } == 1 && m.params.count { it == "Z" } == 1)
             }
             if (cands.size != 1) return emptyList()
             val m = cands[0]
             if (m.codeOff <= 0) return emptyList()
+            val legacyCloneCtor = m.params.count { it == "Z" } == 1
             val reverse = HashMap<String, String>(entryFields.size)
-            for ((semantic, fieldName) in entryFields) reverse[fieldName] = semantic
+            // 旧版 Parcel 里同一个 mIsCloned 同时出现在 isCloned / isZoomCloneEnable 两个语义位，
+            // 反向映射保留先出现的主语义。
+            for ((semantic, fieldName) in entryFields) {
+                if (fieldName !in reverse) reverse[fieldName] = semantic
+            }
             val origins = paramOrigins(entryCls, m).toMutableMap()
             if (origins.isEmpty()) return emptyList()
             val assigned = arrayOfNulls<String>(m.params.size)
@@ -1028,7 +1034,12 @@ internal object PanelAutoMap {
             if (remainingStrings.size == 1) assigned[remainingStrings[0]] = "alias"
             val list = ArrayList<String>(assigned.size)
             for (item in assigned) list.add(item ?: return emptyList())
-            val required = setOf("alias", "pkg", "activity", "type", "mutiUserId")
+            val required =
+                if (legacyCloneCtor) {
+                    setOf("alias", "pkg", "activity", "type", "isCloned")
+                } else {
+                    setOf("alias", "pkg", "activity", "type", "mutiUserId")
+                }
             if (list.toSet().size != 5 || !list.containsAll(required)) return emptyList()
             return list
         }
@@ -1046,13 +1057,18 @@ internal object PanelAutoMap {
         ): List<String> {
             if (m == null || entryCls == null || entryFields.isEmpty()) return emptyList()
             val params = m.params
-            if (params.size != 3 || params.count { it == DESC_STRING } != 2 ||
-                params.count { it == "I" } != 1 || m.codeOff <= 0
-            ) return emptyList()
+            if (params.size != 3 || params.count { it == DESC_STRING } != 2 || m.codeOff <= 0) {
+                return emptyList()
+            }
+            val discriminatorIndex =
+                when {
+                    params.count { it == "I" } == 1 && params.count { it == "Z" } == 0 -> params.indexOf("I")
+                    params.count { it == "Z" } == 1 && params.count { it == "I" } == 0 -> params.indexOf("Z")
+                    else -> return emptyList()
+                }
+            val discriminatorRole = if (params[discriminatorIndex] == "I") "userId" else "isCloned"
             val roles = arrayOfNulls<String>(params.size)
-            val intIndex = params.indexOf("I")
-            if (intIndex < 0) return emptyList()
-            roles[intIndex] = "userId"
+            roles[discriminatorIndex] = discriminatorRole
             val pkgField = entryFields["pkg"] ?: return emptyList()
             val activityField = entryFields["activity"] ?: return emptyList()
             val entryHierarchy = hierarchy(entryCls)
@@ -1164,7 +1180,7 @@ internal object PanelAutoMap {
                 }
             }
             if (roles.any { it == null }) return emptyList()
-            if (!roles.contains("pkg") || !roles.contains("activity") || !roles.contains("userId")) {
+            if (!roles.contains("pkg") || !roles.contains("activity") || !roles.contains(discriminatorRole)) {
                 return emptyList()
             }
             val out = ArrayList<String>(roles.size)
@@ -1172,8 +1188,8 @@ internal object PanelAutoMap {
             return out
         }
 
-        fun findEntryBeanClass(semantics: List<String>, types: List<String>): DClass? {
-            val found = ArrayList<DClass>()
+        fun findEntryBeanClass(): Pair<DClass, DexAutoMapConstants.ParcelSchema>? {
+            val found = ArrayList<Pair<DClass, DexAutoMapConstants.ParcelSchema>>()
             for (candidate in classes.values) {
                 val data = runCatching { candidate.data() }.getOrNull() ?: continue
                 val hierarchyNames = hierarchy(candidate).map { it.name }.toSet()
@@ -1183,15 +1199,14 @@ internal object PanelAutoMap {
                     val reads = runCatching { decodeBody(candidate, m) }.getOrNull()?.fields?.filter { access ->
                         access.read && !access.isStatic && access.owner in hierarchyNames
                     } ?: continue
-                    if (reads.size == semantics.size &&
-                        reads.indices.all { index -> reads[index].type == types[index] }
-                    ) {
-                        found.add(candidate)
+                    val schema = DexAutoMapConstants.parcelSchemaFor(reads.map { access -> access.type })
+                    if (schema != null) {
+                        found.add(candidate to schema)
                         break
                     }
                 }
             }
-            return found.distinctBy { it.name }.singleOrNull()
+            return found.distinctBy { it.first.name }.singleOrNull()
         }
 
         fun findProxyClasses(entryDesc: String): Triple<DClass?, DClass?, DClass?> {
@@ -1206,7 +1221,9 @@ internal object PanelAutoMap {
                     val p = m.params
                     if (p.size == 1 && p[0] == DESC_STRING && candidate !in tool) {
                         tool.add(candidate)
-                    } else if (p.size == 3 && p.count { it == DESC_STRING } == 2 && p.count { it == "I" } == 1 && candidate !in launcher) {
+                    } else if (p.size == 3 && p.count { it == DESC_STRING } == 2 &&
+                        (p.count { it == "I" } == 1 || p.count { it == "Z" } == 1) && candidate !in launcher
+                    ) {
                         launcher.add(candidate)
                     } else if (p.size == 2 && p[0] == DESC_STRING && p[1] == "Z" && candidate !in shortcut) {
                         shortcut.add(candidate)
@@ -1337,7 +1354,8 @@ internal object PanelAutoMap {
             val userCls = findSuffix("/edgepanel/mainpanel/UserPanelView;")
             val dataCls = findSuffix("/edgepanel/data/AppLabelData;")
             val titleCls = findSuffix("/panelview/edgepanel/data/TitleLabelData;")
-            val entryCls = findEntryBeanClass(PARCEL_SEMANTICS, PARCEL_TYPES)
+            val entryMatch = findEntryBeanClass()
+            val entryCls = entryMatch?.first
             val itemCls = entryCls?.superName?.let { cls(it) }
             val sizeCls = findSuffix("/panelview/edgepanel/utils/MainPanelSizeHelper;")
             val imageCls = findSuffix("/data/viewdatahandlers/ImageDataHandleImpl;")
@@ -1376,11 +1394,10 @@ internal object PanelAutoMap {
                     body(ec, wtp).fields.filter { access ->
                         access.read && !access.isStatic && access.owner in hierarchyNames
                     }
-                if (reads.size == PARCEL_SEMANTICS.size &&
-                    reads.indices.all { index -> reads[index].type == PARCEL_TYPES[index] }
-                ) {
-                    val mapped = LinkedHashMap<String, String>(PARCEL_SEMANTICS.size)
-                    for (index in PARCEL_SEMANTICS.indices) mapped[PARCEL_SEMANTICS[index]] = reads[index].name
+                val schema = DexAutoMapConstants.parcelSchemaFor(reads.map { access -> access.type })
+                if (schema != null) {
+                    val mapped = LinkedHashMap<String, String>(schema.semantics.size)
+                    for (index in schema.semantics.indices) mapped[schema.semantics[index]] = reads[index].name
                     entryFieldMap = mapped
                 }
             }.onFailure { logWarn("PANEL_AUTOMAP_RULE_ENTRY_FAILED", it) }
@@ -1401,14 +1418,20 @@ internal object PanelAutoMap {
             val routerSubscribe =
                 routerCls?.let { rc ->
                     val disposableName = routerDisposableField?.name
+                    val disposableType = routerDisposableField?.type
                     val cands =
                         methods(rc).filter { m ->
                             if (m.isStatic || m.codeOff <= 0 || m.params.size != 1 || m.ret != "V") return@filter false
                             if (disposableName == null) return@filter false
                             val b = body(rc, m)
-                            b.fields.any { f ->
+                            val writesDisposable = b.fields.any { f ->
                                 !f.read && !f.isStatic && f.owner == rc.name && f.name == disposableName
-                            } && b.calls.isNotEmpty()
+                            }
+                            // ColorOS 15 的退订方法也带 1 个参数并写回 mDisposable=null，按 dispose 调用排除。
+                            val disposes = disposableType != null && b.calls.any { call ->
+                                call.owner == disposableType && call.name == "dispose" && call.params.isEmpty()
+                            }
+                            writesDisposable && b.calls.isNotEmpty() && !disposes
                         }
                     if (cands.size == 1) symbol(rc, cands[0]) else null
                 }
@@ -1416,7 +1439,7 @@ internal object PanelAutoMap {
                 routerCls?.let { rc ->
                     val cands =
                         methods(rc).filter { m ->
-                            !m.isStatic && m.params.isEmpty() && m.ret == "V" && m.codeOff > 0 &&
+                            !m.isStatic && m.params.size <= 1 && m.ret == "V" && m.codeOff > 0 &&
                                 body(rc, m).calls.any { it.name == "dispose" && it.params.isEmpty() }
                         }
                     if (cands.size == 1) symbol(rc, cands[0]) else null
@@ -1442,12 +1465,23 @@ internal object PanelAutoMap {
             val getAllAppAdapter =
                 allPanelCls?.let { ac ->
                     val adapterDesc = adapterCls?.name
-                    val cands =
+                    val zeroArg =
                         methods(ac).filter { m ->
                             !m.isStatic && m.params.isEmpty() &&
                                 (adapterDesc == null || m.ret == adapterDesc)
                         }
-                    if (cands.size == 1) symbol(ac, cands[0]) else null
+                    val direct = zeroArg.singleOrNull()
+                    // ColorOS 15 没有零参 getAllAppAdapter；适配器由带 List/View 参数的唯一工厂方法创建。
+                    val factory =
+                        if (direct == null && adapterDesc != null) {
+                            methods(ac).filter { m ->
+                                !m.isStatic && !m.isAbstract && m.codeOff > 0 && m.params.isNotEmpty() &&
+                                    m.ret == adapterDesc
+                            }.singleOrNull()
+                        } else {
+                            null
+                        }
+                    (direct ?: factory)?.let { symbol(ac, it) }
                 }
             val getSearchHelper =
                 allPanelCls?.let { ac ->
@@ -1521,6 +1555,32 @@ internal object PanelAutoMap {
                             }?.let { symbol(searchCls, it) }
                         } else null
                     } else null
+                } ?: searchCls?.let { sc ->
+                    // ColorOS 15 的适配器工厂从参数收 List，不再有「面板 getter 调 SearchHelper」的链路。
+                    // 回退：找被本类 clear/addAll 灌入数据的那个无参 List getter（原始全量列表）。
+                    val listGetters =
+                        methods(sc).filter { m ->
+                            !m.isStatic && !m.isAbstract && !isCtor(m.name) && m.params.isEmpty() &&
+                                m.ret == DESC_LIST && m.codeOff > 0
+                        }
+                    val getterNames = listGetters.map { it.name }.toSet()
+                    val filled = LinkedHashSet<String>()
+                    for (m in methods(sc)) {
+                        if (m.codeOff <= 0) continue
+                        val calls = body(sc, m).calls
+                        // 只有 addAll 才是真正灌入数据的方法；只 clear 的是切换搜索结果/清空视图。
+                        val mutates = calls.any { call ->
+                            call.owner == DESC_LIST && call.name == "addAll"
+                        }
+                        if (!mutates) continue
+                        calls.filter { call ->
+                            call.owner == sc.name && call.params.isEmpty() && call.ret == DESC_LIST &&
+                                call.name in getterNames
+                        }.forEach { call -> filled.add(call.name) }
+                    }
+                    filled.singleOrNull()?.let { name ->
+                        listGetters.firstOrNull { it.name == name }?.let { symbol(sc, it) }
+                    }
                 }
             val currentDataListDelegateField =
                 searchCls?.let { sc ->
@@ -1610,10 +1670,13 @@ internal object PanelAutoMap {
                 }
             val onCreateVH =
                 adapterCls?.let { ac ->
-                    methods(ac).filter { m ->
-                        !m.isStatic && m.params.size == 2 && m.params[0] == DESC_VIEW_GROUP &&
-                            m.params[1] == "I" && m.codeOff > 0 && m.ret != "V"
-                    }.singleOrNull()
+                    val cands =
+                        methods(ac).filter { m ->
+                            !m.isStatic && m.params.size == 2 && m.params[0] == DESC_VIEW_GROUP &&
+                                m.params[1] == "I" && m.codeOff > 0 && m.ret != "V"
+                        }
+                    // ColorOS 15 同时保留 bridge(返回基类) 与真实实现(返回具体 Holder)，排除 synthetic/bridge。
+                    cands.filter { m -> (m.flags and 0x1040) == 0 }.singleOrNull() ?: cands.singleOrNull()
                 }
             var itemClickField: PanelField? = null
             runCatching {
@@ -2169,9 +2232,11 @@ internal object PanelAutoMap {
                     methods(entryCls).filter { m ->
                         if (m.name != "<init>" || m.params.size != 5) return@filter false
                         val sorted = m.params.sorted().joinToString(",")
-                        val want =
+                        val modern =
                             listOf("I", "I", DESC_STRING, DESC_STRING, DESC_STRING).sorted().joinToString(",")
-                        sorted == want
+                        val legacy =
+                            listOf("I", "Z", DESC_STRING, DESC_STRING, DESC_STRING).sorted().joinToString(",")
+                        sorted == modern || sorted == legacy
                     }
                 entryCtor5 = cands.firstOrNull()?.let { symbol(entryCls, it) }
             }
@@ -2266,7 +2331,7 @@ internal object PanelAutoMap {
                         !m.isStatic && !m.isAbstract && m.codeOff > 0 && m.ret == eCls.name &&
                             m.params.size == 3 &&
                             m.params.count { it == DESC_STRING } == 2 &&
-                            m.params.count { it == "I" } == 1
+                            (m.params.count { it == "I" } == 1 || m.params.count { it == "Z" } == 1)
                     }
                 val createCands =
                     threeArg.filter { m ->

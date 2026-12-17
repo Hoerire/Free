@@ -3,6 +3,7 @@ package io.github.hoerire.free.platform.coloros
 import android.content.Context
 import android.os.IInterface
 import android.util.TypedValue
+import android.view.Gravity
 import android.view.Menu
 import android.view.View
 import android.view.ViewGroup
@@ -55,6 +56,21 @@ internal class ColorOsAllAppsContent(
     // 数据来源在本次面板创建时定死：面板打开期间不随设置广播来回切换数据源。
     private val dataSource: PanelDataSource = panelDataSourceProvider()
 
+    /**
+     * ColorOS 15（侧边栏 15.5.7 实测）的 EntryBean 用布尔 isCloned 表示分身、没有 mutiUserId 字段。
+     *
+     * 该版本的宿主点击回调走到 PageRoutUtils.startNormalApp 后，普通应用会被尝试送进厂商
+     * zoom 入口且失败时默认回调是空实现（不回退 startActivity），表现为点了应用只收起面板、
+     * 应用不打开。现代布局（17）继续走宿主原生点击；旧布局由模块按 EntryBean 显式拉起，
+     * 失败时再回退宿主点击。判定只看结构字段，不按版本号/SDK 写死。
+     */
+    private val legacyEntryLayout: Boolean =
+        runCatching {
+            io.github.hoerire.free.logic.PanelEntryLaunchPolicy.usesLegacyEntryLayout(
+                panel.labels.entryFields,
+            )
+        }.getOrDefault(false)
+
     // Service 用平台默认主题创建；原厂内容依赖 App 的配置与主题包装，不能直接把 Service 传进去。
     private val context = themedContext()
 
@@ -77,6 +93,10 @@ internal class ColorOsAllAppsContent(
     private var blurView: View? = null
     private var blurPrepared = false
     private var card: FrameLayout? = null
+
+    /** 宿主「全部」视图是全屏覆盖容器（ColorOS 15）时，记录其内层卡片的测量结果；否则为 null。 */
+    var hostPanel: AllAppsPanelGeometry.HostPanel? = null
+        private set
 
     init {
         require(ViewGroup::class.java.isAssignableFrom(allClass)) { "ALL_CLASS_NOT_VIEW_GROUP" }
@@ -629,31 +649,46 @@ internal class ColorOsAllAppsContent(
         closeAction = action
         if (closed) return
         val toolbar = findToolbar()
+        if (toolbar != null && bindToolbarCancel(toolbar, action)) return
         val close = findCloseView()
-        when {
-            toolbar != null -> bindToolbarCancel(toolbar, action)
-            close != null -> close.setOnClickListener { action() }
-            else -> throw IllegalStateException("SIDEBAR_CLOSE_CONTROL_UNAVAILABLE")
+        if (close != null) {
+            close.setOnClickListener { action() }
+            panelLog("PANEL_CLOSE_FALLBACK_CLOSE_VIEW")
+            return
         }
+        throw IllegalStateException("SIDEBAR_CLOSE_CONTROL_UNAVAILABLE")
     }
 
-    private fun findToolbar(): View? {
-        val id = context.resources.getIdentifier("all_app_toolbar", "id", ColorOsSidebarTarget.PACKAGE_NAME)
-        return if (id == 0) null else view.findViewById(id)
-    }
+    /** ColorOS 15 没有 all_app_toolbar/cancel 资源，这里返回 null 后由 close 视图兜底。 */
+    private fun findToolbar(): View? =
+        resourceId("all_app_toolbar", "id")?.let { view.findViewById<View>(it) }
 
-    private fun findCloseView(): View? {
-        val id = context.resources.getIdentifier("close", "id", ColorOsSidebarTarget.PACKAGE_NAME)
-        return if (id == 0) null else view.findViewById(id)
-    }
+    private fun findCloseView(): View? =
+        resourceId("close", "id")?.let { view.findViewById<View>(it) }
 
-    private fun bindToolbarCancel(toolbar: View, action: () -> Unit) {
-        val menu = toolbar.javaClass.getMethod("getMenu").call(toolbar) as Menu
-        val cancelItem = checkNotNull(menu.findItem(resourceId("cancel", "id"))) { "SIDEBAR_CANCEL_ITEM_UNAVAILABLE" }
+    private fun bindToolbarCancel(toolbar: View, action: () -> Unit): Boolean {
+        val menu =
+            try {
+                toolbar.javaClass.getMethod("getMenu").call(toolbar) as? Menu
+            } catch (failure: Exception) {
+                panelLog("PANEL_CLOSE_TOOLBAR_FAILED_" + failureDescription(failure))
+                null
+            } ?: return false
+        val cancelId = resourceId("cancel", "id")
+        if (cancelId == null) {
+            panelLog("PANEL_CLOSE_CANCEL_RESOURCE_MISSING")
+            return false
+        }
+        val cancelItem = menu.findItem(cancelId)
+        if (cancelItem == null) {
+            panelLog("PANEL_CLOSE_CANCEL_ITEM_MISSING")
+            return false
+        }
         cancelItem.setOnMenuItemClickListener {
             action()
             true
         }
+        return true
     }
 
     private fun readLabelKey(item: Any?): Any? =
@@ -924,7 +959,44 @@ internal class ColorOsAllAppsContent(
                                             latest?.indexOfFirst {
                                                 it != null && dataClass.isInstance(it) && readLabelKey(it) == key
                                             } ?: -1
-                                        if (!closed && hitIndex >= 0) invokeClick.call(systemClick, hitIndex, clickType)
+                                        val legacyClone =
+                                            legacyEntryLayout &&
+                                                (readEntryField(entry, "isCloned") as? Boolean) == true
+                                        panelLog(
+                                            "PANEL_LAUNCH_RELOCATE hit=" + hitIndex +
+                                                " closed=" + closed +
+                                                " legacy=" + legacyEntryLayout +
+                                                " clone=" + legacyClone +
+                                                " type=" + type,
+                                        )
+                                        if (!closed && hitIndex >= 0) {
+                                            // 15 旧布局：普通应用/快捷方式由模块自己显式拉起，绕开宿主
+                                            // PageRoutUtils 的 zoom 失败无回退路径；分身保留宿主点击（见降级说明）。
+                                            var handled = false
+                                            if (io.github.hoerire.free.logic.PanelEntryLaunchPolicy.shouldLaunchSelf(
+                                                    legacyEntryLayout,
+                                                    tool,
+                                                    legacyClone,
+                                                    entry != null,
+                                                )
+                                            ) {
+                                                handled = launchBean(entry!!)
+                                                panelLog("PANEL_LAUNCH_LEGACY_SELF ok=" + handled)
+                                            } else if (legacyEntryLayout && legacyClone) {
+                                                panelLog("PANEL_LAUNCH_LEGACY_CLONE_SYSTEM")
+                                            }
+                                            if (!handled) {
+                                                runCatching { invokeClick.call(systemClick, hitIndex, clickType) }
+                                                    .onFailure {
+                                                        panelLog(
+                                                            "PANEL_LAUNCH_SYSTEM_FAIL_" +
+                                                                it.javaClass.simpleName,
+                                                        )
+                                                    }
+                                            }
+                                        } else {
+                                            panelLog("PANEL_LAUNCH_SKIP hit=" + hitIndex + " closed=" + closed)
+                                        }
                                     }
                                 }
                             }
@@ -950,6 +1022,20 @@ internal class ColorOsAllAppsContent(
         val entry = itemEntryBean(data)
         if (entry != null && clickType != null) writeClickType(entry, clickType)
         panelLog("PANEL_SEARCH_ROW_DISPATCH " + (readLabelKey(data) ?: "?"))
+        val type = (readEntryField(entry, "type") as? Number)?.toInt()
+        val legacyClone =
+            legacyEntryLayout && (readEntryField(entry, "isCloned") as? Boolean) == true
+        if (io.github.hoerire.free.logic.PanelEntryLaunchPolicy.shouldLaunchSelf(
+                legacyEntryLayout,
+                type == 0,
+                legacyClone,
+                entry != null,
+            )
+        ) {
+            val launched = launchBean(entry!!)
+            panelLog("PANEL_SEARCH_LEGACY_SELF ok=" + launched)
+            if (launched) return true
+        }
         val dispatch = panel.dataHandler.clickDispatch
         if (dispatch != null) {
             val router = appDataHandler() ?: return false
@@ -1063,34 +1149,36 @@ internal class ColorOsAllAppsContent(
     private fun launchBean(bean: Any): Boolean {
         val pkg = readEntryField(bean, "pkg") as? String
         val activity = readEntryField(bean, "activity") as? String
-        if (!pkg.isNullOrEmpty() && !activity.isNullOrEmpty()) {
-            val done = runCatching {
-                val intent = android.content.Intent()
-                    .setClassName(pkg, activity)
-                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                    // 快捷方式指向应用内的具体页面，保持全屏：开成小窗会让支付等流程变形。
-                    .putExtra(
-                        io.github.hoerire.free.config.ModulePreferences.EXTRA_SKIP_ZOOM,
-                        true,
-                    )
+        fun start(intent: android.content.Intent): Boolean =
+            runCatching {
+                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                // 快捷方式指向应用内的具体页面，保持全屏：开成小窗会让支付等流程变形。
+                intent.putExtra(
+                    io.github.hoerire.free.config.ModulePreferences.EXTRA_SKIP_ZOOM,
+                    true,
+                )
                 context.startActivity(intent)
                 true
             }.getOrElse { false }
-            if (done) return true
+        if (!pkg.isNullOrEmpty() && !activity.isNullOrEmpty()) {
+            if (start(android.content.Intent().setClassName(pkg, activity))) return true
         }
+        // 快捷方式（type=1，activity 为空）优先按 Intent URI 打开具体功能页，不能先落到应用主入口。
         val uri = readEntryField(bean, "intentString") as? String
         if (!uri.isNullOrEmpty()) {
-            val done = runCatching {
-                val intent = android.content.Intent.parseUri(uri, 0)
-                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                    .putExtra(
-                        io.github.hoerire.free.config.ModulePreferences.EXTRA_SKIP_ZOOM,
-                        true,
-                    )
-                context.startActivity(intent)
-                true
-            }.getOrElse { false }
-            if (done) return true
+            val intent = runCatching { android.content.Intent.parseUri(uri, 0) }.getOrNull()
+            if (intent != null && start(intent)) return true
+        }
+        // 显式组件可能因改名别名/禁用而失败；最后按包名回退到系统当前启动入口。
+        if (!pkg.isNullOrEmpty()) {
+            val launch =
+                runCatching { context.packageManager.getLaunchIntentForPackage(pkg) }.getOrNull()
+            if (launch != null && start(launch)) return true
+            val implicit =
+                android.content.Intent(android.content.Intent.ACTION_MAIN)
+                    .addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+                    .setPackage(pkg)
+            if (start(implicit)) return true
         }
         return false
     }
@@ -1297,6 +1385,11 @@ internal class ColorOsAllAppsContent(
                 if (ay != by) ay.compareTo(by) else 0
             }
             var renamed = 0
+            // 只有「最近」一段（没有收藏条目）时不要把唯一标题改成「收藏」。
+            if (found.size == 1 && found[0].text?.toString()?.trim() == GROUP_TITLE_RECENT) {
+                titlesRenamed = true
+                return@runCatching
+            }
             if (found[0].text?.toString() != GROUP_TITLE_PINNED) {
                 found[0].text = GROUP_TITLE_PINNED
                 renamed++
@@ -1348,7 +1441,7 @@ internal class ColorOsAllAppsContent(
         }
     }
 
-    fun createCard(): FrameLayout {
+    fun createCard(screenWidth: Int, screenHeight: Int): FrameLayout {
         val panel = userPanel() ?: throw IllegalStateException("SIDEBAR_STYLE_NOT_READY")
         val surface = construct(cardClass) as FrameLayout
         val floatType = Float::class.javaPrimitiveType
@@ -1367,10 +1460,67 @@ internal class ColorOsAllAppsContent(
             implement.setup?.call(null, surface)
             implement.update?.call(null, surface, 1f)
         }
-        val fill = FrameLayout.LayoutParams(-1, -1)
-        surface.addView(view, fill)
+        val overlay = probeHostPanel(screenWidth, screenHeight)
+        hostPanel = overlay
+        if (overlay != null) {
+            panelLog(
+                "PANEL_HOST_OVERLAY_" + overlay.panelWidth + "x" + overlay.panelHeight +
+                    "_AT_" + overlay.offsetLeft + "," + overlay.panelTop +
+                    "_HOST_" + overlay.hostWidth + "x" + overlay.hostHeight,
+            )
+            // 全屏容器仍按自己的全屏坐标系摆放内层卡片：把容器按测量偏移反向平移，
+            // 让内层卡片正好落在模块卡片 (0,0) 且与卡片同尺寸。
+            val hostParams = FrameLayout.LayoutParams(overlay.hostWidth, overlay.hostHeight).apply {
+                leftMargin = -overlay.offsetLeft
+                topMargin = -overlay.offsetTop
+                gravity = Gravity.TOP or Gravity.LEFT
+            }
+            surface.addView(view, hostParams)
+        } else {
+            val fill = FrameLayout.LayoutParams(-1, -1)
+            surface.addView(view, fill)
+        }
         card = surface
         return surface
+    }
+
+    /**
+     * ColorOS 15 的 AllAppPanelView 是一层全屏覆盖容器：onMeasure 忽略父约束、按全屏尺寸
+     * 测量自己，onLayout 再把内层 COUICardView 摆到按全屏算出的 (marginStart, marginTop)。
+     * 直接把它塞进模块卡片会按全屏坐标偏移/裁切。这里用全屏规格探测一次真实布局，
+     * 若内层卡片不是铺满容器（有偏移或尺寸更小），就返回它的矩形供窗口对齐；
+     * ColorOS 17 这类直接铺满容器的内容视图返回 null，保持原路径。
+     */
+    private fun probeHostPanel(screenWidth: Int, screenHeight: Int): AllAppsPanelGeometry.HostPanel? {
+        if (screenWidth <= 0 || screenHeight <= 0 || view.childCount <= 0) return null
+        return try {
+            val widthSpec = View.MeasureSpec.makeMeasureSpec(screenWidth, View.MeasureSpec.EXACTLY)
+            val heightSpec = View.MeasureSpec.makeMeasureSpec(screenHeight, View.MeasureSpec.EXACTLY)
+            view.measure(widthSpec, heightSpec)
+            val hostWidth = view.measuredWidth
+            val hostHeight = view.measuredHeight
+            if (hostWidth <= 0 || hostHeight <= 0) return null
+            view.layout(0, 0, hostWidth, hostHeight)
+            val child = directPanelChild() ?: return null
+            val left = child.left
+            val top = child.top
+            val width = child.width
+            val height = child.height
+            if (width <= 0 || height <= 0) return null
+            if (left == 0 && top == 0 && width == hostWidth && height == hostHeight) return null
+            AllAppsPanelGeometry.HostPanel(hostWidth, hostHeight, left, top, width, height, top)
+        } catch (failure: Exception) {
+            panelLog("PANEL_HOST_PROBE_FAILED_" + failureDescription(failure))
+            null
+        }
+    }
+
+    private fun directPanelChild(): View? {
+        for (index in 0 until view.childCount) {
+            val child = view.getChildAt(index)
+            if (cardClass.isInstance(child)) return child
+        }
+        return if (view.childCount == 1) view.getChildAt(0) else null
     }
 
     /** 新加的背景 View 得先走完一次布局，厂商模糊管理器才能拿到它的窗口坐标。 */
@@ -1410,26 +1560,52 @@ internal class ColorOsAllAppsContent(
     }
 
     fun dimensions(): AllAppsPanelGeometry.Dimensions {
-        val maxWidth = dimension("all_app_panel_max_width")
-        val maxHeight = dimension("all_app_panel_max_height")
-        val smallPortrait = dimension("all_app_panel_height_small_portrait")
-        val marginMin = dimension("all_app_panel_margin_min")
-        val marginMax = dimension("all_app_panel_margin_max")
-        return AllAppsPanelGeometry.Dimensions(maxWidth, maxHeight, smallPortrait, marginMin, marginMax, gap.call(null) as Int)
+        val resources = context.resources
+        val readDimen: (String) -> Int? = { name ->
+            val id = resourceId(name, "dimen")
+            if (id == null) {
+                null
+            } else {
+                runCatching { resources.getDimensionPixelSize(id) }
+                    .getOrNull()
+                    ?.takeIf { it > 0 }
+            }
+        }
+        val density = resources.displayMetrics.density
+        val resolved = ColorOsPanelDimensions.resolve(readDimen, density)
+        resolved.fallbacks.forEach(::panelLog)
+        val hostGap =
+            try {
+                gap.call(null) as? Int
+            } catch (failure: Exception) {
+                panelLog("PANEL_GAP_CALL_FAILED_" + failureDescription(failure))
+                null
+            }
+        val gapResolved = ColorOsPanelDimensions.resolveGap(hostGap, readDimen, density)
+        gapResolved.fallback?.let(::panelLog)
+        return resolved.toGeometry(gapResolved.pixels)
     }
 
     fun mode(): AllAppsPanelGeometry.Mode {
-        if (isTabletop.call(resource, false) == true) return AllAppsPanelGeometry.Mode.Tabletop
+        if (modePredicate(isTabletop, false) == true) return AllAppsPanelGeometry.Mode.Tabletop
         // 优先用本进程的 Configuration 判横竖：侧边栏那几个 isLandscape/isPortrait
         // 反射调用在横屏下会给出竖屏结果，面板就按竖屏高度展开、底部被屏幕截断。
         when (context.resources.configuration.orientation) {
             android.content.res.Configuration.ORIENTATION_LANDSCAPE -> return AllAppsPanelGeometry.Mode.Landscape
             android.content.res.Configuration.ORIENTATION_PORTRAIT -> return AllAppsPanelGeometry.Mode.Portrait
         }
-        if (isLandscape.call(resource) == true) return AllAppsPanelGeometry.Mode.Landscape
-        if (isPortrait.call(resource) == true) return AllAppsPanelGeometry.Mode.Portrait
+        if (modePredicate(isLandscape) == true) return AllAppsPanelGeometry.Mode.Landscape
+        if (modePredicate(isPortrait) == true) return AllAppsPanelGeometry.Mode.Portrait
         return AllAppsPanelGeometry.Mode.LargePortrait
     }
+
+    private fun modePredicate(method: Method, vararg args: Any?): Boolean? =
+        try {
+            method.call(resource, *args) as? Boolean
+        } catch (failure: Exception) {
+            panelLog("PANEL_MODE_PREDICATE_FAILED_" + method.name + "_" + failureDescription(failure))
+            null
+        }
 
     fun close() {
         if (closed) return
@@ -1456,16 +1632,14 @@ internal class ColorOsAllAppsContent(
         card = null
     }
 
-    private fun dimension(name: String): Int {
-        val id = resourceId(name, "dimen")
-        return context.resources.getDimensionPixelSize(id)
-    }
-
     @Suppress("DiscouragedApi")
-    private fun resourceId(name: String, type: String): Int {
-        val id = context.resources.getIdentifier(name, type, ColorOsSidebarTarget.PACKAGE_NAME)
-        require(id != 0) { "SIDEBAR_RESOURCE_MISSING_" + name }
-        return id
+    private fun resourceId(name: String, type: String): Int? =
+        context.resources.getIdentifier(name, type, ColorOsSidebarTarget.PACKAGE_NAME).takeIf { it != 0 }
+
+    private fun failureDescription(failure: Throwable): String {
+        val cause = (failure as? InvocationTargetException)?.cause ?: failure
+        val message = cause.message
+        return cause.javaClass.simpleName + if (message.isNullOrBlank()) "" else "_" + message
     }
 
     private fun Method.call(target: Any?, vararg callArgs: Any?): Any? =
@@ -1504,10 +1678,11 @@ internal class ColorOsAllAppsContent(
         val attributes = listOf("couiColorPrimaryTextOnPopup", "couiColorPrimaryNeutral", "couiColorSurfaceWithCard")
         attributes.forEach { name ->
             val id = native.resources.getIdentifier(name, "attr", ColorOsSidebarTarget.PACKAGE_NAME)
+            if (id == 0) throw IllegalStateException("ALL_APPS_THEME_ATTR_RESOURCE_MISSING_" + name)
             val value = TypedValue()
-            val resolved = id != 0 && native.theme.resolveAttribute(id, value, true)
-            check(resolved && value.type != TypedValue.TYPE_ATTRIBUTE && value.type != TypedValue.TYPE_NULL) {
-                "ALL_APPS_THEME_ATTRIBUTE_UNAVAILABLE"
+            val resolved = native.theme.resolveAttribute(id, value, true)
+            if (!resolved || value.type == TypedValue.TYPE_ATTRIBUTE || value.type == TypedValue.TYPE_NULL) {
+                throw IllegalStateException("ALL_APPS_THEME_ATTR_UNRESOLVED_" + name)
             }
         }
         return native

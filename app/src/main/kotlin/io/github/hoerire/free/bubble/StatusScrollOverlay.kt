@@ -1370,7 +1370,9 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
      * 取图失败（例如 SystemUI 里没有实例）就退回原图，不让滚动条因为一个图标空掉。
      */
     private fun bitmapForIcon(drawable: Drawable, mode: StatusTickerIconMode, pkg: String?): Bitmap {
-        if (mode != StatusTickerIconMode.FollowSystem) {
+        if (mode != StatusTickerIconMode.FollowSystem &&
+            io.github.hoerire.free.platform.coloros.ColorOsPlatform.isMonoIconSupported
+        ) {
             val tint = tickerForeground()
             val renderer = io.github.hoerire.free.hook.NotificationIconMonoHook.shared
             if (renderer != null) {

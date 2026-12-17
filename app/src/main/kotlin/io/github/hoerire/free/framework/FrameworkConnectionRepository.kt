@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import io.github.hoerire.free.config.KnownPackages
 import io.github.hoerire.free.log.ModuleLog
+import io.github.hoerire.free.platform.coloros.ColorOsPlatform
 
 private const val TAG = ModuleLog.TAG
 private const val QUEUE_THREAD_NAME = "Free-Service"
@@ -79,7 +80,10 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
     private val rejectedServices = IdentityHashMap<XposedService, FrameworkConnectionState>()
     private var liveLink: ServiceLink? = null
 
-    private val published = MutableStateFlow(FrameworkConnectionState())
+    private val published =
+        MutableStateFlow(
+            FrameworkConnectionState(systemSupported = ColorOsPlatform.isColorOs),
+        )
     val state: StateFlow<FrameworkConnectionState> = published.asStateFlow()
 
     private val serviceEvents = object : XposedServiceHelper.OnServiceListener {
@@ -218,6 +222,11 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
     /** 「更多」面板的数据来源：系统原生 / 模块数据（默认模块数据）。 */
     fun setPanelDataSource(source: PanelDataSource) = revise {
         copy(panelDataSource = source)
+    }
+
+    /** 桌面手势：桌面下快速上滑再折返下滑打开「更多」面板。 */
+    fun setDesktopSwipePanel(enabled: Boolean) = revise {
+        copy(desktopSwipePanel = enabled)
     }
 
     /** 横屏时小窗固定落在哪一侧。 */
@@ -455,7 +464,8 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
             before.serviceAvailable &&
             before.missingScopes.isEmpty() &&
             !before.isUpdating &&
-            !before.isRequestingScope
+            !before.isRequestingScope &&
+            before.systemSupported
 
     /**
      * 把整份设置推给各作用域进程。
@@ -676,11 +686,16 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
         grantedScopes = scopes,
         moduleScopes = moduleScopes,
         runningScopePackages = runningScopePackages,
+        systemSupported = ColorOsPlatform.isColorOs,
         issue = issue,
     )
 
     private fun publish(state: FrameworkConnectionState) {
-        published.value = state
+        // 非 ColorOS 时所有设置项和写入门禁统一锁死；每个发布出口都按实际系统校正一次，
+        // 避免初始态 / 断开重置 / 回执校正的 copy 漏带 systemSupported。
+        val supported = ColorOsPlatform.isColorOs
+        published.value =
+            if (state.systemSupported == supported) state else state.copy(systemSupported = supported)
         // 应用进程的诊断模式闸门跟随设置快照（含连接/加载/变更与断开重置）。
         // Hook 进程的闸门由 ProcessConfiguration 在读取/覆盖快照时同步。
         VerboseLog.update(state.settings.verboseLogEnabled)

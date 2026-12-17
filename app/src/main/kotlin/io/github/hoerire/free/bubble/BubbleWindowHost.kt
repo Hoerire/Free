@@ -10,11 +10,11 @@ import android.graphics.Rect
  */
 internal class BubbleWindowHost(private val logger: (code: String, throwable: Throwable?) -> Unit) {
     private var bubbleView: BubbleSurfaceView? = null
-    private var stackView: BubbleStackOverlay? = null
+    private val stackSlot = BubbleOverlaySlot<BubbleStackOverlay>()
     private var previewView: NotificationPreviewView? = null
 
     val bubble: BubbleSurfaceView? get() = bubbleView
-    val stack: BubbleStackOverlay? get() = stackView
+    val stack: BubbleStackOverlay? get() = stackSlot.current
     val preview: NotificationPreviewView? get() = previewView
 
     fun showBubble(
@@ -43,26 +43,34 @@ internal class BubbleWindowHost(private val logger: (code: String, throwable: Th
     }
 
     fun showStack(overlay: BubbleStackOverlay): Boolean {
-        if (stackView != null && stackView !== overlay) {
-            runCatching { stackView?.dismiss() }
+        val existing = stackSlot.remove()
+        if (existing != null && existing !== overlay) {
+            runCatching { existing.dismiss() }
         }
         val shown =
             runCatching { overlay.show() }.getOrElse {
                 logger("BUBBLE_STACK_SHOW_FAILED", it)
                 false
             }
-        stackView = if (shown) overlay else null
+        if (shown) stackSlot.install(overlay)
         return shown
     }
 
     /** 展开列表里被打开的那一颗：从这一排里拿掉，剩下的重新排位。 */
     fun removeStackItem(index: Int) {
-        stackView?.removeItem(index)
+        stackSlot.current?.removeItem(index)
+    }
+
+    /** 堆叠行自行收起后清掉宿主引用；只有仍是当前视图（或已由 dismissStack 清空）才处理。 */
+    fun acceptsStackCollapse(overlay: BubbleStackOverlay): Boolean =
+        stackSlot.acceptsCollapse(overlay)
+
+    fun forgetStack(overlay: BubbleStackOverlay) {
+        stackSlot.forget(overlay)
     }
 
     fun dismissStack() {
-        val overlay = stackView ?: return
-        stackView = null
+        val overlay = stackSlot.remove() ?: return
         runCatching { overlay.dismiss() }
     }
 

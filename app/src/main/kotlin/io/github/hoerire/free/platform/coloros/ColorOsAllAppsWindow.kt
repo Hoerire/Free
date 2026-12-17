@@ -41,8 +41,10 @@ internal class ColorOsAllAppsWindow(
     private enum class Stage { Pending, Entering, Open, Leaving, Disposed }
 
     private val windowManager = context.getSystemService(WindowManager::class.java)
-    private val panel = content.createCard()
     private val reservedInsets = WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+    private val initialMetrics = windowManager.currentWindowMetrics
+    private val initialSafe = initialMetrics.windowInsets.getInsets(reservedInsets)
+    private val panel = content.createCard(initialMetrics.bounds.width(), initialMetrics.bounds.height())
     private val panelSize = content.dimensions()
     private val layoutMode = content.mode()
     private val startsOnLeft = content.leftSide()
@@ -107,8 +109,7 @@ internal class ColorOsAllAppsWindow(
         panel.visibility = View.INVISIBLE
         panel.isClickable = true
         content.view.alpha = 0f
-        val metrics = windowManager.currentWindowMetrics
-        attachPanel(metrics.bounds.width(), metrics.bounds.height(), metrics.windowInsets.getInsets(reservedInsets))
+        attachPanel(initialMetrics.bounds.width(), initialMetrics.bounds.height(), initialSafe)
         root.setOnClickListener { dismiss() }
         root.setOnApplyWindowInsetsListener { _, current ->
             hostInsets = current
@@ -120,10 +121,7 @@ internal class ColorOsAllAppsWindow(
 
     @SuppressLint("RtlHardcoded")
     private fun attachPanel(screenWidth: Int, screenHeight: Int, safe: Insets) {
-        val bounds = AllAppsPanelGeometry.calculate(
-            screenWidth, screenHeight, panelSize, layoutMode, startsOnLeft,
-            safe.left, safe.top, safe.right, safe.bottom,
-        )
+        val bounds = panelBounds(screenWidth, screenHeight, safe.left, safe.top, safe.right, safe.bottom)
         // 几何结果以显示左上角为原点；RTL 只影响文本方向，不镜像窗口的物理位置。
         val layout = FrameLayout.LayoutParams(bounds.width, bounds.height).apply {
             leftMargin = bounds.left
@@ -278,8 +276,8 @@ internal class ColorOsAllAppsWindow(
         val safe = hostInsets?.getInsets(reservedInsets)
         // 键盘弹出时可视高度会缩：可用底边取系统栏与 IME 中更深的一个。
         val imeBottom = hostInsets?.getInsets(WindowInsets.Type.ime())?.bottom ?: 0
-        val bounds = AllAppsPanelGeometry.calculate(
-            root.width, root.height, panelSize, layoutMode, startsOnLeft,
+        val bounds = panelBounds(
+            root.width, root.height,
             safe?.left ?: 0, safe?.top ?: 0, safe?.right ?: 0, maxOf(safe?.bottom ?: 0, imeBottom),
         )
         val layout = panel.layoutParams as FrameLayout.LayoutParams
@@ -292,6 +290,27 @@ internal class ColorOsAllAppsWindow(
         layout.topMargin = bounds.top
         layout.gravity = Gravity.TOP or Gravity.LEFT
         panel.layoutParams = layout
+    }
+
+    private fun panelBounds(
+        screenWidth: Int,
+        screenHeight: Int,
+        insetLeft: Int,
+        insetTop: Int,
+        insetRight: Int,
+        insetBottom: Int,
+    ): AllAppsPanelGeometry.Bounds {
+        val host = content.hostPanel
+        if (host != null) {
+            return AllAppsPanelGeometry.placeHostPanel(
+                host, screenWidth, screenHeight, panelSize.gap, startsOnLeft,
+                insetLeft, insetTop, insetRight, insetBottom,
+            )
+        }
+        return AllAppsPanelGeometry.calculate(
+            screenWidth, screenHeight, panelSize, layoutMode, startsOnLeft,
+            insetLeft, insetTop, insetRight, insetBottom,
+        )
     }
 
     private fun startAnimation() {

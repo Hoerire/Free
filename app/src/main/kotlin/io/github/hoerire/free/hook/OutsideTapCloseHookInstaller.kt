@@ -16,7 +16,9 @@ import android.view.View
 import android.view.ViewConfiguration
 import io.github.hoerire.free.config.ModuleSettingsSnapshot
 import io.github.hoerire.free.config.OutsideTapCloseMode
+import io.github.hoerire.free.gesture.ImeTransitionGuard
 import io.github.hoerire.free.gesture.OutsideTapGestureEngine
+import io.github.hoerire.free.gesture.ScreenRect
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.log.VerboseLog
 import io.github.hoerire.free.logic.CloseDecision
@@ -24,6 +26,7 @@ import io.github.hoerire.free.logic.ClosePolicy
 import io.github.hoerire.free.platform.coloros.BubbleDemotionGuard
 import io.github.hoerire.free.platform.coloros.ColorOsDisplayContentImeAccess
 import io.github.hoerire.free.platform.coloros.ColorOsFlexibleWindowState
+import io.github.hoerire.free.platform.coloros.ColorOsImeInsetsAccess
 import io.github.hoerire.free.platform.coloros.ColorOsTaskImeBoundsAccess
 import io.github.hoerire.free.platform.coloros.WindowMuteEvents
 import io.github.libxposed.api.XposedInterface
@@ -669,6 +672,9 @@ private class OutsideTapRuntime(
     private val protectedTasks = WeakHashMap<Any, Unit>()
     private val captionRegions = WeakHashMap<Any, Region>()
 
+    /** 每个显示内容的输入法过渡闸门：记住最近的输入法区域并熬过切换动画。 */
+    private val imeGuards = WeakHashMap<Any, ImeTransitionGuard>()
+
     // ---- 配置变更 ----
 
     /** 配置或环境变化：中止进行中的手势，并按新快照重算所有已知 caption 的触摸区。 */
@@ -738,7 +744,7 @@ private class OutsideTapRuntime(
         val context = members.controllerContext.get(controller) as? Context ?: return abandon(caption)
         excludeStatusBar(outside, display, context)
         excludeTapExcludedRegion(outside, controller, displayContent)
-        excludeImeRegion(outside, displayContent)
+        excludeImeRegion(outside, displayContent, task)
         if (outside.isEmpty) return abandon(caption, "OUTSIDE_EMPTY")
 
         val local = toCaptionSpace(outside, visible, scaleX, scaleY)
@@ -1190,6 +1196,13 @@ private class OutsideTapRuntime(
             engine.interrupt()
             return null
         }
+        // 抬手时按当前状态重新核对一次：按下之后键盘可能刚弹出/收起，小窗可能正被
+        // 输入法避让挪动，菜单也可能刚展开；按下那一刻的资格不能代表整段手势。
+        if (!releasePointEligible(controller, task, event)) {
+            diag { "OUTSIDE_TAP_UP_REJECTED" }
+            engine.interrupt()
+            return null
+        }
         val config = viewConfiguration(controller)
         val index = event.actionIndex
         // 参数顺序：task, pointerId, x, y, eventTime, 长按阈值, touchSlop, 双击窗口, 双击容差。
@@ -1263,7 +1276,7 @@ private class OutsideTapRuntime(
         val displayContent = displayContentOf(task) ?: return false
         if (ignoreExpandRegion(controller, displayContent)) return false
         if (menuShowing(controller)) return false
-        if (imeCoversPoint(displayContent, pointX, pointY)) return false
+        if (imeBlocksPoint(displayContent, task, pointX, pointY)) return false
         val excluded = tapExcludedRegion(controller, displayContent)
         if (excluded?.contains(pointX, pointY) == true) return false
         if (members.touchableRegionHit.invokeUnchecked(controller, pointX, pointY) == true) return false
@@ -1305,24 +1318,70 @@ private class OutsideTapRuntime(
         region.op(excluded, Region.Op.DIFFERENCE)
     }
 
-    private fun excludeImeRegion(region: Region, displayContent: Any) {
-        val imeRegion = imeWindowRegion(displayContent) ?: return
-        region.op(imeRegion, Region.Op.DIFFERENCE)
+    private fun excludeImeRegion(region: Region, displayContent: Any, task: Any) {
+        val now = SystemClock.uptimeMillis()
+        val reading = readIme(displayContent, task)
+        val guard = imeGuardFor(displayContent)
+        guard.observe(now, reading.visible, reading.region?.toScreenRect(), reading.taskImeActive)
+        var protectedRegion = reading.region?.let(::Rect)
+        guard.rememberedRegion(now)?.let { remembered ->
+            val rect = remembered.toRect()
+            protectedRegion = protectedRegion?.let { unionRects(it, rect) } ?: rect
+        }
+        val merged = protectedRegion ?: return
+        if (!merged.isEmpty) region.op(merged, Region.Op.DIFFERENCE)
     }
 
-    /** 输入法窗口当前的可触摸区；不可见或没有窗口时为 null。 */
-    private fun imeWindowRegion(displayContent: Any): Region? {
-        val imeWindow = members.imeWindowAccess.get(displayContent) ?: return null
-        if (members.windowVisible.invokeUnchecked(imeWindow) != true) return null
-        return Region().also { members.windowTouchableRegion.invokeUnchecked(imeWindow, it) }
+    /** 落点是否被输入法覆盖，或正处于输入法过渡/窗口信息缺失的保守窗口内。 */
+    private fun imeBlocksPoint(displayContent: Any, task: Any, x: Int, y: Int): Boolean {
+        val now = SystemClock.uptimeMillis()
+        val reading = readIme(displayContent, task)
+        val guard = imeGuardFor(displayContent)
+        guard.observe(now, reading.visible, reading.region?.toScreenRect(), reading.taskImeActive)
+        return guard.blocks(x, y, now)
     }
 
-    private fun imeCoversPoint(displayContent: Any, x: Int, y: Int): Boolean {
-        val imeWindow = members.imeWindowAccess.get(displayContent) ?: return false
-        if (members.windowVisible.invokeUnchecked(imeWindow) != true) return false
-        val touchRegion = Region()
-        members.windowTouchableRegion.invokeUnchecked(imeWindow, touchRegion)
-        return touchRegion.contains(x, y)
+    private fun imeGuardFor(displayContent: Any): ImeTransitionGuard =
+        synchronized(imeGuards) {
+            imeGuards.getOrPut(displayContent) { ImeTransitionGuard() }
+        }
+
+    private class ImeObservation(
+        val visible: Boolean,
+        val region: Rect?,
+        val taskImeActive: Boolean,
+    )
+
+    /**
+     * 汇总所有可用的输入法信号：
+     * 1. 输入法窗口（访问器与旧字段都看）的可见性与触摸区；
+     * 2. InsetsStateController 的 IME 源（显示状态与屏幕边界，可选兜底）；
+     * 3. 小窗任务的输入法避让边界（非空说明输入法仍介入该窗口）。
+     */
+    private fun readIme(displayContent: Any, task: Any?): ImeObservation {
+        var visible = false
+        var region: Rect? = null
+        for (imeWindow in members.imeWindowAccess.getAll(displayContent)) {
+            if (members.windowVisible.invokeUnchecked(imeWindow) != true) continue
+            visible = true
+            val touchRegion = Region()
+            members.windowTouchableRegion.invokeUnchecked(imeWindow, touchRegion)
+            if (!touchRegion.isEmpty) {
+                val bounds = touchRegion.bounds
+                region = region?.let { unionRects(it, bounds) } ?: Rect(bounds)
+            }
+        }
+        val insets = members.imeInsetsAccess.read(displayContent)
+        if (insets != null) {
+            if (insets.showing) visible = true
+            val frame = insets.frame as? Rect
+            if (insets.showing && frame != null && !frame.isEmpty) {
+                region = region?.let { unionRects(it, frame) } ?: Rect(frame)
+            }
+        }
+        val imeTaskActive =
+            task != null && (members.imeTaskBounds.get(task) as? Rect)?.isEmpty == false
+        return ImeObservation(visible, region, imeTaskActive)
     }
 
     /**
@@ -1423,8 +1482,9 @@ private class CaptionReflection(
     val windowTouchableRegion: Method =
         windowStateClass.requireMethod("getTouchableRegion", Region::class.java)
 
-    /** 输入法窗口与任务避让边界的两个专用访问器。 */
+    /** 输入法窗口、输入法 Insets 与任务避让边界的专用访问器。 */
     val imeWindowAccess = ColorOsDisplayContentImeAccess(displayContentClass, windowStateClass)
+    val imeInsetsAccess = ColorOsImeInsetsAccess(displayContentClass)
     val imeTaskBounds = ColorOsTaskImeBoundsAccess(taskClass, taskExtClass, Rect::class.java)
 
     companion object {
@@ -1485,6 +1545,12 @@ private class TouchPlan(val task: Any, val region: Region)
 
 /** 一次「收浮标 → 关窗」替换：要关闭的任务与交给系统的退场策略。 */
 private class CloseReplacement(val task: Any, val strategy: Any)
+
+private fun Rect.toScreenRect(): ScreenRect = ScreenRect(left, top, right, bottom)
+
+private fun ScreenRect.toRect(): Rect = Rect(left, top, right, bottom)
+
+private fun unionRects(first: Rect, second: Rect): Rect = Rect(first).apply { union(second) }
 
 // ---- 反射工具 ----
 

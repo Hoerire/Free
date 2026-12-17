@@ -23,6 +23,7 @@ import io.github.hoerire.free.gesture.CornerTriggerRegion
 import io.github.hoerire.free.gesture.GestureAction
 import io.github.hoerire.free.gesture.GesturePhase
 import io.github.hoerire.free.platform.coloros.ColorOsLauncherInputTarget
+import io.github.hoerire.free.platform.coloros.ColorOsPlatform
 import io.github.hoerire.free.platform.coloros.RecentsFilterQuery
 import java.io.File
 import java.io.IOException
@@ -178,6 +179,7 @@ internal class LauncherHookInstaller(
     /** 桌面支持生效且当前不是「启动过渡期强制隐藏返回」时才撤掉排除区。 */
     private fun desktopBackExclusionAllowed(view: View): Boolean {
         val settings = configuration.snapshot
+        if (!ColorOsPlatform.isColorOs17OrNewer) return false
         if (!settings.predictiveBackDesktopEffective) return false
         val forceHide = OemReflection.readField(view, "mForceHideBackArrow") as? Boolean ?: false
         return !forceHide

@@ -3,6 +3,15 @@
     <!-- API 102 规范：模块名称取 android:label，模块描述取 android:description。 -->
     <string name="module_description">ColorOS 增强模块：小窗、手势、通知与状态栏的系统级增强。</string>
 
+    <!-- 系统/版本门禁：非 ColorOS 首页提示且全部选项禁用；贴边功能要求 ColorOS 16+，返回手势与贴边白条要求 17。 -->
+    <string name="system_unsupported_title">系统不支持</string>
+    <string name="system_unsupported_summary">Free 仅支持 ColorOS 系统</string>
+    <string name="version_unsupported_title">版本不支持</string>
+    <string name="version_unsupported_summary">仅支持 ColorOS 17 及以上系统</string>
+    <string name="version_unsupported_row_summary">版本不支持，仅支持 ColorOS 17 及以上</string>
+    <string name="version_unsupported_coloros16_summary">仅支持 ColorOS 16 及以上系统</string>
+    <string name="version_unsupported_coloros16_row_summary">版本不支持，仅支持 ColorOS 16 及以上</string>
+
     <string name="framework_service_title">框架服务</string>
     <string name="framework_status_waiting">等待连接</string>
     <string name="framework_status_connected">已连接</string>
@@ -64,6 +73,8 @@
     <string name="system_enhance_title">系统相关</string>
     <string name="more_panel_title">更多面板</string>
     <string name="more_panel_entry_summary">数据来源：%1$s</string>
+    <string name="desktop_swipe_title">桌面手势</string>
+    <string name="desktop_swipe_summary">桌面下快速上滑再折返下滑，打开「更多」</string>
     <string name="panel_data_source_title">数据来源</string>
     <string name="panel_data_source_summary">选择「更多」面板列表的数据来源；切换后下次打开面板生效</string>
     <string name="panel_data_source_system">系统原生</string>
@@ -376,7 +387,7 @@
     <string name="bubble_timeout_title">停留时长</string>
     <string name="bubble_timeout_summary">3–60 秒；贴边气泡不计时</string>
     <string name="bubble_dim_title">变暗留置</string>
-    <string name="bubble_dim_summary">开启：到点只变暗、留在原位；关闭：到点贴边收起（半隐藏）</string>
+    <string name="bubble_dim_summary">开启：到点先自动贴边再变暗留置；关闭：到点贴边收起（半隐藏）</string>
     <string name="bubble_dismiss_on_timeout_title">自动消失</string>
     <string name="bubble_dismiss_on_timeout_summary">开启后到点直接把气泡收掉，不贴边、不变暗（与「到点变暗留置」二选一）</string>
     <string name="bubble_notice_only_title">通知模式</string>
@@ -386,7 +397,7 @@
     <string name="bubble_suppress_banner_title">接管横幅</string>
     <string name="bubble_suppress_banner_summary">白名单应用不再弹系统横幅（与内容卡开关无关）</string>
     <string name="bubble_edge_only_title">贴边浮层</string>
-    <string name="bubble_edge_only_summary">未贴边的气泡只保留图标，点一下直接打开</string>
+    <string name="bubble_edge_only_summary">气泡贴边时也弹出内容卡；未贴边照常自动展开</string>
     <string name="bubble_preview_alpha_title">不透明度</string>
     <string name="bubble_preview_alpha_summary">35–100，越高越实心</string>
 
@@ -419,8 +430,8 @@
     <string name="bubble_timeout_notice_only">只通知模式</string>
     <string name="bubble_preview_summary_on">开 · %1$s · %2$s</string>
     <string name="bubble_preview_summary_off">关（不展开内容卡）</string>
-    <string name="bubble_preview_edge_on">仅贴边</string>
-    <string name="bubble_preview_edge_off">任意位置</string>
+    <string name="bubble_preview_edge_on">贴边也弹出</string>
+    <string name="bubble_preview_edge_off">仅出现时</string>
     <string name="bubble_preview_fixed_dwell">停 3 秒</string>
     <string name="bubble_suggestions_summary_on">开 · 场景建议气泡</string>
     <string name="bubble_suggestions_summary_off">关</string>

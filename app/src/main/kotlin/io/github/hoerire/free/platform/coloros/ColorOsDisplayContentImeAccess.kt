@@ -13,12 +13,31 @@ internal class ColorOsDisplayContentImeAccess(
     displayContentClass: Class<*>,
     windowStateClass: Class<*>,
 ) {
-    private val accessor: Accessor =
-        methodAccessor(displayContentClass, windowStateClass)
-            ?: fieldAccessor(displayContentClass, windowStateClass)
-            ?: throw NoSuchMethodException("DisplayContent IME window accessor")
+    private val accessors: List<Accessor> =
+        listOfNotNull(
+                methodAccessor(displayContentClass, windowStateClass),
+                fieldAccessor(displayContentClass, windowStateClass),
+            )
+            .ifEmpty { throw NoSuchMethodException("DisplayContent IME window accessor") }
 
-    fun get(displayContent: Any): Any? = accessor.get(displayContent)
+    /** 优先访问器；访问器返回 null 时继续尝试旧字段，避免动画/切换瞬间误判。 */
+    fun get(displayContent: Any): Any? {
+        for (accessor in accessors) {
+            accessor.get(displayContent)?.let { return it }
+        }
+        return null
+    }
+
+    /** 所有候选输入法窗口（方法结果与字段值去重），供调用方交叉验证。 */
+    fun getAll(displayContent: Any): List<Any> {
+        var result: MutableList<Any>? = null
+        for (accessor in accessors) {
+            val value = accessor.get(displayContent) ?: continue
+            val list = result ?: ArrayList<Any>(accessors.size).also { result = it }
+            if (list.none { it === value }) list.add(value)
+        }
+        return result ?: emptyList()
+    }
 
     private fun methodAccessor(type: Class<*>, windowStateClass: Class<*>): Accessor? =
         walkHierarchy(type) { candidate ->

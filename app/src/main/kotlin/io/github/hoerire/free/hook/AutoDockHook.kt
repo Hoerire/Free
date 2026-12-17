@@ -6,6 +6,7 @@ import android.os.SystemClock
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.logic.AutoDockPolicy
 import io.github.hoerire.free.platform.coloros.ColorOsAutoDock
+import io.github.hoerire.free.platform.coloros.ColorOsPlatform
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 
@@ -89,6 +90,7 @@ internal class AutoDockHook(
 
     /** 控制器在 `systemReady` 之后才有实例，由 SystemServerHookInstaller 回填。 */
     fun attach(controller: Any) {
+        if (!ColorOsPlatform.isAutoDockSupported) return
         if (executor != null) return
         val ready = ColorOsAutoDock(controller) { code, error -> logDeferred(code, error) }
         executor = ready
@@ -102,6 +104,11 @@ internal class AutoDockHook(
      * 不跨进程、不碰锁内逻辑。
      */
     fun install(classLoader: ClassLoader) {
+        // 自动贴边只在 ColorOS 16+ 可用：ColorOS 15 实测不可用，旧名单配置也不接线。
+        if (!ColorOsPlatform.isAutoDockSupported) {
+            ModuleLog.info("AUTO_DOCK_SKIPPED_UNSUPPORTED_ROM")
+            return
+        }
         val type =
             runCatching { classLoader.loadClass(WINDOW_ORGANIZER_CONTROLLER) }.getOrNull()
         if (type == null) {
@@ -137,6 +144,8 @@ internal class AutoDockHook(
      * 等切换转场结束再收。临时界面不判定、也不覆盖上一个真实前台。
      */
     fun onForeground(record: Any?, packageName: String?) {
+        // 版本不支持时不记录、不挂起、不收窗，避免旧名单配置仍生效。
+        if (!ColorOsPlatform.isAutoDockSupported) return
         // 转场期间偶发 null 包名：不要用它覆盖前台判断，否则会误判/误取消 pending。
         val newForeground = packageName ?: return
         val newTaskId = taskIdOf(record)
@@ -229,6 +238,7 @@ internal class AutoDockHook(
      * 说明 A 此刻才真正被盖住，对它走一次收窗。
      */
     private fun promoteFlexibleForeground() {
+        if (!ColorOsPlatform.isAutoDockSupported) return
         if (!flexibleForegroundSeen) return
         val focused = executor?.fullscreenFocusedTask() ?: return
         val previous = lastRealForeground ?: return
@@ -302,6 +312,7 @@ internal class AutoDockHook(
 
     /** 自动贴边是否在生效（关闭时不额外做任何任务扫描）。 */
     private fun isAutoDockActive(): Boolean {
+        if (!ColorOsPlatform.isAutoDockSupported) return false
         val snapshot = configuration.snapshot
         return snapshot.enabled && snapshot.autoDockPackages.isNotEmpty()
     }
@@ -370,6 +381,7 @@ internal class AutoDockHook(
     }
 
     private fun executeDock(packageName: String, taskId: Int) {
+        if (!ColorOsPlatform.isAutoDockSupported) return
         val snapshot = configuration.snapshot
         if (!snapshot.enabled || packageName !in snapshot.autoDockPackages) return
         val ready = executor

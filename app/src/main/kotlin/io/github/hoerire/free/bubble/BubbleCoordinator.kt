@@ -59,7 +59,6 @@ internal class BubbleCoordinator(
     private var phase = Phase.Idle
     private var shownItem: BubbleItem? = null
     private var transitioning: BubbleSurfaceView? = null
-    private var previewSuppressedFor: BubbleIdentity? = null
     private var screenSuspended = false
     private var screenInteractive = true
     private var pipelineInstalled = false
@@ -177,9 +176,8 @@ internal class BubbleCoordinator(
             if (isIgnoredPackage(packageName)) return
             val notification = sbn.notification ?: return
             // 「来电通知」是独立选项：气泡/滚动都关掉时仍然要接管来电。
-            val callTakeover =
-                settings.takeoverFullscreen &&
-                    CallNotificationGuard.isCallNotification(notification)
+            val isCall = CallNotificationGuard.isCallNotification(notification)
+            val callTakeover = settings.takeoverFullscreen && isCall
             // 气泡关掉、只剩状态栏滚动（或只接管来电）时也要继续收通知。
             if (!settings.active && !settings.statusScrollActive && !callTakeover) return
             if (!isBubbleEligible(notification)) return
@@ -202,14 +200,27 @@ internal class BubbleCoordinator(
             }
             if (wantsBubble && isDuplicate(sbn.key)) return
             val payload = payloads.build(sbn)
-            if (wantsTicker) statusTicker?.onPosted(sbn, payload)
+            // 同一通知已有内容卡承接时不再触发状态栏滚动，避免内容卡和滚动条两份展示。
+            val skipTickerForCard =
+                BubblePreviewPolicy.shouldSkipStatusScroll(
+                    bubbleEligible = wantsBubble,
+                    previewActive = settings.previewActive,
+                    isCall = isCall,
+                    noticeOnly = settings.noticeOnly,
+                    hasContent = payload.hasContent,
+                )
+            if (wantsTicker && !skipTickerForCard) {
+                statusTicker?.onPosted(sbn, payload)
+            } else if (wantsTicker) {
+                log("STATUS_TICKER_SKIP_PREVIEW_CARD", null)
+            }
             if (!wantsBubble) return
             val item =
                 BubbleItem(
                     identity = identity,
                     payload = payload,
                     contentIntent = notification.contentIntent,
-                    isCall = CallNotificationGuard.isCallNotification(notification),
+                    isCall = isCall,
                 )
             queue.add(item)
             if (item.isCall) {
@@ -248,7 +259,7 @@ internal class BubbleCoordinator(
             }
             dismissPreview(animated = false)
             val next = queue.head
-            previewSuppressedFor = next?.identity
+            BubblePreviewPolicy.suppressOnPromotion(next)
             val current = windows.bubble
             when {
                 current != null && current.isAttached() && transitioning == null && next != null ->
@@ -297,8 +308,8 @@ internal class BubbleCoordinator(
         }
         bubble.setIcon(item.payload.icon)
         bubble.setAppBadge(payloadBadge(item))
-        // 建议气泡不参与吸附：拖到边缘也保持自由位置。
-        bubble.setDockingEnabled(!noticeOnly && item.suggestionId == null)
+        // 建议/只通知气泡不参与吸附：拖到边缘也保持自由位置。
+        applyItemPolicy(bubble, item)
         // 只通知模式下到点必须照常生效：那颗气泡既不收触摸也拖不走，
         // 一旦漏掉到点就再也收不回来，所以校验只看「屏幕是否可用」。
         // 这里按队首实时求值，设置中途切换也能跟上。
@@ -333,12 +344,16 @@ internal class BubbleCoordinator(
                 placement.persist(isLandscapeNow, x, y)
                 rememberPosition(bubble)
             }
-            if (settings.previewEdgeOnly && windows.bubble === bubble) {
-                if (dock == 0) {
-                    dismissPreview(animated = true)
-                } else if (windows.preview == null) {
-                    showPreview()
-                }
+            if (windows.bubble === bubble &&
+                BubblePreviewPolicy.shouldReplayWhenDocked(
+                    edgeOnly = settings.previewEdgeOnly,
+                    docked = dock != 0,
+                    previewVisible = windows.preview != null,
+                    previewEligible = queue.head?.previewEligible == true,
+                )
+            ) {
+                // 贴边浮层只在气泡进入贴边时补弹内容卡；离开贴边不收回正在展示的内容卡。
+                showPreview()
             }
         }
         bubble.setOnDragStartedAction {
@@ -396,18 +411,12 @@ internal class BubbleCoordinator(
         phase = Phase.Shown
         shownItem = item
         updateChildren()
-        val suppressed = previewSuppressedFor == item.identity
-        if (suppressed) {
-            previewSuppressedFor = null
-            log("BUBBLE_PREVIEW_SKIP_SUPPRESSED_ONCE", null)
-        }
-        if (!suppressed) {
-            handler.postDelayed({
-                if (windows.bubble === bubble && queue.head?.identity == item.identity) {
-                    showPreview()
-                }
-            }, INITIAL_PREVIEW_DELAY_MS)
-        }
+        // 是否展示交给统一的预览门禁判断（新到达可展示，已交互/被顶上的旧条目会被 CONSUMED 拦下）。
+        handler.postDelayed({
+            if (windows.bubble === bubble && queue.head?.identity == item.identity) {
+                showPreview()
+            }
+        }, INITIAL_PREVIEW_DELAY_MS)
         log("BUBBLE_SHOWN_" + item.packageName + "_q" + queue.size, null)
     }
 
@@ -416,6 +425,8 @@ internal class BubbleCoordinator(
         // 新消息到达时，上一颗如果正贴边收着，先弹回浮动位置再换内容。
         bubble.popOut()
         shownItem = item
+        // 通知与即时建议会复用同一颗气泡窗口：吸附能力必须按新条目重算，不能沿用上一颗。
+        applyItemPolicy(bubble, item)
         val timeout = timeoutFor(item)
         bubble.updateTimeout(timeout.seconds, timeout.dim, timeout.dismiss, timeout.notice)
         bubble.setIconAnimated(item.payload.icon)
@@ -428,6 +439,7 @@ internal class BubbleCoordinator(
     private fun promoteInPlace(bubble: BubbleSurfaceView, next: BubbleItem) {
         bubble.popOut()
         shownItem = next
+        applyItemPolicy(bubble, next)
         bubble.setIconAnimated(next.payload.icon)
         bubble.setAppBadge(payloadBadge(next))
         val timeout = timeoutFor(next)
@@ -441,6 +453,8 @@ internal class BubbleCoordinator(
         val bubble = windows.bubble ?: return
         if (phase == Phase.Dismissing) return
         // 点开气泡等于「已读」：先停掉这条通知的状态栏滚动，再走开启动画。
+        // 用户已交互：当前队列里的气泡（包括其它排队通知）都不再自动弹内容卡。
+        BubblePreviewPolicy.consumeAfterInteraction(queue.snapshot())
         statusTicker?.stopFor(item.notificationKey)
         phase = Phase.Dismissing
         transitioning = bubble
@@ -451,7 +465,6 @@ internal class BubbleCoordinator(
         val completion = {
             if (transitioning === bubble) transitioning = null
             windows.forgetBubble(bubble)
-            previewSuppressedFor = queue.head?.identity
             phase = Phase.Idle
             showHead()
         }
@@ -471,6 +484,7 @@ internal class BubbleCoordinator(
         val item = queue.head ?: return
         val bubble = windows.bubble ?: return
         if (phase == Phase.Dismissing) return
+        BubblePreviewPolicy.consumeAfterInteraction(queue.snapshot())
         statusTicker?.stopFor(item.notificationKey)
         phase = Phase.Dismissing
         transitioning = bubble
@@ -483,7 +497,6 @@ internal class BubbleCoordinator(
         handler.postDelayed({
             if (transitioning === bubble) transitioning = null
             windows.forgetBubble(bubble)
-            previewSuppressedFor = queue.head?.identity
             phase = Phase.Idle
             showHead()
         }, TRANSITION_DELAY_MS)
@@ -508,7 +521,7 @@ internal class BubbleCoordinator(
         queue.removeHead()
         syncForegroundPolling()
         dismissPreview(animated = false)
-        previewSuppressedFor = queue.head?.identity
+        BubblePreviewPolicy.suppressOnPromotion(queue.head)
         phase = Phase.Idle
         showHead()
     }
@@ -526,7 +539,6 @@ internal class BubbleCoordinator(
         queue.clear()
         syncForegroundPolling()
         shownItem = null
-        previewSuppressedFor = null
         dismissPreview(animated = false)
         windows.dismissStack()
         val bubble = windows.bubble
@@ -542,6 +554,8 @@ internal class BubbleCoordinator(
         val bubble = windows.bubble ?: return
         val source = queue.snapshot().take(MAX_STACK_ITEMS)
         if (source.size <= 1) return
+        // 点按气泡/长按/上滑展开堆叠都算用户已交互：当前队列不再自动弹内容卡。
+        BubblePreviewPolicy.consumeAfterInteraction(queue.snapshot())
         dismissPreview(animated = true)
         // 条目、图标、角标必须一一对应：取不到图标的条目整条跳过，
         // 不能只过滤图标列表（那样下标会错位，点中的是另一颗）。
@@ -571,7 +585,7 @@ internal class BubbleCoordinator(
                 bubble.getCoreBounds(),
                 bubble.alpha,
                 { index -> openStackItem(items, index) },
-                { onStackCollapsed() },
+                { collapsed -> onStackCollapsed(collapsed) },
             )
         if (windows.showStack(overlay)) {
             bubble.setStackExpanded(true)
@@ -582,6 +596,8 @@ internal class BubbleCoordinator(
     private fun openStackItem(items: MutableList<BubbleItem>, index: Int) {
         val item = items.getOrNull(index) ?: return
         val bubble = windows.bubble
+        // 点开堆叠里的其中一颗：只移除并打开这颗，其它气泡保留；但整队都不再自动弹内容卡。
+        BubblePreviewPolicy.consumeAfterInteraction(queue.snapshot())
         queue.remove(item.notificationKey)
         syncForegroundPolling()
         runItemAction(item)
@@ -604,7 +620,12 @@ internal class BubbleCoordinator(
         windows.removeStackItem(index)
     }
 
-    private fun onStackCollapsed() {
+    private fun onStackCollapsed(overlay: BubbleStackOverlay) {
+        // 堆叠行自己收起（点空白 / 空闲）时宿主没有参与，必须在这里按身份清掉引用；
+        // 否则 windows.stack 永久非空，之后所有内容卡都会以 SKIP_STACK 被跳过。
+        // 已被新堆叠替换时旧回调迟到，不能动新引用，也不能误弹内容卡。
+        if (!windows.acceptsStackCollapse(overlay)) return
+        windows.forgetStack(overlay)
         val bubble = windows.bubble ?: return
         bubble.setStackExpanded(false)
         bubble.visibility = View.VISIBLE
@@ -614,6 +635,8 @@ internal class BubbleCoordinator(
             bubble.dismiss()
             return
         }
+        // 堆叠收起是用户交互的结果：收起后顶上的气泡不能再自动展开内容卡。
+        BubblePreviewPolicy.consumeAfterInteraction(queue.snapshot())
         promoteInPlace(bubble, head)
     }
 
@@ -671,7 +694,7 @@ internal class BubbleCoordinator(
         }
         dismissPreview(animated = false)
         val next = queue.head
-        previewSuppressedFor = next?.identity
+        BubblePreviewPolicy.suppressOnPromotion(next)
         val current = windows.bubble
         when {
             current != null && next != null -> promoteInPlace(current, next)
@@ -696,36 +719,21 @@ internal class BubbleCoordinator(
 
     private fun showPreview() {
         val item = queue.head ?: return
-        // 通话类内容卡不受「内容卡」开关与气泡总闸约束：来电必须有可见入口。
-        if (!settings.previewActive && !item.isCall) {
-            log("BUBBLE_PREVIEW_SKIP_OFF", null)
-            return
-        }
-        if (noticeOnlyFor(item)) {
-            // 只通知：气泡本身已经不接收触摸，再挂一张可点的内容卡自相矛盾。
-            // 即时建议不走这一条（见 noticeOnlyFor），它的内容卡仍可点。
-            log("BUBBLE_PREVIEW_SKIP_NOTICE_ONLY", null)
-            return
-        }
-        if (windows.preview != null) {
-            log("BUBBLE_PREVIEW_SKIP_EXISTING", null)
-            return
-        }
-        if (windows.stack != null) {
-            log("BUBBLE_PREVIEW_SKIP_STACK", null)
-            return
-        }
         val bubble = windows.bubble ?: return
-        if (deviceLocked()) {
-            log("BUBBLE_PREVIEW_SKIP_LOCKED", null)
-            return
-        }
-        if (settings.previewEdgeOnly && !bubble.isDocked()) {
-            log("BUBBLE_PREVIEW_SKIP_EDGE_ONLY", null)
-            return
-        }
-        if (!item.payload.hasContent) {
-            log("BUBBLE_PREVIEW_SKIP_EMPTY", null)
+        // 贴边浮层不参与门禁：气泡从浮动位置出现时内容卡也要直接展示。
+        val skip =
+            BubblePreviewPolicy.skipReason(
+                previewActive = settings.previewActive,
+                isCall = item.isCall,
+                noticeOnly = noticeOnlyFor(item),
+                previewExists = windows.preview != null,
+                stackOpen = windows.stack != null,
+                deviceLocked = deviceLocked(),
+                hasContent = item.payload.hasContent,
+                previewConsumed = !item.previewEligible,
+            )
+        if (skip != null) {
+            log(skip.logCode, null)
             return
         }
         val preview =
@@ -742,7 +750,8 @@ internal class BubbleCoordinator(
             )
         preview.setOnPreviewClickListener {
             preview.dismiss()
-            // 点内容卡也是点开通知：状态栏滚动到此为止。
+            // 点内容卡也是点开通知：整队都视为已交互，状态栏滚动到此为止。
+            BubblePreviewPolicy.consumeAfterInteraction(queue.snapshot())
             statusTicker?.stopFor(item.notificationKey)
             if (queue.head?.identity == item.identity) {
                 activateHead(burst = false)
@@ -889,7 +898,7 @@ internal class BubbleCoordinator(
         }
         dismissPreview(animated = false)
         val next = queue.head
-        previewSuppressedFor = next?.identity
+        BubblePreviewPolicy.suppressOnPromotion(next)
         val current = windows.bubble
         when {
             current != null && current.isAttached() && transitioning == null && next != null ->
@@ -1029,7 +1038,7 @@ internal class BubbleCoordinator(
         }
         dismissPreview(animated = false)
         val next = queue.head
-        previewSuppressedFor = next?.identity
+        BubblePreviewPolicy.suppressOnPromotion(next)
         val bubble = windows.bubble
         if (bubble != null && transitioning == null) {
             phase = Phase.Dismissing
@@ -1091,13 +1100,12 @@ internal class BubbleCoordinator(
             val timeout = timeoutFor(queue.head)
             bubble.updateTimeout(timeout.seconds, timeout.dim, timeout.dismiss, timeout.notice)
             updateChildren()
-            if (!settings.previewEdgeOnly || bubble.isDocked()) {
-                handler.postDelayed({ showPreview() }, SCREEN_ON_PREVIEW_DELAY_MS)
-            }
+            // 屏幕点亮后按正常逻辑重展内容卡，不因贴边浮层或气泡是否贴边跳过。
+            handler.postDelayed({ showPreview() }, SCREEN_ON_PREVIEW_DELAY_MS)
             return
         }
         if (queue.head != null && transitioning == null) {
-            previewSuppressedFor = queue.head?.identity
+            BubblePreviewPolicy.suppressOnPromotion(queue.head)
             showHead()
         }
     }
@@ -1126,6 +1134,7 @@ internal class BubbleCoordinator(
         val head = queue.head
         val bubble = windows.bubble
         if (bubble != null && (head == null || head.identity != shownItem?.identity)) {
+            BubblePreviewPolicy.suppressOnPromotion(head)
             phase = Phase.Dismissing
             transitioning = bubble
             rememberPosition(bubble)
@@ -1140,8 +1149,26 @@ internal class BubbleCoordinator(
             return
         }
         if (bubble != null && head != null) {
+            // 「只通知」等开关实时变化时，吸附能力也要跟着当前条目重算。
+            applyItemPolicy(bubble, head)
             val timeout = timeoutFor(queue.head)
             bubble.updateTimeout(timeout.seconds, timeout.dim, timeout.dismiss, timeout.notice)
+            if (BubblePreviewPolicy.shouldReplayOnSettingsChange(
+                    previewActiveBefore = previous.previewActive,
+                    previewActiveAfter = updated.previewActive,
+                    edgeOnlyBefore = previous.previewEdgeOnly,
+                    edgeOnlyAfter = updated.previewEdgeOnly,
+                    bubbleVisible = bubble.isAttached() &&
+                        transitioning == null &&
+                        phase != Phase.Dismissing &&
+                        shownItem?.identity == head.identity,
+                    docked = bubble.isDocked(),
+                    previewVisible = windows.preview != null,
+                    previewEligible = head.previewEligible,
+                )
+            ) {
+                handler.post { showPreview() }
+            }
         }
     }
 
@@ -1177,6 +1204,16 @@ internal class BubbleCoordinator(
     private fun noticeOnlyFor(item: BubbleItem?): Boolean =
         // 通话气泡不参与「只通知」：来电必须可点、可接。
         settings.noticeOnly && item?.suggestionId == null && item?.isCall != true
+
+    /** 每次气泡窗口创建或切换通知内容时同步能否贴边的能力（普通通知可贴边，建议/只通知不可）。 */
+    private fun applyItemPolicy(bubble: BubbleSurfaceView, item: BubbleItem) {
+        bubble.setDockingEnabled(
+            BubbleDockPolicy.dockingAllowed(
+                noticeOnly = noticeOnlyFor(item),
+                isSuggestion = item.suggestionId != null,
+            ),
+        )
+    }
 
     private fun rememberPosition(bubble: BubbleSurfaceView) {
         // 贴边状态不参与“下一条气泡出现在哪”，保留上一次的浮动坐标。

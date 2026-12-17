@@ -40,7 +40,7 @@ internal class BubbleStackOverlay(
     anchor: Rect,
     opacity: Float,
     private val clickListener: (Int) -> Unit,
-    private val collapsedListener: () -> Unit,
+    private val collapsedListener: (BubbleStackOverlay) -> Unit,
 ) : View(context) {
     private val handler = Handler(Looper.getMainLooper())
     private val icons: ArrayList<Drawable> = ArrayList(icons)
@@ -197,7 +197,7 @@ internal class BubbleStackOverlay(
             windowManager!!.removeViewImmediate(this)
         } catch (ignored: Throwable) {
         }
-        collapsedListener()
+        collapsedListener(this)
     }
 
     /**

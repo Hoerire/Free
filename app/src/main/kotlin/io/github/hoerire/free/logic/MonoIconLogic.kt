@@ -158,6 +158,27 @@ internal object MonoIconLogic {
     private const val DOUBAO_DETAIL_DARK_PIVOT = 40
     private const val DOUBAO_DETAIL_DARK_SPAN = 190
 
+    /** 白底/浅色底去底（[extractFlatBackgroundMask]）的阈值。 */
+    private const val FLAT_MIN_COVERAGE_PERCENT = 70
+    private const val FLAT_CORNER_SCAN_PERCENT = 20
+    private const val FLAT_CORNER_MAX_DISTANCE = 24
+    private const val FLAT_LIGHT_BASE_LUMA = 235
+    private const val FLAT_BASE_TOLERANCE = 26
+    private const val FLAT_MIN_INK_PERCENT = 8
+    private const val FLAT_DOMINANT_MIN_SHARE_PERCENT = 40
+    private const val FLAT_DOMINANT_MAX_CHROMA = 32
+    private const val FLAT_BORDER_MIN_ALPHA = 200
+    private const val FLAT_BORDER_MIN_NEAR_PERCENT = 50
+    private const val BANNER_MIN_WIDTH_PERCENT = 90
+    private const val BANNER_MAX_HEIGHT_PERCENT = 35
+    private const val BANNER_UPPER_MAX_WIDTH_PERCENT = 85
+    private const val BANNER_UPPER_MIN_HEIGHT_PERCENT = 30
+    private const val BANNER_BOTTOM_MARGIN_PX = 2
+
+    /** 照片式 alpha 掩码（[extractStencilMask]）的阈值。 */
+    private const val STENCIL_NEAR_WHITE_DEFICIT = 28
+    private const val STENCIL_MIN_KEPT_PERCENT = 3
+
     fun lumaOf(pixel: Int): Int =
         (((pixel shr 16) and 0xFF) * 299 +
             ((pixel shr 8) and 0xFF) * 587 +
@@ -484,6 +505,270 @@ internal object MonoIconLogic {
         }
         if (ink * 1000L / total < PLATE_MIN_INK_PERMILLE) return null
         if (ink * 100L / total > PLATE_MAX_INK_PERCENT) return null
+        return mask
+    }
+
+
+    /**
+     * 白底/浅色底应用图标的去底掩码（美团等「浅色圆角底板 + 彩色图案」、以及中国电信这类
+     * 「纯白底 + 品牌标志 + 底部彩色促销条」的老式 PNG 图标）。
+     *
+     * 取底色分两步，仍然保守：
+     * 1. 优先沿用旧逻辑：从四角沿对角线各取第一个不透明像素，四角颜色一致（色差 ≤24）
+     *    且（要求浅底时）够亮，就用它当底色；
+     * 2. 四角不一致（典型：底部彩色条覆盖了下方两个角）时，只有「整个图标里占主导的
+     *    低彩度近白底色（≥40% 不透明像素、平均亮度 ≥235、色度 ≤32）且外圈不透明像素里
+     *    ≥50% 与底色接近」才认为是同一块白底，避免把彩色全铺图标/白标志彩色底误当白底。
+     *
+     * 去掉底色后，如果底部还有一条与上方图案被透明行隔开、横向几乎铺满（≥90% 宽）、
+     * 高度 ≤35%、贴底且上方主体居中（宽 ≤85%、高 ≥30%）的独立横条，把它当作促销/文字
+     * 横幅去掉（[dropDetachedBottomBanner]）——否则状态栏图标会多出一条带镂空字的黑条。
+     * 只有 [requireLightBase]（白底链路）才做横幅裁剪；深色/彩色底的主题去底保持原语义。
+     *
+     * @return 去底后的 alpha 掩码（0..255）；底色/覆盖率/墨量不满足时返回 null，由调用方
+     *   继续走 glyph / stencil 等后续链路。
+     */
+    fun extractFlatBackgroundMask(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        fillHoles: Boolean = false,
+        requireLightBase: Boolean = true,
+    ): IntArray? {
+        if (width <= 0 || height <= 0) return null
+        val total = width * height
+        if (pixels.size < total || total == 0) return null
+        var opaque = 0
+        for (index in 0 until total) {
+            if ((pixels[index] ushr 24) >= 250) opaque++
+        }
+        if (opaque * 100 / total < FLAT_MIN_COVERAGE_PERCENT) return null
+        val base = findFlatBackgroundColor(pixels, width, height, requireLightBase) ?: return null
+        val mask = IntArray(total)
+        var ink = 0
+        for (index in 0 until total) {
+            val pixel = pixels[index]
+            val alpha = pixel ushr 24
+            if (alpha <= TRANSPARENT_ALPHA) continue
+            if (colorDistance(pixel, base) <= FLAT_BASE_TOLERANCE) continue
+            mask[index] = alpha
+            ink++
+        }
+        if (ink * 100 / total < FLAT_MIN_INK_PERCENT) return null
+        if (requireLightBase) dropDetachedBottomBanner(mask, width, height)
+        if (fillHoles) fillEnclosedTransparent(mask, width, height)
+        return mask
+    }
+
+    /** 四角取样 + 主导近白底色兜底；要求浅底时只接受亮度 ≥235 的底色。 */
+    private fun findFlatBackgroundColor(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        requireLightBase: Boolean,
+    ): Int? {
+        val limit = minOf(width, height) * FLAT_CORNER_SCAN_PERCENT / 100
+        val samples = IntArray(4)
+        var cornersMatched = true
+        for (corner in 0 until 4) {
+            val stepX = if (corner == 0 || corner == 2) 1 else -1
+            val stepY = if (corner == 0 || corner == 1) 1 else -1
+            val originX = if (stepX > 0) 0 else width - 1
+            val originY = if (stepY > 0) 0 else height - 1
+            var found = 0
+            var distance = 0
+            while (distance <= limit) {
+                val x = originX + stepX * distance
+                val y = originY + stepY * distance
+                val pixel = pixels[y * width + x]
+                if ((pixel ushr 24) >= FLAT_BORDER_MIN_ALPHA) {
+                    found = pixel
+                    break
+                }
+                distance++
+            }
+            if (found == 0) {
+                cornersMatched = false
+                break
+            }
+            samples[corner] = found
+        }
+        if (cornersMatched) {
+            val base = samples[0]
+            var same = true
+            for (index in 1 until samples.size) {
+                if (colorDistance(samples[index], base) > FLAT_CORNER_MAX_DISTANCE) {
+                    same = false
+                    break
+                }
+            }
+            if (same && (!requireLightBase || lumaOf(base) >= FLAT_LIGHT_BASE_LUMA)) return base
+        }
+        if (!requireLightBase) return null
+        return dominantNearWhiteBackground(pixels, width, height)
+    }
+
+    /** 主导近白底色：全图占比够高 + 四边不透明像素里同样占多数，才当作背景底板。 */
+    private fun dominantNearWhiteBackground(pixels: IntArray, width: Int, height: Int): Int? {
+        val total = width * height
+        val counts = IntArray(512)
+        val sumR = LongArray(512)
+        val sumG = LongArray(512)
+        val sumB = LongArray(512)
+        var opaque = 0
+        for (index in 0 until total) {
+            val pixel = pixels[index]
+            if ((pixel ushr 24) < FLAT_BORDER_MIN_ALPHA) continue
+            opaque++
+            val r = (pixel shr 16) and 0xFF
+            val g = (pixel shr 8) and 0xFF
+            val b = pixel and 0xFF
+            val key = ((r shr 5) shl 6) or ((g shr 5) shl 3) or (b shr 5)
+            counts[key]++
+            sumR[key] += r.toLong()
+            sumG[key] += g.toLong()
+            sumB[key] += b.toLong()
+        }
+        if (opaque == 0) return null
+        var bestKey = -1
+        var bestCount = 0
+        for (key in 0 until 512) {
+            if (counts[key] > bestCount) {
+                bestCount = counts[key]
+                bestKey = key
+            }
+        }
+        if (bestKey < 0 || bestCount * 100 / opaque < FLAT_DOMINANT_MIN_SHARE_PERCENT) return null
+        val r = (sumR[bestKey] / bestCount).toInt()
+        val g = (sumG[bestKey] / bestCount).toInt()
+        val b = (sumB[bestKey] / bestCount).toInt()
+        val base = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        if (lumaOf(base) < FLAT_LIGHT_BASE_LUMA) return null
+        if (maxOf(r, g, b) - minOf(r, g, b) > FLAT_DOMINANT_MAX_CHROMA) return null
+        var borderOpaque = 0
+        var borderNear = 0
+        fun countBorder(pixel: Int) {
+            if ((pixel ushr 24) < FLAT_BORDER_MIN_ALPHA) return
+            borderOpaque++
+            if (colorDistance(pixel, base) <= FLAT_BASE_TOLERANCE) borderNear++
+        }
+        for (x in 0 until width) {
+            countBorder(pixels[x])
+            if (height > 1) countBorder(pixels[(height - 1) * width + x])
+        }
+        for (y in 1 until height - 1) {
+            countBorder(pixels[y * width])
+            if (width > 1) countBorder(pixels[y * width + width - 1])
+        }
+        if (borderOpaque == 0) return null
+        if (borderNear * 100 / borderOpaque < FLAT_BORDER_MIN_NEAR_PERCENT) return null
+        return base
+    }
+
+    /**
+     * 去掉与上方主体之间隔着透明行的底部独立横幅（促销条/副标题条）。
+     *
+     * 只在同时满足以下条件时裁剪，避免误伤正常图标：
+     * - 底部横条贴住画布底边（容差 [BANNER_BOTTOM_MARGIN_PX]）；
+     * - 横条宽度 ≥ 画布 90%，高度 ≤ 画布 35%；
+     * - 上方墨迹包围盒宽度 ≤ 画布 85%（不是整块铺满），高度 ≥ 画布 30%（有主体）。
+     * 直接清零从底部横条起始行到画布底部的内容。
+     */
+    private fun dropDetachedBottomBanner(mask: IntArray, width: Int, height: Int) {
+        val rowInk = BooleanArray(height)
+        for (y in 0 until height) {
+            val row = y * width
+            for (x in 0 until width) {
+                if (mask[row + x] > TRANSPARENT_ALPHA) {
+                    rowInk[y] = true
+                    break
+                }
+            }
+        }
+        val bandStarts = ArrayList<Int>()
+        val bandEnds = ArrayList<Int>()
+        var start = -1
+        for (y in 0..height) {
+            val ink = y < height && rowInk[y]
+            if (ink && start < 0) start = y
+            if (!ink && start >= 0) {
+                bandStarts.add(start)
+                bandEnds.add(y - 1)
+                start = -1
+            }
+        }
+        if (bandStarts.size < 2) return
+        val lastStart = bandStarts[bandStarts.size - 1]
+        val lastEnd = bandEnds[bandEnds.size - 1]
+        if (lastEnd < height - 1 - BANNER_BOTTOM_MARGIN_PX) return
+        var bx0 = width
+        var bx1 = -1
+        for (y in lastStart..lastEnd) {
+            val row = y * width
+            for (x in 0 until width) {
+                if (mask[row + x] > TRANSPARENT_ALPHA) {
+                    if (x < bx0) bx0 = x
+                    if (x > bx1) bx1 = x
+                }
+            }
+        }
+        if (bx1 < bx0) return
+        if ((bx1 - bx0 + 1) * 100 / width < BANNER_MIN_WIDTH_PERCENT) return
+        if ((lastEnd - lastStart + 1) * 100 / height > BANNER_MAX_HEIGHT_PERCENT) return
+        var ux0 = width
+        var ux1 = -1
+        var uy0 = height
+        var uy1 = -1
+        for (y in 0 until lastStart) {
+            val row = y * width
+            for (x in 0 until width) {
+                if (mask[row + x] > TRANSPARENT_ALPHA) {
+                    if (x < ux0) ux0 = x
+                    if (x > ux1) ux1 = x
+                    if (y < uy0) uy0 = y
+                    if (y > uy1) uy1 = y
+                }
+            }
+        }
+        if (ux1 < ux0 || uy1 < uy0) return
+        if ((ux1 - ux0 + 1) * 100 / width > BANNER_UPPER_MAX_WIDTH_PERCENT) return
+        if ((uy1 - uy0 + 1) * 100 / height < BANNER_UPPER_MIN_HEIGHT_PERCENT) return
+        for (index in lastStart * width until width * height) mask[index] = 0
+    }
+
+    /**
+     * 照片式兜底的 alpha 掩码：只去掉真正的近白底板（三个通道都接近 255），其余像素按
+     * 「越暗越实」映射为 alpha。
+     *
+     * 旧实现用 `minOf(255 - r, 255 - g, 255 - b) < 28` 判断近白，只要任意一个通道
+     * 接近 255 就把像素当白底丢掉：饱和亮色（蓝 B≈247、黄/青的 R/G/B≈255）会被整片清掉。
+     * 中国电信白底图标里的蓝色品牌标志正因 B 通道接近 255 被删掉，只剩底部深色渐变条，
+     * 缩到 70px 状态栏画布上就是一条细灰线。这里改为三个通道都需要接近纯白才算白底。
+     *
+     * @return 0..255 的 alpha 掩码（已按亮度映射）；保留像素不足 3% 时返回 null。
+     */
+    fun extractStencilMask(pixels: IntArray, width: Int, height: Int): IntArray? {
+        if (width <= 0 || height <= 0) return null
+        val total = width * height
+        if (pixels.size < total || total == 0) return null
+        val mask = IntArray(total)
+        var kept = 0
+        for (index in 0 until total) {
+            val pixel = pixels[index]
+            val alpha = pixel ushr 24
+            if (alpha <= TRANSPARENT_ALPHA) continue
+            val r = (pixel shr 16) and 0xFF
+            val g = (pixel shr 8) and 0xFF
+            val b = pixel and 0xFF
+            if (maxOf(255 - r, 255 - g, 255 - b) < STENCIL_NEAR_WHITE_DEFICIT) continue
+            val luma = (r * 299 + g * 587 + b * 114) / 1000
+            val shaped = ((255 - luma) * 1.15f).toInt().coerceIn(20, 255)
+            val outAlpha = shaped * alpha / 255
+            if (outAlpha <= TRANSPARENT_ALPHA) continue
+            mask[index] = outAlpha
+            kept++
+        }
+        if (kept * 100 / total < STENCIL_MIN_KEPT_PERCENT) return null
         return mask
     }
 

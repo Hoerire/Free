@@ -24,11 +24,14 @@ import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.config.ModuleSettingsSnapshot
 import io.github.hoerire.free.config.StatusTickerIconMode
 import io.github.hoerire.free.framework.FrameworkConnectionState
+import io.github.hoerire.free.platform.coloros.ColorOsPlatform
+import io.github.hoerire.free.platform.coloros.ColorOsSupportPolicy
 import io.github.hoerire.free.ui.component.ArrowPreference
 import io.github.hoerire.free.ui.component.ListChoicePreference
 import io.github.hoerire.free.ui.component.PreferenceIcon
 import io.github.hoerire.free.ui.component.SectionTitle
 import io.github.hoerire.free.ui.component.SettingsGroup
+import io.github.hoerire.free.ui.component.SupportNoticeRow
 import io.github.hoerire.free.ui.component.SwitchPreference
 import io.github.hoerire.free.ui.shell.LocalFreeTabBarVisibility
 import io.github.hoerire.free.ui.theme.FreeTokens
@@ -38,7 +41,7 @@ import io.github.hoerire.free.ui.component.FreeIcons
  * 灵动通知：按域切成四片卡片——滚动通知 / 气泡通知 / 来电通知 / 状态图标，
  * 每片自带标题，直接在本页展开，不再经过中间入口。
  *
- * 气泡的细分设置（应用 / 外观 / 停留 / 内容浮层）仍是本页的二级页；
+ * 气泡的细分设置（应用 / 外观 / 停留；内容浮层收在「气泡停留」内）仍是本页的二级页；
  * 本页常驻组合，所以 BackHandler 必须同时判 [active]（本路由是顶层）。
  */
 private enum class NotificationsPage {
@@ -97,6 +100,11 @@ internal fun NotificationsScreen(
     val goBack: () -> Unit = { if (page == NotificationsPage.Overview) onBack() else popOne() }
     val masterEditable = state.settingsEditable && state.settings.enabled
     val bubbleEditable = masterEditable && state.settings.bubbleEnabled
+    // 滚动通知的单色图标样式仅 ColorOS 17+ 可用；通知本身与滚动功能在 15/16/17 均可用。
+    val monoIconSupported =
+        ColorOsSupportPolicy.monoIconSupported(ColorOsPlatform.support)
+    val tickerIconEditable =
+        masterEditable && state.settings.statusScrollEnabled && monoIconSupported
 
     var pickerOpen by remember { mutableStateOf(false) }
     var pickerQuery by remember { mutableStateOf("") }
@@ -255,15 +263,6 @@ internal fun NotificationsScreen(
                                     PreferenceIcon(FreeIcons.Timer, bubbleEditable)
                                 },
                             )
-                            ArrowPreference(
-                                title = stringResource(R.string.bubble_group_preview),
-                                summary = previewSummary(state.settings),
-                                onClick = { navigateTo(NotificationsPage.BubblePreview) },
-                                enabled = bubbleEditable,
-                                startAction = {
-                                    PreferenceIcon(FreeIcons.ContentCopy, bubbleEditable)
-                                },
-                            )
                         }
                     }
                     // 来电与即时建议：都靠气泡接管——来电被拦下、场景建议弹出来，所以并成一片。
@@ -306,13 +305,16 @@ internal fun NotificationsScreen(
                     // 单色复用「单色通知」的取图，不看那个开关。
                     item(key = "ticker_icon") {
                         SettingsSection(title = stringResource(R.string.notifications_group_icon_style)) {
+                            if (!monoIconSupported) {
+                                SupportNoticeRow(
+                                    title = stringResource(R.string.version_unsupported_title),
+                                    summary = stringResource(R.string.version_unsupported_summary),
+                                )
+                            }
                             ListChoicePreference(
                                 title = stringResource(R.string.bubble_status_scroll_icon_title),
                                 icon = {
-                                    PreferenceIcon(
-                                        FreeIcons.Image,
-                                        masterEditable && state.settings.statusScrollEnabled,
-                                    )
+                                    PreferenceIcon(FreeIcons.Image, tickerIconEditable)
                                 },
                                 selected = state.settings.statusTickerIconMode,
                                 values = StatusTickerIconMode.entries,
@@ -331,9 +333,13 @@ internal fun NotificationsScreen(
                                         it.copy(statusTickerIconMode = value)
                                     }
                                 },
-                                enabled = masterEditable && state.settings.statusScrollEnabled,
+                                enabled = tickerIconEditable,
                                 description =
-                                    stringResource(R.string.bubble_status_scroll_icon_summary),
+                                    if (monoIconSupported) {
+                                        stringResource(R.string.bubble_status_scroll_icon_summary)
+                                    } else {
+                                        stringResource(R.string.version_unsupported_row_summary)
+                                    },
                             )
                         }
                     }
@@ -355,7 +361,12 @@ internal fun NotificationsScreen(
             NotificationsPage.BubbleAppearance ->
                 BubbleAppearancePage(state, goBack, onBubbleSettingsChange)
             NotificationsPage.BubbleTiming ->
-                BubbleTimingPage(state, goBack, onBubbleSettingsChange)
+                BubbleTimingPage(
+                    state = state,
+                    onBack = goBack,
+                    onNavigateToPreview = { navigateTo(NotificationsPage.BubblePreview) },
+                    onSettingsChange = onBubbleSettingsChange,
+                )
             NotificationsPage.BubblePreview ->
                 BubblePreviewPage(state, goBack, onBubbleSettingsChange)
             NotificationsPage.BubbleSuggestions ->
@@ -445,25 +456,6 @@ private fun timingSummary(settings: ModuleSettingsSnapshot): String =
     } else {
         stringResource(R.string.bubble_timing_summary_off)
     }
-
-/** 内容浮层入口：报「贴边与否 + 停留方式」。 */
-@Composable
-private fun previewSummary(settings: ModuleSettingsSnapshot): String {
-    if (!settings.bubblePreviewEnabled) return stringResource(R.string.bubble_preview_summary_off)
-    val edge =
-        stringResource(
-            if (settings.bubblePreviewEdgeOnly) {
-                R.string.bubble_preview_edge_on
-            } else {
-                R.string.bubble_preview_edge_off
-            },
-        )
-    return stringResource(
-        R.string.bubble_preview_summary_on,
-        edge,
-        stringResource(R.string.bubble_preview_fixed_dwell),
-    )
-}
 
 /** 过滤列表入口：报条数，没配就把作用一句话说清。 */
 @Composable

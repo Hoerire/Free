@@ -16,6 +16,7 @@ import java.io.File
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
+import org.xmlpull.v1.XmlPullParser
 
 /**
  * 「更多」面板的收藏分组：把系统「全部应用」面板的列表改成「收藏 + 最近」两组。
@@ -394,23 +395,59 @@ internal object FavoriteGroupInjector {
     }
 
     /**
-     * 纯数据构造：只看用户设置 XML + 最近使用，不依赖当前列表内容。
+     * 收藏顺序来源：用户 XML（权威）→ 系统默认资源（ColorOS 15 未生成 XML 时的实际默认收藏）
+     * → 模块自己的置顶列表（最后兜底）。
+     */
+    private data class FavoriteOrder(
+        val specs: List<FavoriteItemSpec>,
+        val source: String,
+        /**
+         * 用户 XML 是权威顺序：工具代理尚未初始化时造不出工具条目的结果不采用，
+         * 保留旧的「收藏不完整就不缓存」保护；资源/置顶兜底按可用条目降级。
+         */
+        val strictToolCheck: Boolean,
+    )
+
+    /**
+     * 纯数据构造：只看用户设置 XML（或默认资源/置顶兜底）+ 最近使用，不依赖当前列表内容。
      * 在后台线程调用，主线程只负责把结果原地写进 adapter 的列表。
      */
     private fun buildRows(loader: ClassLoader, context: android.content.Context?, panel: PanelAutoMapResult): List<Any?>? {
-        val rawOrder = readOrder() ?: return null
-        // 稳定去重：重复 alias 不应被误判为「有条目构造失败」。
-        val order = rawOrder.distinctBy { it.alias }
-        val picked = order.mapNotNull { spec -> buildFavoriteItem(loader, context, spec, panel) }
-            .distinctBy { aliasOf(it, panel) }
-        // 进程刚起时工具代理/工具助手还没初始化，会造不出工具类条目（只剩应用类），
-        // 该结果不完整，采用会导致收藏条目缺失且无标签。
-        if (picked.size < order.size) {
-            d { "buildRows: 收藏不完整 picked=" + picked.size + " order=" + order.size }
-            return null
+        var picked: List<Any?> = emptyList()
+        var usedSource: String? = null
+        for (candidate in favoriteOrders(context)) {
+            // 稳定去重：重复 alias 不应被误判为「有条目构造失败」。
+            val order = candidate.specs.distinctBy { it.alias }
+            if (order.isEmpty()) continue
+            val built = ArrayList<Any?>(order.size)
+            var missing = 0
+            var missingTools = 0
+            for (spec in order) {
+                val item = buildFavoriteItem(loader, context, spec, panel)
+                if (item == null) {
+                    missing++
+                    if (PanelFavoriteEntryPolicy.resolve(spec)?.isTool == true) missingTools++
+                    continue
+                }
+                built.add(item)
+            }
+            if (missing > 0) {
+                d { "buildRows: source=" + candidate.source + " 缺失=" + missing + " 合计=" + order.size }
+            }
+            // 进程刚起时工具代理/工具助手还没初始化，会造不出工具类条目（只剩应用类），
+            // 该结果不完整，采用会导致收藏条目缺失且无标签。
+            if (missingTools > 0 && candidate.strictToolCheck) {
+                d { "buildRows: 收藏工具不完整 source=" + candidate.source + " missing=" + missingTools }
+                return null
+            }
+            val distinct = built.distinctBy { aliasOf(it, panel) }
+            if (distinct.isNotEmpty()) {
+                picked = distinct
+                usedSource = candidate.source
+                break
+            }
         }
         val recent = recentItems(loader, context, panel)
-        val head = makeTitle(loader, null, "收藏", panel)
         // 收藏区先按面板过滤名单剔除应用，再用它的别名去给「最近」去重：
         // 收藏里已经出现过的条目不该在最近里再出现一次。
         val favoriteRows = dropHidden(picked, panel)
@@ -424,15 +461,20 @@ internal object FavoriteGroupInjector {
             ),
             panel,
         )
-        val recentTitle = if (recentKept.isNotEmpty()) makeTitle(loader, null, "最近", panel) else null
         val out = ArrayList<Any?>(favoriteRows.size + recentKept.size + 2)
-        head?.let { out.add(it) }
-        out.addAll(favoriteRows)
-        if (recentTitle != null) {
-            out.add(recentTitle)
+        if (favoriteRows.isNotEmpty()) {
+            makeTitle(loader, null, "收藏", panel)?.let { out.add(it) }
+            out.addAll(favoriteRows)
+        }
+        if (recentKept.isNotEmpty()) {
+            makeTitle(loader, null, "最近", panel)?.let { out.add(it) }
             out.addAll(recentKept)
         }
-        d { "buildRows: 收藏=" + picked.size + " 最近=" + recent.size + " 合计=" + out.size }
+        if (out.isEmpty()) {
+            d { "buildRows: 收藏与最近均为空 source=" + usedSource }
+            return null
+        }
+        d { "buildRows: source=" + usedSource + " 收藏=" + picked.size + " 最近=" + recent.size + " 合计=" + out.size }
         return out
     }
 
@@ -521,8 +563,6 @@ internal object FavoriteGroupInjector {
 
     private fun reorderByUserXml(data: List<*>, source: Any, context: android.content.Context?, panel: PanelAutoMapResult): List<Any?>? {
         try {
-            val rawOrder = readOrder() ?: return null
-            val order = rawOrder.distinctBy { it.alias }
             @Suppress("UNCHECKED_CAST")
             val items = data as List<Any?>
             val byAlias = HashMap<String, Any?>()
@@ -534,58 +574,81 @@ internal object FavoriteGroupInjector {
             // 否则加载 OEM 类会 ClassNotFoundException。
             val loader = items.firstOrNull { it != null }?.javaClass?.classLoader
                 ?: source.javaClass.classLoader
-            val picked = order.mapNotNull { spec ->
-                findExistingRow(byAlias, spec) ?: buildFavoriteItem(loader, context, spec, panel)
-            }.distinctBy { aliasOf(it, panel) }
-            if (picked.isEmpty()) {
-                d { "no match order=" + order.size + " data=" + items.size }
-                return null
-            }
-            val groupTitles = items.filter { isTitleRow(it, panel) }
-            val head = groupTitles.getOrNull(0)
-            val second = groupTitles.getOrNull(1)
-            // 收藏段按面板过滤名单剔除应用，并用它的别名给下面的「最近」去重（同 buildRows）。
-            val favoriteRows = dropHidden(picked, panel)
-            val favoriteAliases = favoriteRows.mapNotNull { aliasOf(it, panel) }
-            // 最近打开：直接采用侧边栏基于使用情况访问权限统计出的名单。
-            val recentItems = recentItems(loader, context, panel)
-            d { "picked=" + picked.size + " recent=" + recentItems.size +
-                " second=" + (second != null) }
-            d { "recentAliases=" + recentItems.mapNotNull { aliasOf(it, panel) } }
-            val out = ArrayList<Any?>(picked.size + recentItems.size + 2)
-            head?.let { out.add(it) }
-            out.addAll(favoriteRows)
-            // 最近：先按面板过滤名单剔除应用，再去掉收藏区已有的条目（菜单固定项不参与）。
-            val recentVisible = dropHidden(recentItems, panel)
-            val recentKept = keepByAlias(
-                recentVisible,
-                io.github.hoerire.free.logic.PanelListPolicy.dedupeRecent(
-                    recentVisible.mapNotNull { aliasOf(it, panel) },
-                    favoriteAliases,
-                ),
-                panel,
-            )
-            if (recentKept.isNotEmpty()) {
-                // 用和「收藏」完全相同的 viewType 新建标题，保证这个头一定按标题布局渲染。
-                val recentTitle = makeTitle(loader, head, "最近", panel) ?: second
-                recentTitle?.let { out.add(it) }
-                out.addAll(recentKept)
-            }
-            // 标题后面没有条目会多出一个可展开箭头，空分组直接去掉。
-            val cleaned = ArrayList<Any?>(out.size)
-            for (i in out.indices) {
-                val item = out[i]
-                if (isTitleRow(item, panel)) {
-                    val next = out.getOrNull(i + 1)
-                    if (next == null || !isAppRow(next, panel)) continue
+            for (candidate in favoriteOrders(context)) {
+                val order = candidate.specs.distinctBy { it.alias }
+                if (order.isEmpty()) continue
+                val picked = order.mapNotNull { spec ->
+                    findExistingRow(byAlias, spec) ?: buildFavoriteItem(loader, context, spec, panel)
+                }.distinctBy { aliasOf(it, panel) }
+                if (picked.isEmpty()) {
+                    d { "no match source=" + candidate.source + " order=" + order.size + " data=" + items.size }
+                    continue
                 }
-                cleaned.add(item)
+                val groupTitles = items.filter { isTitleRow(it, panel) }
+                val head = groupTitles.getOrNull(0)
+                val second = groupTitles.getOrNull(1)
+                // 收藏段按面板过滤名单剔除应用，并用它的别名给下面的「最近」去重（同 buildRows）。
+                val favoriteRows = dropHidden(picked, panel)
+                val favoriteAliases = favoriteRows.mapNotNull { aliasOf(it, panel) }
+                // 最近打开：直接采用侧边栏基于使用情况访问权限统计出的名单。
+                val recentItems = recentItems(loader, context, panel)
+                d { "picked=" + picked.size + " recent=" + recentItems.size +
+                    " second=" + (second != null) + " source=" + candidate.source }
+                d { "recentAliases=" + recentItems.mapNotNull { aliasOf(it, panel) } }
+                // ColorOS 15 的系统全部应用列表没有分组标题行（titles=0），这里自行造一个，
+                // 否则最近标题会被后面的“第一标题改名为收藏”逻辑误当成收藏标题。
+                val favoriteTitle = head ?: makeTitle(loader, null, "收藏", panel)
+                val out = ArrayList<Any?>(picked.size + recentItems.size + 2)
+                var favoriteTitleAdded = false
+                if (favoriteRows.isNotEmpty()) {
+                    favoriteTitle?.let {
+                        out.add(it)
+                        favoriteTitleAdded = true
+                    }
+                    out.addAll(favoriteRows)
+                }
+                // 最近：先按面板过滤名单剔除应用，再去掉收藏区已有的条目（菜单固定项不参与）。
+                val recentVisible = dropHidden(recentItems, panel)
+                val recentKept = keepByAlias(
+                    recentVisible,
+                    io.github.hoerire.free.logic.PanelListPolicy.dedupeRecent(
+                        recentVisible.mapNotNull { aliasOf(it, panel) },
+                        favoriteAliases,
+                    ),
+                    panel,
+                )
+                if (recentKept.isNotEmpty()) {
+                    // 用和「收藏」完全相同的模板新建标题，保证这个头一定按标题布局渲染。
+                    val recentTitle = makeTitle(loader, head ?: favoriteTitle, "最近", panel) ?: second
+                    recentTitle?.let { out.add(it) }
+                    out.addAll(recentKept)
+                }
+                // 标题后面没有条目会多出一个可展开箭头，空分组直接去掉。
+                val cleaned = ArrayList<Any?>(out.size)
+                for (i in out.indices) {
+                    val item = out[i]
+                    if (isTitleRow(item, panel)) {
+                        val next = out.getOrNull(i + 1)
+                        if (next == null || !isAppRow(next, panel)) continue
+                    }
+                    cleaned.add(item)
+                }
+                if (cleaned.isEmpty()) {
+                    d { "reorderByUserXml: source=" + candidate.source + " 结果为空" }
+                    continue
+                }
+                // 分组标题：收藏段与最近段。只有确实加入了收藏段时才把第一个标题改为「收藏」。
+                val titles = cleaned.filter { isTitleRow(it, panel) }
+                if (favoriteTitleAdded) {
+                    titles.getOrNull(0)?.let { setTitle(it, "收藏", panel) }
+                    titles.getOrNull(1)?.let { setTitle(it, "最近", panel) }
+                } else {
+                    titles.getOrNull(0)?.let { setTitle(it, "最近", panel) }
+                }
+                return cleaned
             }
-            // 分组标题：收藏段与最近段。
-            val titles = cleaned.filter { isTitleRow(it, panel) }
-            titles.getOrNull(0)?.let { setTitle(it, "收藏", panel) }
-            titles.getOrNull(1)?.let { setTitle(it, "最近", panel) }
-            return cleaned
+            d { "reorderByUserXml: 无可用收藏来源 data=" + items.size }
+            return null
         } catch (t: Throwable) {
             d(t) { "reorder fail" }
             return null
@@ -789,6 +852,7 @@ internal object FavoriteGroupInjector {
                 "pkg" to pkg,
                 "activity" to activity,
                 "userId" to userId,
+                "isCloned" to (userId != 0),
             )
             val args = ArrayList<Any?>(argRoles.size)
             for (role in argRoles) {
@@ -946,6 +1010,7 @@ internal object FavoriteGroupInjector {
             "activity" to activity,
             "type" to 2,
             "mutiUserId" to userId,
+            "isCloned" to (userId != 0),
         )
         val args = semantics.map { role -> values[role] ?: throw IllegalStateException("未知构造参数语义 " + role) }
         val bean = ctor.newInstance(*args.toTypedArray())
@@ -1289,17 +1354,129 @@ internal object FavoriteGroupInjector {
         return method.invoke(receiver, *args)
     }
 
+    /**
+     * 收藏顺序候选列表，按优先级：
+     * 1. 用户 XML（系统侧边栏编辑过收藏后写出的权威顺序）；
+     * 2. 系统资源里的默认用户列表（ColorOS 15 从未写过 XML 时，系统自身也回退到这里）；
+     * 3. 模块自己的置顶项（系统资源也拿不到时的兜底）。
+     */
+    private fun favoriteOrders(context: android.content.Context?): List<FavoriteOrder> {
+        val out = ArrayList<FavoriteOrder>(3)
+        readUserXmlOrder(context)?.let { out.add(FavoriteOrder(it, "userXml", strictToolCheck = true)) }
+        readDefaultResourceOrder(context)?.let { out.add(FavoriteOrder(it, "defaultResource", strictToolCheck = false)) }
+        readPinnedOrder()?.let { out.add(FavoriteOrder(it, "modulePinned", strictToolCheck = false)) }
+        return out
+    }
+
+    private fun userXmlFile(context: android.content.Context?): File =
+        context?.filesDir?.let { File(it, "edge_panel/coloros_ep_entry_user.xml") } ?: XML
+
     /** 按文件里的先后顺序返回收藏条目属性（工具 0 / 应用与快捷入口 2），保留分身相关字段。 */
-    private fun readOrder(): List<FavoriteItemSpec>? = try {
-        if (!XML.exists()) {
-            d { "xml missing: " + XML }
+    private fun readUserXmlOrder(context: android.content.Context?): List<FavoriteItemSpec>? = try {
+        val file = userXmlFile(context)
+        if (!file.exists()) {
+            d { "xml missing: " + file }
             null
         } else {
-            PanelFavoriteEntryPolicy.parseUserXml(XML.readText())
+            val specs = PanelFavoriteEntryPolicy.parseUserXml(file.readText())
+            if (specs.isEmpty()) {
+                d { "xml empty: " + file }
+                null
+            } else {
+                specs
+            }
         }
     } catch (t: Throwable) {
         d(t) { "read xml fail" }
         null
+    }
+
+    /**
+     * 读取侧边栏 APK 自带的默认 `coloros_ep_entry_user` 资源（ColorOS 15/17 都在，
+     * 15 的默认收藏就是这份；`<list type="normal|exp|light">` 优先取 normal）。
+     * 不按包名硬编码：用当前侧边栏上下文自己的 packageName 查资源。
+     */
+    private fun readDefaultResourceOrder(context: android.content.Context?): List<FavoriteItemSpec>? {
+        val ctx = context ?: return null
+        val res = ctx.resources
+        val id = runCatching {
+            res.getIdentifier("coloros_ep_entry_user", "xml", ctx.packageName)
+        }.getOrDefault(0)
+        if (id == 0) {
+            d { "default xml resource unavailable package=" + ctx.packageName }
+            return null
+        }
+        var opened: android.content.res.XmlResourceParser? = null
+        return try {
+            val parser = res.getXml(id)
+            opened = parser
+            val lists = LinkedHashMap<String, ArrayList<FavoriteItemSpec>>()
+            var listType: String? = null
+            var attrs: HashMap<String, String>? = null
+            var body = StringBuilder()
+            var event = parser.eventType
+            while (event != XmlPullParser.END_DOCUMENT) {
+                when (event) {
+                    XmlPullParser.START_TAG -> {
+                        when (parser.name?.lowercase().orEmpty()) {
+                            "list" -> listType = parser.getAttributeValue(null, "type")?.lowercase().orEmpty()
+                            "item" -> {
+                                val map = HashMap<String, String>()
+                                for (i in 0 until parser.attributeCount) {
+                                    map[parser.getAttributeName(i).lowercase()] = parser.getAttributeValue(i)
+                                }
+                                attrs = map
+                                body = StringBuilder()
+                            }
+                        }
+                    }
+                    XmlPullParser.TEXT -> {
+                        if (attrs != null) body.append(parser.text.orEmpty())
+                    }
+                    XmlPullParser.END_TAG -> {
+                        when (parser.name?.lowercase().orEmpty()) {
+                            "item" -> {
+                                val map = attrs
+                                if (map != null) {
+                                    val spec = PanelFavoriteEntryPolicy.specFromAttributes(map, body.toString())
+                                    if (spec != null) {
+                                        lists.getOrPut(listType ?: "") { ArrayList() }.add(spec)
+                                    }
+                                }
+                                attrs = null
+                                body = StringBuilder()
+                            }
+                            "list" -> listType = null
+                        }
+                    }
+                }
+                event = parser.next()
+            }
+            val chosen = PanelFavoriteEntryPolicy.selectDefaultList(lists)
+            if (chosen == null) {
+                d { "default xml resource empty keys=" + lists.keys }
+                null
+            } else {
+                d { "default xml resource specs=" + chosen.size + " lists=" + lists.mapValues { it.value.size } }
+                chosen
+            }
+        } catch (t: Throwable) {
+            d(t) { "read default xml resource fail" }
+            null
+        } finally {
+            runCatching { opened?.close() }
+        }
+    }
+
+    /** 模块自己的置顶项映射成收藏条目（仅在系统用户 XML 与默认资源都不可用时兜底）。 */
+    private fun readPinnedOrder(): List<FavoriteItemSpec>? {
+        val snapshot = settings?.invoke() ?: return null
+        val targets = snapshot.pinnedTargets + snapshot.alternatePinnedTargets
+        if (targets.isEmpty()) return null
+        val specs = PanelFavoriteEntryPolicy.fromPinnedTargets(targets)
+        if (specs.isEmpty()) return null
+        d { "pinned fallback targets=" + targets.size + " specs=" + specs.size }
+        return specs
     }
 
     /** Android 每个用户占用的 uid 区间：`uid / 100000` 即 userId。 */

@@ -5,6 +5,7 @@ import androidx.compose.ui.res.stringResource
 import io.github.hoerire.free.R
 import io.github.hoerire.free.apps.SelectableEntry
 import io.github.hoerire.free.framework.FrameworkConnectionState
+import io.github.hoerire.free.platform.coloros.ColorOsPlatform
 
 /**
  * 自动贴边：名单里的应用被「返回桌面」盖住时，自动收成贴边浮标。
@@ -20,6 +21,7 @@ internal fun AutoDockScreen(
     onAddApps: () -> Unit,
     onAutoDockPackagesChange: (List<String>) -> Unit,
 ) {
+    val dockingSupported = ColorOsPlatform.isDockingSupported
     PackageListScreen(
         state = state,
         apps = apps,
@@ -29,9 +31,26 @@ internal fun AutoDockScreen(
         onChange = onAutoDockPackagesChange,
         title = stringResource(R.string.auto_dock_screen_title),
         addAction = stringResource(R.string.auto_dock_add_action),
-        addSummary = stringResource(R.string.auto_dock_add_summary),
+        addSummary =
+            if (dockingSupported) {
+                stringResource(R.string.auto_dock_add_summary)
+            } else {
+                stringResource(R.string.version_unsupported_coloros16_row_summary)
+            },
         emptyTitle = stringResource(R.string.auto_dock_empty_title),
-        emptySummary = stringResource(R.string.auto_dock_empty_summary),
+        emptySummary =
+            if (dockingSupported) {
+                stringResource(R.string.auto_dock_empty_summary)
+            } else {
+                stringResource(R.string.version_unsupported_coloros16_row_summary)
+            },
+        subtitle =
+            if (dockingSupported) {
+                null
+            } else {
+                stringResource(R.string.version_unsupported_coloros16_row_summary)
+            },
+        featureEnabled = dockingSupported,
     )
 }
 
@@ -52,5 +71,6 @@ internal fun AutoDockPickerScreen(
         packages = state.settings.autoDockPackages,
         onChange = onAutoDockPackagesChange,
         title = stringResource(R.string.auto_dock_add_action),
+        featureEnabled = ColorOsPlatform.isDockingSupported,
     )
 }

@@ -13,6 +13,7 @@ import android.widget.FrameLayout
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.log.VerboseLog
 import io.github.hoerire.free.logic.FloatHandleBarGeometry
+import io.github.hoerire.free.platform.coloros.ColorOsPlatform
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import java.lang.ref.WeakReference
@@ -47,6 +48,10 @@ internal class FloatHandleWhiteBarHook(
     private val module: XposedModule,
     private val configuration: ProcessConfiguration,
 ) {
+    /** 功能开关 + ColorOS 17 版本门禁：与界面置灰条件保持一致。 */
+    private fun whiteBarActive(): Boolean =
+        ColorOsPlatform.isColorOs17OrNewer && configuration.snapshot.floatHandleWhiteBarActive
+
     private val density = Resources.getSystem().displayMetrics.density
     private val barWidthPx = FloatHandleBarGeometry.barWidthPx(density)
     private val edgePx = FloatHandleBarGeometry.edgePx(density)
@@ -83,6 +88,11 @@ internal class FloatHandleWhiteBarHook(
     private val fadeFailedLogged = AtomicBoolean(false)
 
     fun install(classLoader: ClassLoader) {
+        // 贴边白条只支持 ColorOS 17 及以上；非 ColorOS 或旧版不装钩子，旧配置也不会生效。
+        if (!ColorOsPlatform.isColorOs17OrNewer) {
+            ModuleLog.info("FLOAT_WHITE_BAR_SKIPPED_UNSUPPORTED_ROM")
+            return
+        }
         val type = OemReflection.loadOrNull(classLoader, FLOAT_HANDLE_VIEW_CLASS)
         if (type == null) {
             ModuleLog.warn("FLOAT_WHITE_BAR_NO_CLASS", null)
@@ -106,7 +116,7 @@ internal class FloatHandleWhiteBarHook(
         // 监听回调可能来自广播线程，视图操作必须回主线程。
         runCatching {
             configuration.observe { snapshot ->
-                val active = snapshot.floatHandleWhiteBarActive
+                val active = ColorOsPlatform.isColorOs17OrNewer && snapshot.floatHandleWhiteBarActive
                 // 不能统一 post 到主线程：每个浮标视图都要回到自己的 android.ui 线程。
                 for (entry in tracked) {
                     val view = entry.ref.get() ?: continue
@@ -134,7 +144,7 @@ internal class FloatHandleWhiteBarHook(
                 .setId("free.system.float_white_bar.position")
                 .intercept { hookCall ->
                     val proceeded = hookCall.proceed()
-                    if (!configuration.snapshot.floatHandleWhiteBarActive) return@intercept proceeded
+                    if (!whiteBarActive()) return@intercept proceeded
                     val mode = hookCall.getArg(0) as? Int ?: return@intercept proceeded
                     if (mode != MODE_HALF) return@intercept proceeded
                     val view = hookCall.thisObject ?: return@intercept proceeded
@@ -174,7 +184,7 @@ internal class FloatHandleWhiteBarHook(
                     val view = hookCall.thisObject ?: return@intercept proceeded
                     if (isDragging(view)) return@intercept proceeded
                     remember(view)
-                    if (!configuration.snapshot.floatHandleWhiteBarActive) {
+                    if (!whiteBarActive()) {
                         // 设置刚被关掉时，广播回调可能比这次模式变化晚一拍：这里顺路恢复。
                         restore(view, mode, clear = true)
                         return@intercept proceeded
@@ -208,7 +218,7 @@ internal class FloatHandleWhiteBarHook(
                 .intercept { hookCall ->
                     val toMode = hookCall.getArg(0) as? Int
                     val view = hookCall.thisObject
-                    if (view != null && toMode != null && configuration.snapshot.floatHandleWhiteBarActive) {
+                    if (view != null && toMode != null && whiteBarActive()) {
                         remember(view)
                         if (toMode == MODE_FULL) {
                             // 恢复原生宽度与图标，随后系统自己的 animateToExpand() 才能正常跑。
@@ -243,7 +253,7 @@ internal class FloatHandleWhiteBarHook(
                     val view = hookCall.thisObject ?: return@intercept proceeded
                     if (isDragging(view)) return@intercept proceeded
                     remember(view)
-                    if (!configuration.snapshot.floatHandleWhiteBarActive) {
+                    if (!whiteBarActive()) {
                         restore(view, currentMode(view), clear = true)
                     } else if (currentMode(view) == MODE_HALF) {
                         applyBar(view, reposition = true)
@@ -276,7 +286,7 @@ internal class FloatHandleWhiteBarHook(
                 .setId("free.system.float_white_bar.alpha")
                 .intercept { hookCall ->
                     val proceeded = hookCall.proceed()
-                    if (!configuration.snapshot.floatHandleWhiteBarActive) return@intercept proceeded
+                    if (!whiteBarActive()) return@intercept proceeded
                     val mode = hookCall.getArg(0) as? Int
                     if (mode == MODE_HALF) ALPHA_OPAQUE else proceeded
                 }
@@ -307,7 +317,7 @@ internal class FloatHandleWhiteBarHook(
                 .setId("free.system.float_white_bar.drag")
                 .intercept { hookCall ->
                     val view = hookCall.thisObject
-                    if (view != null && configuration.snapshot.floatHandleWhiteBarActive) {
+                    if (view != null && whiteBarActive()) {
                         remember(view)
                         restore(view, MODE_FREE, clear = false)
                         // 空闲淡出后 transitionAlpha 是设定值（默认 0.5）；free 态的动画因为 from/to 都是 1
@@ -342,7 +352,7 @@ internal class FloatHandleWhiteBarHook(
                 .intercept { hookCall ->
                     val proceeded = hookCall.proceed()
                     val view = hookCall.thisObject ?: return@intercept proceeded
-                    if (!configuration.snapshot.floatHandleWhiteBarActive) return@intercept proceeded
+                    if (!whiteBarActive()) return@intercept proceeded
                     remember(view)
                     if (isDragging(view)) return@intercept proceeded
                     if (currentMode(view) == MODE_HALF) applyBar(view, reposition = true)
@@ -379,7 +389,7 @@ internal class FloatHandleWhiteBarHook(
                 .intercept { hookCall ->
                     val view = hookCall.thisObject
                     if (view != null &&
-                        configuration.snapshot.floatHandleWhiteBarActive &&
+                        whiteBarActive() &&
                         !isDragging(view)
                     ) {
                         val dx = hookCall.getArg(2) as? Float ?: 0f
@@ -526,7 +536,7 @@ internal class FloatHandleWhiteBarHook(
 
     private fun fadeNow(view: Any) {
         fades.remove(view)
-        if (!configuration.snapshot.floatHandleWhiteBarActive) return
+        if (!whiteBarActive()) return
         if (isDragging(view) || currentMode(view) != MODE_HALF) return
         val container = containerOf(view) as? View ?: return
         if (!container.isAttachedToWindow) return

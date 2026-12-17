@@ -486,15 +486,16 @@ class MonoIconLogicTest {
                 "com.sankuai.meituan.takeoutnew",
                 "com.eg.android.AlipayGphone",
                 "com.finshell.wallet",
+                "com.ct.client",
             )
-        assertEquals(23, handDrawn.size)
+        assertEquals(24, handDrawn.size)
         assertEquals(handDrawn, MonoIconLogic.HAND_DRAWN_PACKAGES)
         val gamePackages = MonoIconLogic.PROVIDED_LOGO_RESOURCES.keys
         assertEquals(10, gamePackages.size)
         val expected = special + gamePackages + handDrawn
-        assertEquals(37, expected.size)
+        assertEquals(38, expected.size)
         assertEquals(expected, MonoIconLogic.ADAPTED_PACKAGES)
-        assertEquals(37, MonoIconLogic.ADAPTED_PACKAGES.size)
+        assertEquals(38, MonoIconLogic.ADAPTED_PACKAGES.size)
         // 三张子表互不重叠
         assertTrue((special intersect gamePackages).isEmpty())
         assertTrue((special intersect handDrawn).isEmpty())
@@ -983,4 +984,126 @@ class MonoIconLogicTest {
         assertEquals(255, (mixed[0] shr 16) and 0xFF)
         assertEquals(0, (mixed[0] shr 8) and 0xFF)
     }
+
+    @Test
+    fun stencilMaskKeepsSaturatedBrightColorsAndDropsOnlyNearWhite() {
+        // 回归：旧 stencil 用 minOf(255-r,255-g,255-b) < 28 判近白，只要任意一个通道接近
+        // 255 就把像素当白底——蓝色（B≈255）、黄色（R/G≈255）等饱和亮色会被清掉，
+        // 中国电信图标因此只剩底部深色条。现在要求三个通道都接近纯白才丢弃。
+        val size = 10
+        val blue = 0xFF1E8BFF.toInt()
+        val yellow = 0xFFFFD600.toInt()
+        val nearWhiteGray = 0xFFF0F0F0.toInt()
+        val pixels = IntArray(size * size) { white }
+        for (y in 2..6) {
+            for (x in 2..4) pixels[y * size + x] = blue
+            for (x in 6..8) pixels[y * size + x] = yellow
+        }
+        pixels[8 * size + 2] = nearWhiteGray
+        val mask = MonoIconLogic.extractStencilMask(pixels, size, size)
+        assertNotNull(mask)
+        val out = mask!!
+        assertEquals(0, out[0])
+        assertTrue("饱和蓝应保留", out[4 * size + 3] > MonoIconLogic.TRANSPARENT_ALPHA)
+        assertTrue("饱和黄应保留", out[4 * size + 7] > MonoIconLogic.TRANSPARENT_ALPHA)
+        assertEquals(0, out[8 * size + 2])
+        // 全是近白 → 没有可保留的墨迹
+        assertNull(MonoIconLogic.extractStencilMask(IntArray(size * size) { white }, size, size))
+    }
+
+    @Test
+    fun flatBackgroundExtractionHandlesWhiteBackdropWithColoredBottomBanner() {
+        // 中国电信图标结构样例：纯白底 + 上半部居中的品牌标志 + 底部整宽彩色促销条，
+        // 下方两个角被促销条占据（四角底色不一致），旧逻辑直接放弃白底分割。
+        val size = 40
+        val emblem = 0xFF1E8BFF.toInt()
+        val banner = 0xFFE63791.toInt()
+        val pixels = IntArray(size * size) { white }
+        for (y in 5..21) {
+            for (x in 12..27) pixels[y * size + x] = emblem
+        }
+        for (y in 28..39) {
+            for (x in 0 until size) pixels[y * size + x] = banner
+        }
+        val mask = MonoIconLogic.extractFlatBackgroundMask(pixels, size, size)
+        assertNotNull(mask)
+        val out = mask!!
+        // 白底去掉
+        assertEquals(0, out[0])
+        assertEquals(0, out[27 * size + 0])
+        // 品牌标志保留
+        assertTrue(out[10 * size + 20] > 8)
+        // 与主体隔开透明行的整宽底部促销条被裁掉
+        assertEquals(0, out[34 * size + 20])
+        assertFalse(MonoIconLogic.isBackdropPlateMask(out, size, size))
+    }
+
+    @Test
+    fun flatBackgroundExtractionKeepsDetachedBottomBandWhenNotBannerLike() {
+        val size = 40
+        val emblem = 0xFF1E8BFF.toInt()
+        val band = 0xFFE63791.toInt()
+        fun sample(bandTop: Int, bandLeft: Int, bandRight: Int): IntArray {
+            val pixels = IntArray(size * size) { white }
+            for (y in 3..15) {
+                for (x in 12..27) pixels[y * size + x] = emblem
+            }
+            for (y in bandTop..39) {
+                for (x in bandLeft..bandRight) pixels[y * size + x] = band
+            }
+            return pixels
+        }
+        // 底部条高度 37.5%（>35%）→ 可能是主体的一部分，不裁
+        val tall = MonoIconLogic.extractFlatBackgroundMask(sample(25, 0, 39), size, size)
+        assertNotNull(tall)
+        assertTrue(tall!![30 * size + 20] > 8)
+        // 底部条宽度 80%（<90%）→ 不是整宽横幅，不裁
+        val narrow = MonoIconLogic.extractFlatBackgroundMask(sample(28, 4, 35), size, size)
+        assertNotNull(narrow)
+        assertTrue(narrow!![34 * size + 20] > 8)
+        // 上方主体已是整宽（>85%）→ 不把底部条当独立横幅，不裁
+        val wideUpper = IntArray(size * size) { white }
+        for (y in 4..15) {
+            for (x in 2..37) wideUpper[y * size + x] = emblem
+        }
+        for (y in 28..39) {
+            for (x in 0 until size) wideUpper[y * size + x] = band
+        }
+        val wide = MonoIconLogic.extractFlatBackgroundMask(wideUpper, size, size)
+        assertNotNull(wide)
+        assertTrue(wide!![34 * size + 20] > 8)
+    }
+
+    @Test
+    fun flatBackgroundExtractionRequiresDominantNearWhiteWhenCornersDiffer() {
+        val size = 32
+        // 四角各不相同且非白的彩色满铺图标：不能被误当白底
+        val pixels = IntArray(size * size) { 0xFF00AA55.toInt() }
+        for (y in 0 until size) {
+            for (x in 0 until size) {
+                if (y < size / 2 && x < size / 2) pixels[y * size + x] = 0xFFE63791.toInt()
+                if (y < size / 2 && x >= size / 2) pixels[y * size + x] = 0xFF1E8BFF.toInt()
+                if (y >= size / 2 && x >= size / 2) pixels[y * size + x] = 0xFFFFD600.toInt()
+            }
+        }
+        assertNull(MonoIconLogic.extractFlatBackgroundMask(pixels, size, size))
+        assertNull(
+            MonoIconLogic.extractFlatBackgroundMask(
+                pixels,
+                size,
+                size,
+                requireLightBase = false,
+            )
+        )
+        // 全部四角白底的普通白底图标仍走原四角路径
+        val normal = IntArray(size * size) { white }
+        for (y in 8..24) {
+            for (x in 10..22) normal[y * size + x] = 0xFF1E8BFF.toInt()
+        }
+        val mask = MonoIconLogic.extractFlatBackgroundMask(normal, size, size)
+        assertNotNull(mask)
+        assertEquals(0, mask!![0])
+        assertTrue(mask[16 * size + 16] > 8)
+    }
+
 }

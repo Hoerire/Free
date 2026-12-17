@@ -15,10 +15,13 @@ import io.github.hoerire.free.config.StatusTickerIconMode
 import io.github.hoerire.free.config.PredictiveBackMode
 import io.github.hoerire.free.config.StatusIconOption
 import io.github.hoerire.free.framework.FrameworkConnectionState
+import io.github.hoerire.free.platform.coloros.ColorOsPlatform
+import io.github.hoerire.free.platform.coloros.ColorOsSupportPolicy
 import io.github.hoerire.free.ui.component.ArrowPreference
 import io.github.hoerire.free.ui.component.ListChoicePreference
 import io.github.hoerire.free.ui.component.PreferenceIcon
 import io.github.hoerire.free.ui.component.SettingsGroup
+import io.github.hoerire.free.ui.component.SupportNoticeRow
 import io.github.hoerire.free.ui.component.SwitchPreference
 import io.github.hoerire.free.ui.shell.LocalFreeTabBarVisibility
 import io.github.hoerire.free.ui.component.FreeIcons
@@ -64,6 +67,8 @@ internal fun SystemEnhanceScreen(
     onNavigateToPanelHidden: () -> Unit,
     // 更多面板的数据来源：系统原生 / 模块数据（默认模块数据）。
     onPanelDataSourceChange: (PanelDataSource) -> Unit,
+    // 更多面板的桌面手势：桌面下快速上滑再折返下滑打开面板。
+    onDesktopSwipePanelChange: (Boolean) -> Unit,
     // 贴边浮标整组从「灵动小窗」搬到这里；它只跟模块总开关走，见下方 floatEnabled。
     onFloatKeepAliveChange: (Boolean) -> Unit,
     onFloatHandleWhiteBarChange: (Boolean) -> Unit,
@@ -113,14 +118,35 @@ internal fun SystemEnhanceScreen(
         }
     }
     val goBack: () -> Unit = { if (page == SystemEnhancePage.Overview) onBack() else backOne() }
+    val colorOsSupport = remember { ColorOsPlatform.support }
+    val predictiveBackUnsupported =
+        ColorOsSupportPolicy.predictiveBackVersionUnsupported(colorOsSupport)
+    val floatHandleWhiteBarUnsupported =
+        ColorOsSupportPolicy.floatHandleWhiteBarVersionUnsupported(colorOsSupport)
+    // 贴边全部逻辑只在 ColorOS 16+ 可用：ColorOS 15 实测贴边不可用，整组置灰并提示版本不支持。
+    val dockingUnsupported = ColorOsSupportPolicy.dockingVersionUnsupported(colorOsSupport)
+    // 单色通知图标（状态栏 / AOD / 滚动通知）仅 ColorOS 17+ 可用。
+    val monoIconSupported = ColorOsSupportPolicy.monoIconSupported(colorOsSupport)
     val enabled = state.settingsEditable && state.settings.enabled
+    val monoIconEnabled =
+        ColorOsSupportPolicy.monoIconControlsEnabled(enabled, colorOsSupport)
     // 「手势相关」页不再单独设总开关，返回手势这一组直接跟模块总开关走。
     // 「返回手势」选「跟随系统」时，下方所有选项（方向提示、滑动距离、桌面支持）
     // 一起置灰，界面与行为同步停用；选任一接管方案后按各自开关恢复可用。
-    val swipeSub = enabled && state.settings.predictiveBackMode != PredictiveBackMode.Disabled
+    // 返回手势只支持 ColorOS 17+：非 17（含非 ColorOS 与旧版 ColorOS）整组置灰并提示版本不支持。
+    val predictiveBackEnabled =
+        ColorOsSupportPolicy.predictiveBackControlsEnabled(enabled, colorOsSupport)
+    val swipeSub =
+        predictiveBackEnabled && state.settings.predictiveBackMode != PredictiveBackMode.Disabled
     // 贴边浮标整组**不受小窗「启用交互」总闸管理**（只跟模块总开关走，与其它系统相关项一致）：
     // 它管的是窗口收成浮标之后怎么活、怎么画，关掉「启用交互」不影响这组开关。
     val floatEnabled = enabled
+    // 贴边整组（自动贴边 / 贴边挂机 / 贴边数量 + 入口）只在 ColorOS 16+ 可用。
+    val floatDockEnabled =
+        ColorOsSupportPolicy.dockingControlsEnabled(floatEnabled, colorOsSupport)
+    // 贴边白条只支持 ColorOS 17+：在贴边组的基础上再要求 17。
+    val whiteBarEnabled =
+        ColorOsSupportPolicy.floatHandleWhiteBarControlsEnabled(floatEnabled, colorOsSupport)
 
     // 二级页在顶层路由之内：系统返回键必须先退出二级页，再退出本页。
     // **必须同时判 active**：本页在 PageStackHost 里常驻组合，若压了别的路由（如气泡通知），
@@ -154,7 +180,12 @@ internal fun SystemEnhanceScreen(
                             )
                             ArrowPreference(
                                 title = stringResource(R.string.predictive_back_title),
-                                summary = gestureEnhanceSummary(state),
+                                summary =
+                                    if (predictiveBackUnsupported) {
+                                        stringResource(R.string.version_unsupported_title)
+                                    } else {
+                                        gestureEnhanceSummary(state)
+                                    },
                                 onClick = { navigateTo(SystemEnhancePage.PredictiveBack) },
                                 enabled = enabled,
                                 startAction = { PreferenceIcon(FreeIcons.PredictiveBack, enabled) },
@@ -186,11 +217,18 @@ internal fun SystemEnhanceScreen(
                             // 这一组只跟模块总开关走，不受小窗「启用交互」总闸管理。
                             ArrowPreference(
                                 title = stringResource(R.string.float_group_title),
-                                summary = stringResource(R.string.float_entry_summary),
+                                summary =
+                                    when {
+                                        !colorOsSupport.isColorOs ->
+                                            stringResource(R.string.system_unsupported_title)
+                                        dockingUnsupported ->
+                                            stringResource(R.string.version_unsupported_title)
+                                        else -> stringResource(R.string.float_entry_summary)
+                                    },
                                 onClick = { navigateTo(SystemEnhancePage.FloatHandle) },
-                                enabled = floatEnabled,
+                                enabled = floatDockEnabled,
                                 startAction = {
-                                    PreferenceIcon(FreeIcons.PictureInPicture, floatEnabled)
+                                    PreferenceIcon(FreeIcons.PictureInPicture, floatDockEnabled)
                                 },
                             )
                             // 更多面板：面板过滤与数据来源收进这个二级页，排在贴边浮标之后。
@@ -228,7 +266,7 @@ internal fun SystemEnhanceScreen(
                             // 与「滚动通知 → 通知图标」取值相同、**设置独立**（各存各的键）。
                             ListChoicePreference(
                                 title = stringResource(R.string.mono_notification_icons_title),
-                                icon = { PreferenceIcon(FreeIcons.Image, enabled) },
+                                icon = { PreferenceIcon(FreeIcons.Image, monoIconEnabled) },
                                 selected = state.settings.notificationIconStyle,
                                 values = StatusTickerIconMode.entries,
                                 valueText = {
@@ -242,8 +280,13 @@ internal fun SystemEnhanceScreen(
                                     )
                                 },
                                 onSelected = onNotificationIconStyleChange,
-                                enabled = enabled,
-                                description = stringResource(R.string.mono_notification_icons_summary),
+                                enabled = monoIconEnabled,
+                                description =
+                                    if (monoIconSupported) {
+                                        stringResource(R.string.mono_notification_icons_summary)
+                                    } else {
+                                        stringResource(R.string.version_unsupported_row_summary)
+                                    },
                             )
                             // 隐藏图标：收起时隐藏选中图标，下拉面板展开后恢复。
                             ArrowPreference(
@@ -268,7 +311,7 @@ internal fun SystemEnhanceScreen(
                             // 单色通知：息屏显示（AOD）时钟下方那排通知图标。
                             ListChoicePreference(
                                 title = stringResource(R.string.aod_icon_mono_title),
-                                icon = { PreferenceIcon(FreeIcons.Contrast, enabled) },
+                                icon = { PreferenceIcon(FreeIcons.Contrast, monoIconEnabled) },
                                 selected = state.settings.aodIconStyle,
                                 values = StatusTickerIconMode.entries,
                                 valueText = {
@@ -282,8 +325,13 @@ internal fun SystemEnhanceScreen(
                                     )
                                 },
                                 onSelected = onAodIconStyleChange,
-                                enabled = enabled,
-                                description = stringResource(R.string.aod_icon_mono_summary),
+                                enabled = monoIconEnabled,
+                                description =
+                                    if (monoIconSupported) {
+                                        stringResource(R.string.aod_icon_mono_summary)
+                                    } else {
+                                        stringResource(R.string.version_unsupported_row_summary)
+                                    },
                             )
                             // 锁定标识：锁屏页面顶部那个锁图标，上锁/解锁两种状态都不显示。
                             SwitchPreference(
@@ -362,47 +410,82 @@ internal fun SystemEnhanceScreen(
                 ) {
                     item(key = "floatHandle") {
                         SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+                            // 贴边逻辑在 ColorOS 15 全部不可用：页内顶部提示，下面贴边项全部置灰。
+                            if (dockingUnsupported) {
+                                SupportNoticeRow(
+                                    title = stringResource(R.string.version_unsupported_title),
+                                    summary = stringResource(
+                                        R.string.version_unsupported_coloros16_summary,
+                                    ),
+                                )
+                            }
                             // 顺序按用户定稿：自动贴边在最上面，其后是贴边挂机、白条与数量。
-                            // 自动贴边：名单非空即开启，名单进它自己的二级页维护。
+                            // 自动贴边：名单非空即开启，名单进它自己的二级页维护；ColorOS 15 置灰。
                             ArrowPreference(
                                 title = stringResource(R.string.auto_dock_title),
-                                summary = autoDockSummary(state),
+                                summary =
+                                    if (dockingUnsupported) {
+                                        stringResource(
+                                            R.string.version_unsupported_coloros16_row_summary,
+                                        )
+                                    } else {
+                                        autoDockSummary(state)
+                                    },
                                 onClick = onNavigateToAutoDock,
-                                enabled = floatEnabled,
-                                startAction = { PreferenceIcon(FreeIcons.SwipeRight, floatEnabled) },
+                                enabled = floatDockEnabled,
+                                startAction = {
+                                    PreferenceIcon(FreeIcons.SwipeRight, floatDockEnabled)
+                                },
                             )
-                            // 贴边挂机：收成浮标后保持应用继续运行。
+                            // 贴边挂机：收成浮标后保持应用继续运行；ColorOS 15 置灰。
                             SwitchPreference(
                                 checked = state.settings.floatKeepAlive,
                                 onCheckedChange = onFloatKeepAliveChange,
                                 title = stringResource(R.string.float_keep_alive_title),
-                                summary = stringResource(R.string.float_keep_alive_summary),
-                                enabled = floatEnabled,
+                                summary =
+                                    if (dockingUnsupported) {
+                                        stringResource(
+                                            R.string.version_unsupported_coloros16_row_summary,
+                                        )
+                                    } else {
+                                        stringResource(R.string.float_keep_alive_summary)
+                                    },
+                                enabled = floatDockEnabled,
                                 startAction = {
-                                    PreferenceIcon(FreeIcons.ElectricalServices, floatEnabled)
+                                    PreferenceIcon(FreeIcons.ElectricalServices, floatDockEnabled)
                                 },
                             )
                             // 贴边白条：只换浮标收起态的外观，点开仍走系统逻辑。
+                            // 仅 ColorOS 17+ 可用，其它情况提示版本不支持并置灰。
                             SwitchPreference(
                                 checked = state.settings.floatHandleWhiteBar,
                                 onCheckedChange = onFloatHandleWhiteBarChange,
                                 title = stringResource(R.string.float_handle_white_bar_title),
-                                summary = stringResource(R.string.float_handle_white_bar_summary),
-                                enabled = floatEnabled,
+                                summary =
+                                    if (floatHandleWhiteBarUnsupported) {
+                                        stringResource(R.string.version_unsupported_row_summary)
+                                    } else {
+                                        stringResource(R.string.float_handle_white_bar_summary)
+                                    },
+                                enabled = whiteBarEnabled,
                                 startAction = {
-                                    PreferenceIcon(FreeIcons.CropPortrait, floatEnabled)
+                                    PreferenceIcon(FreeIcons.CropPortrait, whiteBarEnabled)
                                 },
                             )
-                            // 透明程度：与贴边白条绑定，白条关掉时没有可绘制的对象。
+                            // 透明程度：与贴边白条绑定，白条关掉时没有可绘制的对象；版本不支持时一并置灰。
                             RemoteDpSliderPreference(
                                 icon = FreeIcons.CropPortrait,
                                 confirmedValue = state.settings.floatHandleWhiteBarAlpha,
                                 isUpdating = state.isUpdating,
-                                enabled = floatEnabled && state.settings.floatHandleWhiteBar,
+                                enabled = whiteBarEnabled && state.settings.floatHandleWhiteBar,
                                 title =
                                     stringResource(R.string.float_handle_white_bar_alpha_title),
                                 summary =
-                                    stringResource(R.string.float_handle_white_bar_alpha_summary),
+                                    if (floatHandleWhiteBarUnsupported) {
+                                        stringResource(R.string.version_unsupported_row_summary)
+                                    } else {
+                                        stringResource(R.string.float_handle_white_bar_alpha_summary)
+                                    },
                                 minDp = ModulePreferences.MIN_FLOAT_HANDLE_WHITE_BAR_ALPHA,
                                 maxDp = ModulePreferences.MAX_FLOAT_HANDLE_WHITE_BAR_ALPHA,
                                 coerceDp = ModulePreferences::coerceFloatHandleWhiteBarAlpha,
@@ -410,14 +493,21 @@ internal fun SystemEnhanceScreen(
                                 onCommit = onFloatHandleWhiteBarAlphaChange,
                                 valueUnitRes = R.string.percent_value,
                             )
-                            // 贴边数量：同时保留的浮标个数。
+                            // 贴边数量：同时保留的浮标个数；ColorOS 15 贴边不可用，一并置灰。
                             RemoteDpSliderPreference(
                                 icon = FreeIcons.SwipeRight,
                                 confirmedValue = state.settings.floatHandleMaxCount,
                                 isUpdating = state.isUpdating,
-                                enabled = floatEnabled,
+                                enabled = floatDockEnabled,
                                 title = stringResource(R.string.float_handle_max_title),
-                                summary = stringResource(R.string.float_handle_max_summary),
+                                summary =
+                                    if (dockingUnsupported) {
+                                        stringResource(
+                                            R.string.version_unsupported_coloros16_row_summary,
+                                        )
+                                    } else {
+                                        stringResource(R.string.float_handle_max_summary)
+                                    },
                                 minDp = ModulePreferences.MIN_FLOAT_HANDLE_MAX_COUNT,
                                 maxDp = ModulePreferences.MAX_FLOAT_HANDLE_MAX_COUNT,
                                 coerceDp = ModulePreferences::coerceFloatHandleMaxCount,
@@ -435,6 +525,16 @@ internal fun SystemEnhanceScreen(
                 ) {
                     item(key = "morePanel") {
                         SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+                            // 桌面手势：桌面下快速上滑再折返下滑打开「更多」面板。
+                            // 只跟模块总开关走（旧版页面总闸已移除），不受底角/返回手势开关影响。
+                            SwitchPreference(
+                                checked = state.settings.desktopSwipePanel,
+                                onCheckedChange = onDesktopSwipePanelChange,
+                                title = stringResource(R.string.desktop_swipe_title),
+                                summary = stringResource(R.string.desktop_swipe_summary),
+                                enabled = enabled,
+                                startAction = { PreferenceIcon(FreeIcons.SwipeDown, enabled) },
+                            )
                             // 面板过滤：从总览搬来并改名，配置不出现在「更多」面板里的应用。
                             ArrowPreference(
                                 title = stringResource(R.string.panel_hidden_title),
@@ -466,15 +566,24 @@ internal fun SystemEnhanceScreen(
                 ) {
                     item(key = "predictiveBack") {
                         SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+                            // 返回手势只支持 ColorOS 17+：页内顶部明确提示，下面所有选项置灰不可操作。
+                            if (predictiveBackUnsupported) {
+                                SupportNoticeRow(
+                                    title = stringResource(R.string.version_unsupported_title),
+                                    summary = stringResource(R.string.version_unsupported_summary),
+                                )
+                            }
                             // 返回手势：模式 / 方向提示 / 滑动距离直接放在本页，不再单开二级页。
                             ListChoicePreference(
                                 title = stringResource(R.string.predictive_back_mode_title),
-                                icon = { PreferenceIcon(FreeIcons.PredictiveBack, enabled) },
+                                icon = {
+                                    PreferenceIcon(FreeIcons.PredictiveBack, predictiveBackEnabled)
+                                },
                                 selected = state.settings.predictiveBackMode,
                                 values = PredictiveBackMode.entries,
                                 valueText = { stringResource(predictiveBackModeLabelRes(it)) },
                                 onSelected = onPredictiveBackModeChange,
-                                enabled = enabled,
+                                enabled = predictiveBackEnabled,
                                 description = stringResource(R.string.predictive_back_mode_summary),
                             )
                             // 方向提示：返回手势的可选绘制；「返回手势」选「跟随系统」时一并置灰。

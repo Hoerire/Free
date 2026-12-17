@@ -27,6 +27,15 @@ internal data class FrameworkConnectionState(
     val moduleScopes: Set<String> = emptySet(),
     /** 当前正在运行、已加载本模块的作用域包名（不含 system_server，用于确定需要重启的进程）。 */
     val runningScopePackages: Set<String> = emptySet(),
+    /**
+     * 当前系统是否为受支持系统（ColorOS 15/16/17 为 true；非 ColorOS 为 false）。
+     *
+     * 由仓库按 ColorOsPlatform 的实际检测结果写入，是界面所有可改选项与写入门禁的统一总闸：
+     * 非 ColorOS 时 settingsEditable / canChangeSettings / canRequestScope 全部为 false，
+     * 各设置页沿用原有 enabled = state.settingsEditable 链路即可整体置灰，不会漏项；
+     * ColorOS 15/16/17 保持 true，版本特定限制仍由 ColorOsSupportPolicy 单独判定。
+     */
+    val systemSupported: Boolean = true,
     val isUpdating: Boolean = false,
     val isRequestingScope: Boolean = false,
     val issue: FrameworkConnectionIssue? = null,
@@ -52,8 +61,10 @@ internal data class FrameworkConnectionState(
      * 「更新后可直接改配置，重启后全部生效」。
      */
     private val writeAllowed: Boolean
-        get() = status == FrameworkConnectionStatus.Connected ||
-            (settings.verboseLogEnabled && serviceAvailable)
+        get() = systemSupported && (
+            status == FrameworkConnectionStatus.Connected ||
+                (settings.verboseLogEnabled && serviceAvailable)
+        )
 
     /** 完整门禁：写入进行中会挡住下一次写入。 */
     val canChangeSettings: Boolean
@@ -68,9 +79,13 @@ internal data class FrameworkConnectionState(
     val settingsEditable: Boolean
         get() = writeAllowed && scopeReplySettled && scopesAllGranted
 
-    /** 申请作用域只要求服务可用，不要求已有进程注入模块。 */
+    /** 申请作用域只要求服务可用，不要求已有进程注入模块；非 ColorOS 同样禁用。 */
     val canRequestScope: Boolean
-        get() = serviceAvailable && !isUpdating && scopeReplySettled && missingScopes.isNotEmpty()
+        get() = systemSupported &&
+            serviceAvailable &&
+            !isUpdating &&
+            scopeReplySettled &&
+            missingScopes.isNotEmpty()
 
     companion object {
         /** 必须被授权的三个作用域，顺序即申请单与诊断页的展示顺序。 */

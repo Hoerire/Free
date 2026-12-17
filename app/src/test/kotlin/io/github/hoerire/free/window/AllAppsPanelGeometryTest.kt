@@ -65,4 +65,57 @@ class AllAppsPanelGeometryTest {
         assertTrue(bounds.left >= 0 && bounds.left + bounds.width <= 20)
         assertTrue(bounds.top >= 0 && bounds.top + bounds.height <= 30)
     }
+
+    @Test
+    fun `竖屏比例高度按屏幕六成计算并以 maxHeight 封顶`() {
+        val ratioDimensions = dimensions.copy(portraitHeightRatio = 0.6f)
+        val small = AllAppsPanelGeometry.calculate(
+            1000, 1000, ratioDimensions, AllAppsPanelGeometry.Mode.Portrait, leftSide = true,
+        )
+        assertEquals(600, small.height)
+        assertEquals(200, small.top)
+
+        val capped = AllAppsPanelGeometry.calculate(
+            1000, 5000, ratioDimensions, AllAppsPanelGeometry.Mode.Portrait, leftSide = true,
+        )
+        assertEquals(640, capped.height)
+        assertEquals((5000 - 640) / 2, capped.top)
+    }
+
+    @Test
+    fun `全屏宿主容器卡片尺寸与内层一致 并按触发侧与安全区摆放`() {
+        val host = AllAppsPanelGeometry.HostPanel(
+            hostWidth = 1264,
+            hostHeight = 2778,
+            offsetLeft = 56,
+            offsetTop = 556,
+            panelWidth = 1152,
+            panelHeight = 1666,
+            panelTop = 556,
+        )
+        val left = AllAppsPanelGeometry.placeHostPanel(
+            host, 1264, 2778, gap = 42, leftSide = true,
+        )
+        assertEquals(42, left.left)
+        assertEquals(556, left.top)
+        assertEquals(1152, left.width)
+        assertEquals(1666, left.height)
+
+        val right = AllAppsPanelGeometry.placeHostPanel(
+            host, 1264, 2778, gap = 42, leftSide = false,
+        )
+        assertEquals(1264 - 42 - 1152, right.left)
+        assertEquals(left.top, right.top)
+        assertEquals(left.width, right.width)
+        assertEquals(left.height, right.height)
+
+        val inset = AllAppsPanelGeometry.placeHostPanel(
+            host, 1264, 2778, gap = 42, leftSide = true,
+            insetLeft = 40, insetTop = 100, insetRight = 40, insetBottom = 600,
+        )
+        assertTrue(inset.left >= 40)
+        assertTrue(inset.left + inset.width <= 1264 - 40)
+        assertTrue(inset.top >= 100)
+        assertTrue(inset.top + inset.height <= 2778 - 600)
+    }
 }

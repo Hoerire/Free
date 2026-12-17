@@ -22,4 +22,81 @@ internal object BubbleGeometry {
     /** 角标圆心相对气泡中心的偏移：落在玻璃圆边缘上，一半露在外面。 */
     const val BADGE_CENTER_X_DP = 13.5f
     const val BADGE_CENTER_Y_DP = 14.5f
+
+    /** 气泡窗口圆形触摸区的点按余量。 */
+    const val TOUCH_SLOP_DP = 8f
+
+    /** 拖动松手时距离边缘多少 dp 以内自动吸附贴边。 */
+    const val DOCK_SNAP_DP = 52f
+
+    /**
+     * 气泡窗口边长（像素）。
+     *
+     * 绘制在 92dp 设计空间里完成，再按气泡缩放统一缩放；窗口必须同步缩放，
+     * 气泡圆心才会落在窗口中心。若窗口固定 92dp，缩放小于 100% 时圆心会偏向
+     * 左上角，贴边到「窗口一半」就会把气泡藏掉 2/3 而不是一半。
+     */
+    fun windowSizePx(designSizePx: Int, scale: Float): Int {
+        val safeScale = if (scale > 0f) scale else 1f
+        return Math.round(designSizePx * safeScale)
+    }
+
+    /**
+     * 贴边时窗口左上角的 x 坐标：窗口中心正好落在屏幕物理边缘，
+     * 因此气泡恰好只露出靠屏幕内侧的一半。
+     */
+    fun dockWindowX(edge: Int, windowSizePx: Int, screenWidthPx: Int): Int =
+        when {
+            edge < 0 -> -windowSizePx / 2
+            edge > 0 -> screenWidthPx - windowSizePx / 2
+            else -> 0
+        }
+
+    /**
+     * 按气泡中心横坐标选择最近的物理边缘：-1 左，1 右。
+     *
+     * 自动贴边（到点收起/变暗留置）与手动拖动松手吸附都走这一个方向判定。
+     */
+    fun nearestDockEdge(centerX: Float, screenWidthPx: Int): Int =
+        if (centerX < screenWidthPx / 2f) -1 else 1
+
+    /** 拖动松手时若在边缘吸附范围内则返回对应方向，否则返回 null（保持浮动）。 */
+    fun releaseDockEdge(
+        centerX: Float,
+        screenWidthPx: Int,
+        snapDistancePx: Float,
+    ): Int? =
+        when {
+            centerX <= snapDistancePx -> -1
+            centerX >= screenWidthPx - snapDistancePx -> 1
+            else -> null
+        }
+
+    /**
+     * 贴边后气泡核心露在屏幕内的宽度占整个核心直径的比例。
+     *
+     * 窗口中心落在屏幕边缘时该值恒为 0.5（与气泡缩放无关）；用于单测校验
+     * 自动贴边与手动贴边最终都只隐藏一半。
+     */
+    fun dockVisibleFraction(
+        edge: Int,
+        windowSizePx: Int,
+        screenWidthPx: Int,
+        coreRadiusPx: Float,
+    ): Float {
+        if (edge == 0 || coreRadiusPx <= 0f) return 1f
+        val windowLeft = dockWindowX(edge, windowSizePx, screenWidthPx).toFloat()
+        val centerX = windowLeft + windowSizePx / 2f
+        val left = Math.max(0f, centerX - coreRadiusPx)
+        val right = Math.min(screenWidthPx.toFloat(), centerX + coreRadiusPx)
+        return Math.max(0f, right - left) / (coreRadiusPx * 2f)
+    }
+
+    /** 气泡圆形触摸区半径（像素）：可见核心半径加固定 8dp 点按余量。 */
+    fun touchRadiusPx(windowSizePx: Float, scale: Float): Float {
+        if (windowSizePx <= 0f) return 0f
+        val safeScale = scale.coerceIn(0.5f, 1.5f)
+        val density = windowSizePx / (VIEW_DP * safeScale)
+        return density * (CORE_RADIUS_DP * safeScale + TOUCH_SLOP_DP)
+    }
 }

@@ -23,6 +23,7 @@ import io.github.hoerire.free.config.StatusTickerIconMode
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.logic.MonoIconLogic
 import io.github.hoerire.free.logic.NotificationIconScope
+import io.github.hoerire.free.platform.coloros.ColorOsPlatform
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import java.util.Collections
@@ -148,6 +149,11 @@ internal class NotificationIconMonoHook(
     private var scaleFieldResolved = false
 
     fun install(classLoader: ClassLoader) {
+        // 单色图标只在 ColorOS 17+ 生效：ColorOS 15/16 不挂任何单色 hook，通知保持系统默认图标。
+        if (!ColorOsPlatform.isMonoIconSupported) {
+            ModuleLog.info("NOTIFICATION_ICON_MONO_SKIPPED_UNSUPPORTED_ROM")
+            return
+        }
         shared = this
         val viewClass =
             runCatching {
@@ -540,6 +546,8 @@ internal class NotificationIconMonoHook(
         targetHeight: Int = 0,
     ): Bitmap? {
         if (canvas <= 0) return null
+        // 运行时兜底：即使旧配置/旧引用调用到渲染入口，15/16 也不做任何单色转换。
+        if (!ColorOsPlatform.isMonoIconSupported) return null
         val surface = MonoIconLogic.planMonoIconSurface(canvas, targetHeight)
         val rendered =
             renderAppIconMono(
@@ -621,8 +629,9 @@ internal class NotificationIconMonoHook(
         }
         if (coveragePercent(pixels) >= GLYPH_COVERAGE) {
             val flatMask =
-                runCatching { flatBackgroundMask(pixels, canvas, canvas, fillHoles) }
-                    .getOrNull()
+                runCatching {
+                    MonoIconLogic.extractFlatBackgroundMask(pixels, canvas, canvas, fillHoles)
+                }.getOrNull()
             val flat =
                 if (flatMask != null &&
                     !MonoIconLogic.isBackdropPlateMask(flatMask, canvas, canvas)
@@ -648,7 +657,7 @@ internal class NotificationIconMonoHook(
         if (coveragePercent(pixels) >= GLYPH_COVERAGE) {
             val themeFlatMask =
                 runCatching {
-                    flatBackgroundMask(
+                    MonoIconLogic.extractFlatBackgroundMask(
                         pixels,
                         canvas,
                         canvas,
@@ -705,7 +714,7 @@ internal class NotificationIconMonoHook(
      *      回退到下面的通用应用图标链路；
      *    - QQ com.tencent.mobileqq：亮/暗页面都填内部孔，实心企鹅剪影；
      *    - 番茄 com.dragon.read：恒不填孔、跳过 plateInk、旧灰度映射；
-     *    - 其它（含微信 / Tiger）：默认算法（允许 plateInk 提取线稿，flatBackgroundMask /
+     *    - 其它（含微信 / Tiger）：默认算法（允许 plateInk 提取线稿，extractFlatBackgroundMask /
      *      glyph / stencil / grayscale 兜底）；
      * 3. 只有包名为空、应用图标取不到或渲染失败时才使用统一占位气泡。
      */
@@ -1168,44 +1177,24 @@ internal class NotificationIconMonoHook(
         fillHoles: Boolean = MonoIconLogic.isLightTarget(color),
         targetHeight: Int = 0,
     ): Bitmap? {
-        val out = IntArray(pixels.size)
-        val inkMask = IntArray(pixels.size)
-        val colorAlpha = Color.alpha(color)
-        val rgb = color and 0x00FFFFFF
-        var kept = 0
-        for (index in pixels.indices) {
-            val pixel = pixels[index]
-            val alpha = pixel ushr 24
-            if (alpha <= 8) continue
-            val r = (pixel shr 16) and 0xFF
-            val g = (pixel shr 8) and 0xFF
-            val b = pixel and 0xFF
-            // 接近纯白 → 视为底板
-            if (minOf(255 - r, 255 - g, 255 - b) < 28) continue
-            val luma = (r * 299 + g * 587 + b * 114) / 1000
-            val shaped = (((255 - luma) * 1.15f).toInt()).coerceIn(20, 255)
-            val outAlpha = shaped * alpha / 255
-            if (outAlpha <= 8) continue
-            inkMask[index] = outAlpha
-            out[index] = ((outAlpha * colorAlpha / 255) shl 24) or rgb
-            kept++
-        }
-        if (kept * 100 / pixels.size < 3) return null
+        // 纯逻辑（只把三个通道都接近纯白的像素当底板；饱和亮色保留）放在 MonoIconLogic，
+        // 可直接单测；这里只负责填孔校验、上色和缩放。
+        val inkMask = MonoIconLogic.extractStencilMask(pixels, width, height) ?: return null
         if (fillHoles) {
             // 需要实心剪影时：被线条包住的白色细节填实，外部白底（与边缘连通）保持透明。
             MonoIconLogic.fillEnclosedTransparent(inkMask, width, height)
-            for (index in inkMask.indices) {
-                val alpha = inkMask[index]
-                if (alpha <= MonoIconLogic.TRANSPARENT_ALPHA) {
-                    out[index] = 0
-                } else {
-                    out[index] = ((alpha * colorAlpha / 255) shl 24) or rgb
-                }
-            }
         }
         // 整块底板（圆角方形/圆形、横纵铺满画布）转 alpha 后仍是整块图形，必须拦掉；
         // 普通实心图案（盾牌/圆徽标）在画布内留有边距，不应被误判为底板。
         if (MonoIconLogic.isBackdropPlateMask(inkMask, width, height)) return null
+        val out = IntArray(inkMask.size)
+        val colorAlpha = Color.alpha(color)
+        val rgb = color and 0x00FFFFFF
+        for (index in inkMask.indices) {
+            val alpha = inkMask[index]
+            if (alpha <= MonoIconLogic.TRANSPARENT_ALPHA) continue
+            out[index] = ((alpha * colorAlpha / 255) shl 24) or rgb
+        }
         val source = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         source.setPixels(out, 0, width, 0, 0, width, height)
         return fit(source, canvas, targetHeight)
@@ -1360,72 +1349,6 @@ internal class NotificationIconMonoHook(
         }
         if (ink * 100 / total < 2) return null
         // 暗色页面：被外轮廓包住的细节孔（肚子/眼睛/白脸）要填实，外部透明背景保持透明。
-        if (fillHoles) MonoIconLogic.fillEnclosedTransparent(mask, width, height)
-        return mask
-    }
-
-    /**
-     * 白底应用图标：ColorOS 常把图标做成"浅色圆角底板 + 彩色图案"（美团就是白底黄袋鼠）。
-     * 区域生长对高亮底板不稳，容易把图案边缘一起吃成"鱼形"；这里先取四角底色，
-     * 把与底色接近的像素整体去掉，剩下的图案直接上色。
-     *
-     * 只处理"四角接近纯白"的图标：深色底板、照片式图标不受影响，仍走原链路。
-     */
-    private fun flatBackgroundMask(
-        pixels: IntArray,
-        width: Int,
-        height: Int,
-        fillHoles: Boolean = false,
-        requireLightBase: Boolean = true,
-    ): IntArray? {
-        if (coveragePercent(pixels) < GLYPH_COVERAGE) return null
-        val limit = minOf(width, height) * 20 / 100
-        val samples = IntArray(4)
-        for (corner in 0 until 4) {
-            val stepX = if (corner == 0 || corner == 2) 1 else -1
-            val stepY = if (corner == 0 || corner == 1) 1 else -1
-            val originX = if (stepX > 0) 0 else width - 1
-            val originY = if (stepY > 0) 0 else height - 1
-            var found = 0
-            var distance = 0
-            while (distance <= limit) {
-                val x = originX + stepX * distance
-                val y = originY + stepY * distance
-                val pixel = pixels[y * width + x]
-                if ((pixel ushr 24) >= 200) {
-                    found = pixel
-                    break
-                }
-                distance++
-            }
-            if (found == 0) return null
-            samples[corner] = found
-        }
-        val base = samples[0]
-        for (index in 1 until samples.size) {
-            if (colorDistance(samples[index], base) > 24) return null
-        }
-        // 默认只认浅色/白色底板；主题/图标包的深色或彩色底板走 requireLightBase=false 的
-        // 通用去底（在白色底板和区域生长之后作为兜底，避免误伤普通图标）。
-        if (requireLightBase) {
-            val r = (base shr 16) and 0xFF
-            val g = (base shr 8) and 0xFF
-            val b = base and 0xFF
-            if ((r * 299 + g * 587 + b * 114) / 1000 < 235) return null
-        }
-        val mask = IntArray(pixels.size)
-        var ink = 0
-        for (index in pixels.indices) {
-            val pixel = pixels[index]
-            val alpha = pixel ushr 24
-            if (alpha <= 8) continue
-            if (colorDistance(pixel, base) <= 26) continue
-            mask[index] = alpha
-            ink++
-        }
-        if (ink * 100 / pixels.size < 8) return null
-        // 暗色页面：白底被删掉后，被彩色图案包住的白色细节（白眼/肚子/内底）填回不透明；
-        // 与画布边缘连通的白色底板仍是透明背景。
         if (fillHoles) MonoIconLogic.fillEnclosedTransparent(mask, width, height)
         return mask
     }

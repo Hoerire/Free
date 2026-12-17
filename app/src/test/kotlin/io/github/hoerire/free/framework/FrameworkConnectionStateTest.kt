@@ -13,11 +13,13 @@ class FrameworkConnectionStateTest {
         serviceAvailable: Boolean = true,
         scopes: Set<String> = FrameworkConnectionState.REQUIRED_SCOPES,
         updating: Boolean = false,
+        systemSupported: Boolean = true,
     ) = FrameworkConnectionState(
         status = status,
         serviceAvailable = serviceAvailable,
         settings = ModuleSettingsSnapshot(verboseLogEnabled = diagnostic),
         grantedScopes = scopes,
+        systemSupported = systemSupported,
         isUpdating = updating,
     )
 
@@ -54,6 +56,53 @@ class FrameworkConnectionStateTest {
         val state = state(status = FrameworkConnectionStatus.Connected)
         assertTrue(state.settingsEditable)
         assertTrue(state.canChangeSettings)
+    }
+
+    @Test
+    fun unsupportedSystemDisablesEverySettingEvenWhenConnected() {
+        val state = state(status = FrameworkConnectionStatus.Connected, systemSupported = false)
+        assertFalse("非 ColorOS 全部设置项置灰", state.settingsEditable)
+        assertFalse("非 ColorOS 所有写入被拦下", state.canChangeSettings)
+    }
+
+    @Test
+    fun unsupportedSystemAlsoBlocksScopeRequests() {
+        val state =
+            state(
+                status = FrameworkConnectionStatus.Connected,
+                scopes = emptySet(),
+                systemSupported = false,
+            )
+        assertTrue("确实存在缺失作用域", state.missingScopes.isNotEmpty())
+        assertFalse("非 ColorOS 作用域申请入口也禁用", state.canRequestScope)
+        assertFalse(state.settingsEditable)
+        assertFalse(state.canChangeSettings)
+    }
+
+    @Test
+    fun unsupportedSystemCannotBeUnlockedByDiagnosticMode() {
+        val state =
+            state(
+                status = FrameworkConnectionStatus.Waiting,
+                diagnostic = true,
+                systemSupported = false,
+            )
+        assertFalse("诊断模式不能绕过非 ColorOS 全局禁用", state.settingsEditable)
+        assertFalse(state.canChangeSettings)
+    }
+
+    @Test
+    fun supportedSystemKeepsSettingsEditable() {
+        val state = state(status = FrameworkConnectionStatus.Connected, systemSupported = true)
+        assertTrue("ColorOS 系统不全局禁用", state.settingsEditable)
+        assertTrue(state.canChangeSettings)
+        assertTrue(state.systemSupported)
+    }
+
+    @Test
+    fun supportedSystemStillAllowsScopeRequest() {
+        val state = state(status = FrameworkConnectionStatus.Connected, scopes = emptySet())
+        assertTrue(state.canRequestScope)
     }
 
     @Test

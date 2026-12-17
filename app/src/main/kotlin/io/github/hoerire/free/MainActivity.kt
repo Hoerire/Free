@@ -136,6 +136,7 @@ class MainActivity : ComponentActivity() {
                     onZoomExcludedChange = repository::setZoomExcludedPackages,
                     onPanelHiddenChange = repository::setPanelHiddenPackages,
                     onPanelDataSourceChange = repository::setPanelDataSource,
+                    onDesktopSwipePanelChange = repository::setDesktopSwipePanel,
                     onAutoDockPackagesChange = repository::setAutoDockPackages,
                     onZoomLandscapeSideChange = repository::setZoomLandscapeSide,
                     updateFlow = updateChecker.state,

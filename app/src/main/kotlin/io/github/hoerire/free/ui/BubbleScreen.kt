@@ -32,6 +32,7 @@ import io.github.hoerire.free.framework.FrameworkConnectionState
 import io.github.hoerire.free.ui.component.AppEntryIconShape
 import io.github.hoerire.free.ui.component.AppEntryRemoveButton
 import io.github.hoerire.free.ui.component.AppEntryRow
+import io.github.hoerire.free.ui.component.ArrowPreference
 import io.github.hoerire.free.ui.component.BasicComponent
 import io.github.hoerire.free.ui.component.FreeBottomSheet
 import io.github.hoerire.free.ui.component.FreeTextField
@@ -298,6 +299,7 @@ internal fun BubbleAppearancePage(
 internal fun BubbleTimingPage(
     state: FrameworkConnectionState,
     onBack: () -> Unit,
+    onNavigateToPreview: () -> Unit,
     onSettingsChange: (transform: BubbleSettingsTransform) -> Unit,
 ) {
     val settings = state.settings
@@ -387,9 +389,38 @@ internal fun BubbleTimingPage(
                     enabled = bubbleEditable,
                     startAction = { PreferenceIcon(FreeIcons.Notifications, bubbleEditable) },
                 )
+                // 内容浮层：从气泡通知总览移入「气泡停留」二级页，保持独立三级页与原有设置键。
+                ArrowPreference(
+                    title = stringResource(R.string.bubble_group_preview),
+                    summary = previewSummary(settings),
+                    onClick = onNavigateToPreview,
+                    enabled = bubbleEditable,
+                    startAction = {
+                        PreferenceIcon(FreeIcons.ContentCopy, bubbleEditable)
+                    },
+                )
             }
         }
     }
+}
+
+/** 内容浮层入口：报「贴边与否 + 停留方式」。 */
+@Composable
+private fun previewSummary(settings: ModuleSettingsSnapshot): String {
+    if (!settings.bubblePreviewEnabled) return stringResource(R.string.bubble_preview_summary_off)
+    val edge =
+        stringResource(
+            if (settings.bubblePreviewEdgeOnly) {
+                R.string.bubble_preview_edge_on
+            } else {
+                R.string.bubble_preview_edge_off
+            },
+        )
+    return stringResource(
+        R.string.bubble_preview_summary_on,
+        edge,
+        stringResource(R.string.bubble_preview_fixed_dwell),
+    )
 }
 
 @Composable

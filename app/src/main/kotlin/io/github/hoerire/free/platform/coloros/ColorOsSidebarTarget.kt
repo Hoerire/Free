@@ -10,10 +10,10 @@ import io.github.hoerire.free.config.KnownPackages
 /** 这里只校验系统包身份与组件权限；能不能用还要看宿主接口与 DexKit 查询结果。 */
 internal object ColorOsSidebarTarget {
     const val PACKAGE_NAME = KnownPackages.SIDEBAR
-    const val PROCESS_NAME = "$PACKAGE_NAME:ui"
+    const val PROCESS_NAME = ColorOsSidebarTargetPolicy.PROCESS_NAME
     const val SERVICE_CLASS = "com.oplus.smartsidebar.panelview.edgepanel.UIService"
     const val BIND_ACTION = "io.github.hoerire.free.action.BIND_ALL_APPS_V1"
-    const val REQUIRED_PERMISSION = "oppo.permission.OPPO_COMPONENT_SAFE"
+    const val REQUIRED_PERMISSION = ColorOsSidebarTargetPolicy.REQUIRED_PERMISSION
     const val PROVIDER_AUTHORITY = "com.coloros.sidebar"
     const val PREPARE_METHOD = "bindServiceForTransferDock"
 
@@ -28,6 +28,11 @@ internal object ColorOsSidebarTarget {
      * 表现为重启后侧边栏目录失效。
      *
      * 同包名的 Provider 只能由该包声明，去掉 uid 比较不会放宽到"别的应用能冒充"。
+     *
+     * 组件准入交给 [ColorOsSidebarTargetPolicy]：ColorOS 15 侧边栏 UIService 是
+     * exported=false（17 才是 true），但它是系统包、受 OPPO_COMPONENT_SAFE 权限保护且
+     * 固定在 :ui 进程；system_server（uid 1000）显式绑定非导出组件会被框架直接放行，
+     * 因此不因 exported=false 拒绝。真正绑定失败仍由 [ColorOsSidebarClient] 重试并回退。
      */
     fun supportedUid(context: Context): Int? {
         val manager = context.packageManager
@@ -61,26 +66,30 @@ internal object ColorOsSidebarTarget {
                 return null
             }
             val systemFlags = ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
-            if (app.flags and systemFlags == 0) {
-                ModuleLog.warn("SIDEBAR_NOT_SYSTEM_APP_" + app.flags)
-                return null
-            }
-            if (!app.enabled || service?.let { !it.enabled || !it.exported } == true) {
-                ModuleLog.warn("SIDEBAR_DISABLED_APP" + app.enabled + "_SVC" + (service?.enabled))
-                return null
-            }
-            if (app.flags and ApplicationInfo.FLAG_SUSPENDED != 0) {
-                ModuleLog.warn("SIDEBAR_SUSPENDED")
-                return null
-            }
-            if (service != null && (service.permission != REQUIRED_PERMISSION ||
-                    service.processName != PROCESS_NAME)
-            ) {
-                ModuleLog.warn(
-                    "SIDEBAR_SERVICE_MISMATCH_" + service.permission + "_" + service.processName,
+            val decision =
+                ColorOsSidebarTargetPolicy.evaluate(
+                    app =
+                        ColorOsSidebarTargetPolicy.AppFacts(
+                            enabled = app.enabled,
+                            systemApp = app.flags and systemFlags != 0,
+                            suspended = app.flags and ApplicationInfo.FLAG_SUSPENDED != 0,
+                            flags = app.flags,
+                        ),
+                    service =
+                        service?.let {
+                            ColorOsSidebarTargetPolicy.ServiceFacts(
+                                enabled = it.enabled,
+                                exported = it.exported,
+                                permission = it.permission,
+                                processName = it.processName,
+                            )
+                        },
                 )
+            if (!decision.allowed) {
+                ModuleLog.warn(decision.warnCode ?: "SIDEBAR_TARGET_REJECTED")
                 return null
             }
+            decision.infoCode?.let { ModuleLog.info(it) }
             app.uid
         } catch (caught: PackageManager.NameNotFoundException) {
             ModuleLog.warn("SIDEBAR_PACKAGE_MISSING", caught)

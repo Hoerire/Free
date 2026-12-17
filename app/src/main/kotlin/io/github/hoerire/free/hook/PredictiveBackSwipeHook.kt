@@ -11,6 +11,7 @@ import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.log.VerboseLog
 import io.github.hoerire.free.logic.PredictiveBackSwipeTracker
+import io.github.hoerire.free.platform.coloros.ColorOsPlatform
 import java.lang.reflect.Method
 import io.github.hoerire.free.config.KnownPackages
 
@@ -66,6 +67,11 @@ internal class PredictiveBackSwipeHook(
     private val density = context.resources.displayMetrics.density
 
     fun install(classLoader: ClassLoader) {
+        // 返回手势只支持 ColorOS 17 及以上；非 ColorOS 或旧版即使配置里仍留着开启值也不接线。
+        if (!ColorOsPlatform.isColorOs17OrNewer) {
+            ModuleLog.info("PREDICTIVE_BACK_SKIPPED_UNSUPPORTED_ROM")
+            return
+        }
         try {
             val type = classLoader.loadClass(CONTROLLER_CLASS)
             val method =

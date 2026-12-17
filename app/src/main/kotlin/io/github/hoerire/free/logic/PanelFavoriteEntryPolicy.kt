@@ -1,5 +1,7 @@
 package io.github.hoerire.free.logic
 
+import io.github.hoerire.free.config.PinnedTarget
+
 /**
  * 「更多」面板收藏区条目的纯逻辑：解析系统 `coloros_ep_entry_user.xml` 里的收藏条目属性，
  * 并把 alias / clone / muti_user_id 归一成可构造面板条目的目标。
@@ -63,39 +65,122 @@ internal object PanelFavoriteEntryPolicy {
                 val value = decodeXml(m.groupValues[2].ifEmpty { m.groupValues[3] })
                 attrs.putIfAbsent(name, value)
             }
-            val rawType = attrs["type"]?.trim()
-            val type: Int? =
-                when (rawType) {
-                    null -> null
-                    "0" -> 0
-                    "2" -> 2
-                    else -> continue
+            specFromAttributes(attrs, body)?.let { out.add(it) }
+        }
+        return out
+    }
+
+    /**
+     * 把单个 `<item>` 的属性与文本归一成 [FavoriteItemSpec]。
+     *
+     * 系统资源里的默认列表（ColorOS 15 的 `coloros_ep_entry_user`）是
+     * `<item type="0">screen_shot</item>` / `<item type="2">pkg</item>` 这种
+     * 只有 type + 文本的形态；用户 XML 则带 alias/pkg/act/clone 等属性。两种都走这里。
+     */
+    fun specFromAttributes(attributes: Map<String, String>, rawBody: String): FavoriteItemSpec? {
+        val attrs = HashMap<String, String>(attributes.size)
+        for ((key, value) in attributes) attrs.putIfAbsent(key.lowercase(), value)
+        val rawType = attrs["type"]?.trim()
+        val type: Int? =
+            when (rawType) {
+                null -> null
+                "0" -> 0
+                "2" -> 2
+                else -> return null
+            }
+        val aliasAttr = attrs["alias"]?.trim().orEmpty()
+        val bodyAlias = rawBody.trim()
+        val alias =
+            when {
+                aliasAttr.isNotEmpty() -> aliasAttr
+                looksLikeAlias(bodyAlias) -> bodyAlias
+                else -> ""
+            }
+        if (!looksLikeAlias(alias)) return null
+        val cloneRaw = firstAttr(attrs, "clone", "isclone")
+        val clone =
+            cloneRaw != null &&
+                (cloneRaw.trim().equals("true", ignoreCase = true) || cloneRaw.trim() == "1")
+        val mutiUserId =
+            parsePositiveInt(firstAttr(attrs, "muti_user_id", "mutiuserid", "user_id", "userid"))
+        return FavoriteItemSpec(
+            alias = alias,
+            type = type,
+            clone = clone,
+            mutiUserId = mutiUserId,
+            pkg = firstAttr(attrs, "pkg", "package"),
+            activity = firstAttr(attrs, "act", "activity"),
+        )
+    }
+
+    /**
+     * 从系统资源 XML 的多个 `<list type="normal|exp|light">` 里选一份默认列表。
+     *
+     * 优先 normal（标准版主题）；缺失时退回第一个非空列表，避免按版本号判断。
+     */
+    fun selectDefaultList(lists: Map<String, List<FavoriteItemSpec>>): List<FavoriteItemSpec>? {
+        lists["normal"]?.takeIf { it.isNotEmpty() }?.let { return it }
+        return lists.values.firstOrNull { it.isNotEmpty() }
+    }
+
+    /**
+     * 模块自己的固定项（扇形菜单的置顶列表）映射成收藏条目。
+     *
+     * 只在系统用户 XML 与默认资源都拿不到收藏时才作为兜底；快捷方式条目不在收藏区支持范围。
+     */
+    fun fromPinnedTargets(targets: List<PinnedTarget>): List<FavoriteItemSpec> {
+        val out = ArrayList<FavoriteItemSpec>(targets.size)
+        for (target in targets) {
+            when (target) {
+                is PinnedTarget.App -> out.add(
+                    FavoriteItemSpec(
+                        alias = target.packageName + "#" + target.className,
+                        type = 2,
+                        clone = false,
+                        mutiUserId = 0,
+                        pkg = target.packageName,
+                        activity = target.className,
+                    ),
+                )
+                is PinnedTarget.Sidebar -> {
+                    val parsed = parseAlias(target.alias)
+                    val pkg = validPart(parsed.pkg)
+                    val userId = if (target.userId > 0) target.userId else parsed.userId
+                    when (target.kind) {
+                        PinnedTarget.Kind.Tool -> out.add(
+                            FavoriteItemSpec(
+                                alias = target.alias,
+                                type = 0,
+                                clone = false,
+                                mutiUserId = 0,
+                                pkg = null,
+                                activity = null,
+                            ),
+                        )
+                        PinnedTarget.Kind.AppEntry -> out.add(
+                            FavoriteItemSpec(
+                                alias = target.alias,
+                                type = 2,
+                                clone = userId > 0,
+                                mutiUserId = userId,
+                                pkg = pkg,
+                                activity = parsed.activity,
+                            ),
+                        )
+                        PinnedTarget.Kind.CloneApp -> out.add(
+                            FavoriteItemSpec(
+                                alias = target.alias,
+                                type = 2,
+                                clone = true,
+                                mutiUserId = userId,
+                                pkg = pkg,
+                                activity = parsed.activity,
+                            ),
+                        )
+                        PinnedTarget.Kind.Shortcut -> Unit
+                    }
                 }
-            val aliasAttr = attrs["alias"]?.trim().orEmpty()
-            val bodyAlias = body.trim()
-            val alias =
-                when {
-                    aliasAttr.isNotEmpty() -> aliasAttr
-                    looksLikeAlias(bodyAlias) -> bodyAlias
-                    else -> ""
-                }
-            if (!looksLikeAlias(alias)) continue
-            val cloneRaw = firstAttr(attrs, "clone", "isclone")
-            val clone =
-                cloneRaw != null &&
-                    (cloneRaw.trim().equals("true", ignoreCase = true) || cloneRaw.trim() == "1")
-            val mutiUserId =
-                parsePositiveInt(firstAttr(attrs, "muti_user_id", "mutiuserid", "user_id", "userid"))
-            out.add(
-                FavoriteItemSpec(
-                    alias = alias,
-                    type = type,
-                    clone = clone,
-                    mutiUserId = mutiUserId,
-                    pkg = firstAttr(attrs, "pkg", "package"),
-                    activity = firstAttr(attrs, "act", "activity"),
-                ),
-            )
+            }
         }
         return out
     }

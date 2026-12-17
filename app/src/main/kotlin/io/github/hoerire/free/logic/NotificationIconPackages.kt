@@ -62,11 +62,12 @@ internal object NotificationIconPackages {
             "com.oplus.cota",
         )
 
-    /** 描摹字形：京东 / 美团外卖 / 支付宝 / FinShell 钱包。 */
+    /** 描摹字形：京东 / 美团外卖 / 支付宝 / FinShell 钱包 / 中国电信。 */
     const val JD_PACKAGE = "com.jingdong.app.mall"
     const val MEITUAN_TAKEOUT_PACKAGE = "com.sankuai.meituan.takeoutnew"
     const val ALIPAY_PACKAGE = "com.eg.android.AlipayGphone"
     const val FINSHELL_WALLET_PACKAGE = "com.finshell.wallet"
+    const val CHINA_TELECOM_PACKAGE = "com.ct.client"
 
     val TRACED_PACKAGES: Set<String> =
         setOf(
@@ -74,6 +75,7 @@ internal object NotificationIconPackages {
             MEITUAN_TAKEOUT_PACKAGE,
             ALIPAY_PACKAGE,
             FINSHELL_WALLET_PACKAGE,
+            CHINA_TELECOM_PACKAGE,
         )
 
     /** 所有登记了手绘 / 描摹 / 软件更新字形 override 的包名。 */

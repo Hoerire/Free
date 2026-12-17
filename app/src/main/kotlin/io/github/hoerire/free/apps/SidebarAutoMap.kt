@@ -124,8 +124,6 @@ internal object SidebarAutoMap {
         setOf("clear", "remove", "removeAll", "retainAll", "removeIf")
 
     private val COLLECTION_TYPES = DexAutoMapConstants.COLLECTION_TYPES
-    private val PARCEL_SEMANTICS = DexAutoMapConstants.PARCEL_SEMANTICS
-    private val PARCEL_TYPES = DexAutoMapConstants.PARCEL_TYPES
     private val INSN_WIDTH = DexAutoMapConstants.INSN_WIDTH
 
     @Volatile
@@ -749,6 +747,7 @@ internal object SidebarAutoMap {
         val bean: DexClass,
         val item: DexClass?,
         val reads: List<FieldAccess>,
+        val semantics: List<String>,
     )
 
     private class Structure(
@@ -789,9 +788,10 @@ internal object SidebarAutoMap {
         val launcherProxy =
             entryName?.let { name ->
                 proxyMatching(proxySubs) { m ->
+                    // 17：查询/创建带 (String, String, int userId)；ColorOS 15：第三参为 boolean isCloned。
                     m.params.size == 3 &&
                         m.params.count { it == DESC_STRING } == 2 &&
-                        m.params.count { it == "I" } == 1 &&
+                        (m.params.count { it == "I" } == 1 || m.params.count { it == "Z" } == 1) &&
                         m.ret == name
                 }
             }
@@ -888,11 +888,10 @@ internal object SidebarAutoMap {
                     runCatching { decodeBody(candidate, m) }.getOrNull()?.fields?.filter { access ->
                         access.read && !access.isStatic && access.owner in hierarchy
                     } ?: continue
-                if (reads.size == PARCEL_SEMANTICS.size &&
-                    reads.indices.all { index -> reads[index].type == PARCEL_TYPES[index] }
-                ) {
+                val schema = DexAutoMapConstants.parcelSchemaFor(reads.map { access -> access.type })
+                if (schema != null) {
                     val item = candidate.superName?.let { classes[it] }
-                    found.add(EntryStructure(candidate, item, reads))
+                    found.add(EntryStructure(candidate, item, reads, schema.semantics))
                 }
             }
         }
@@ -1204,8 +1203,8 @@ internal object SidebarAutoMap {
         var entryFields: Map<String, String> = emptyMap()
         runCatching {
             val entry = structure.entry ?: return@runCatching
-            val mapped = LinkedHashMap<String, String>(PARCEL_SEMANTICS.size)
-            for (index in PARCEL_SEMANTICS.indices) mapped[PARCEL_SEMANTICS[index]] = entry.reads[index].name
+            val mapped = LinkedHashMap<String, String>(entry.semantics.size)
+            for (index in entry.semantics.indices) mapped[entry.semantics[index]] = entry.reads[index].name
             entryFields = mapped
         }.onFailure { logWarn("SIDEBAR_AUTOMAP_RULE_ENTRY_FAILED", it) }
 

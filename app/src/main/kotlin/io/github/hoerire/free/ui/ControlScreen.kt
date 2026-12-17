@@ -56,6 +56,7 @@ import io.github.hoerire.free.ui.component.HomeScaffold
 import io.github.hoerire.free.ui.component.PreferenceIcon
 import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.component.SliderRow
+import io.github.hoerire.free.ui.component.SupportNoticeRow
 import io.github.hoerire.free.ui.component.SwitchPreference
 import io.github.hoerire.free.ui.theme.FreeUI
 import io.github.hoerire.free.update.UpdateState
@@ -279,6 +280,9 @@ internal fun ControlScreen(
     onNavigateToAbout: () -> Unit,
 ) {
     val context = LocalContext.current
+    // 系统门禁与写入门禁统一由状态里的 systemSupported 提供：非 ColorOS 时所有可改选项置灰。
+    val systemSupported = state.systemSupported
+    val systemUnsupported = !systemSupported
     val restartClient = remember(context) { ScopeRestartClient(context) }
     val restartAcks = remember { Channel<ScopeRestartClient.Ack>(Channel.UNLIMITED) }
     val restartRequestIds = remember { AtomicLong(1L) }
@@ -420,8 +424,10 @@ internal fun ControlScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         HomeScaffold(
             title = stringResource(R.string.app_name),
-            onTitleClick = onHomeTitleClick,
-            titleClickLabel = stringResource(R.string.scope_restart_label),
+            // 重启全部作用域属于可操作入口：非 ColorOS 时标题不再响应点击。
+            onTitleClick = if (systemSupported) onHomeTitleClick else null,
+            titleClickLabel =
+                if (systemSupported) stringResource(R.string.scope_restart_label) else null,
             overlay = {
                 UpdateOverlay(
                     update = update,
@@ -458,6 +464,13 @@ internal fun ControlScreen(
                 val info = remember { versionInfo() }
                 val uriHandler = LocalUriHandler.current
                 SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+                    // 非 ColorOS 系统直接在首页明确提示「系统不支持」；ColorOS 15/16/17 不提示。
+                    if (systemUnsupported) {
+                        SupportNoticeRow(
+                            title = stringResource(R.string.system_unsupported_title),
+                            summary = stringResource(R.string.system_unsupported_summary),
+                        )
+                    }
                     RuntimeSettings(
                         state = state,
                         waitingForConnection = waitingForConnection,
@@ -475,7 +488,8 @@ internal fun ControlScreen(
                     BasicComponent(
                         title = stringResource(R.string.about_feedback_title),
                         summary = stringResource(R.string.about_feedback_summary),
-                        startAction = { PreferenceIcon(FreeIcons.Forum) },
+                        startAction = { PreferenceIcon(FreeIcons.Forum, systemSupported) },
+                        enabled = systemSupported,
                         onClick = {
                             try {
                                 uriHandler.openUri(FEEDBACK_GROUP_URL)

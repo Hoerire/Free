@@ -603,6 +603,45 @@ class ModuleSettingsSnapshotTest {
     )
 
     @Test
+    fun `桌面手势默认关闭沿用旧键且不依赖底角与返回手势`() {
+        assertFalse(ModuleSettingsSnapshot().desktopSwipePanel)
+        assertFalse(ModuleSettingsSnapshot().desktopSwipePanelEffective)
+        // 沿用旧键名：4.2 移除功能时未清理，旧用户的值可以直接复用。
+        assertEquals("desktop_swipe_panel_v1", ModulePreferences.KEY_DESKTOP_SWIPE_PANEL)
+        assertFalse(load(store()).desktopSwipePanel)
+        assertTrue(
+            load(store(ModulePreferences.KEY_DESKTOP_SWIPE_PANEL to true)).desktopSwipePanel,
+        )
+
+        // 往返写回同名旧键；底角关闭、返回手势跟随系统时桌面手势仍然独立生效。
+        val preferences = store()
+        val loaded = roundTrip(
+            ModuleSettingsSnapshot(
+                enabled = true,
+                radialInteractionEnabled = false,
+                predictiveBackMode = PredictiveBackMode.Disabled,
+                desktopSwipePanel = true,
+            ),
+            preferences,
+        )
+        assertTrue(loaded.desktopSwipePanel)
+        assertTrue(loaded.desktopSwipePanelEffective)
+        assertEquals(
+            true,
+            preferences.getBoolean(ModulePreferences.KEY_DESKTOP_SWIPE_PANEL, false),
+        )
+        assertFalse(loaded.cornerInteractionActive)
+        assertFalse(loaded.predictiveBackSwipeActive)
+        // 只有桌面手势一个入口：面板目录刷新与输入监视器都要保留。
+        assertTrue(loaded.morePanelTriggerActive)
+        assertTrue(loaded.systemInputMonitorActive)
+        // 模块总开关仍是上位：关闭后桌面手势与监视器一起停。
+        assertFalse(loaded.copy(enabled = false).desktopSwipePanelEffective)
+        assertFalse(loaded.copy(enabled = false).morePanelTriggerActive)
+        assertFalse(loaded.copy(enabled = false).systemInputMonitorActive)
+    }
+
+    @Test
     fun `桌面支持默认关闭并可往返`() {
         assertFalse(ModuleSettingsSnapshot().predictiveBackDesktop)
         assertFalse(ModuleSettingsSnapshot().predictiveBackDesktopEffective)

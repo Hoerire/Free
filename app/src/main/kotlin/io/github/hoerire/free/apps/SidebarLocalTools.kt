@@ -503,13 +503,17 @@ internal class SidebarLocalTools(private val context: Context) {
      * 读一条 EntryBean。
      *
      * 字段名只来自 SidebarAutoMap 按 Parcelable 字段读取顺序解析出的 entryFields；
-     * 不保留任何 getter 分支或写死字段名。cloned 语义即 entryUserId != 0。
+     * 不保留任何 getter 分支或写死字段名。17 以 mutiUserId != 0 判定 cloned；
+     * ColorOS 15 没有 mutiUserId 字段，退回读取 EntryBean 的 isCloned 布尔。
      */
     private fun entry(packageContext: Context, loader: ClassLoader, bean: Any, ownerUserId: Int): SelectableEntry? {
         val fields = autoMap() ?: return null
         val typeField = fields.entryField("type") ?: return null
         val categoryField = fields.entryField("category") ?: return null
-        val userIdField = fields.entryField("mutiUserId") ?: return null
+        // 17 的 EntryBean 记录分身用户 id；ColorOS 15（15.5.7）只有一个 isCloned 布尔。
+        val userIdField = fields.entryField("mutiUserId")
+        val clonedField = fields.entryField("isCloned")
+        if (userIdField == null && clonedField == null) return null
         val hiddenField = fields.entryField("isHidden") ?: return null
         val aliasField = fields.entryField("alias") ?: return null
         val pkgField = fields.entryField("pkg") ?: return null
@@ -517,8 +521,13 @@ internal class SidebarLocalTools(private val context: Context) {
         val iconField = fields.entryField("iconRes") ?: return null
         val nativeType = fieldValue(bean, typeField) as? Int ?: return null
         val category = fieldValue(bean, categoryField) as? Int ?: return null
-        val entryUserId = (fieldValue(bean, userIdField) as? Int) ?: 0
-        val cloned = entryUserId != 0
+        val entryUserId = (userIdField?.let { fieldValue(bean, it) } as? Int) ?: 0
+        val cloned =
+            if (userIdField != null) {
+                entryUserId != 0
+            } else {
+                (clonedField?.let { fieldValue(bean, it) } as? Boolean) == true
+            }
         val hidden = (fieldValue(bean, hiddenField) as? Boolean) == true
         if (hidden) return null
         val kind = kindOf(nativeType, category, cloned, entryUserId, ownerUserId) ?: return null

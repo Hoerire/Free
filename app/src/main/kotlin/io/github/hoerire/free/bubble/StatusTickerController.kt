@@ -11,6 +11,8 @@ import android.view.ViewGroup
 import android.widget.TextView
 import io.github.hoerire.free.config.StatusTickerIconMode
 import io.github.hoerire.free.hook.ShadePanelState
+import io.github.hoerire.free.platform.coloros.ColorOsPlatform
+import io.github.hoerire.free.platform.coloros.ColorOsSupportPolicy
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.hoerire.free.config.KnownPackages
@@ -40,6 +42,9 @@ internal class StatusTickerController(
 
     /** 面板展开期间新通知一律不滚；同一轮只记一行日志，避免刷屏。 */
     private var panelSkipLogged = false
+
+    /** 旧配置为单色图标但系统不满足 ColorOS 17 时，只记一次跳过诊断码。 */
+    private val monoIconSkipLogged = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private val panelListener: (Boolean) -> Unit = { expanded -> onPanelExpansion(expanded) }
 
@@ -142,6 +147,7 @@ internal class StatusTickerController(
             }
         }
         val icon = payload.icon
+        val iconMode = effectiveIconMode(config)
         // 同一条通知的更新不打断；正在滚另一条时排队，让当前这一轮先走完。
         // 音乐切歌是同一 key 的新曲目，也需要排队替换当前一轮。
         if (overlay?.isShowing() == true) {
@@ -154,7 +160,7 @@ internal class StatusTickerController(
                     icon,
                     config.statusScrollRounds,
                     config.statusScrollSpeed,
-                    config.statusTickerIconMode,
+                    iconMode,
                     config.statusTickerDwellSeconds,
                 )
             runCatching { overlay?.finishCurrentRoundSoon() }
@@ -169,7 +175,7 @@ internal class StatusTickerController(
                     icon,
                     config.statusScrollRounds,
                     config.statusScrollSpeed,
-                    config.statusTickerIconMode,
+                    iconMode,
                     config.statusTickerDwellSeconds,
                 )
             ensureScanner()
@@ -182,9 +188,27 @@ internal class StatusTickerController(
             icon,
             config.statusScrollRounds,
             config.statusScrollSpeed,
-            config.statusTickerIconMode,
+            iconMode,
             config.statusTickerDwellSeconds,
         )
+    }
+
+    /**
+     * 滚动通知的图标样式：单色图标只在 ColorOS 17+ 生效，15/16 即使旧配置为单色也按
+     * 「跟随系统」绘制原始通知图标，不触碰单色取图/手绘/游戏资源查找。
+     */
+    private fun effectiveIconMode(config: BubbleSettings): StatusTickerIconMode {
+        val effective =
+            ColorOsSupportPolicy.effectiveTickerIconMode(
+                config.statusTickerIconMode,
+                ColorOsPlatform.support,
+            )
+        if (effective != config.statusTickerIconMode &&
+            monoIconSkipLogged.compareAndSet(false, true)
+        ) {
+            logger("STATUS_TICKER_ICON_MONO_SKIPPED_UNSUPPORTED_ROM", null)
+        }
+        return effective
     }
 
     /** 设置关闭/模块关闭时立刻收回，正显示的那条也一起停。 */

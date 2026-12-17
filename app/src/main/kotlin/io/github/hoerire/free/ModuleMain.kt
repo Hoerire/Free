@@ -10,6 +10,7 @@ import io.github.hoerire.free.hook.ScopeRestartInstaller
 import io.github.hoerire.free.hook.SettingsHookInstaller
 import io.github.hoerire.free.hook.SidebarHookInstaller
 import io.github.hoerire.free.hook.SystemUiAuxProcessHook
+import io.github.hoerire.free.platform.coloros.ColorOsPlatform
 import io.github.hoerire.free.platform.coloros.ColorOsSidebarTarget
 import io.github.hoerire.free.hook.SystemServerHookInstaller
 import io.github.hoerire.free.hook.SystemUiHookInstaller
@@ -90,10 +91,20 @@ class ModuleMain : XposedModule() {
                     "_exth" + settings.externalHandleEnabled +
                     // 网速刷新：接管状态栏网速的数值来源与刷新频率（SystemUI 侧每秒 ticker）。
                     "_netSpeed" + settings.netSpeedRefreshEffective +
-                    // 通知图标单色：跟随系统通知图标颜色，压掉应用彩色小图标。
-                    "_notifstyle" + settings.notificationIconStyleEffective.storedValue +
-                    // 息屏显示：AOD 图标行的显示方式，与状态栏那条独立。
-                    "_aodstyle" + settings.aodIconStyleEffective.storedValue +
+                    // 通知图标单色：跟随系统通知图标颜色，压掉应用彩色小图标（仅 ColorOS 17+ 生效）。
+                    "_notifstyle" +
+                        (if (ColorOsPlatform.isMonoIconSupported) {
+                            settings.notificationIconStyleEffective.storedValue
+                        } else {
+                            0
+                        }) +
+                    // 息屏显示：AOD 图标行的显示方式，与状态栏那条独立（同样仅 ColorOS 17+ 生效）。
+                    "_aodstyle" +
+                        (if (ColorOsPlatform.isMonoIconSupported) {
+                            settings.aodIconStyleEffective.storedValue
+                        } else {
+                            0
+                        }) +
                     // 隐藏解锁：锁屏顶部锁标识是否隐藏。
                     "_hideLock" + settings.hideLockIconEffective +
                     // 隐藏状态：锁屏下整条状态栏是否隐藏。
@@ -126,21 +137,28 @@ class ModuleMain : XposedModule() {
                     "_pbMode" + settings.predictiveBackMode.storedValue +
                     // 桌面支持：返回手势在系统桌面是否也生效。
                     "_pbDesktop" + settings.predictiveBackDesktopEffective +
+                    // 桌面手势：桌面上下滑打开「更多」面板是否生效。
+                    "_deskSwipe" + settings.desktopSwipePanelEffective +
                     // 气泡「只通知模式」：开启后气泡不接收触摸、到点直接消失。
                     "_noti" + settings.bubbleNoticeOnly +
                     // 接管全屏：SystemUI 侧拦截解锁时的全屏拉起，改用气泡呈现。
                     "_fsi" + settings.takeoverFullscreenActive +
                     // 滚动通知的过滤列表条数：为 0 时表内应用照常滚，排查过滤不生效先看这一位。
                     "_ssf" + settings.statusScrollExcluded.size +
-                    // 自动贴边：开关（名单非空即开）与名单条数。
-                    "_ad" + settings.autoDockActive +
+                    // 自动贴边：开关（名单非空即开；ColorOS 15 贴边不可用时不生效）与名单条数。
+                    "_ad" + (settings.autoDockActive && ColorOsPlatform.isDockingSupported) +
                     "_adN" + settings.autoDockPackages.size +
-                    // 贴边白条：只换浮标收起态外观，排查时先看这一位是否随设置变化。
-                    "_fwb" + settings.floatHandleWhiteBarActive +
+                    // 贴边白条：只换浮标收起态外观，排查时先看这一位是否随设置变化（仅 17+）。
+                    "_fwb" + (settings.floatHandleWhiteBarActive && ColorOsPlatform.isColorOs17OrNewer) +
                     // 白条透明程度（0–100，100 完全透明）：与上面一位配合看。
                     "_fwbA" + settings.floatHandleWhiteBarAlphaEffective +
                     // 横屏小窗位置：0 跟随系统 / 1 靠左 / 2 靠右。
-                    "_zside" + settings.zoomLandscapeSide.storedValue
+                    "_zside" + settings.zoomLandscapeSide.storedValue +
+                    // ColorOS 识别结果：非 ColorOS 首页提示系统不支持；仅返回手势/贴边白条要求 17+。
+                    "_colorOs" + ColorOsPlatform.isColorOs +
+                    "_colorOs17" + ColorOsPlatform.isColorOs17OrNewer +
+                    // 贴边能力（贴边浮标整组/自动贴边/气泡贴边）仅在 ColorOS 16+ 生效。
+                    "_dock" + ColorOsPlatform.isDockingSupported
             }
         }
         // 从这里开始进入安装阶段：关闭诊断模式时，每一步安装只累计数量，结束时汇总一行；

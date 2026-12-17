@@ -1,5 +1,6 @@
 package io.github.hoerire.free.logic
 
+import io.github.hoerire.free.config.PinnedTarget
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -326,6 +327,86 @@ class PanelFavoriteEntryPolicyTest {
         assertNull(PanelFavoriteEntryPolicy.resolve(spec("", type = 2)))
         assertNull(PanelFavoriteEntryPolicy.resolve(spec("#act", type = 2)))
         assertNull(PanelFavoriteEntryPolicy.resolve(spec("#act", type = 2, pkg = "null")))
+    }
+
+    @Test
+    fun parsesColorOs15DefaultResourceItems() {
+        // 15.5.7 的 coloros_ep_entry_user 资源（res/So.xml normal）形态：只有 type + 文本。
+        val xml = """
+            <resources version="1">
+              <list type="normal">
+                <item type="0">screen_shot</item>
+                <item type="0">screen_record</item>
+                <item type="2">com.coloros.calculator</item>
+                <item type="2">com.android.calculator2</item>
+                <item type="2">com.coloros.gallery3d</item>
+              </list>
+              <list type="light">
+                <item type="0">screen_record</item>
+                <item type="2">com.coloros.gallery3d</item>
+              </list>
+            </resources>
+        """.trimIndent()
+        val specs = PanelFavoriteEntryPolicy.parseUserXml(xml)
+        assertEquals(
+            listOf("screen_shot", "screen_record", "com.coloros.calculator", "com.android.calculator2", "com.coloros.gallery3d", "screen_record", "com.coloros.gallery3d"),
+            specs.map { it.alias },
+        )
+        assertTrue(PanelFavoriteEntryPolicy.resolve(specs[0])!!.isTool)
+        val app = PanelFavoriteEntryPolicy.resolve(specs[2])!!
+        assertFalse(app.isTool)
+        assertEquals("com.coloros.calculator", app.pkg)
+        assertNull(app.activity)
+        assertEquals(0, app.userId)
+    }
+
+    @Test
+    fun selectsNormalListBeforeOthers() {
+        val normal = listOf(spec("normal.app#A"))
+        val light = listOf(spec("light.app#A"))
+        assertEquals(
+            normal,
+            PanelFavoriteEntryPolicy.selectDefaultList(linkedMapOf("light" to light, "normal" to normal)),
+        )
+        assertEquals(
+            light,
+            PanelFavoriteEntryPolicy.selectDefaultList(linkedMapOf("exp" to emptyList(), "light" to light)),
+        )
+        assertNull(PanelFavoriteEntryPolicy.selectDefaultList(mapOf("normal" to emptyList())))
+    }
+
+    @Test
+    fun mapsModulePinnedTargetsToFavoriteSpecs() {
+        val specs = PanelFavoriteEntryPolicy.fromPinnedTargets(
+            listOf(
+                PinnedTarget.App("com.example.app", "com.example.app.Main"),
+                PinnedTarget.Sidebar(PinnedTarget.Kind.Tool, "screen_shot", 0),
+                PinnedTarget.Sidebar(PinnedTarget.Kind.AppEntry, "com.tencent.mm#com.tencent.mm.ui.LauncherUI", 0),
+                PinnedTarget.Sidebar(PinnedTarget.Kind.CloneApp, "com.tencent.mm#com.tencent.mm.ui.LauncherUI", 999),
+                PinnedTarget.Sidebar(PinnedTarget.Kind.Shortcut, "com.example.shortcut", 0),
+            ),
+        )
+        assertEquals(4, specs.size)
+        assertEquals("com.example.app#com.example.app.Main", specs[0].alias)
+        assertEquals(2, specs[0].type)
+        assertEquals("com.example.app", specs[0].pkg)
+        assertEquals("com.example.app.Main", specs[0].activity)
+
+        assertEquals("screen_shot", specs[1].alias)
+        assertEquals(0, specs[1].type)
+        assertTrue(PanelFavoriteEntryPolicy.resolve(specs[1])!!.isTool)
+
+        assertEquals(2, specs[2].type)
+        assertEquals(0, specs[2].mutiUserId)
+        assertEquals("com.tencent.mm", specs[2].pkg)
+        assertEquals("com.tencent.mm.ui.LauncherUI", specs[2].activity)
+
+        assertEquals(2, specs[3].type)
+        assertTrue(specs[3].clone)
+        assertEquals(999, specs[3].mutiUserId)
+        val cloneTarget = PanelFavoriteEntryPolicy.resolve(specs[3])!!
+        assertEquals(999, cloneTarget.userId)
+        assertTrue(cloneTarget.requestedClone)
     }
 
     @Test

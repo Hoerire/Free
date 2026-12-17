@@ -6,13 +6,14 @@ import android.graphics.Region
 import android.view.WindowManager
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
+import io.github.hoerire.free.bubble.BubbleGeometry
 import io.github.hoerire.free.log.ModuleLog
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 气泡窗口的触摸区裁成可见圆形。
  *
- * 气泡 View 固定 92dp 方形窗口，但可见核心只有 58dp，外侧留的是阴影、角标和动画余量。
+ * 气泡窗口按气泡缩放同步缩放 92dp 设计尺寸（可见核心半径 29dp），外侧留的是阴影、角标和动画余量。
  * WMS 默认按整个窗口矩形做命中测试：点气泡「附近」会被窗口吃掉，下层应用收不到；
  * 气泡靠近屏幕边缘时，靠边那一侧几乎完全点不穿。
  *
@@ -68,7 +69,7 @@ internal class BubbleTouchRegionHook(
         val minSide = Math.min(bounds.width(), bounds.height()).toFloat()
         if (minSide <= 0f) return
         val scale = title.substringAfter('#', "1").toFloatOrNull()?.coerceIn(0.5f, 1.5f) ?: 1f
-        val radius = minSide * ((CORE_RADIUS_DP * scale + TOUCH_SLOP_DP) / DESIGN_SIZE_DP)
+        val radius = BubbleGeometry.touchRadiusPx(minSide, scale)
         val path = Path().apply {
             addCircle(bounds.exactCenterX(), bounds.exactCenterY(), radius, Path.Direction.CW)
         }
@@ -85,8 +86,5 @@ internal class BubbleTouchRegionHook(
         const val WINDOW_STATE_CLASS = "com.android.server.wm.WindowState"
         const val TOUCHABLE_METHOD = "getTouchableRegion"
         const val TITLE_PREFIX = "Bubble notification"
-        const val DESIGN_SIZE_DP = 92f
-        const val CORE_RADIUS_DP = 29f
-        const val TOUCH_SLOP_DP = 8f
     }
 }

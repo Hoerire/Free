@@ -49,6 +49,8 @@ import kotlinx.coroutines.withContext
 internal fun AboutScreen(
     update: UpdateState,
     verboseLogEnabled: Boolean,
+    /** 是否允许修改选项：非 ColorOS 时所有可改开关/操作置灰，只读查看与外部链接保持可用。 */
+    optionsEnabled: Boolean,
     onBack: () -> Unit,
     onVerboseLogChange: (Boolean) -> Unit,
     onCheckUpdate: () -> Unit,
@@ -70,6 +72,7 @@ internal fun AboutScreen(
                 AboutSettings(
                     update = update,
                     verboseLogEnabled = verboseLogEnabled,
+                    optionsEnabled = optionsEnabled,
                     onVerboseLogChange = onVerboseLogChange,
                     onCheckUpdate = onCheckUpdate,
                     onDismissUpdate = onDismissUpdate,
@@ -97,6 +100,8 @@ private fun updateSummary(update: UpdateState): String =
 internal fun AboutSettings(
     update: UpdateState,
     verboseLogEnabled: Boolean,
+    /** 是否允许修改选项：非 ColorOS 时隐藏图标 / 诊断模式 / 日志导出置灰。 */
+    optionsEnabled: Boolean,
     onVerboseLogChange: (Boolean) -> Unit,
     onCheckUpdate: () -> Unit,
     onDismissUpdate: (String) -> Unit,
@@ -248,8 +253,9 @@ internal fun AboutSettings(
         },
         title = stringResource(R.string.hide_launcher_icon_title),
         summary = stringResource(R.string.hide_launcher_icon_summary),
+        enabled = optionsEnabled,
         startAction = {
-            PreferenceIcon(FreeIcons.VisibilityOff)
+            PreferenceIcon(FreeIcons.VisibilityOff, optionsEnabled)
         },
     )
     SwitchPreference(
@@ -257,8 +263,9 @@ internal fun AboutSettings(
         onCheckedChange = onVerboseLogChange,
         title = stringResource(R.string.verbose_log_title),
         summary = stringResource(R.string.verbose_log_summary),
+        enabled = optionsEnabled,
         startAction = {
-            PreferenceVectorIcon(resId = R.drawable.ic_log)
+            PreferenceVectorIcon(resId = R.drawable.ic_log, enabled = optionsEnabled)
         },
     )
     BasicComponent(
@@ -273,10 +280,13 @@ internal fun AboutSettings(
             ),
         onClick = onExportLog,
         // 导出依赖诊断模式：关闭时整行禁用（标题/说明/图标灰显且不可点），
-        // 与项目内其他禁用行一致；onExportLog 内仍保留运行时保护。
-        enabled = verboseLogEnabled,
+        // 与项目内其他禁用行一致；非 ColorOS 时选项整体禁用；onExportLog 内仍保留运行时保护。
+        enabled = optionsEnabled && verboseLogEnabled,
         startAction = {
-            PreferenceVectorIcon(resId = R.drawable.ic_log, enabled = verboseLogEnabled)
+            PreferenceVectorIcon(
+                resId = R.drawable.ic_log,
+                enabled = optionsEnabled && verboseLogEnabled,
+            )
         },
     )
 }

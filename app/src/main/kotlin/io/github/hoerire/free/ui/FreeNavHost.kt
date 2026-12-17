@@ -255,6 +255,8 @@ internal fun FreeNavHost(
     onZoomExcludedChange: (List<String>) -> Unit,
     onPanelHiddenChange: (List<String>) -> Unit,
     onPanelDataSourceChange: (PanelDataSource) -> Unit,
+    // 桌面手势（系统相关 → 更多面板）：桌面上下滑打开「更多」面板。
+    onDesktopSwipePanelChange: (Boolean) -> Unit,
     onRadialInteractionEnabledChange: (Boolean) -> Unit,
     onZoomInteractionEnabledChange: (Boolean) -> Unit,
     onRadialKeepOpenChange: (Boolean) -> Unit,
@@ -667,6 +669,7 @@ internal fun FreeNavHost(
                             AboutScreen(
                                 update = update,
                                 verboseLogEnabled = state.settings.verboseLogEnabled,
+                                optionsEnabled = state.systemSupported,
                                 onBack = popBackStack,
                                 onVerboseLogChange = onVerboseLogChange,
                                 onCheckUpdate = onCheckUpdate,
@@ -726,6 +729,7 @@ internal fun FreeNavHost(
                                 onPredictiveBackDesktopChange = onPredictiveBackDesktopChange,
                                 onNavigateToPanelHidden = navigateToPanelHidden,
                                 onPanelDataSourceChange = onPanelDataSourceChange,
+                                onDesktopSwipePanelChange = onDesktopSwipePanelChange,
                                 // 贴边浮标整组已从「灵动小窗」搬进本页，回调与路由一并接过来。
                                 onFloatKeepAliveChange = onFloatKeepAliveChange,
                                 onFloatHandleWhiteBarChange = onFloatHandleWhiteBarChange,

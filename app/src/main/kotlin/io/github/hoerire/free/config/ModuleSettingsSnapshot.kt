@@ -106,6 +106,8 @@ internal data class ModuleSettingsSnapshot(
     val predictiveBackTilt: Boolean = ModulePreferences.DEFAULT_PREDICTIVE_BACK_TILT,
     /** 桌面支持：系统桌面上也识别返回手势·侧滑并触发相同方向动作；默认关闭。 */
     val predictiveBackDesktop: Boolean = ModulePreferences.DEFAULT_PREDICTIVE_BACK_DESKTOP,
+    /** 桌面手势：桌面下快速上滑再折返下滑打开「更多」面板；默认关闭，沿用旧键。 */
+    val desktopSwipePanel: Boolean = ModulePreferences.DEFAULT_DESKTOP_SWIPE_PANEL,
     /**
      * 面板过滤：不出现在「更多」面板的列表里（收藏、最近、全部三处一起生效）。
      *
@@ -166,7 +168,7 @@ internal data class ModuleSettingsSnapshot(
     /** 命中气泡白名单时，接管系统横幅（不再弹横幅，只留气泡）。 */
     val bubblePreviewSuppressBanner: Boolean =
         ModulePreferences.DEFAULT_BUBBLE_PREVIEW_SUPPRESS_BANNER,
-    /** 浮层只在贴边时出现（不贴边时点气泡直接打开）。 */
+    /** 贴边浮层：气泡贴边时补弹内容卡（未贴边时内容卡仍照常自动展开）。 */
     val bubblePreviewEdgeOnly: Boolean = ModulePreferences.DEFAULT_BUBBLE_PREVIEW_EDGE_ONLY,
     val bubblePreviewAlpha: Int = ModulePreferences.DEFAULT_BUBBLE_PREVIEW_ALPHA,
     /** 到点后气泡自动消失；关闭则一直停留。 */
@@ -280,13 +282,22 @@ internal data class ModuleSettingsSnapshot(
         get() = predictiveBackSwipeActive && predictiveBackDesktop
 
     /**
+     * 桌面手势是否生效：只跟模块总开关走。
+     *
+     * 旧版的「手势相关」页总闸（predictive_back_enabled_v1）已在 4.2 移除，不再作为门禁；
+     * 也不依赖返回手势模式——桌面手势不是返回手势的方向动作，返回手势选「跟随系统」时仍可用。
+     */
+    val desktopSwipePanelEffective: Boolean
+        get() = enabled && desktopSwipePanel
+
+    /**
      * 「更多」面板是否可能被某个入口打开。
      *
-     * 两个入口互相独立：底角菜单、返回手势下拉。底角只是其中一个触发器，
-     * 关掉它不该把返回手势下拉的宿主一起关掉；需要「面板在不在用」的地方一律读这里。
+     * 三个入口互相独立：底角菜单、桌面手势、返回手势下拉。底角只是其中一个触发器，
+     * 关掉它不该把另外两条的宿主一起关掉；需要「面板在不在用」的地方一律读这里。
      */
     val morePanelTriggerActive: Boolean
-        get() = cornerInteractionActive || predictiveBackSwipeActive
+        get() = cornerInteractionActive || predictiveBackSwipeActive || desktopSwipePanelEffective
 
     /**
      * 原生「更多」面板桥是否该装。
@@ -299,12 +310,12 @@ internal data class ModuleSettingsSnapshot(
     /**
      * system_server 指针监视器是否还有消费者。
      *
-     * 同一条输入流同时喂三件事：底角菜单、桌面返回手势、迷你窗长按静音。
+     * 同一条输入流同时喂四件事：底角菜单、桌面手势、桌面返回手势、迷你窗长按静音。
      * 任一需要就保持注册；只按底角判断会让其它入口在关掉底角后收不到任何事件。
      */
     val systemInputMonitorActive: Boolean
         get() = cornerInteractionActive ||
-            predictiveBackDesktopEffective || longPressMuteEffective
+            desktopSwipePanelEffective || predictiveBackDesktopEffective || longPressMuteEffective
 
 
 
@@ -467,6 +478,7 @@ internal data class ModuleSettingsSnapshot(
             .putInt(ModulePreferences.KEY_PREDICTIVE_BACK_MODE, predictiveBackMode.storedValue)
             .putBoolean(ModulePreferences.KEY_PREDICTIVE_BACK_TILT, predictiveBackTilt)
             .putBoolean(ModulePreferences.KEY_PREDICTIVE_BACK_DESKTOP, predictiveBackDesktop)
+            .putBoolean(ModulePreferences.KEY_DESKTOP_SWIPE_PANEL, desktopSwipePanel)
             .putString(
                 ModulePreferences.KEY_PANEL_HIDDEN_PACKAGES,
                 ModulePreferences.encodePackages(panelHiddenPackages),
@@ -970,6 +982,10 @@ internal data class ModuleSettingsSnapshot(
                 predictiveBackDesktop = preferences.getBoolean(
                     ModulePreferences.KEY_PREDICTIVE_BACK_DESKTOP,
                     ModulePreferences.DEFAULT_PREDICTIVE_BACK_DESKTOP,
+                ),
+                desktopSwipePanel = preferences.getBoolean(
+                    ModulePreferences.KEY_DESKTOP_SWIPE_PANEL,
+                    ModulePreferences.DEFAULT_DESKTOP_SWIPE_PANEL,
                 ),
                 panelHiddenPackages = ModulePreferences.decodePackages(
                     preferences.getString(ModulePreferences.KEY_PANEL_HIDDEN_PACKAGES, null),

@@ -106,9 +106,13 @@ internal class BubbleSurfaceView(
     private var visibleRight = 0
     private var safeTop = 0
     private var safeBottom = 0
-    private var dockedEdge = 0
+    /** 位置/停靠/变暗/拖动统一状态机；旧的 dockedEdge / timeoutDimmed / dragging 均为派生只读视图。 */
+    private var dockState = BubbleDockState()
+    private val dockedEdge: Int get() = dockState.edge
+    private val timeoutDimmed: Boolean get() = dockState.dimmed
+    private val dragging: Boolean get() = dockState.dragging
 
-    /** 为 false 时气泡永不吸附屏幕边缘（即时建议的临时气泡）。 */
+    /** 为 false 时气泡永不吸附屏幕边缘（即时建议的临时气泡 / 只通知）。 */
     private var dockingAllowed = true
     private var timeoutSeconds = 0
     /** 内容卡展开/滚动期间挂起气泡自身的停留计时。 */
@@ -123,11 +127,9 @@ internal class BubbleSurfaceView(
      * 因此不能靠拦触摸事件来“忽略点击”，那样下层应用仍拿不到这次手势。
      */
     private var noticeOnly = false
-    private var timeoutDimmed = false
     private var landingSuppressed = false
     private var landscape = false
     private var pointerDown = false
-    private var dragging = false
     /** 本次拖动开始的时刻：抬手时用来区分「随手一甩」与「认真拖动」。 */
     private var dragStartedAt = 0L
 
@@ -166,13 +168,12 @@ internal class BubbleSurfaceView(
         badgeSizeScale = clampBadgePercent(visual.badgeSizePercent()) / 100f
         bubbleScale = clampBubblePercent(visual.bubbleSizePercent()) / 100f
         designSize = dp(BubbleGeometry.VIEW_DP)
-        viewSize = Math.round(designSize * bubbleScale)
+        viewSize = BubbleGeometry.windowSizePx(designSize, bubbleScale)
         isClickable = true
         isFocusable = false
         contentDescription = "打开通知小窗"
         setLayerType(View.LAYER_TYPE_HARDWARE, null)
 
-        viewSize = dp(BubbleGeometry.VIEW_DP)
         touchSlop = ViewConfiguration.get(context).scaledTouchSlop
         params = WindowManager.LayoutParams(
             viewSize,
@@ -193,21 +194,19 @@ internal class BubbleSurfaceView(
         params.setTitle("Bubble notification#" + bubbleScale)
         resolvePosition(visual)
 
+        val badgeColors = BubbleStackBadgePalette.colors(darkMode)
         badgeRingPaint.style = Paint.Style.STROKE
         badgeRingPaint.strokeWidth = dp(1f).toFloat()
-        badgeRingPaint.color = Color.argb(215, 255, 255, 255)
+        badgeRingPaint.color = badgeColors.ring
         badgeTextPaint.textAlign = Paint.Align.CENTER
         badgeTextPaint.typeface = Typeface.create("sans-serif", Typeface.BOLD)
-        badgeTextPaint.color = if (darkMode) {
-            Color.rgb(238, 246, 250)
-        } else {
-            Color.rgb(37, 48, 58)
-        }
+        // 圆面始终是浅色渐变，文字必须保持深色；跟随深色模式切浅色会变成白字白底。
+        badgeTextPaint.color = badgeColors.text
         badgeTextOutlinePaint.textAlign = Paint.Align.CENTER
         badgeTextOutlinePaint.typeface = Typeface.create("sans-serif", Typeface.BOLD)
         badgeTextOutlinePaint.style = Paint.Style.STROKE
         badgeTextOutlinePaint.strokeWidth = dp(1.4f).toFloat()
-        badgeTextOutlinePaint.color = Color.argb(225, 255, 255, 255)
+        badgeTextOutlinePaint.color = badgeColors.textOutline
         appBadgePaint.color = if (darkMode) {
             Color.argb(235, 12, 20, 27)
         } else {
@@ -400,8 +399,8 @@ internal class BubbleSurfaceView(
                 // 但不要在 SystemUI 的配置回调里写远端偏好——
                 // 部分 ROM 上这会直接重启 SystemUI。
                 if (previousDock != 0) {
-                    dockedEdge = previousDock
-                    params.x = if (dockedEdge < 0) -viewSize / 2 else screenWidth - viewSize / 2
+                    dockState = dockState.withEdge(previousDock)
+                    params.x = BubbleGeometry.dockWindowX(dockedEdge, viewSize, screenWidth)
                 }
                 updateWindowLayout()
                 if (dockedEdge != 0) startDockBreathing()
@@ -466,7 +465,7 @@ internal class BubbleSurfaceView(
     fun applyRuntimePosition(x: Int, y: Int, edge: Int) {
         params.x = x
         params.y = y
-        dockedEdge = Integer.compare(edge, 0)
+        dockState = dockState.shown(edge)
         if (dockedEdge == 0) {
             floatingX = x
             floatingY = y
@@ -477,13 +476,14 @@ internal class BubbleSurfaceView(
     fun applyPersistedPosition(xPercent: Int, yPercent: Int, edge: Int) {
         val horizontalRange = Math.max(0, visibleRight - visibleLeft)
         val verticalRange = Math.max(0, safeBottom - safeTop)
-        dockedEdge = Integer.compare(edge, 0)
+        dockState = dockState.shown(edge)
         params.x = visibleLeft +
             Math.round(horizontalRange * clamp(xPercent.toFloat(), 0f, 100f) / 100f)
         params.y = safeTop +
             Math.round(verticalRange * clamp(yPercent.toFloat(), 0f, 100f) / 100f)
-        if (dockedEdge < 0) params.x = -viewSize / 2
-        if (dockedEdge > 0) params.x = screenWidth - viewSize / 2
+        if (dockedEdge != 0) {
+            params.x = BubbleGeometry.dockWindowX(dockedEdge, viewSize, screenWidth)
+        }
         if (dockedEdge == 0) {
             floatingX = params.x
             floatingY = params.y
@@ -526,7 +526,7 @@ internal class BubbleSurfaceView(
         this.timeoutSeconds = timeoutSeconds
         this.dimOnTimeout = dimOnTimeout
         this.dismissOnTimeout = dismissOnTimeout
-        timeoutDimmed = false
+        dockState = dockState.undim().stopDrag()
         alpha = 0f
         scaleX = 1f
         scaleY = 1f
@@ -572,7 +572,7 @@ internal class BubbleSurfaceView(
         timeoutSeconds = Math.max(0, seconds)
         this.dimOnTimeout = dimOnTimeout
         this.dismissOnTimeout = dismissOnTimeout
-        timeoutDimmed = false
+        dockState = dockState.undim()
         if (this.noticeOnly != noticeOnly) {
             // 开关实时生效：切换时直接改窗口标志，不重建气泡。
             this.noticeOnly = noticeOnly
@@ -709,7 +709,7 @@ internal class BubbleSurfaceView(
             MotionEvent.ACTION_DOWN -> {
                 restoreFromTimeoutDim()
                 pointerDown = true
-                dragging = false
+                dockState = dockState.stopDrag()
                 longPressHandled = false
                 downRawX = event.rawX
                 downRawY = event.rawY
@@ -828,13 +828,14 @@ internal class BubbleSurfaceView(
         val radius = dp(12f).toFloat()
         val checkpoint = canvas.save()
         canvas.scale(badgeScale, badgeScale, x, y)
+        val badgeColors = BubbleStackBadgePalette.colors(darkMode)
         badgeShadowPaint.shader = RadialGradient(
             x, y + dp(1.5f), radius + dp(4f),
-            Color.argb(70, 0, 0, 0), Color.TRANSPARENT, Shader.TileMode.CLAMP,
+            badgeColors.shadow, Color.TRANSPARENT, Shader.TileMode.CLAMP,
         )
         badgeCorePaint.shader = RadialGradient(
             x - dp(3f), y - dp(4f), radius * 1.45f,
-            Color.argb(245, 255, 255, 255), Color.argb(220, 212, 235, 247),
+            badgeColors.coreInner, badgeColors.coreOuter,
             Shader.TileMode.CLAMP,
         )
         canvas.drawCircle(x, y + dp(1.5f), radius + dp(4f), badgeShadowPaint)
@@ -1105,11 +1106,22 @@ internal class BubbleSurfaceView(
         translationY = 0f
     }
 
-    /** 到点收边：按气泡中心离哪侧更近，走贴边动画。 */
-    private fun collapseToEdge() {
+    /** 到点收边：按气泡中心离哪侧更近，走贴边动画（与拖动松手共用方向与停靠公式）。 */
+    private fun collapseToEdge(dimAfterDock: Boolean = false) {
         if (!attached || dismissing) return
         val centerX = params.x + viewSize / 2f
-        animateToDock(if (centerX < screenWidth / 2f) -1 else 1)
+        animateToDock(BubbleGeometry.nearestDockEdge(centerX, screenWidth), dimAfterDock)
+    }
+
+    /** 原地变暗留置：只用于不可贴边时的兜底。 */
+    private fun startTimeoutDim() {
+        dockState = dockState.copy(dimmed = true)
+        stopBreathingAnimation()
+        stopLandingAnimation()
+        stopDockBreathing()
+        animate().cancel()
+        animate().alpha(0.35f).setDuration(360L)
+            .setInterpolator(DecelerateInterpolator()).start()
     }
 
     private fun handleTimeout() {
@@ -1131,28 +1143,36 @@ internal class BubbleSurfaceView(
             ModuleLog.debug("BubbleNotify") { "忽略过期的到点检查：自动收起已关闭" }
             return
         }
-        if (dismissOnTimeout || noticeOnly) {
-            // 到点直接消失：不贴边、不变暗。只通知模式下必定走这里——
-            // 一颗点不动、拖不走的贴边气泡会永久残留，而用户没有任何手段收掉它。
-            dismiss("timeout")
-            return
+        val steps =
+            BubbleTimeoutPolicy.steps(
+                dismissOnTimeout = dismissOnTimeout,
+                noticeOnly = noticeOnly,
+                dimOnTimeout = dimOnTimeout,
+                dockingAllowed = dockingAllowed,
+            )
+        when (steps.firstOrNull()) {
+            BubbleTimeoutStep.Dismiss -> {
+                // 到点直接消失：不贴边、不变暗。只通知模式下必定走这里——
+                // 一颗点不动、拖不走的贴边气泡会永久残留，而用户没有任何手段收掉它。
+                dismiss("timeout")
+                return
+            }
+            BubbleTimeoutStep.Dock -> {
+                // 变暗留置先贴边、贴边动画结束后再变暗；普通贴边收起只贴边。
+                collapseToEdge(dimAfterDock = steps.getOrNull(1) == BubbleTimeoutStep.Dim)
+                return
+            }
+            BubbleTimeoutStep.Dim -> {
+                startTimeoutDim()
+                return
+            }
+            null -> return
         }
-        if (!dimOnTimeout) {
-            // 到点不消失，也不原地变暗：收起到最近的屏幕边缘（半隐藏、可再拖回来）。
-            if (dockingAllowed) collapseToEdge() else dismiss("timeout")
-            return
-        }
-        timeoutDimmed = true
-        stopBreathingAnimation()
-        stopLandingAnimation()
-        animate().cancel()
-        animate().alpha(0.35f).setDuration(360L)
-            .setInterpolator(DecelerateInterpolator()).start()
     }
 
     private fun restoreFromTimeoutDim() {
         if (!timeoutDimmed || dockedEdge != 0) return
-        timeoutDimmed = false
+        dockState = dockState.undim()
         animate().cancel()
         animate().alpha(1f).setDuration(150L).start()
         if (!timeoutSuspended && timeoutSeconds > 0) {
@@ -1163,7 +1183,8 @@ internal class BubbleSurfaceView(
 
     private fun beginDrag() {
         if (!pointerDown || dismissing || !attached) return
-        dragging = true
+        // 拖动从任意状态进入统一的 Dragging：清掉贴边与变暗，后续按浮动位置收尾。
+        dockState = dockState.startDrag()
         dragStartedAt = SystemClock.uptimeMillis()
         // 拖动不再需要长按：指针一移动就进入拖动，抬手时不再追补「展开」动作。
         longPressHandled = false
@@ -1213,7 +1234,7 @@ internal class BubbleSurfaceView(
      * 上甩展开或下甩收起。普通拖动——包括慢速下拉——一律按落点收尾，不再误关气泡。
      */
     private fun finishDrag(rawX: Float? = null, rawY: Float? = null) {
-        dragging = false
+        dockState = dockState.stopDrag()
         val elapsed = SystemClock.uptimeMillis() - dragStartedAt
         if (rawX != null && rawY != null) {
             val distanceX = rawX - downRawX
@@ -1245,16 +1266,17 @@ internal class BubbleSurfaceView(
             return
         }
         val centerX = params.x + viewSize / 2f
-        val snapDistance = dp(52f)
-        val nearEdge = centerX <= snapDistance || centerX >= screenWidth - snapDistance
+        val snapDistance = dp(BubbleGeometry.DOCK_SNAP_DP).toFloat()
+        val releaseEdge =
+            BubbleGeometry.releaseDockEdge(centerX, screenWidth, snapDistance)
         // 关掉吸附（即时建议的「建议不贴边」）时，靠边松手也要留在浮动位置：
         // 直接走下面那段收尾（夹到可见范围 + 记落点），不能交给 animateToDock——
         // 它会在内部提前返回，位置既没夹紧、也没通知协调器。
-        if (nearEdge && dockingAllowed) {
-            animateToDock(if (centerX <= snapDistance) -1 else 1)
+        if (releaseEdge != null && dockingAllowed) {
+            animateToDock(releaseEdge)
         } else {
             stopDockBreathing()
-            dockedEdge = 0
+            dockState = dockState.float()
             restoreVisibleAlpha()
             params.x = Math.round(
                 clamp(params.x.toFloat(), visibleLeft.toFloat(), visibleRight.toFloat()),
@@ -1356,7 +1378,7 @@ internal class BubbleSurfaceView(
     fun setDockingEnabled(enabled: Boolean) {
         dockingAllowed = enabled
         if (enabled || dockedEdge == 0) return
-        dockedEdge = 0
+        dockState = dockState.withEdge(0)
         stopDockBreathing()
         alpha = 1f
         params.x = Math.round(
@@ -1379,8 +1401,7 @@ internal class BubbleSurfaceView(
      */
     fun popOut() {
         if (!attached || dockedEdge == 0 || dismissing) return
-        dockedEdge = 0
-        timeoutDimmed = false
+        dockState = dockState.float()
         stopBreathingAnimation()
         stopDockBreathing()
         dockAnimator?.cancel()
@@ -1419,16 +1440,16 @@ internal class BubbleSurfaceView(
         animate().alpha(1f).setDuration(180L).start()
     }
 
-    private fun animateToDock(edge: Int) {
+    private fun animateToDock(edge: Int, dimAfterDock: Boolean = false) {
         if (!attached || !dockingAllowed) return
         if (dockedEdge == 0) {
             floatingX = params.x
             floatingY = params.y
         }
-        dockedEdge = Integer.compare(edge, 0)
+        dockState = dockState.dock(edge)
         stopDockBreathing()
         val startX = params.x
-        val targetX = if (dockedEdge < 0) -viewSize / 2 else screenWidth - viewSize / 2
+        val targetX = BubbleGeometry.dockWindowX(dockedEdge, viewSize, screenWidth)
         dockAnimator?.cancel()
         val animator = ValueAnimator.ofInt(startX, targetX)
         animator.duration = 260L
@@ -1448,7 +1469,12 @@ internal class BubbleSurfaceView(
                 dockAnimator = null
                 if (!canceled) {
                     notifyPositionChanged()
-                    startDockBreathing()
+                    if (dimAfterDock) {
+                        // 贴边完成后才进入变暗留置，不再启动贴边呼吸。
+                        startTimeoutDim()
+                    } else {
+                        startDockBreathing()
+                    }
                 }
             }
         })
@@ -1607,9 +1633,10 @@ internal class BubbleSurfaceView(
             Math.round(horizontalRange * config.positionX(landscape) / 100f)
         params.y = safeTop +
             Math.round(verticalRange * config.positionY(landscape) / 100f)
-        dockedEdge = config.dockEdge(landscape)
-        if (dockedEdge < 0) params.x = -viewSize / 2
-        if (dockedEdge > 0) params.x = screenWidth - viewSize / 2
+        dockState = dockState.shown(config.dockEdge(landscape))
+        if (dockedEdge != 0) {
+            params.x = BubbleGeometry.dockWindowX(dockedEdge, viewSize, screenWidth)
+        }
         if (dockedEdge == 0) {
             floatingX = params.x
             floatingY = params.y
