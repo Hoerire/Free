@@ -15,7 +15,7 @@
     <string name="framework_remote_missing_summary">框架未提供远程配置能力</string>
     <string name="framework_system_missing_summary">框架不支持 system_server 注入</string>
     <string name="framework_multiple_services_summary">检测到多个框架服务；为避免配置分叉，已禁用写入</string>
-    <string name="framework_connection_failed_summary">无法读取框架信息，请检查 LSPosed 日志</string>
+    <string name="framework_connection_failed_summary">无法读取框架信息，请开启诊断模式后查看日志</string>
     <string name="framework_write_failed_summary">配置未写入，请再试一次</string>
     <string name="scope_title">模块作用域</string>
     <string name="scope_missing">缺少：%1$s，点击请求授权</string>
@@ -62,11 +62,19 @@
     <string name="radial_side_right">右侧</string>
 
     <string name="system_enhance_title">系统相关</string>
-    <string name="panel_hidden_title">更多过滤</string>
-    <string name="panel_hidden_screen_title">更多过滤</string>
+    <string name="more_panel_title">更多面板</string>
+    <string name="more_panel_entry_summary">数据来源：%1$s</string>
+    <string name="panel_data_source_title">数据来源</string>
+    <string name="panel_data_source_summary">选择「更多」面板列表的数据来源；切换后下次打开面板生效</string>
+    <string name="panel_data_source_system">系统原生</string>
+    <string name="panel_data_source_module">模块数据</string>
+    <string name="panel_hidden_title">面板过滤</string>
+    <string name="panel_hidden_screen_title">面板过滤</string>
+    <string name="panel_filter_summary_none">未过滤应用</string>
+    <string name="panel_filter_summary_count">已过滤 %1$d 个应用</string>
     <string name="panel_hidden_add_action">添加应用</string>
-    <string name="panel_hidden_add_summary">选中要隐藏的应用，它不再出现在「更多」面板</string>
-    <string name="panel_hidden_empty_title">未隐藏任何应用</string>
+    <string name="panel_hidden_add_summary">选中要过滤的应用，它不再出现在「更多」面板</string>
+    <string name="panel_hidden_empty_title">未过滤任何应用</string>
     <string name="panel_hidden_empty_summary">添加后，这些应用不会出现在「更多」面板的收藏、最近与全部列表里</string>
     <string name="edge_drag_title">左右拖动</string>
     <string name="edge_drag_summary">把窗口左右边向外拉，松手变全屏</string>
@@ -110,10 +118,10 @@
     <string name="zoom_excluded_empty_title">还没有添加应用</string>
     <string name="zoom_excluded_empty_summary">加入后，这些应用或服务不会以任何形式的自由浮窗打开</string>
     <string name="verbose_log_title">诊断模式</string>
-    <string name="verbose_log_summary">开启后记录详细诊断日志；部分功能需重启生效</string>
+    <string name="verbose_log_summary">开启后记录详细诊断日志；关闭时清空历史日志；部分功能需重启生效</string>
     <string name="about_export_log_title">分享日志</string>
     <string name="about_export_log_summary">整理模块版本、设备信息与已保存的详细诊断日志并通过系统分享发送</string>
-    <string name="about_export_log_summary_verbose_off">诊断模式已关闭，不保存详细日志；开启后再分享</string>
+    <string name="about_export_log_summary_verbose_off">诊断模式已关闭，不保存任何日志；开启后再分享</string>
     <string name="about_export_log_empty">暂无日志：开启诊断模式并触发相关功能后再试</string>
     <string name="about_export_log_requires_verbose">请先开启诊断模式并触发相关功能，再分享日志</string>
     <string name="about_export_log_chooser_title">分享日志</string>
@@ -126,7 +134,7 @@
     <string name="log_export_header_verbose_on">开启</string>
     <string name="log_export_header_verbose_off">关闭</string>
     <string name="log_export_header_detail">日志内容：详细诊断日志（诊断模式开启时记录）</string>
-    <string name="log_export_header_note">说明：开启诊断模式后，模块各进程的详细诊断日志（安装汇总、异常与运行状态）会自动转发到应用本地保存；已过滤常见凭据字段，分享前请自行检查。</string>
+    <string name="log_export_header_note">说明：开启诊断模式后，模块各进程的详细诊断日志（安装汇总、异常与运行状态）会自动镜像到应用本地保存，不再写入 LSPosed 日志；已过滤常见凭据字段，分享前请自行检查。</string>
     <string name="log_export_log_begin">----- 日志开始 -----</string>
     <string name="log_export_log_end">----- 日志结束 -----</string>
     <string name="settings_tile_label">Free</string>
@@ -448,5 +456,19 @@
     <string name="about_entry_summary">检测更新、反馈与仓库</string>
     <string name="notifications_group_takeover">来电与即时建议</string>
     <string name="notifications_group_icon_style">图标样式</string>
+
+    <!-- 首页标题 → 重启所有模块作用域（无 root；不包含系统框架 system_server）。 -->
+    <string name="scope_restart_label">重启所有作用域</string>
+    <string name="scope_restart_title">重启所有作用域？</string>
+    <string name="scope_restart_message">将重启所有模块作用域；不包含系统框架（system_server）。</string>
+    <string name="scope_restart_confirm">重启</string>
+    <string name="scope_restart_cancel">取消</string>
+    <string name="scope_restart_in_progress">正在重启所有作用域…</string>
+    <string name="scope_restart_done">所有作用域已重启</string>
+    <string name="scope_restart_partial">已重启 %1$d 个作用域，部分未响应</string>
+    <string name="scope_restart_failed">重启失败：作用域未响应</string>
+    <string name="scope_restart_block_framework">模块未连接</string>
+    <string name="scope_restart_block_disabled">模块已停用</string>
+    <string name="scope_restart_block_no_scopes">没有可重启的作用域</string>
 
 </resources>

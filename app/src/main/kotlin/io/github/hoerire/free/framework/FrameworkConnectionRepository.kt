@@ -14,6 +14,7 @@ import io.github.hoerire.free.config.LandscapeZoomSide
 import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.config.ModuleSettingsSnapshot
 import io.github.hoerire.free.config.OutsideTapCloseMode
+import io.github.hoerire.free.config.PanelDataSource
 import io.github.hoerire.free.config.PinnedTarget
 import io.github.hoerire.free.config.PinnedTargetCodec
 import io.github.hoerire.free.config.PredictiveBackMode
@@ -23,6 +24,8 @@ import io.github.hoerire.free.config.RadialShimmer
 import io.github.hoerire.free.config.SettingsBridge
 import io.github.hoerire.free.config.StatusTickerIconMode
 import io.github.hoerire.free.config.ZoomScenario
+import io.github.hoerire.free.log.LogPolicy
+import io.github.hoerire.free.log.ModuleLogStore
 import io.github.hoerire.free.log.VerboseLog
 import java.util.Collections
 import java.util.IdentityHashMap
@@ -208,6 +211,11 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
     /** 面板过滤：不出现在「更多」面板列表里。 */
     fun setPanelHiddenPackages(packages: List<String>) = revise {
         copy(panelHiddenPackages = decodeList(packages))
+    }
+
+    /** 「更多」面板的数据来源：系统原生 / 模块数据（默认模块数据）。 */
+    fun setPanelDataSource(source: PanelDataSource) = revise {
+        copy(panelDataSource = source)
     }
 
     /** 横屏时小窗固定落在哪一侧。 */
@@ -416,6 +424,11 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
             // 先发布并同步应用进程的诊断模式闸门，再把快照推给各 Hook 进程：
             // 关闭时应用侧立即丢弃在途日志，开启时 Hook 进程收到广播后开始镜像。
             publish(confirmed)
+            // 仅「开启 → 关闭」这段切换清空历史日志（含本地轮转文件与导出缓存）；
+            // 关闭状态下再次保存/启动不会重复清空（此时本就不会产生本地日志）。
+            if (LogPolicy.shouldClearHistory(before.settings.verboseLogEnabled, after.verboseLogEnabled)) {
+                runCatching { ModuleLogStore.clearHistory(appContext) }
+            }
             // 每笔写入都整份推送：跨进程 SharedPreferences 的变更监听不可靠，
             // 只推固定项会让诊断模式这类开关停在旧快照里。
             broadcastSnapshot(after)
@@ -571,8 +584,9 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
             val prefs = service.getRemotePreferences(ModulePreferences.GROUP)
             val settings = readOrRepairSettings(prefs)
                 ?: return failed(meta, FrameworkConnectionIssue.WriteFailed)
+            val moduleScope = service.scope
             val granted =
-                service.scope.filterTo(linkedSetOf()) { id ->
+                moduleScope.filterTo(linkedSetOf()) { id ->
                     id in FrameworkConnectionState.REQUIRED_SCOPES
                 }
             // 以 system_server 为准：只有它加载了本版本模块，核心功能才算生效。
@@ -585,6 +599,11 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
                 )
             }
             val systemActive = FrameworkConnectionPolicy.isModuleActive(marks)
+            val runningScopePackages =
+                injected
+                    .map { target -> target.processName.substringBefore(':') }
+                    .filter { it.isNotBlank() }
+                    .toSet()
             val detail = injected.joinToString(",") { target ->
                 target.processName + "#" + target.uid + ":" + target.state.name
             }
@@ -602,6 +621,8 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
                     status = status,
                     settings = settings,
                     scopes = granted,
+                    moduleScopes = moduleScope.filterTo(linkedSetOf()) { it.isNotBlank() },
+                    runningScopePackages = runningScopePackages,
                     bound = true,
                 )
             ProbeOutcome(ServiceLink(service, prefs, ready), ready)
@@ -640,6 +661,8 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
         issue: FrameworkConnectionIssue? = null,
         settings: ModuleSettingsSnapshot = ModuleSettingsSnapshot(),
         scopes: Set<String> = emptySet(),
+        moduleScopes: Set<String> = emptySet(),
+        runningScopePackages: Set<String> = emptySet(),
         bound: Boolean = false,
     ): FrameworkConnectionState = FrameworkConnectionState(
         status = status,
@@ -649,6 +672,8 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
         apiVersion = meta.api,
         settings = settings,
         grantedScopes = scopes,
+        moduleScopes = moduleScopes,
+        runningScopePackages = runningScopePackages,
         issue = issue,
     )
 

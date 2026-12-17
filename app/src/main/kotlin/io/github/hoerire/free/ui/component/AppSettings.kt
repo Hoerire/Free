@@ -1,6 +1,7 @@
 package io.github.hoerire.free.ui.component
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -75,9 +77,24 @@ private fun PageTopBar(
     title: String,
     subtitle: String?,
     onBack: (() -> Unit)?,
+    onTitleClick: (() -> Unit)?,
+    titleClickLabel: String?,
     large: Boolean,
 ) {
     val height = if (large) LargeTopBarHeight else SmallTopBarHeight
+    // 标题点击（仅首页大标题传入）：无按压态，保留无障碍动作标签与按钮角色。
+    val titleClickModifier =
+        if (onTitleClick != null) {
+            Modifier.clickable(
+                interactionSource = null,
+                indication = null,
+                onClickLabel = titleClickLabel,
+                role = Role.Button,
+                onClick = onTitleClick,
+            )
+        } else {
+            Modifier
+        }
     Box(
         modifier =
             Modifier
@@ -90,7 +107,7 @@ private fun PageTopBar(
         // 有返回键时给两侧留出同样的空间，避免长标题压到按钮上。
         val sideInset = if (onBack != null) 56.dp else 16.dp
         Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = sideInset),
+            modifier = Modifier.fillMaxSize().then(titleClickModifier).padding(horizontal = sideInset),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -128,6 +145,8 @@ private fun PageScaffold(
     subtitle: String?,
     onBack: (() -> Unit)?,
     large: Boolean,
+    onTitleClick: (() -> Unit)? = null,
+    titleClickLabel: String? = null,
     overlay: @Composable () -> Unit,
     content: LazyListScope.() -> Unit,
 ) {
@@ -153,7 +172,14 @@ private fun PageScaffold(
         ) {
             content()
         }
-        PageTopBar(title = title, subtitle = subtitle, onBack = onBack, large = large)
+        PageTopBar(
+            title = title,
+            subtitle = subtitle,
+            onBack = onBack,
+            onTitleClick = onTitleClick,
+            titleClickLabel = titleClickLabel,
+            large = large,
+        )
         overlay()
     }
 }
@@ -246,6 +272,9 @@ internal fun SettingsPage(
 internal fun HomeScaffold(
     title: String,
     overlay: @Composable () -> Unit = {},
+    /** 首页标题点击（仅首页传入）：用于打开重启系统界面确认弹窗。 */
+    onTitleClick: (() -> Unit)? = null,
+    titleClickLabel: String? = null,
     content: LazyListScope.() -> Unit,
 ) {
     PageScaffold(
@@ -253,6 +282,8 @@ internal fun HomeScaffold(
         subtitle = null,
         onBack = null,
         large = true,
+        onTitleClick = onTitleClick,
+        titleClickLabel = titleClickLabel,
         overlay = overlay,
         content = content,
     )

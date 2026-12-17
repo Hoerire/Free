@@ -20,10 +20,6 @@ internal class SystemServerHookInstaller(
     private val floatKeepAlive = FloatKeepAliveHook(module, configuration)
 
     fun install(classLoader: ClassLoader) {
-        // 本进程内其他类（如 ColorOsFreeformLauncher）的诊断日志同样写入 LSPosed 日志文件。
-        io.github.hoerire.free.log.ModuleLog.attach { priority, code, throwable ->
-            module.log(priority, TAG, code, throwable)
-        }
         OutsideTapCloseHookInstaller(module, configuration, environment).install(classLoader)
         // 长按静音的回收：任务被划掉/被杀/被系统清理时，把该应用的音量放回去。
         WindowMuteHook(module).install(classLoader)
@@ -57,7 +53,7 @@ internal class SystemServerHookInstaller(
         // 气泡窗口的方形命中区裁成可见圆形：否则气泡「附近」的点击被吃掉。
         runCatching { BubbleTouchRegionHook(module).install(classLoader) }
             .onFailure { ModuleLog.warn("SYSTEMUI_BUBBLE_TOUCH_REGION_FAILED", it) }
-        // 系统增强：小窗拖到左右边缘变全屏（放开系统本来就有的侧边缩放与最大化判定）。
+        // 系统相关：小窗拖到左右边缘变全屏（放开系统本来就有的侧边缩放与最大化判定）。
         EdgeDragFullScreenHook(module, configuration).install(classLoader)
         // 贴边白条：只换浮标收起态的外观，展开/点击仍走系统自己的图标列表逻辑。
         FloatHandleWhiteBarHook(module, configuration).install(classLoader)
@@ -76,8 +72,8 @@ internal class SystemServerHookInstaller(
             logger = { priority, code, throwable -> ModuleLog.forward(priority, code, throwable) },
         ).install(classLoader)
         // 常亮建议：屏幕进入半暗阶段时把状态写给 SystemUI（气泡由它弹）。
-        // 屏幕翻译：厂商自启动管理会在 AMS 里拦掉这次服务启动，只放行这一个 action。
-        TranslationStartupGateHook(module) { priority, code, throwable ->
+        // 工具区统一启动：厂商自启动管理只放行带工具启动 token 的 Intent（并保留翻译 action 旧口径）。
+        ToolStartupGateHook(module) { priority, code, throwable ->
             ModuleLog.forward(priority, code, throwable)
         }.install(classLoader)
         PreSleepDetectionHook(
@@ -114,6 +110,12 @@ internal class SystemServerHookInstaller(
                                 ModuleLog.forward(priority, code, throwable)
                             },
                         ).start()
+                        // 统一抓取 system_server 内工具 handle() 发出的启动调用。
+                        runCatching {
+                            ToolLaunchSystemServerHook(module, configuration).install(classLoader)
+                        }.onFailure {
+                            ModuleLog.warn("TOOL_LAUNCH_SYS_HOOK_INSTALL_FAILED", it)
+                        }
                     }
                     proceeded
                 }
@@ -166,8 +168,6 @@ internal class SystemServerHookInstaller(
 
 
     private companion object {
-
-        const val TAG = "Free"
         const val ACTIVITY_TASK_MANAGER_CLASS = "com.android.server.wm.ActivityTaskManagerService"
         const val FLEXIBLE_TASK_CONTROLLER_CLASS = OemClasses.FLEXIBLE_TASK_CONTROLLER
     }

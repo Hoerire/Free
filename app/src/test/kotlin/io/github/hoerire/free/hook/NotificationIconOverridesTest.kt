@@ -27,6 +27,7 @@ class NotificationIconOverridesTest {
         assertTrue(NotificationIconOverrides.isTracedGlyph("com.jingdong.app.mall"))
         assertTrue(NotificationIconOverrides.isTracedGlyph("com.sankuai.meituan.takeoutnew"))
         assertTrue(NotificationIconOverrides.isTracedGlyph("com.eg.android.AlipayGphone"))
+        assertTrue(NotificationIconOverrides.isTracedGlyph("com.finshell.wallet"))
         // QQ / 番茄不在 override 表里（走自动链路 + 按包策略）
         assertFalse(NotificationIconOverrides.isTracedGlyph("com.tencent.mobileqq"))
         assertFalse(NotificationIconOverrides.isTracedGlyph("com.dragon.read"))
@@ -67,6 +68,7 @@ class NotificationIconOverridesTest {
                 "com.jingdong.app.mall",
                 "com.sankuai.meituan.takeoutnew",
                 "com.eg.android.AlipayGphone",
+                "com.finshell.wallet",
             )
         for (pkg in registered) {
             assertTrue("expected override for " + pkg, NotificationIconOverrides.hasPackageOverride(pkg))

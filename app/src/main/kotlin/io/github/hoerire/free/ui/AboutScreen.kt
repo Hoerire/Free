@@ -287,7 +287,7 @@ internal fun AboutSettings(
  */
 private fun prepareLogShareFile(context: Context, verboseEnabled: Boolean): Uri? {
     val text = ModuleLogStore.buildExportText(context, verboseEnabled) ?: return null
-    val dir = File(context.cacheDir, LOG_EXPORT_CACHE_DIR)
+    val dir = File(context.cacheDir, ModuleLogStore.EXPORT_CACHE_DIR)
     if (!dir.exists() && !dir.mkdirs()) return null
     val fileName = ModuleLogStore.suggestedFileName()
     dir.listFiles()?.forEach { stale ->
@@ -306,5 +306,3 @@ private fun prepareLogShareFile(context: Context, verboseEnabled: Boolean): Uri?
     }
     return FileProvider.getUriForFile(context, context.packageName + ".fileprovider", target)
 }
-
-private const val LOG_EXPORT_CACHE_DIR = "log_export"

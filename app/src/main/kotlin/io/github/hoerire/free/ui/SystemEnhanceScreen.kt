@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import io.github.hoerire.free.R
 import io.github.hoerire.free.config.ModulePreferences
+import io.github.hoerire.free.config.PanelDataSource
 import io.github.hoerire.free.config.StatusTickerIconMode
 import io.github.hoerire.free.config.PredictiveBackMode
 import io.github.hoerire.free.config.StatusIconOption
@@ -44,6 +45,8 @@ private enum class SystemEnhancePage {
     HiddenIcons,
     PredictiveBack,
     FloatHandle,
+    /** 更多面板：面板过滤与数据来源（系统相关下的二级页）。 */
+    MorePanel,
 }
 
 @Composable
@@ -59,6 +62,8 @@ internal fun SystemEnhanceScreen(
     onPredictiveBackTiltChange: (Boolean) -> Unit,
     onPredictiveBackDesktopChange: (Boolean) -> Unit,
     onNavigateToPanelHidden: () -> Unit,
+    // 更多面板的数据来源：系统原生 / 模块数据（默认模块数据）。
+    onPanelDataSourceChange: (PanelDataSource) -> Unit,
     // 贴边浮标整组从「灵动小窗」搬到这里；它只跟模块总开关走，见下方 floatEnabled。
     onFloatKeepAliveChange: (Boolean) -> Unit,
     onFloatHandleWhiteBarChange: (Boolean) -> Unit,
@@ -188,14 +193,14 @@ internal fun SystemEnhanceScreen(
                                     PreferenceIcon(FreeIcons.PictureInPicture, floatEnabled)
                                 },
                             )
-                            // 更多过滤：配置「更多」面板里不显示的应用，排在贴边浮标之后。
+                            // 更多面板：面板过滤与数据来源收进这个二级页，排在贴边浮标之后。
                             ArrowPreference(
-                                title = stringResource(R.string.panel_hidden_title),
-                                summary = panelHiddenSummary(state),
-                                onClick = onNavigateToPanelHidden,
+                                title = stringResource(R.string.more_panel_title),
+                                summary = morePanelSummary(state),
+                                onClick = { navigateTo(SystemEnhancePage.MorePanel) },
                                 enabled = enabled,
                                 startAction = {
-                                    PreferenceIcon(FreeIcons.VisibilityOff, enabled)
+                                    PreferenceIcon(FreeIcons.Widgets, enabled)
                                 },
                             )
                         }
@@ -423,6 +428,37 @@ internal fun SystemEnhanceScreen(
                         }
                     }
                 }
+            SystemEnhancePage.MorePanel ->
+                SettingsPage(
+                    title = stringResource(R.string.more_panel_title),
+                    onBack = goBack,
+                ) {
+                    item(key = "morePanel") {
+                        SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+                            // 面板过滤：从总览搬来并改名，配置不出现在「更多」面板里的应用。
+                            ArrowPreference(
+                                title = stringResource(R.string.panel_hidden_title),
+                                summary = panelFilterSummary(state),
+                                onClick = onNavigateToPanelHidden,
+                                enabled = enabled,
+                                startAction = {
+                                    PreferenceIcon(FreeIcons.VisibilityOff, enabled)
+                                },
+                            )
+                            // 数据来源：系统原生 / 模块数据，默认模块数据。
+                            ListChoicePreference(
+                                title = stringResource(R.string.panel_data_source_title),
+                                icon = { PreferenceIcon(FreeIcons.Layers, enabled) },
+                                selected = state.settings.panelDataSource,
+                                values = PanelDataSource.entries,
+                                valueText = { stringResource(panelDataSourceLabelRes(it)) },
+                                onSelected = onPanelDataSourceChange,
+                                enabled = enabled,
+                                description = stringResource(R.string.panel_data_source_summary),
+                            )
+                        }
+                    }
+                }
             SystemEnhancePage.PredictiveBack ->
                 SettingsPage(
                     title = stringResource(R.string.predictive_back_title),
@@ -519,10 +555,29 @@ private fun autoDockSummary(state: FrameworkConnectionState): String {
 }
 
 @Composable
-private fun panelHiddenSummary(state: FrameworkConnectionState): String {
+private fun panelFilterSummary(state: FrameworkConnectionState): String {
     val count = state.settings.panelHiddenPackages.size
-    return if (count == 0) stringResource(R.string.entry_off) else "$count 个应用"
+    return if (count == 0) {
+        stringResource(R.string.panel_filter_summary_none)
+    } else {
+        stringResource(R.string.panel_filter_summary_count, count)
+    }
 }
+
+/** 更多面板入口：摘要直接显示当前数据来源。 */
+@Composable
+private fun morePanelSummary(state: FrameworkConnectionState): String =
+    stringResource(
+        R.string.more_panel_entry_summary,
+        stringResource(panelDataSourceLabelRes(state.settings.panelDataSource)),
+    )
+
+/** 数据来源选项文案：入口摘要与二级页共用一份映射。 */
+private fun panelDataSourceLabelRes(source: PanelDataSource): Int =
+    when (source) {
+        PanelDataSource.SystemNative -> R.string.panel_data_source_system
+        PanelDataSource.ModuleData -> R.string.panel_data_source_module
+    }
 
 /** 隐藏图标入口：报已隐藏的个数。 */
 @Composable

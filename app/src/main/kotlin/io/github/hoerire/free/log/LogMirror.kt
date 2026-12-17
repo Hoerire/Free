@@ -14,11 +14,10 @@ import java.util.ArrayDeque
 /**
  * 无 root 日志镜像发送端（运行在各 Hook 进程内）。
  *
- * Hook 进程本身拿不到 LSPosed 的受保护日志文件，但可以把 [ModuleLog] 已经产出的日志
- * 批量经显式广播发给模块应用，由应用写入自己的私有目录。
+ * Hook 进程不能直接写应用私有目录，但可以把 [ModuleLog] 已经产出的日志批量经显式广播
+ * 发给模块应用，由应用写入自己的私有目录。
  * - 只有 [ModuleLog] 真正 emit 的行才会进来，且仅在诊断模式（[VerboseLog.enabled]）开启时镜像：
- *   关闭时这里直接返回，不做格式化/脱敏/入队/广播；warn 与安装汇总不再落盘；
- * - 诊断模式动态关闭时清空待发送队列并取消已排队的 flush，避免残余日志继续广播；
+ *   关闭时这里直接返回，不做格式化/脱敏/入队/广播；诊断模式动态关闭时清空待发送队列并取消已排队的 flush；
  * - 逐行做去重与限速，待发送队列有上限，避免高频诊断日志拖慢系统进程；
  * - 广播只发给模块应用包，接收端再用 share identity 校验发送者；
  * - 发送失败/上下文未就绪时保留有限队列并退避重试，不抛异常、不写 ModuleLog（避免递归）。
@@ -83,7 +82,7 @@ internal object LogMirror {
     /**
      * 诊断模式切换回调（与 [VerboseLog.update] 同步触发）。
      *
-     * 关闭时清空待发送队列与限速/去重窗口并取消已排队的 flush；
+     * 关闭时清空待发送队列与限速/去重窗口并取消已排队的 flush，避免旧日志继续广播；
      * 重新打开后由下一次 [record] 自然开始入队，无需重启进程。
      */
     fun onDiagnosticModeChanged(enabledNow: Boolean) {
@@ -105,7 +104,7 @@ internal object LogMirror {
     /** 记录一行已经通过 ModuleLog 出口的日志。任何异常都在内部吞掉。 */
     fun record(priority: Int, code: String, throwable: Throwable?) {
         // 诊断模式关闭时不镜像：连时间读取、格式化脱敏与队列操作都不做。
-        if (!enabled || !VerboseLog.enabled) return
+        if (!enabled || !LogPolicy.shouldStore(VerboseLog.enabled)) return
         val now = System.currentTimeMillis()
         val mono = SystemClock.elapsedRealtime()
         // 限速快速路径：超出窗口配额时连格式化/脱敏都不做，避免高频诊断日志拖慢宿主进程。
@@ -116,6 +115,7 @@ internal object LogMirror {
         val text = formatLine(code, throwable)
         if (text.isEmpty()) return
         synchronized(lock) {
+            if (!LogPolicy.shouldStore(VerboseLog.enabled)) return
             if (mono - windowStart >= RATE_WINDOW_MS) {
                 windowStart = mono
                 windowCount = 0
@@ -188,7 +188,7 @@ internal object LogMirror {
     private fun flush() {
         synchronized(lock) {
             scheduled = false
-            if (!VerboseLog.enabled) {
+            if (!LogPolicy.shouldStore(VerboseLog.enabled)) {
                 pending.clear()
                 return
             }
@@ -199,7 +199,7 @@ internal object LogMirror {
             var context: Context? = null
             var batch: List<Entry> = emptyList()
             synchronized(lock) {
-                if (!VerboseLog.enabled) {
+                if (!LogPolicy.shouldStore(VerboseLog.enabled)) {
                     pending.clear()
                     return
                 }
@@ -217,7 +217,7 @@ internal object LogMirror {
             val target = context ?: return
             if (!sendBatch(target, batch)) {
                 synchronized(lock) {
-                    if (!VerboseLog.enabled) {
+                    if (!LogPolicy.shouldStore(VerboseLog.enabled)) {
                         pending.clear()
                         return
                     }
@@ -230,7 +230,7 @@ internal object LogMirror {
             }
         }
         synchronized(lock) {
-            if (!VerboseLog.enabled) {
+            if (!LogPolicy.shouldStore(VerboseLog.enabled)) {
                 pending.clear()
                 return
             }

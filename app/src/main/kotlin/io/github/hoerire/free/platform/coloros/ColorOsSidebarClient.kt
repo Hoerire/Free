@@ -11,6 +11,7 @@ import android.content.IntentFilter
 import android.content.ServiceConnection
 import android.content.res.Configuration
 import android.hardware.display.DisplayManager
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Message
@@ -22,6 +23,9 @@ import android.os.UserManager
 import android.provider.Settings
 import android.util.Log
 import android.view.Display
+import io.github.hoerire.free.logic.MorePanelFallbackPolicy
+import io.github.hoerire.free.logic.MorePanelNativeAvailability
+import io.github.hoerire.free.logic.MorePanelRetryPolicy
 import io.github.hoerire.free.window.MorePanelSession
 import java.lang.reflect.InvocationTargetException
 import java.util.UUID
@@ -41,8 +45,8 @@ private typealias CloseEvent = () -> Unit
  * system_server 侧的原生侧边栏握手客户端。
  *
  * 一次只允许存在一个进行中的会话；绑定、包查询和 Binder 发送全部串行化到同一条有界
- * 工作队列，避免 system_server 主线程被远端调用拖住。原生侧确认失败时宁可退回系统
- * 自带面板，也不在这里凭空造一个没有内容句柄的窗口。
+ * 工作队列，避免 system_server 主线程被远端调用拖住。原生侧确认失败时稳定退回模块
+ * 内建自绘面板：不再发送系统侧边栏的功能视图事务，避免两套面板交替显示。
  */
 @SuppressLint("PrivateApi")
 internal class ColorOsSidebarClient(
@@ -63,6 +67,13 @@ internal class ColorOsSidebarClient(
         ).apply { allowCoreThreadTimeOut(true) }
 
     private val displayManager = context.getSystemService(DisplayManager::class.java)
+    private val retryPolicy = MorePanelRetryPolicy()
+    // 已经成功显示过原生面板后给更多重试次数/退避，让 :ui 进程重建期间的瞬时失败被吸收掉。
+    private val confirmedRetryPolicy = MorePanelRetryPolicy(maxAttempts = CONFIRMED_MAX_ATTEMPTS)
+    private val nativeAvailability = MorePanelNativeAvailability(
+        load = { readNativeStamp() },
+        save = { writeNativeStamp(it) },
+    )
     private var live: Attempt? = null
     private val responder = Messenger(Handler(handler.looper, ::onReply))
     private var lastLoggedFailureAt = -FAILURE_LOG_INTERVAL_MS
@@ -94,6 +105,8 @@ internal class ColorOsSidebarClient(
         val attempt = Attempt(
             MorePanelSession(UUID.randomUUID().toString(), deadline),
             beforeOpen, onResult, onExitStarted, onHideBackdrop, onClosed,
+            retries = 0,
+            overallDeadline = deadline,
         )
         live = attempt
         return try {
@@ -110,6 +123,14 @@ internal class ColorOsSidebarClient(
 
     /** 面板会话是否还活着（已提交且未结束）。 */
     fun isPanelActive(): Boolean = live?.committed == true
+
+    /**
+     * 当前设备/系统侧栏指纹下，原生「更多」面板是否曾成功显示过。
+     *
+     * 一旦为 true，后续触发不再回退内建自绘面板；侧栏更新或系统 OTA 改变指纹后
+     * 会自动作废旧确认，重新进入探测阶段。
+     */
+    fun isNativeConfirmed(): Boolean = nativeAvailability.isConfirmed(sidebarStamp())
 
     fun cancel() {
         val attempt = live ?: return
@@ -246,9 +267,77 @@ internal class ColorOsSidebarClient(
             }
             MorePanelSession.Effect.Confirm -> transmit(attempt, SidebarProtocol.CONFIRM)
             MorePanelSession.Effect.Cancel -> requestCleanup(attempt)
-            MorePanelSession.Effect.Fallback -> fallbackToNative(attempt)
+            // 主通道失败：先在同一次触发内重试瞬时失败（侧栏 UI 进程冷启动/重启时常见），
+            // 只有确实不可用才稳定交给模块内建自绘面板。不要在这里触发 NativeSidebarPanel 的
+            // 功能视图事务（0x0c/0x0b/0x0d）——那不是「全部应用」面板，且会与自绘面板
+            // 叠加/交替显示；系统侧边栏事务只保留给 openNativePanel()（最近文件）使用。
+            MorePanelSession.Effect.Fallback -> onFallback(attempt)
             MorePanelSession.Effect.Shown -> handOff(attempt)
             MorePanelSession.Effect.Abandon -> closeAttempt(attempt, Outcome.Abandoned)
+        }
+    }
+
+    /**
+     * 主通道 Fallback 的统一出口：先把冷启动/进程重启造成的瞬时失败在同一次触发内重试，
+     * 重试次数或总时限耗尽后才真正回退内建自绘面板。
+     *
+     * 重试沿用同一个用户回调，且在旧会话彻底收尾（解绑旧连接、清回调）后立刻接管 live，
+     * 中间不留可被新触发插入的空档。
+     */
+    private fun onFallback(attempt: Attempt) {
+        if (live !== attempt) return
+        val now = SystemClock.uptimeMillis()
+        val confirmed = isNativeConfirmed()
+        val policy = if (confirmed) confirmedRetryPolicy else retryPolicy
+        if (policy.canRetry(attempt.retries, now, attempt.overallDeadline)) {
+            val beforeOpen = attempt.beforeOpen
+            val result = attempt.result
+            val exitStarted = attempt.exitStarted
+            val hideBackdrop = attempt.hideBackdrop
+            val closed = attempt.closed
+            // 旧 attempt 收尾时不得再触发用户回调；回调转交给下一次尝试。
+            attempt.beforeOpen = null
+            attempt.result = null
+            attempt.exitStarted = null
+            attempt.hideBackdrop = null
+            attempt.closed = null
+            closeAttempt(attempt, Outcome.Fallback)
+            val nextRetry = attempt.retries + 1
+            val deadline = minOf(now + SidebarProtocol.PREPARE_TIMEOUT_MS, attempt.overallDeadline)
+            val next = Attempt(
+                MorePanelSession(UUID.randomUUID().toString(), deadline),
+                beforeOpen, result, exitStarted, hideBackdrop, closed,
+                retries = nextRetry,
+                overallDeadline = attempt.overallDeadline,
+            )
+            live = next
+            val delay = policy.retryDelayMs(nextRetry)
+            log(Log.DEBUG, "SIDEBAR_FALLBACK_RETRY_" + nextRetry + "_" + delay + "ms", null)
+            try {
+                next.observe()
+                armDeadline(next)
+                if (delay <= 0L) {
+                    dispatchOnWorker(next) { armHandshake(next) }
+                } else {
+                    handler.postDelayed(
+                        { if (live === next) dispatchOnWorker(next) { armHandshake(next) } },
+                        delay,
+                    )
+                }
+            } catch (caught: RuntimeException) {
+                warnThrottled("SIDEBAR_BIND_FAILED", caught)
+                advance(next, next.handshake.cleaned(next.handshake.id))
+            }
+            return
+        }
+        when (MorePanelFallbackPolicy.onRetriesExhausted(confirmed)) {
+            MorePanelFallbackPolicy.ExhaustedAction.Abandon -> {
+                // 原生已确认可用：重试耗尽也只放弃本次显示，绝不回退自绘面板（避免来回切换）。
+                log(Log.WARN, "SIDEBAR_NATIVE_CONFIRMED_NO_FALLBACK", null)
+                closeAttempt(attempt, Outcome.Abandoned)
+            }
+            MorePanelFallbackPolicy.ExhaustedAction.BuiltInFallback ->
+                closeAttempt(attempt, Outcome.Fallback)
         }
     }
 
@@ -256,6 +345,9 @@ internal class ColorOsSidebarClient(
     private fun handOff(attempt: Attempt) {
         // 窗口活着就保持服务绑定，否则原生常驻端一 stopService，UIService 就没了。
         attempt.committed = true
+        // 原生面板确认显示：持久记录当前设备/侧栏指纹，后续不再回退自绘面板。
+        nativeAvailability.confirm(sidebarStamp())
+        log(Log.INFO, "SIDEBAR_NATIVE_CONFIRMED", null)
         handler.removeCallbacks(attempt.deadlineTask)
         val result = attempt.result
         attempt.beforeOpen = null
@@ -326,12 +418,6 @@ internal class ColorOsSidebarClient(
         }
     }
 
-    /** 原生通路不可用时让系统弹自己的面板；成功与否都以 Fallback 结束。 */
-    private fun fallbackToNative(attempt: Attempt) {
-        val opened = nativePanel.open { if (live === attempt) closeAttempt(attempt, Outcome.Fallback) else Unit }
-        if (!opened) closeAttempt(attempt, Outcome.Fallback)
-    }
-
     private fun closeAttempt(attempt: Attempt, outcome: Outcome) {
         if (live !== attempt) return
         live = null
@@ -391,6 +477,8 @@ internal class ColorOsSidebarClient(
         var exitStarted: ExitEvent?,
         var hideBackdrop: BackdropSink?,
         var closed: CloseEvent?,
+        val retries: Int = 0,
+        val overallDeadline: Long = handshake.deadline,
     ) : ComponentCallbacks, DisplayManager.DisplayListener {
         val alive = AtomicBoolean(true)
         val serviceBound = AtomicBoolean(false)
@@ -439,7 +527,11 @@ internal class ColorOsSidebarClient(
                         "_WANT_" + SidebarProtocol.DESCRIPTOR,
                     null,
                 )
-                handler.post { fallbackToNative(this@Attempt) }
+                handler.post {
+                    // 服务返回的不是本模块 Messenger（旧版/未装桥）：直接走会话状态机
+                    // 清理并回退内建面板，不触发系统功能视图。
+                    advance(this@Attempt, handshake.cancel(allowFallback = true))
+                }
                 return
             }
             service.linkToDeath(binderDeath, 0)
@@ -559,9 +651,35 @@ internal class ColorOsSidebarClient(
         }
     }
 
+    /** 当前设备/系统与侧栏应用指纹：侧栏更新或系统 OTA 后旧原生确认自动作废。 */
+    private fun sidebarStamp(): String {
+        val info = runCatching {
+            context.packageManager.getPackageInfo(ColorOsSidebarTarget.PACKAGE_NAME, 0)
+        }.getOrNull()
+        val version = info?.longVersionCode ?: -1L
+        val updated = info?.lastUpdateTime ?: -1L
+        return Build.VERSION.SDK_INT.toString() +
+            "|" + Build.DISPLAY +
+            "|" + version +
+            "|" + updated
+    }
+
+    private fun readNativeStamp(): String? =
+        runCatching {
+            Settings.Secure.getString(context.contentResolver, NATIVE_CONFIRMED_KEY)
+        }.getOrNull()
+
+    private fun writeNativeStamp(stamp: String) {
+        runCatching {
+            Settings.Secure.putString(context.contentResolver, NATIVE_CONFIRMED_KEY, stamp)
+        }
+    }
+
     private companion object {
         const val EDGE_PANEL_TOGGLE = "edge_panel_toggle"
         const val FAILURE_LOG_INTERVAL_MS = 5_000L
+        const val CONFIRMED_MAX_ATTEMPTS = 5
+        const val NATIVE_CONFIRMED_KEY = "free_more_panel_native_confirmed_v1"
         val SERVICE_COMPONENT = ComponentName(ColorOsSidebarTarget.PACKAGE_NAME, ColorOsSidebarTarget.SERVICE_CLASS)
     }
 }

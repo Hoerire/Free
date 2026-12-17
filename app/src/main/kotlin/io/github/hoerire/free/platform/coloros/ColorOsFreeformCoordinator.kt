@@ -33,6 +33,7 @@ import io.github.hoerire.free.gesture.GestureAction
 import io.github.hoerire.free.gesture.GesturePhase
 import io.github.hoerire.free.gesture.PointerStreamGate
 import io.github.hoerire.free.hook.ModuleEnvironmentState
+import io.github.hoerire.free.logic.MorePanelFallbackPolicy
 import io.github.hoerire.free.logic.PredictiveBackDesktopTracker
 import io.github.hoerire.free.logic.PredictiveBackDesktopTrigger
 import io.github.hoerire.free.logic.WindowForm
@@ -207,6 +208,42 @@ internal class ColorOsFreeformCoordinator(
             }
         }
 
+    /**
+     * 侧边栏进程里工具发来的统一启动请求（原生面板 / 模块自绘内容 / 独立侧边栏）。
+     *
+     * 载荷是原始 Intent + 启动类型（Activity / 前台服务 / 普通服务）；这里交给
+     * [ToolLaunchDispatcher] 统一补丁、盖 token 并从 system_server 代发。
+     */
+    private val toolLaunchReceiver =
+        object : BroadcastReceiver() {
+            override fun onReceive(receiverContext: Context?, intent: Intent?) {
+                if (intent?.action != ToolLaunchPolicy.COLD_START_ACTION) return
+                if (intent.getStringExtra(ToolLaunchPolicy.EXTRA_ROUTE) != ToolLaunchPolicy.ROUTE_SERVER) {
+                    return
+                }
+                if (!isSidebarSender(sentFromUid)) {
+                    logger(Log.WARN, "SYSTEM_TOOL_LAUNCH_FOREIGN_SENDER_" + sentFromUid, null)
+                    return
+                }
+                val kind =
+                    ToolLaunchPolicy.Kind.parse(
+                        intent.getStringExtra(ToolLaunchPolicy.EXTRA_KIND),
+                    ) ?: return
+                val nested =
+                    intent.getParcelableExtra(ToolLaunchPolicy.EXTRA_INTENT, Intent::class.java)
+                        ?: return
+                handler.post {
+                    if (!configuration.snapshot.morePanelBridgeActive) return@post
+                    val handled = ToolLaunchDispatcher.dispatch(kind, nested)
+                    if (handled) {
+                        debug("SYSTEM_TOOL_LAUNCH_OK_" + kind.wire)
+                    } else {
+                        logger(Log.WARN, "SYSTEM_TOOL_LAUNCH_FAILED_" + kind.wire, null)
+                    }
+                }
+            }
+        }
+
     /** 「更多」面板点中当前前台应用：侧边栏进程拦下原生启动，改由这里原地切小窗。 */
     private val panelSwitchZoomReceiver =
         object : BroadcastReceiver() {
@@ -340,6 +377,8 @@ internal class ColorOsFreeformCoordinator(
 
     /** 「更多」面板最近任务重排的节流时间戳。 */
     private var lastRecentsCheckAt = 0L
+    /** 主通道失败后的短冷却：避免连续触发时在原生面板与内建自绘面板之间来回切换。 */
+    private val morePanelFallback = MorePanelFallbackPolicy()
 
     /** 本次 overlay 实际用的窗口类型；决定它压不压在输入法上面。 */
     private var overlayWindowType = OVERLAY_WINDOW_TYPE
@@ -370,7 +409,9 @@ internal class ColorOsFreeformCoordinator(
 
     fun start() {
         ColorOsFreeformRuntime.coordinator = this
-        // 识屏宿主被限制后台运行会让三条入口同时失效；开机纠正一次，之后省电策略再改也不会失效。
+        // 统一工具启动器必须先就绪：后续面板/菜单里的工具启动都汇到它。
+        ToolLaunchDispatcher.start(context)
+        // 识屏宿主被限制后台运行会让入口失效；开机纠正一次，之后省电策略再改也不会失效。
         ScreenIdentifyAppOps.ensure(context)
         handler.post {
             sidebarEntries.start()
@@ -378,6 +419,7 @@ internal class ColorOsFreeformCoordinator(
             environment.observe { applySettings(configuration.snapshot) }
             registerPackageObserver()
             registerPinnedTargetsObserver()
+            registerToolLaunchObserver()
             registerPredictiveBackObserver()
             registerRadialPreviewObserver()
             configuration.observe {
@@ -479,6 +521,11 @@ internal class ColorOsFreeformCoordinator(
         // 面板触发链从关到开也算「重新开始」：目录可能在这期间过期，按恢复处理刷新一次。
         val panelResumed =
             settings.morePanelTriggerActive && !previous.morePanelTriggerActive
+        val panelSettingsChanged =
+            settings.panelDataSource != previous.panelDataSource ||
+                settings.panelHiddenPackages != previous.panelHiddenPackages
+        // 数据来源/过滤变化时清掉回退冷却：切到系统原生后应立刻按新来源尝试，不残留旧回退。
+        if (!settings.enabled || panelResumed || panelSettingsChanged) morePanelFallback.reset()
         lastSettings = settings
         // 「屏蔽键盘」是否真的到了本进程：设置推送/落地的诊断（诊断模式）。
         trace("SYSTEM_SETTINGS_APPLIED_pkb" + settings.pauseInKeyboard)
@@ -1837,6 +1884,7 @@ internal class ColorOsFreeformCoordinator(
 
     override fun onMorePanelRequested() {
         debug("SYSTEM_MORE_PANEL_REQUESTED")
+        debug("SYSTEM_MORE_PANEL_DATASOURCE_" + lastSettings.panelDataSource.name)
         announcePanelFocus()
         // 「更多」面板按最新的最近任务重排（菜单本身不使用最近任务）。
         refreshPanelRecents()
@@ -1847,6 +1895,17 @@ internal class ColorOsFreeformCoordinator(
         val view = overlay ?: return
         activeEnvironmentApproved = false
         gestureEngine.cancel()
+        // 原生已成功显示过：只走原生通道，不再使用自绘兜底（避免还原生/自绘来回切换）。
+        val nativeConfirmed = sidebar.isNativeConfirmed()
+        debug("SYSTEM_MORE_PANEL_NATIVE_CONFIRMED_" + nativeConfirmed)
+        // 从未成功过原生时才接受冷却期内的自绘兜底；一旦原生确认可用直接忽略旧冷却。
+        if (MorePanelFallbackPolicy.canUseStickyBuiltIn(nativeConfirmed, morePanelFallback.preferBuiltIn(SystemClock.uptimeMillis()))) {
+            debug("SYSTEM_MORE_PANEL_BUILTIN_STICKY")
+            view.retainBackdropForPanel()
+            view.visibility = android.view.View.VISIBLE
+            showBuiltInMorePanel(view)
+            return
+        }
         sidebar.open(
                 beforeOpen = {
                     val ready =
@@ -1864,11 +1923,18 @@ internal class ColorOsFreeformCoordinator(
                 },
                 onResult = { result ->
                     debug("SYSTEM_MORE_PANEL_RESULT_" + result.name)
+                    if (result == ColorOsSidebarClient.Outcome.Shown) {
+                        morePanelFallback.onNativeShown()
+                    } else if (result == ColorOsSidebarClient.Outcome.Fallback) {
+                        morePanelFallback.onFallbackToBuiltIn(SystemClock.uptimeMillis())
+                    }
                     if (overlay === view) {
                         val canFallBack = if (result != ColorOsSidebarClient.Outcome.Fallback) {
                             false
                         } else {
-                            lastSettings.enabled &&
+                            // 原生已确认可用后即使回调异常也不再显示自绘兜底。
+                            !sidebar.isNativeConfirmed() &&
+                                lastSettings.enabled &&
                                 isGestureEnvironmentAllowed() &&
                                 context.getSystemService(android.os.UserManager::class.java)?.isUserForeground == true
                         }
@@ -2576,6 +2642,20 @@ internal class ColorOsFreeformCoordinator(
     /** 系统小窗服务实例；模块跑在 system_server 内，直接读控制器的现成字段。 */
     private fun flexibleWindowService(): Any? =
         OemReflection.readField(windowController, "mFlexibleWindowManagerService")
+
+    /** 工具区统一启动转发通道（侧边栏进程 → system_server）。 */
+    private fun registerToolLaunchObserver() {
+        try {
+            context.registerReceiver(
+                toolLaunchReceiver,
+                android.content.IntentFilter(ToolLaunchPolicy.COLD_START_ACTION),
+                Context.RECEIVER_EXPORTED,
+            )
+            debug("SYSTEM_TOOL_LAUNCH_OBSERVER_READY")
+        } catch (caught: RuntimeException) {
+            logger(Log.WARN, "SYSTEM_TOOL_LAUNCH_OBSERVER_UNAVAILABLE", caught)
+        }
+    }
 
     /** 侧滑手势的触发通道：SystemUI 在边缘内滑触发动作时发来广播。 */
     private fun registerPredictiveBackObserver() {

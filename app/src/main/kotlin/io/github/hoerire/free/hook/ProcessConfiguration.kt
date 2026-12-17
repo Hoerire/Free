@@ -1,7 +1,6 @@
 package io.github.hoerire.free.hook
 
 import android.content.SharedPreferences
-import android.util.Log
 import io.github.hoerire.free.config.ModuleSettingsSnapshot
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.log.VerboseLog
@@ -12,9 +11,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  *
  * 读取时任何类型损坏都算致命：该进程整体失败关闭，宁可不生效也不要按半份配置乱改行为。
  */
-internal class ProcessConfiguration(
-    private val log: (priority: Int, code: String, throwable: Throwable?) -> Unit,
-) {
+internal class ProcessConfiguration {
     @Volatile
     var snapshot: ModuleSettingsSnapshot = CLOSED_DEFAULT
         private set
@@ -76,7 +73,7 @@ internal class ProcessConfiguration(
         // 只有启动那次留痕：之后每次变更都会进本方法，用 INFO 打会把日志刷屏。
         // 启动时仅在「没启用」这种需要人看的情况下留一行；正常启用由安装汇总那行证明。
         if (initial) {
-            if (!next.enabled || !isAvailable) log(Log.WARN, "MODULE_STATE_DISABLED", null)
+            if (!next.enabled || !isAvailable) ModuleLog.warn("MODULE_STATE_DISABLED")
         } else if (changed) {
             ModuleLog.debug("Free") { "MODULE_STATE_CHANGED_" + (if (next.enabled && isAvailable) "ON" else "OFF") }
         }
@@ -89,11 +86,11 @@ internal class ProcessConfiguration(
             ModuleSettingsSnapshot.readFrom(preferences).also { isAvailable = true }
         } catch (failure: ClassCastException) {
             isAvailable = false
-            log(Log.ERROR, "MODULE_CONFIG_TYPE_MISMATCH", failure)
+            ModuleLog.warn("MODULE_CONFIG_TYPE_MISMATCH", failure)
             CLOSED_DEFAULT
         } catch (failure: RuntimeException) {
             isAvailable = false
-            log(Log.ERROR, "MODULE_CONFIG_READ_FAILED", failure)
+            ModuleLog.warn("MODULE_CONFIG_READ_FAILED", failure)
             CLOSED_DEFAULT
         }
 

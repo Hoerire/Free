@@ -14,13 +14,13 @@ import android.os.Process
  * 接收端按 UID 对应的包名校验（系统进程或模块作用域包）；
  * 其它应用发来的广播直接丢弃（且不计入日志，避免被灌满）。
  *
- * 诊断模式关闭时应用侧直接丢弃批次：即使切换瞬间还有在途广播，
+ * 诊断模式关闭时直接丢弃批次：即使切换瞬间还有在途广播，
  * 也不会继续构建条目、投递落盘任务或产生文件写入。
  */
 class LogIngestReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action != LogExportProtocol.ACTION_LOG_BATCH) return
-        if (!VerboseLog.enabled) return
+        if (!LogPolicy.shouldStore(VerboseLog.enabled)) return
         if (!isTrustedSender(this, context)) return
         val texts = intent.getStringArrayListExtra(LogExportProtocol.EXTRA_TEXTS) ?: return
         val priorities = intent.getIntArrayExtra(LogExportProtocol.EXTRA_PRIORITIES) ?: return

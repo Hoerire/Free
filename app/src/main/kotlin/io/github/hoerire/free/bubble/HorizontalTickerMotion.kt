@@ -12,9 +12,22 @@ package io.github.hoerire.free.bubble
  */
 internal object HorizontalTickerMotion {
     /** 只有文本真的比可视区宽才滚；等宽或更短时保持静态左对齐。 */
-    fun shouldScroll(textWidth: Float, contentWidth: Float): Boolean {
+    fun shouldScroll(textWidth: Float, contentWidth: Float): Boolean =
+        shouldScroll(textWidth, contentWidth, fluidCloudCovers = false)
+
+    /**
+     * 带流体云遮挡的滚动判定。
+     *
+     * 正常短消息仍按屏幕中点（可视宽度）判断：够短就不滚，保持静态左对齐。
+     * 但流体云胶囊盖住滚动区域时，短消息也必须滚动，否则文字会被胶囊遮住。
+     */
+    fun shouldScroll(
+        textWidth: Float,
+        contentWidth: Float,
+        fluidCloudCovers: Boolean,
+    ): Boolean {
         if (contentWidth <= 0f || textWidth <= 0f) return false
-        return textWidth > contentWidth
+        return fluidCloudCovers || textWidth > contentWidth
     }
 
     /**

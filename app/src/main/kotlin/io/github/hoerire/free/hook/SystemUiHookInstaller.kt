@@ -69,6 +69,19 @@ internal class SystemUiHookInstaller(
                             ModuleLog.warn("SYSTEMUI_BUBBLE_INSTALL_FAILED", it)
                         }
                         installSettingsObserver(host)
+                        // 工具启动兜底中继：system_server 主路径失败时由 SystemUI 代发（持有全部 OEM safe 权限）。
+                        runCatching {
+                            io.github.hoerire.free.platform.coloros.ToolLaunchSystemUiRelay(host).start()
+                        }.onFailure {
+                            ModuleLog.warn("SYSTEMUI_TOOL_LAUNCH_RELAY_INSTALL_FAILED", it)
+                        }
+                        // 作用域自重启：只接受模块应用 UID 的显式广播，结束当前 SystemUI 进程，
+                        // 由系统自动重新拉起（persistent 进程）；不涉及 system_server/root。
+                        runCatching {
+                            ScopeRestartHook(host) { configuration.snapshot.enabled }.install()
+                        }.onFailure {
+                            ModuleLog.warn("SCOPE_RESTART_HOOK_FAILED", it)
+                        }
                         // 全面屏手势指示条：与「横条沉浸」共用一个开关，空闲时不绘制、触摸时出现。
                         // 只跳过绘制，不改可见性、不改布局参数。
                         runCatching {

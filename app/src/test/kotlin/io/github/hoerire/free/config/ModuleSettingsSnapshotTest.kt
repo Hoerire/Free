@@ -538,6 +538,56 @@ class ModuleSettingsSnapshotTest {
         assertEquals(PredictiveBackMode.ZoomUpMoreDown, load(unknown).predictiveBackMode)
     }
 
+    @Test
+    fun `更多面板数据来源默认模块数据且可切换往返`() {
+        val defaults = ModuleSettingsSnapshot()
+        assertEquals(PanelDataSource.ModuleData, defaults.panelDataSource)
+        assertTrue(defaults.panelDataSource.usesModuleData)
+        assertFalse(defaults.panelDataSource.usesSystemNativeData)
+
+        // 缺失键（升级用户）默认模块数据。
+        assertEquals(PanelDataSource.ModuleData, load(store()).panelDataSource)
+
+        // 切到系统原生后写盘、读回保持一致。
+        val preferences = store()
+        val loaded = roundTrip(
+            ModuleSettingsSnapshot(panelDataSource = PanelDataSource.SystemNative),
+            preferences,
+        )
+        assertEquals(PanelDataSource.SystemNative, loaded.panelDataSource)
+        assertTrue(loaded.panelDataSource.usesSystemNativeData)
+        assertFalse(loaded.panelDataSource.usesModuleData)
+        assertEquals(
+            PanelDataSource.SystemNative.storedValue,
+            preferences.getInt(ModulePreferences.KEY_PANEL_DATA_SOURCE, -1),
+        )
+
+        // 未知存储值回落默认模块数据，不崩溃。
+        val unknown = store(ModulePreferences.KEY_PANEL_DATA_SOURCE to 99)
+        assertEquals(PanelDataSource.ModuleData, load(unknown).panelDataSource)
+    }
+
+    @Test
+    fun `面板过滤沿用旧键且升级后名单不丢`() {
+        // 改名只改 UI 文案与设置页层级：旧键里的名单必须原样保留。
+        val preferences = store(
+            ModulePreferences.KEY_PANEL_HIDDEN_PACKAGES to "com.a.app\ncom.b.app",
+        )
+        val loaded = load(preferences)
+        assertEquals(listOf("com.a.app", "com.b.app"), loaded.panelHiddenPackages)
+
+        val saved = roundTrip(
+            loaded.copy(panelDataSource = PanelDataSource.SystemNative),
+            preferences,
+        )
+        assertEquals(listOf("com.a.app", "com.b.app"), saved.panelHiddenPackages)
+        assertEquals(PanelDataSource.SystemNative, saved.panelDataSource)
+        assertEquals(
+            "com.a.app\ncom.b.app",
+            preferences.getString(ModulePreferences.KEY_PANEL_HIDDEN_PACKAGES, null),
+        )
+    }
+
     /** 把一批键都写成同一个字符串值，用来验证退役键没有副作用。 */
     private fun seededWith(keys: List<String>, value: String): FakePreferences {
         val entries = Array<Pair<String, Any>>(keys.size) { index -> keys[index] to value }

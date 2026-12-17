@@ -36,6 +36,8 @@ internal class ColorOsAllAppsEndpoint(
     private val loader: ClassLoader,
     private val configuration: ProcessConfiguration,
     private val visualTarget: () -> ColorOsSidebarVisualTarget?,
+    /** 异步解析尚未结束（既未成功也未确定失败）：PREPARE 可在此期间等待。 */
+    private val visualTargetPending: () -> Boolean,
     private val log: (Int, String, Throwable?) -> Unit,
     private val auto: io.github.hoerire.free.apps.SidebarAutoMapResult? = null,
 ) {
@@ -91,7 +93,10 @@ internal class ColorOsAllAppsEndpoint(
         // 首帧之前先把「收藏 + 最近」算好，否则面板会先闪一下原厂列表。
         // 延后 2s 是等工具助手与工具代理初始化完，工具类条目才不会缺。
         main.postDelayed({
-            if (!disposed) FavoriteGroupInjector.prepareAsync(service, loader, force = true)
+            // 只有模块数据源才需要预热收藏/最近；系统原生数据源不触碰原厂列表。
+            if (!disposed && configuration.snapshot.panelDataSource.usesModuleData) {
+                FavoriteGroupInjector.prepareAsync(service, loader, force = true)
+            }
         }, 2_000L)
     }
 
@@ -139,6 +144,9 @@ internal class ColorOsAllAppsEndpoint(
         if (current == null || state == null) return
         // 浮标显示：原生侧栏处于收起态。
         if (state == "FLOAT_BAR_SHOWING") return
+        // 仍在等待能力/视图就绪（Loading）时，状态变化可能只是侧栏收起/转场的中间态：
+        // 只记录，交给 promote() 在期限内等待回到 FLOAT_BAR_SHOWING，不立刻中止会话。
+        if (current.phase == Phase.Loading) return
         // allAppsState 已在 hook 层被拦截（shouldSuppressNativeState）；若仍到这里说明原生窗口真的
         // 显示了全部应用面板，不能当成隐藏态放行，也不让两套面板并存。
         log(Log.WARN, "ALL_APPS_NATIVE_STATE_CANCEL_" + state + context, null)
@@ -384,19 +392,25 @@ internal class ColorOsAllAppsEndpoint(
     }
 
     private fun prepare(id: String, deadline: Long, reply: Messenger) {
-        if (session != null || !environmentAllowed()) return reject(reply, id)
-        if (!SidebarProtocol.isValidDeadline(deadline, SystemClock.uptimeMillis(), SidebarProtocol.PREPARE_TIMEOUT_MS)) {
+        if (!environmentAllowed()) return reject(reply, id)
+        val now = SystemClock.uptimeMillis()
+        if (!SidebarProtocol.isValidDeadline(deadline, now, SidebarProtocol.PREPARE_TIMEOUT_MS)) {
             return reject(reply, id)
         }
-        // 视觉目标缺失属于宿主能力不可用，且此时还没创建会话/窗口：回 CLEANED 让调用方走
-        // Effect.Fallback（内建面板）；回 ABORTED 会被当成环境变化直接 Abandoned。
-        val target = visualTarget() ?: return send(reply, id, SidebarProtocol.CLEANED)
+        session?.let { existing ->
+            if (existing.id == id) return
+            // 上一轮超时的 Loading 会话（同一时间只允许一个）：先向旧调用方回 CLEANED，
+            // 再接受新请求，避免迟到会话把下一次触发直接拒成 Abandoned。
+            val stale = existing.phase == Phase.Loading || now >= existing.deadline
+            if (!stale) return reject(reply, id)
+            finish(existing, SidebarProtocol.CLEANED)
+        }
+        // 视觉目标缺失不再在这里立刻回退：侧栏进程冷启动时视觉/模糊链路由后台异步解析，
+        // 在 Loading 阶段由 promote() 在期限内轮询等待（就绪就走原生窗口，确定不可用再
+        // CLEANED 回退），避免首次或偶发失败导致面板在原生与自绘之间来回切换。
         val next = Session(id, deadline, reply)
         session = next
         arm(next)
-        next.content = ColorOsAllAppsContent(loader, target, auto)
-        next.content?.existingAdapter()?.let { bindAdapter(next, it) }
-        if (next.boundAdapter == null) bindFallback(next)
         advance()
     }
 
@@ -449,18 +463,45 @@ internal class ColorOsAllAppsEndpoint(
     /** 内容加载完成后把会话推到 Loaded 并回 READY；此时原生侧栏必须已经收起。 */
     private fun promote(current: Session) {
         if (current.phase != Phase.Loading) return
+        if (current.content == null) {
+            val target = visualTarget()
+            if (target == null) {
+                // 解析仍未结束：保持 Loading，由 advance() 的脉冲继续轮询到期限；
+                // 已确定不可用则回 CLEANED（客户端走内建面板兜底）。
+                if (!visualTargetPending()) {
+                    log(Log.WARN, "ALL_APPS_VISUAL_TARGET_UNAVAILABLE", null)
+                    finish(current, SidebarProtocol.CLEANED)
+                } else if (!current.waitedTargetLogged) {
+                    current.waitedTargetLogged = true
+                    log(Log.INFO, "ALL_APPS_WAIT_VISUAL_TARGET", null)
+                }
+                return
+            }
+            val created = ColorOsAllAppsContent(
+                loader,
+                target,
+                auto,
+                { configuration.snapshot.panelDataSource },
+            )
+            current.content = created
+            created.existingAdapter()?.let { bindAdapter(current, it) }
+            if (current.boundAdapter == null) bindFallback(current)
+        }
         val content = current.content ?: return
         if (!content.ready()) return
         if (!content.sidebarHidden()) {
-            // 面板尚未显示给用户，宿主状态不允许时按「能力暂不可用」回 CLEANED 走兜底，
-            // 不能回 ABORTED（会被客户端当成环境变化直接 Abandoned，连内建面板都没有）。
-            log(
-                Log.INFO,
-                "ALL_APPS_PROMOTE_STATE_" + (content.nativeStateName() ?: "UNSET") +
-                    "_EXPECT_" + (auto?.panel?.mainPanel?.allAppsState ?: "-"),
-                null,
-            )
-            finish(current, SidebarProtocol.CLEANED)
+            // 侧栏可能正在收起/转场：只记录状态变化并在本次期限内继续等待，不在一帧上
+            // 立刻判失败（时序抖动会让面板退回自绘、下次又走原生，形成来回切换）。
+            val state = content.nativeStateName() ?: "UNSET"
+            if (current.lastSidebarState != state) {
+                current.lastSidebarState = state
+                log(
+                    Log.INFO,
+                    "ALL_APPS_PROMOTE_STATE_" + state +
+                        "_EXPECT_" + (auto?.panel?.mainPanel?.allAppsState ?: "-"),
+                    null,
+                )
+            }
             return
         }
         content.startLoading()
@@ -550,6 +591,8 @@ internal class ColorOsAllAppsEndpoint(
         var window: ColorOsAllAppsWindow? = null
         var deathHooked = false
         var bindAttempt = 0
+        var waitedTargetLogged = false
+        var lastSidebarState: String? = null
         val bindRetry = Runnable { bindFallback(this) }
         val death = IBinder.DeathRecipient { main.post { if (session === this) cancel() } }
     }

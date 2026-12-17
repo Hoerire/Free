@@ -24,9 +24,11 @@ import java.util.concurrent.Executors
  * （module.1.log、module.2.log），单文件 256 KB，总上限约 768 KB；
  * 单行 600 字符，超大日志自动轮转淘汰最旧文件，避免无限增长。
  * 写入统一在单线程执行器里完成，导出读取用同一把锁，不会读到半行。
+ * 只有诊断模式开启时接收并落盘日志；关闭时不接收、不落盘任何日志（见 [LogPolicy]）。
  */
 internal object ModuleLogStore {
     private const val LOG_DIR = "logs"
+    internal const val EXPORT_CACHE_DIR = "log_export"
     private const val ACTIVE_FILE = "module.log"
     private const val BACKUP_PREFIX = "module."
     private const val MAX_BACKUP_FILES = 2
@@ -66,19 +68,18 @@ internal object ModuleLogStore {
         DateTimeFormatter.ofPattern(FILE_TIME_PATTERN).withZone(ZoneId.systemDefault())
 
     /**
-     * 应用进程自己的日志：仅诊断模式开启时格式化、脱敏后异步落盘。
-     *
+     * 应用进程自己的日志：仅诊断模式开启时格式化、脱敏后异步落盘；
      * 关闭时在入口直接返回，不做格式化/脱敏，也不向执行器投递任务。
      */
     fun submitLocal(context: Context, priority: Int, code: String, throwable: Throwable?) {
-        if (!VerboseLog.enabled) return
+        if (!LogPolicy.shouldStore(VerboseLog.enabled)) return
         val text = formatLocalText(code, throwable)
         if (text.isEmpty()) return
         val appContext = context.applicationContext ?: context
         val entry = Entry(System.currentTimeMillis(), priority, "app", Process.myPid(), text)
         try {
             executor.execute {
-                if (!VerboseLog.enabled) return@execute
+                if (!LogPolicy.shouldStore(VerboseLog.enabled)) return@execute
                 runCatching { appendBatchLocked(appContext, listOf(entry)) }
             }
         } catch (_: Throwable) {
@@ -91,7 +92,7 @@ internal object ModuleLogStore {
             runCatching { onComplete() }
             return
         }
-        if (!VerboseLog.enabled) {
+        if (!LogPolicy.shouldStore(VerboseLog.enabled)) {
             runCatching { onComplete() }
             return
         }
@@ -99,7 +100,7 @@ internal object ModuleLogStore {
         try {
             executor.execute {
                 try {
-                    if (VerboseLog.enabled) {
+                    if (LogPolicy.shouldStore(VerboseLog.enabled)) {
                         runCatching { appendBatchLocked(appContext, entries) }
                     }
                 } finally {
@@ -137,6 +138,25 @@ internal object ModuleLogStore {
                 runCatching {
                     if (file.exists()) file.delete()
                 }
+            }
+        }
+    }
+
+    /**
+     * 关闭诊断模式时清理全部历史日志：
+     * - filesDir/logs 下当前文件与轮转备份（并记录清空时间点，拒绝清空前的旧广播）；
+     * - cacheDir/log_export 下已生成的导出副本，避免旧详细日志继续被读取。
+     *
+     * 与导出后调用的 [clearLogs] 区分：后者必须保留刚交给分享目标的缓存文件，
+     * 这里只用于「开启 → 关闭」诊断模式时的历史清理。
+     */
+    fun clearHistory(context: Context) {
+        val appContext = context.applicationContext ?: context
+        clearLogs(appContext)
+        val dir = File(appContext.cacheDir, EXPORT_CACHE_DIR)
+        runCatching {
+            dir.listFiles()?.forEach { stale ->
+                if (stale.isFile) stale.delete() else stale.deleteRecursively()
             }
         }
     }

@@ -107,7 +107,7 @@ internal object ModulePreferences {
      * 通知图标单色：把应用自带的彩色小图标压成系统当前的通知图标颜色。
      *
      * 不自己判壁纸：颜色直接用系统已经为通知图标算好的 tint（亮页黑 / 暗页亮），
-     * 系统变化时重新上色。默认关闭，用户可在「系统增强 → 状态图标」打开。
+     * 系统变化时重新上色。默认关闭，用户可在「系统相关 → 状态图标」打开。
      */
     /** 旧版布尔开关，仅用于迁移到 [KEY_NOTIFICATION_ICON_STYLE]。 */
     const val KEY_MONO_NOTIFICATION_ICONS = "mono_notification_icons_v1"
@@ -298,10 +298,21 @@ internal object ModulePreferences {
      * 面板过滤：这些应用不出现在「更多」面板的列表里（收藏、最近、全部三处一起生效）。
      *
      * 只影响面板展示，不改动侧边栏自己的配置：面板数据由 [FavoriteGroupInjector] 在
-     * 写入 adapter 前过滤。与 [KEY_BLACKLIST_PACKAGES]（暂停模块增强）和
-     * [KEY_ZOOM_EXCLUDED_PACKAGES]（禁用浮窗）语义都不同，键必须分开。
+     * 写入 adapter 前过滤（系统原生数据源下也会过滤原厂列表）。与
+     * [KEY_BLACKLIST_PACKAGES]（暂停模块增强）和 [KEY_ZOOM_EXCLUDED_PACKAGES]（禁用浮窗）
+     * 语义都不同，键必须分开。
+     *
+     * 沿用旧键名 panel_hidden_packages_v1：UI 改名为「面板过滤」但键不变，老用户名单不丢。
      */
     const val KEY_PANEL_HIDDEN_PACKAGES = "panel_hidden_packages_v1"
+
+    /**
+     * 「更多」面板的数据来源：系统原生 / 模块数据（默认模块数据，见 [PanelDataSource]）。
+     *
+     * 旧版本没有这个键：缺省读 [DEFAULT_PANEL_DATA_SOURCE]（模块数据），与升级前行为一致。
+     */
+    const val KEY_PANEL_DATA_SOURCE = "panel_data_source_v1"
+    val DEFAULT_PANEL_DATA_SOURCE: PanelDataSource = PanelDataSource.ModuleData
 
     /** 横屏时小窗固定落在一侧；只在横屏生效，见 [LandscapeZoomSide]。 */
     const val KEY_ZOOM_LANDSCAPE_SIDE = "zoom_landscape_side_v1"
@@ -460,7 +471,7 @@ internal object ModulePreferences {
     /**
      * 滚动通知左侧图标：跟随系统 / 单色图标。
      *
-     * 单色走的是「系统增强 → 单色通知」同一套取图，但**不受它的开关影响**。
+     * 单色走的是「系统相关 → 单色通知」同一套取图，但**不受它的开关影响**。
      */
     const val KEY_STATUS_TICKER_ICON_MODE = "status_ticker_icon_mode_v1"
     /**

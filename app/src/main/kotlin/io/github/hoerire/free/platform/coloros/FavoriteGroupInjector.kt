@@ -315,6 +315,44 @@ internal object FavoriteGroupInjector {
         }
     }
 
+    /**
+     * 「系统原生」数据源：不注入收藏/最近，只按「面板过滤」名单剔除原厂列表里的应用。
+     *
+     * 名单为空或本次没有可剔除项时不触碰系统列表；返回 true 表示原地改写了 adapter，
+     * 调用方需要按可见性 requestNotify。
+     */
+    fun applyHiddenFilter(
+        adapter: Any,
+        context: android.content.Context? = null,
+        notify: Boolean = false,
+    ): Boolean {
+        try {
+            val panel = resolvePanel(context, allowResolve = false) ?: return false
+            val hidden = hiddenPackages()
+            if (hidden.isEmpty()) return false
+            val field = panel.adapter.dataField?.let { findFieldByName(adapter.javaClass, it.name) } ?: return false
+            @Suppress("UNCHECKED_CAST")
+            val current = field.get(adapter) as? List<*> ?: return false
+            val filtered = dropHidden(current, panel)
+            if (filtered.size == current.size) return false
+            @Suppress("UNCHECKED_CAST")
+            val mutable = current as? MutableList<Any?>
+            if (mutable != null) {
+                mutable.clear()
+                mutable.addAll(filtered)
+                if (notify) notifyAdapter(adapter, context)
+            } else {
+                field.set(adapter, filtered)
+                if (notify) notifyAdapter(adapter, context)
+            }
+            d { "system-native filter dropped=" + (current.size - filtered.size) }
+            return true
+        } catch (t: Throwable) {
+            d(t) { "system-native filter fail" }
+            return false
+        }
+    }
+
     private fun adapterItemCount(adapter: Any): Int? =
         runCatching { adapter.javaClass.getMethod("getItemCount").invoke(adapter) as? Int }.getOrNull()
 

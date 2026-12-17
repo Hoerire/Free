@@ -27,7 +27,6 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
-import java.util.Locale
 import io.github.hoerire.free.config.ModulePreferences
 
 /** 紧凑的 Material 通知面板：从气泡展开，也收回气泡里。 */
@@ -701,80 +700,12 @@ internal class NotificationPreviewView(
         handler.postDelayed(fluidCloudPollAction, 360L)
     }
 
-    /**
-     * ColorOS 的流体云实现随版本与插件而变。
-     * 它们都以可见的 SystemUI 视图存在，名字里带 capsule / fluid / seedling，
-     * 因此用它们的真实屏幕边界，而不是写死一个刘海
-     * 高度；隐藏或过小的辅助视图一律忽略。
-     */
+    /** 复用共享的流体云检测；排除本气泡窗口自身，避免误判。 */
     private fun findFluidCloudBounds(): Rect? {
         fluidCloudBounds.setEmpty()
-        try {
-            val globalClass = Class.forName("android.view.WindowManagerGlobal")
-            val getInstance = globalClass.getMethod("getInstance")
-            val getWindowViews = globalClass.getMethod("getWindowViews")
-            val global = getInstance.invoke(null)
-            val roots = if (global == null) null else getWindowViews.invoke(global)
-            if (roots !is List<*>) return null
-            for (root in roots) {
-                if (root !is View) continue
-                val found = findFluidCloudInView(root)
-                if (found != null && found.width() * found.height() >
-                    fluidCloudBounds.width() * fluidCloudBounds.height()
-                ) {
-                    fluidCloudBounds.set(found)
-                }
-            }
-        } catch (ignored: Throwable) {
-        }
-        return if (fluidCloudBounds.isEmpty) null else Rect(fluidCloudBounds)
-    }
-
-    private fun findFluidCloudInView(view: View?): Rect? {
-        if (view == null || view === this || view.visibility != View.VISIBLE ||
-            view.alpha < 0.05f || view.width <= 0 || view.height <= 0
-        ) {
-            return null
-        }
-        var own: Rect? = null
-        var identity = view.javaClass.name.lowercase(Locale.ROOT)
-        try {
-            val id = view.id
-            if (id != View.NO_ID && id != 0) {
-                val entry = resources.getResourceEntryName(id)
-                if (entry != null) identity += " " + entry.lowercase(Locale.ROOT)
-            }
-        } catch (ignored: Throwable) {
-        }
-        val tag = view.tag
-        if (tag != null) identity += " " + tag.toString().lowercase(Locale.ROOT)
-        val description = view.contentDescription
-        if (description != null) {
-            identity += " " + description.toString().lowercase(Locale.ROOT)
-        }
-        val capsuleName = identity.contains("fluid") || identity.contains("capsule") ||
-            identity.contains("seedling") || identity.contains("mini_capsule") ||
-            identity.contains("smartcapsule")
-        if (capsuleName && view.height <= dp(180f)) {
-            val location = IntArray(2)
-            view.getLocationOnScreen(location)
-            own = Rect(
-                location[0], location[1],
-                location[0] + view.width, location[1] + view.height,
-            )
-        }
-        if (view is ViewGroup) {
-            for (i in 0 until view.childCount) {
-                val child = findFluidCloudInView(view.getChildAt(i))
-                val best = own
-                if (child != null && (best == null ||
-                        child.width() * child.height() > best.width() * best.height())
-                ) {
-                    own = child
-                }
-            }
-        }
-        return own
+        val found = FluidCloudDetector.find(resources, exclude = this) ?: return null
+        fluidCloudBounds.set(found)
+        return Rect(found)
     }
 
     private fun applyAnchoredRect(

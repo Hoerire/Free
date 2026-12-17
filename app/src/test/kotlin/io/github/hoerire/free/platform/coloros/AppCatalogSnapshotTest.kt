@@ -41,6 +41,15 @@ class AppCatalogSnapshotTest {
     }
 
     @Test
+    fun `面板过滤名单变化会让目录失效`() {
+        val finished = prepared(defaults)
+        assertFalse(
+            "面板过滤影响自绘面板列表，名单变化必须重建",
+            finished.matches(defaults.copy(panelHiddenPackages = listOf("com.hidden.app"))),
+        )
+    }
+
+    @Test
     fun `只切换生效侧不需要重建目录`() {
         // 两组目录总是一起准备，换边只是决定这一侧取哪一份。
         val finished = prepared(defaults)

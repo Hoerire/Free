@@ -5,19 +5,17 @@ import android.util.Log
 /**
  * 模块日志出口。
  *
- * Hook 进程在安装时通过 [attach] 注入框架的日志实现，所有诊断日志随之写入
- * LSPosed 的 `/data/adb/lspd/log/modules_*.log`（设置里的「诊断模式」可在 LSPosed 中导出）。
- * 未注入（例如纯应用进程）时退回 android.util.Log。
+ * 不调用 LSPosed/框架的日志接口：应用进程在 [FreeApplication] 中通过 [attach] 注入
+ * 「logcat + 本地落盘」出口；Hook 进程不注入，退回 android.util.Log（logcat），
+ * 同时经 [LogMirror] 镜像到模块应用私有存储，供关于页直接导出，不依赖 root 或
+ * LSPosed 的受保护日志文件。
  *
- * 输出受 [VerboseLog] 控制：开关关闭时不产生诊断日志。
- * 安装阶段是个例外：成功项不逐条打印，由 [InstallReport] 汇总成一行数量；
- * 失败项始终带项目名与异常输出，不受开关影响。
- *
- * 仅在诊断模式开启时，每次真正 emit 的日志才同时交给 [LogMirror]：Hook 进程内镜像到
- * 模块应用私有存储，让用户在关于页直接导出，无需 root 读取 LSPosed 的受保护日志。
- * 关闭诊断模式时连 warn/安装汇总都不镜像，避免日常无谓的跨进程广播与文件写入。
+ * 输出受 [VerboseLog] 控制：开关关闭时不产生 debug/info 诊断日志，并且按 [LogPolicy]
+ * 不镜像、不落盘任何本地日志（连 WARN/安装失败也不保留）；仅诊断模式开启时完整采集。
+ * 安装阶段：成功项不逐条打印，由 [InstallReport] 汇总成一行数量。
  */
 internal object ModuleLog {
+    /** 仅由应用进程注入本地出口；Hook 进程不注入，日志退回 android.util.Log。 */
     @Volatile
     private var sink: ((priority: Int, code: String, throwable: Throwable?) -> Unit)? = null
 
@@ -77,10 +75,9 @@ internal object ModuleLog {
     }
 
     /**
-     * 转交框架日志级别的一步（INFO 算安装成功，WARN 及以上算失败并保留细节）。
+     * 安装/诊断日志按级别分流的一步（INFO 算安装成功，WARN 及以上算失败并保留细节）。
      *
-     * 安装器统一走这里而不是直接调 `module.log(...)`：后者会绕过「诊断模式」开关，
-     * 关闭诊断模式时只剩安装汇总与失败项。
+     * 安装器统一走这里：本地诊断日志只在「诊断模式」开启时采集，关闭时不落盘。
      */
     fun forward(priority: Int, code: String, throwable: Throwable? = null) {
         if (throwable != null || priority >= Log.WARN) {
@@ -115,7 +112,10 @@ internal object ModuleLog {
         emit(Log.WARN, code, throwable)
     }
 
-    /** 真正写入框架日志的出口；[InstallReport] 汇总也走这里，跳过开关与去重。 */
+    /**
+     * 跳过诊断开关与去重的出口；[InstallReport] 汇总与一次性诊断 dump 使用。
+     * 是否镜像/落盘仍由 [LogPolicy] 决定：仅诊断模式开启时记录，关闭时不落盘。
+     */
     internal fun raw(priority: Int, code: String, throwable: Throwable?) = emit(priority, code, throwable)
 
     private fun emit(priority: Int, code: String, throwable: Throwable?) {
@@ -125,7 +125,7 @@ internal object ModuleLog {
         } else {
             Log.println(priority, "Free", code + (throwable?.let { " | " + it } ?: ""))
         }
-        if (VerboseLog.enabled) {
+        if (LogPolicy.shouldStore(VerboseLog.enabled)) {
             try {
                 LogMirror.record(priority, code, throwable)
             } catch (_: Throwable) {

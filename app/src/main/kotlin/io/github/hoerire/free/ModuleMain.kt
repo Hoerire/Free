@@ -6,12 +6,16 @@ import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
 import io.github.hoerire.free.hook.LauncherHookInstaller
 import io.github.hoerire.free.hook.ProcessConfiguration
+import io.github.hoerire.free.hook.ScopeRestartInstaller
 import io.github.hoerire.free.hook.SettingsHookInstaller
 import io.github.hoerire.free.hook.SidebarHookInstaller
+import io.github.hoerire.free.hook.SystemUiAuxProcessHook
 import io.github.hoerire.free.platform.coloros.ColorOsSidebarTarget
 import io.github.hoerire.free.hook.SystemServerHookInstaller
 import io.github.hoerire.free.hook.SystemUiHookInstaller
 import io.github.hoerire.free.log.InstallReport
+import io.github.hoerire.free.log.LogMirror
+import io.github.hoerire.free.log.ModuleLog
 
 /** libxposed API 102 的入口点；手势、窗口与厂商接口各有专门实现，这里只做装配。 */
 class ModuleMain : XposedModule() {
@@ -27,6 +31,8 @@ class ModuleMain : XposedModule() {
             bail("MODULE_SKIPPED_UNEXPECTED_PROCESS_" + LogTag.of(param.processName), Log.DEBUG)
             return
         }
+        // 无 root 日志导出：开启本地镜像发送端；是否采集仍由诊断模式闸门控制。
+        LogMirror.enable(param.processName)
 
         val properties = getFrameworkProperties()
         if (properties and XposedInterface.PROP_CAP_REMOTE == 0L) {
@@ -38,13 +44,7 @@ class ModuleMain : XposedModule() {
             return
         }
 
-        // 所有作用域进程统一接管诊断日志出口。仅在 system_server 与侧边栏进程 attach 时，
-        // 其余进程的 ModuleLog 只写 logcat，排障时看不到记录。
-        io.github.hoerire.free.log.ModuleLog.attach { priority, code, throwable ->
-            log(priority, TAG, code, throwable)
-        }
-        // 无 root 日志导出：开启镜像，让 ModuleLog 已产出的日志转发到模块应用本地存储。
-        io.github.hoerire.free.log.LogMirror.enable(param.processName)
+        // 所有作用域进程统一走本地诊断日志：不再把日志写入 LSPosed 日志。
         io.github.hoerire.free.settings.ModuleRuntime.module = this
         io.github.hoerire.free.settings.HookRuntimeFlag.active = true
         io.github.hoerire.free.log.ModuleLog.debug("Free") {
@@ -52,10 +52,7 @@ class ModuleMain : XposedModule() {
         }
 
         try {
-            val processConfiguration =
-                ProcessConfiguration(
-                    log = { priority, code, throwable -> log(priority, TAG, code, throwable) },
-                )
+            val processConfiguration = ProcessConfiguration()
             val preferences =
                 getRemotePreferences(
                     io.github.hoerire.free.config.ModulePreferences.GROUP,
@@ -116,6 +113,7 @@ class ModuleMain : XposedModule() {
                     "_vlog" + settings.verboseLogEnabled +
                     "_pins" + settings.pinnedTargets.size +
                     "_bl" + settings.blacklistPackages.size +
+                    "_psrc" + settings.panelDataSource.storedValue +
                     // 「禁用浮窗」的条目数。
                     "_zx" + settings.zoomExcludedPackages.size +
                     // 按场景排除的条目总数（各场景相加）；为 0 即默认不排除。
@@ -195,31 +193,52 @@ class ModuleMain : XposedModule() {
     }
 
     override fun onHotReloading(param: XposedModuleInterface.HotReloadingParam): Boolean =
-        false.also { log(Log.WARN, TAG, "HOT_RELOAD_REJECTED_RESTART_REQUIRED") }
+        false.also { ModuleLog.warn("HOT_RELOAD_REJECTED_RESTART_REQUIRED") }
 
     private fun isExpectedProcess(param: XposedModuleInterface.ModuleLoadedParam): Boolean = when {
         param.isSystemServer -> true
         param.processName == PROCESS_SYSTEM_UI -> true
-        param.processName == PROCESS_LAUNCHER -> true
-        param.processName.startsWith(PROCESS_ZOOM_SETTINGS) -> true
-        else -> isSidebarProcess(param.processName)
+        // SystemUI 子进程：辅助 Activity 可能落在任意 SystemUI 子进程（ColorOS 禁用了
+        // :tuner 的 TunerActivity，实际入口在 :fgservices / :sweetsweetdesserts 等），
+        // 这些进程只装辅助重启桥，不装包级重启接收器，不会产生重复回执。
+        param.processName.startsWith(PROCESS_SYSTEM_UI + ":") -> true
+        // 其余作用域包（包括用户后来加进 LSPosed 作用域的任意应用）都装通用自重启接收器。
+        param.processName.isNotEmpty() -> true
+        else -> false
     }
 
-    /** 按进程类型只装一组 hook；返回值表示是否命中。 */
+    /** 按进程类型装 hook；未在已知组件列表里的作用域进程只装通用的作用域自重启接收器。 */
     private fun installFor(
         param: XposedModuleInterface.PackageReadyParam,
         settings: ProcessConfiguration,
-    ): Boolean =
-        when {
-            param.packageName == ColorOsSidebarTarget.PACKAGE_NAME && isSidebarProcess(processName) -> {
+    ): Boolean {
+        // 系统框架（system_server）是重启硬限制：绝不安装自重启接收器。
+        if (param.packageName == "android" || processName == "android") return false
+        val targetProcess = processName
+        if (param.packageName == PROCESS_SYSTEM_UI) {
+            if (targetProcess == PROCESS_SYSTEM_UI) {
+                SystemUiHookInstaller(this, settings).install(param.classLoader)
+                return true
+            }
+            if (
+                targetProcess != null &&
+                    targetProcess.startsWith(PROCESS_SYSTEM_UI + ":")
+            ) {
+                // 任意 SystemUI 子进程都可能承载辅助 Activity：只装轻量的辅助重启桥。
+                SystemUiAuxProcessHook(this, settings).install(param.classLoader)
+                return true
+            }
+            return true
+        }
+        // 除主 SystemUI 外的所有作用域进程：统一装通用自重启接收器。
+        runCatching { ScopeRestartInstaller(this, settings).install(param.classLoader) }
+            .onFailure { ModuleLog.warn("SCOPE_RESTART_INSTALL_FAILED", it) }
+        return when {
+            param.packageName == ColorOsSidebarTarget.PACKAGE_NAME && isSidebarProcess(targetProcess) -> {
                 SidebarHookInstaller(this, settings).install(param.classLoader, param.applicationInfo)
                 true
             }
-            param.packageName == PROCESS_SYSTEM_UI && processName == PROCESS_SYSTEM_UI -> {
-                SystemUiHookInstaller(this, settings).install(param.classLoader)
-                true
-            }
-            param.packageName == PROCESS_LAUNCHER && processName == PROCESS_LAUNCHER -> {
+            param.packageName == PROCESS_LAUNCHER && targetProcess == PROCESS_LAUNCHER -> {
                 LauncherHookInstaller(this, settings).install(param.classLoader, param.applicationInfo)
                 true
             }
@@ -229,8 +248,9 @@ class ModuleMain : XposedModule() {
                 SettingsHookInstaller(this, settings).install(param.classLoader)
                 true
             }
-            else -> false
+            else -> true
         }
+    }
 
     /**
      * 是否侧边栏应用的进程。
@@ -247,18 +267,17 @@ class ModuleMain : XposedModule() {
             )
 
     private fun bail(code: String, priority: Int) {
-        log(priority, TAG, code)
+        if (priority >= Log.WARN) ModuleLog.warn(code) else ModuleLog.forward(priority, code)
         detach()
     }
 
     private fun disableForConfigurationFailure(reason: String, cause: RuntimeException) {
         configuration = null
-        log(Log.ERROR, TAG, reason, cause)
+        ModuleLog.warn(reason, cause)
         detach()
     }
 
     private companion object {
-        const val TAG = "Free"
         const val PROCESS_SYSTEM_UI = "com.android.systemui"
         const val PROCESS_LAUNCHER = "com.android.launcher"
 

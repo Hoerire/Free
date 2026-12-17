@@ -83,28 +83,9 @@ internal class ColorOsEntryCatalog(
             launchClone(target, beforeLaunch)
             return
         }
-        // 少数工具启动的是 OEM 前台服务，只能代发（见 ServiceToolStarter 的说明）。
-        if (target.kind == PinnedTarget.Kind.Tool && ServiceToolStarter.handles(target.alias)) {
-            handler.post {
-                val allowed = try {
-                    beforeLaunch()
-                } catch (caught: RuntimeException) {
-                    log(Log.WARN, "ENTRY_LAUNCH_GUARD_FAILED_" + target.alias, caught)
-                    false
-                }
-                if (!allowed) {
-                    log(Log.WARN, "ENTRY_LAUNCH_GUARD_BLOCKED_" + target.alias, null)
-                    return@post
-                }
-                val started = ServiceToolStarter.launch(context, target.alias)
-                if (started) {
-                    debug("ENTRY_HANDLE_OK_" + target.alias + "_service")
-                } else {
-                    log(Log.WARN, "ENTRY_HANDLE_FAILED_" + target.alias + "_service", null)
-                }
-            }
-            return
-        }
+        // 所有工具（Activity / 前台服务 / 普通服务）都走原厂 handle()：
+        // 其中的启动调用由 ToolLaunchSystemServerHook / SidebarAppPlatformHook 统一截获，
+        // 补全冷启动契约后从 system_server 代发，不再按 alias 维护特例。
         awaitGuard(target, beforeLaunch, GUARD_ATTEMPTS)
     }
 

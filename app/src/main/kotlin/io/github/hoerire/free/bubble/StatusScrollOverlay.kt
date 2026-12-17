@@ -43,7 +43,12 @@ private const val HOST_RELAYOUT_RESTART_MS = 320L
 /** 滚动通知的默认停留时长：短文本整条显示这么久；长文本滚完后也至少停到这么久。 */
 private const val STATUS_TICKER_DWELL_MS = 5_000L
 
-/** 图标位图的栅格分辨率（绘制时会缩到行高，取大一点保证清晰）。 */
+/**
+ * 图标位图的最终栅格分辨率（绘制时会缩到行高）。
+ *
+ * 单色模式由 NotificationIconMonoHook.renderMonoIcon 内部先做 3× 超采样再预乘 alpha
+ * 方框下采样到这个尺寸，与状态栏通知图标共用同一条渲染/抗锯齿链路。
+ */
 private const val ICON_RASTER_PX = 72
 
 /** 应用图标在滚动条里的圆角比例（相对图标边长，接近自适应图标的 22%）。 */
@@ -1337,19 +1342,30 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         ticker.animate().alpha(1f).setDuration(170L).start()
         handler.removeCallbacks(removeAction)
         // 起滚等淡入结束：挂载、藏邻居、首帧按需测量都落在这 170ms 里。
-        if (HorizontalTickerMotion.shouldScroll(measuredTextWidth, contentWidth.toFloat())) {
+        val longText = HorizontalTickerMotion.shouldScroll(measuredTextWidth, contentWidth.toFloat())
+        val fluidCovered = !longText && fluidCoveredByCloud()
+        if (HorizontalTickerMotion.shouldScroll(measuredTextWidth, contentWidth.toFloat(), fluidCovered)) {
+            if (fluidCovered) {
+                ModuleLog.debug("BubbleNotify") {
+                    "STATUS_TICKER_FLUID_CLOUD_FORCE_SCROLL textW=" + measuredTextWidth.toInt() +
+                        " contentW=" + contentWidth
+                }
+            }
             scheduleScrollStart()
         } else {
             // 短通知没有滚动结束回调，需要单独安排可见时长和移除。
-            handler.postDelayed(removeAction, dwellMillis)
+            scheduleShortDwell()
         }
         scheduleOverlayKeepAlive()
     }
 
     /**
-     * 图标 → 位图：单色模式走 [NotificationIconMonoHook] 的取图，其余情况直接铺满。
+     * 图标 → 位图：单色模式走 [NotificationIconMonoHook.renderMonoIcon]（与状态栏通知图标
+     * onView 完全同一入口：应用图标唯一来源、包名适配、方块拦截、3× 超采样 + 预乘下采样），
+     * 其余（跟随系统）直接栅格化通知自带图标，保持样式开关语义不变。
      *
-     * 单色取图与「单色通知」的开关无关：那边关掉，这里照样出单色。
+     * 单色取图与「单色通知」的开关无关：那边关掉，这里照样出单色；图标槽的栅格尺寸、
+     * 前景色（时钟/滚动条前景色）与布局仍由滚动通知自己决定。
      * 取图失败（例如 SystemUI 里没有实例）就退回原图，不让滚动条因为一个图标空掉。
      */
     private fun bitmapForIcon(drawable: Drawable, mode: StatusTickerIconMode, pkg: String?): Bitmap {
@@ -1617,7 +1633,76 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         handler.postDelayed(scrollStartAction, SCROLL_START_DELAY_MS)
     }
 
-    /** 文本超出可视宽度才滚；短文本保持左对齐静态显示。 */
+    /** 短文本不滚动时只停留 [dwellMillis] 就收起。 */
+    private fun scheduleShortDwell() {
+        handler.removeCallbacks(removeAction)
+        handler.postDelayed(removeAction, dwellMillis)
+    }
+
+    /** 文本超出可视宽度，或被流体云胶囊盖住时滚动；否则保持左对齐静态显示。 */
+    private fun shouldTickerScroll(): Boolean {
+        if (HorizontalTickerMotion.shouldScroll(measuredTextWidth, contentWidth.toFloat())) {
+            return true
+        }
+        return HorizontalTickerMotion.shouldScroll(
+            measuredTextWidth,
+            contentWidth.toFloat(),
+            fluidCoveredByCloud(),
+        )
+    }
+
+    /**
+     * 流体云（胶囊/实时活动）当前是否真的盖住短消息文字区域。
+     *
+     * 只看同一条状态栏窗口里的真实可见胶囊，并且只和短消息静态文字实际绘制区域
+     * （左对齐的 icon/文字段）比较：滚动条视口右半延伸到屏幕中点的空白区不算，
+     * 所以胶囊在视口右侧但没碰到文字时，短消息仍保持按长度自适应不滚动。
+     *
+     * 只在起滚判定/重排时调用，不在逐帧路径里做 WindowManagerGlobal 扫描。
+     */
+    private fun fluidCoveredByCloud(): Boolean {
+        val currentHost = host ?: return false
+        if (!overlayAttached) return false
+        val cloud = runCatching {
+            FluidCloudDetector.find(
+                resources,
+                exclude = this,
+                windowRoot = currentHost.rootView,
+            )
+        }.getOrNull() ?: return false
+        val textWidth = ticker.textWidth
+        if (textWidth <= 0f) return false
+        val hostLocation = IntArray(2)
+        currentHost.getLocationOnScreen(hostLocation)
+        val tickerLeft = hostLocation[0] + left
+        val tickerTop = hostLocation[1] + top
+        val textStartOffset = ticker.paddingLeft + ticker.iconSlot()
+        val covered = StatusTickerBounds.coversShortText(
+            tickerScreenLeft = tickerLeft,
+            tickerScreenTop = tickerTop,
+            tickerScreenHeight = viewportHeight,
+            textStartOffset = textStartOffset,
+            textWidth = textWidth,
+            cloudLeft = cloud.left,
+            cloudTop = cloud.top,
+            cloudRight = cloud.right,
+            cloudBottom = cloud.bottom,
+        )
+        if (covered) {
+            val textLeft = tickerLeft + textStartOffset
+            ModuleLog.debug("BubbleNotify") {
+                "STATUS_TICKER_FLUID_CLOUD_OVERLAP textL=" + textLeft +
+                    " textR=" + (textLeft + kotlin.math.ceil(textWidth.toDouble()).toInt()) +
+                    " top=" + tickerTop +
+                    " bottom=" + (tickerTop + viewportHeight) +
+                    " cloud=" + cloud.left + "," + cloud.top + "," +
+                    cloud.right + "," + cloud.bottom
+            }
+        }
+        return covered
+    }
+
+    /** 文本超出可视宽度才滚；短文本保持左对齐静态显示（流体云遮挡时除外）。 */
     private fun startOrContinueScroll() {
         if (!hasText || fullText.isEmpty()) {
             stopScroll()
@@ -1628,9 +1713,10 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             stopScroll()
             return
         }
-        if (!HorizontalTickerMotion.shouldScroll(measuredTextWidth, contentWidth.toFloat())) {
+        if (!shouldTickerScroll()) {
             stopScroll()
             ticker.offsetX = 0f
+            scheduleShortDwell()
             return
         }
         if (!scrollActive) {

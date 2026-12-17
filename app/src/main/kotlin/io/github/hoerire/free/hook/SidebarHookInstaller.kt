@@ -18,6 +18,8 @@ import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.platform.coloros.ColorOsAllAppsEndpoint
 import io.github.hoerire.free.platform.coloros.ColorOsSidebarTarget
 import io.github.hoerire.free.platform.coloros.ColorOsSidebarVisualTarget
+import io.github.hoerire.free.platform.coloros.ToolLaunchPolicy
+import io.github.hoerire.free.platform.coloros.ToolLaunchRelay
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
@@ -30,82 +32,169 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
 
     @Volatile
     private var visualTarget: ColorOsSidebarVisualTarget? = null
+    /** 异步能力解析是否已有结果（成功或确定失败）；false 表示仍可等待。 */
+    @Volatile
+    private var visualTargetSettled = false
     private val resolutionStarted = AtomicBoolean(false)
 
     /**
-     * 识屏工具的原生点击改由 system_server 代发。
+     * 工具区统一启动抓取（侧边栏进程）。
      *
-     * 识屏工具的处理方法会对 `com.coloros.colordirectservice` 调 `startForegroundService`；
-     * 侧边栏进程处于后台时这次启动被系统拒绝（ActivityManager: "Background start not allowed"），
-     * 表现为点了没反应。这里拦下它，改发一条广播，由 system_server（uid 1000，不受该限制）
-     * 代发同一个 Intent。
+     * 截住工具 handle() 发出的所有 Context 启动调用（Activity / 前台服务 / 普通服务），
+     * 把原始 Intent 交给 system_server 的 [ToolLaunchDispatcher] 统一补丁、代发；
+     * 不再按工具类名或 alias 维护白名单。AppPlatformUtils.m(Intent) 在侧边栏进程里
+     * 走的是 Epona/OplusActivityManager（不经过 ContextImpl），单独挂同一个转发。
      *
-     * 工具类与处理方法都由 SidebarAutoMap 结构解析：AbsTool 子类中处理体含识屏协议串的唯一类，
-     * 以及 AbsTool 上被子类高频覆盖的无参 void 方法。取不到坐标时按 0 传。
+     * 只处理包名为侧边栏的 Context、排除自引用和中继自身；无可用 Context 或发送失败时
+     * 全部 proceed 原厂路径。模块关闭时完全不接管。
      */
-    private fun installScreenIdentifyRedirect(loader: ClassLoader, auto: SidebarAutoMapResult?) {
-        // 该机型没有这个工具条目时不需要接管。
-        val resolved = auto ?: return
-        val toolName = resolved.screenIdentifyToolClass?.let { panelClassName(it) } ?: return
-        val toolClass = runCatching { loader.loadClass(toolName) }.getOrNull() ?: return
-        val handleName = resolved.handle ?: return
-        val handle =
-            runCatching { toolClass.getDeclaredMethod(handleName).apply { isAccessible = true } }
-                .getOrNull()
-                ?: toolClass.declaredMethods.firstOrNull { m ->
-                    m.name == handleName && m.parameterCount == 0
-                }?.apply { isAccessible = true }
-                ?: return
-        module
-            .hook(handle)
-            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-            .setId("free.sidebar.screen_identify")
-            .intercept { hookCall ->
-                // 没有任何入口能打开「更多」面板时，走侧边栏自己的启动逻辑，不接管。
-                // 底角关闭但返回手势（含桌面支持）还开着时，面板仍可能把识屏工具摆出来，必须接管。
-                if (!configuration.snapshot.morePanelTriggerActive) return@intercept hookCall.proceed()
-                val sent = runCatching {
-                    val service = hookCall.thisObject
-                    val context = readContext(service, auto)
-                    // 必须开启身份共享：系统侧的 receiver 要靠 getSentFromPackage/getSentFromUid
-                    // 核对发起者；普通 sendBroadcast 这两项是 null/-1，会被当作伪造请求丢掉。
-                    context?.sendBroadcast(
-                        Intent(io.github.hoerire.free.platform.coloros.ScreenIdentifyStarter.REQUEST_ACTION)
-                            .setPackage("android")
-                            .putExtra("first_point_down_x", 0f)
-                            .putExtra("first_point_down_y", 0f),
-                        null,
-                        android.app.BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle(),
-                    ) != null
-                }.getOrDefault(false)
-                if (sent) {
-                    log(Log.DEBUG, "SIDEBAR_SCREEN_IDENTIFY_REDIRECTED", null)
-                    null
-                } else {
-                    hookCall.proceed()
-                }
-            }
-    }
-
-    /** 从工具实例上取 Context：字段名来自 SidebarAutoMap 解析的 AbsTool Context 字段。 */
-    private fun readContext(
-        instance: Any?,
-        auto: SidebarAutoMapResult?,
-    ): android.content.Context? {
-        if (instance == null) return null
-        val fieldName = auto?.absToolContextField ?: return null
-        var type: Class<*>? = instance.javaClass
-        while (type != null) {
-            val field = runCatching { type!!.getDeclaredField(fieldName) }.getOrNull()
-            if (field != null) {
-                field.apply { isAccessible = true }
-                return runCatching { field.get(instance) as? android.content.Context }.getOrNull()
-            }
-            type = type.superclass
+    private fun installToolLaunchRelay(loader: ClassLoader, auto: SidebarAutoMapResult?) {
+        var installed = 0
+        val contextImpl =
+            runCatching { Class.forName("android.app.ContextImpl") }.getOrNull()
+        if (contextImpl != null) {
+            installed += hookSidebarContextMethod(
+                contextImpl,
+                "startForegroundService",
+                ToolLaunchPolicy.Kind.FOREGROUND_SERVICE,
+            )
+            installed += hookSidebarContextMethod(contextImpl, "startService", ToolLaunchPolicy.Kind.SERVICE)
+            installed += hookSidebarContextMethod(contextImpl, "startActivity", ToolLaunchPolicy.Kind.ACTIVITY)
+            installed += hookSidebarContextMethod(
+                contextImpl,
+                "startActivity",
+                ToolLaunchPolicy.Kind.ACTIVITY,
+                android.os.Bundle::class.java,
+            )
+        } else {
+            log(Log.WARN, "SIDEBAR_TOOL_LAUNCH_CONTEXT_IMPL_UNAVAILABLE", null)
         }
-        return null
+        installed += hookSidebarAppPlatform(loader, auto)
+        if (installed > 0) {
+            log(Log.INFO, "SIDEBAR_TOOL_LAUNCH_RELAY_INSTALLED_" + installed, null)
+        } else {
+            log(Log.WARN, "SIDEBAR_TOOL_LAUNCH_RELAY_NONE", null)
+        }
     }
 
+    private fun hookSidebarContextMethod(
+        contextImpl: Class<*>,
+        methodName: String,
+        kind: ToolLaunchPolicy.Kind,
+        vararg extraParams: Class<*>,
+    ): Int {
+        val params = arrayOf<Class<*>>(Intent::class.java) + extraParams
+        val method =
+            runCatching { contextImpl.getDeclaredMethod(methodName, *params) }.getOrNull() ?: run {
+                log(Log.WARN, "SIDEBAR_TOOL_LAUNCH_METHOD_MISSING_" + methodName + "_" + params.size, null)
+                return 0
+            }
+        return runCatching {
+            module
+                .hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId("free.sidebar.tool_launch." + methodName + "." + params.size)
+                .intercept { hookCall ->
+                    if (!configuration.snapshot.morePanelBridgeActive) {
+                        return@intercept hookCall.proceed()
+                    }
+                    val context = hookCall.thisObject as? android.content.Context
+                    val intent = hookCall.getArg(0) as? Intent
+                    if (context == null ||
+                        intent == null ||
+                        !ToolLaunchPolicy.isToolContextPackage(context.packageName)
+                    ) {
+                        return@intercept hookCall.proceed()
+                    }
+                    val facts = ToolLaunchRelay.facts(intent, kind)
+                    if (!ToolLaunchPolicy.shouldCapture(facts)) {
+                        return@intercept hookCall.proceed()
+                    }
+                    val code = relayLabel(facts)
+                    if (ToolLaunchRelay.relayFromSidebar(context, kind, intent, code)) {
+                        null
+                    } else {
+                        hookCall.proceed()
+                    }
+                }
+            1
+        }.getOrElse {
+            log(Log.WARN, "SIDEBAR_TOOL_LAUNCH_HOOK_FAILED_" + methodName, it)
+            0
+        }
+    }
+
+    /** 侧边栏进程里 AppPlatformUtils.m(Intent) 走 Epona，不经过 ContextImpl，单独挂同一个转发。 */
+    private fun hookSidebarAppPlatform(loader: ClassLoader, auto: SidebarAutoMapResult?): Int {
+        val resolved = auto ?: return 0
+        val platformName = resolved.appPlatformClass?.let { panelClassName(it) } ?: return 0
+        val launchName = resolved.appPlatformLaunch ?: return 0
+        val platformClass = runCatching { loader.loadClass(platformName) }.getOrNull() ?: return 0
+        val method =
+            runCatching { platformClass.getDeclaredMethod(launchName, Intent::class.java) }
+                .getOrNull()
+                ?: platformClass.declaredMethods.firstOrNull { m ->
+                    m.name == launchName && m.parameterCount == 1 &&
+                        m.parameterTypes[0] == Intent::class.java
+                }
+                ?: return 0
+        method.apply { isAccessible = true }
+        return runCatching {
+            module
+                .hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId("free.sidebar.tool_launch.appplatform")
+                .intercept { hookCall ->
+                    if (!configuration.snapshot.morePanelBridgeActive) {
+                        return@intercept hookCall.proceed()
+                    }
+                    val intent = hookCall.getArg(0) as? Intent
+                    if (intent == null) return@intercept hookCall.proceed()
+                    val facts = ToolLaunchRelay.facts(intent, ToolLaunchPolicy.Kind.ACTIVITY)
+                    if (!ToolLaunchPolicy.shouldCapture(facts)) return@intercept hookCall.proceed()
+                    val context = relayContext() ?: return@intercept hookCall.proceed()
+                    val code = relayLabel(facts)
+                    if (ToolLaunchRelay.relayFromSidebar(
+                            context,
+                            ToolLaunchPolicy.Kind.ACTIVITY,
+                            intent,
+                            code,
+                        )
+                    ) {
+                        null
+                    } else {
+                        hookCall.proceed()
+                    }
+                }
+            1
+        }.getOrElse {
+            log(Log.WARN, "SIDEBAR_TOOL_LAUNCH_APP_PLATFORM_FAILED", it)
+            0
+        }
+    }
+
+    private fun relayLabel(facts: ToolLaunchPolicy.Facts): String =
+        (facts.effectiveTarget ?: "implicit") + "_" + (facts.action?.substringAfterLast('.') ?: "-")
+
+    @Volatile
+    private var hostContext: android.content.Context? = null
+
+    private fun rememberContext(context: android.content.Context?) {
+        if (context == null) return
+        if (hostContext == null) hostContext = context.applicationContext ?: context
+    }
+
+    private fun relayContext(): android.content.Context? {
+        hostContext?.let { return it }
+        val current =
+            runCatching {
+                Class.forName("android.app.ActivityThread")
+                    .getMethod("currentApplication")
+                    .invoke(null) as? android.content.Context
+            }.getOrNull()
+        rememberContext(current)
+        return hostContext
+    }
     /**
      * 找面板状态回调：只按 PanelAutoMap 结构解析出的候选方法名顺序尝试，且参数类型必须匹配解析出的状态类；
      * 全部失败返回 null（由调用方跳过该 hook 并记录告警）。
@@ -175,10 +264,6 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
             .take(700)
 
     fun install(loader: ClassLoader, applicationInfo: ApplicationInfo) {
-        // 面板进程的诊断日志统一走框架日志，落到 /data/adb/lspd/log/modules_*.log。
-        io.github.hoerire.free.log.ModuleLog.attach { priority, code, throwable ->
-            module.log(priority, "Free", code, throwable)
-        }
         // 侧边栏进程启动时解析一次 APK dex；解析失败返回 null，各入口按能力缺失降级。
         val auto = runCatching {
             val paths = ArrayList<String>()
@@ -247,6 +332,7 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { hookCall ->
                     val proceeded = hookCall.proceed()
                     val boundService = hookCall.thisObject as? Service
+                    rememberContext(boundService)
                     val boundIntent = hookCall.getArg(0) as? Intent
                     // 第一次被本模块的 action 绑定时补齐设置通道：install() 时
                     // ActivityThread.currentApplication() 常为 null，拿不到 Context。
@@ -273,7 +359,15 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
                                 io.github.hoerire.free.platform.coloros.FavoriteGroupInjector
                                     .bindSettings { configuration.snapshot }
                                 endpoint = ColorOsAllAppsEndpoint(
-                                    boundService, loader, configuration, { visualTarget }, ::log, auto,
+                                    boundService,
+                                    loader,
+                                    configuration,
+                                    { visualTarget },
+                                    // 冷启动时视觉目标还在后台解析：让 PREPARE 在期限内等待，
+                                    // 不要立刻判失败退回自绘面板；解析确定失败后才快速回退。
+                                    { !visualTargetSettled && visualTarget == null },
+                                    ::log,
+                                    auto,
                                 )
                             } else {
                                 log(
@@ -367,9 +461,16 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
                     .invoke(null) as? android.content.Context
                 if (app != null) installSettingsSync(app)
             }.onFailure { log(Log.WARN, "SIDEBAR_SETTINGS_SYNC_INSTALL_FAILED", it) }
-            // 识屏：把原生工具处理方法的启动改由 system_server 代发，缺这个工具条目的机型自动跳过。
-            runCatching { installScreenIdentifyRedirect(loader, auto) }
-                .onFailure { log(Log.WARN, "SCREEN_IDENTIFY_REDIRECT_FAILED", it) }
+            // 工具区统一启动抓取：所有工具的 Context / AppPlatformUtils 启动都转 system_server 代发。
+            rememberContext(
+                runCatching {
+                    Class.forName("android.app.ActivityThread")
+                        .getMethod("currentApplication")
+                        .invoke(null) as? android.content.Context
+                }.getOrNull(),
+            )
+            runCatching { installToolLaunchRelay(loader, auto) }
+                .onFailure { log(Log.WARN, "SIDEBAR_TOOL_LAUNCH_RELAY_FAILED", it) }
             // 「更多」面板里的工具（付款码、扫一扫这类）保持系统行为：原样交给系统 uid 代发，
             // 不由模块改成小窗。
             resolveVisualTarget(loader, applicationInfo)
@@ -393,6 +494,7 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
      * 直接覆盖内存快照即可。
      */
     private fun installSettingsSync(context: android.content.Context) {
+        rememberContext(context)
         val receiver =
             object : android.content.BroadcastReceiver() {
                 override fun onReceive(receiverContext: android.content.Context?, intent: android.content.Intent?) {
@@ -445,6 +547,7 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
         }
         val deadline = Runnable {
             if (settled.compareAndSet(false, true)) {
+                visualTargetSettled = true
                 worker.shutdownNow()
                 log(Log.WARN, "SIDEBAR_DEX_RESOLUTION_TIMEOUT", null)
             }
@@ -476,7 +579,11 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
                     handler.removeCallbacks(deadline)
                     if (resolved != null) {
                         visualTarget = resolved
+                        visualTargetSettled = true
                         log(Log.INFO, "SIDEBAR_DEX_TARGET_READY", null)
+                    } else {
+                        visualTargetSettled = true
+                        log(Log.WARN, "SIDEBAR_DEX_TARGET_UNAVAILABLE", null)
                     }
                 }
             }

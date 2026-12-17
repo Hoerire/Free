@@ -42,8 +42,11 @@ internal class StatusTickerController(
 
     private val panelListener: (Boolean) -> Unit = { expanded -> onPanelExpansion(expanded) }
 
-    /** 已经滚过一次的常驻通知（key → 已显示），避免每秒刷新反复滚。 */
-    private val persistentScrolled = HashSet<String>()
+    /**
+     * 常驻/音乐通知的重复控制：常驻非音乐同 key 只滚一次；音乐通知按曲目
+     * 内容指纹允许切歌时再滚一次，同曲进度刷新不重复滚动。
+     */
+    private val repeatGate = StatusTickerRepeatGate()
 
     /**
      * 常驻通知：ONGOING、NO_CLEAR（ColorOS 的"不可清除"）、前台服务三种都算。
@@ -54,6 +57,31 @@ internal class StatusTickerController(
         val flags = sbn.notification?.flags ?: 0
         return (flags and (FLAG_NO_CLEAR or FLAG_FOREGROUND_SERVICE)) != 0
     }
+
+    /**
+     * 音乐播放器通知识别（系统语义优先，包名兜底）。
+     *
+     * SystemUI 里能拿到的 Notification 字段：category=transport、extras 的
+     * MediaStyle 模板与 mediaSession token。识别不出时返回 false，不影响普通通知。
+     */
+    private fun isMusic(sbn: StatusBarNotification): Boolean {
+        val notification = sbn.notification ?: return false
+        val extras = runCatching { notification.extras }.getOrNull()
+        val template = runCatching { extras?.getString("android.template") }.getOrNull()
+        val hasMediaSession =
+            runCatching { extras?.containsKey("android.mediaSession") == true }.getOrDefault(false)
+        val category = runCatching { notification.category }.getOrNull()
+        return MusicNotificationPolicy.isMusic(
+            packageName = sbn.packageName,
+            category = category,
+            template = template,
+            hasMediaSession = hasMediaSession,
+        )
+    }
+
+    /** 音乐切歌指纹：标题 + 正文（不含进度/播放状态，避免同曲刷新触发滚动）。 */
+    private fun musicContentKey(payload: BubblePayload): String =
+        payload.title.trim() + "\u0000" + payload.body.trim()
     private var scannerAttempts = 0
     private val scanAction = Runnable { scanRoots() }
 
@@ -90,21 +118,6 @@ internal class StatusTickerController(
             return
         }
         val packageName = sbn.packageName ?: return
-        // 常驻/不可清除的通知（音乐、加速器、下载）会每秒刷新进度，滚完一轮又一轮。
-        // 同一条常驻通知只滚一次，之后的更新一律忽略。
-        if (isPersistent(sbn)) {
-            val mark = sbn.key ?: (packageName + "#" + sbn.id)
-            val firstTime =
-                synchronized(persistentScrolled) {
-                    val added = persistentScrolled.add(mark)
-                    if (persistentScrolled.size > 128) persistentScrolled.clear()
-                    added
-                }
-            if (!firstTime) {
-                logger("STATUS_TICKER_SKIP_PERSISTENT_REPEAT", null)
-                return
-            }
-        }
         // 过滤列表：表内应用的通知不进滚动。判定放在拼文案之前，过滤掉的连文字都不用拼。
         val identity = BubbleIdentity(packageName, sbn.userId, sbn.key)
         if (!config.statusScrollAccepts(identity)) {
@@ -114,10 +127,25 @@ internal class StatusTickerController(
         if (previewGate.blocks(identity)) return
         val text = buildText(payload)
         if (text.isBlank()) return
+        val music = isMusic(sbn)
+        val persistent = isPersistent(sbn)
+        // 常驻/不可清除的通知（加速器、下载等）会每秒刷新进度，滚完一轮又一轮；
+        // 同一条常驻通知只滚一次。音乐播放器例外：切歌时同一条通知 key 更新标题/
+        // 正文，按曲目内容指纹允许再滚一次，同曲的进度/状态刷新仍跳过。
+        if (persistent || music) {
+            val mark = sbn.key ?: (packageName + "#" + sbn.id)
+            val contentKey = if (music) musicContentKey(payload) else ""
+            if (!repeatGate.allow(mark, persistent, music, contentKey)) {
+                logger("STATUS_TICKER_SKIP_PERSISTENT_REPEAT", null)
+                return
+            }
+        }
         val icon = payload.icon
         // 同一条通知的更新不打断；正在滚另一条时排队，让当前这一轮先走完。
+        // 音乐切歌是同一 key 的新曲目，也需要排队替换当前一轮。
         if (overlay?.isShowing() == true) {
-            if (sbn.key != null && sbn.key == tickingKey) return
+            val sameKey = sbn.key != null && sbn.key == tickingKey
+            if (sameKey && !music) return
             pending =
                 PendingTicker(
                     identity,

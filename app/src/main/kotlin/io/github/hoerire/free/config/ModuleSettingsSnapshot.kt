@@ -113,6 +113,8 @@ internal data class ModuleSettingsSnapshot(
      * [zoomExcludedPackages]（禁用浮窗）是三条互不相干的语义。
      */
     val panelHiddenPackages: List<String> = emptyList(),
+    /** 「更多」面板的数据来源：系统原生 / 模块数据（默认模块数据）。 */
+    val panelDataSource: PanelDataSource = ModulePreferences.DEFAULT_PANEL_DATA_SOURCE,
     /** 贴边挂机：收成贴边浮标后保持应用继续运行。 */
     val floatKeepAlive: Boolean = ModulePreferences.DEFAULT_FLOAT_KEEP_ALIVE,
     /** 贴边白条：浮标收起时显示为白色竖条；只换外观，展开与打开仍用系统逻辑。 */
@@ -468,6 +470,10 @@ internal data class ModuleSettingsSnapshot(
             .putString(
                 ModulePreferences.KEY_PANEL_HIDDEN_PACKAGES,
                 ModulePreferences.encodePackages(panelHiddenPackages),
+            )
+            .putInt(
+                ModulePreferences.KEY_PANEL_DATA_SOURCE,
+                panelDataSource.storedValue,
             )
             .putString(
                 ModulePreferences.KEY_AUTO_DOCK_PACKAGES,
@@ -967,6 +973,12 @@ internal data class ModuleSettingsSnapshot(
                 ),
                 panelHiddenPackages = ModulePreferences.decodePackages(
                     preferences.getString(ModulePreferences.KEY_PANEL_HIDDEN_PACKAGES, null),
+                ),
+                panelDataSource = PanelDataSource.fromStoredValue(
+                    preferences.getInt(
+                        ModulePreferences.KEY_PANEL_DATA_SOURCE,
+                        ModulePreferences.DEFAULT_PANEL_DATA_SOURCE.storedValue,
+                    ),
                 ),
                 autoDockPackages = ModulePreferences.decodePackages(
                     preferences.getString(ModulePreferences.KEY_AUTO_DOCK_PACKAGES, null),

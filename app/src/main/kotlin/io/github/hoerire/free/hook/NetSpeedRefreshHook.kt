@@ -13,7 +13,7 @@ import java.lang.reflect.Method
 import java.util.WeakHashMap
 
 /**
- * 网速刷新（系统增强）。
+ * 网速刷新（系统相关）。
  *
  * 原厂网速不准的根因是「只压短了重发间隔，没改差分窗口」：分母忽大忽小，
  * 瞬时抖动被放大，实测 1.2 KB/s 会显示成 7.00。这里不改原厂定时器，

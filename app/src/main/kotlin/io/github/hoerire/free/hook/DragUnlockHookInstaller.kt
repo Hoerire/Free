@@ -8,7 +8,7 @@ import io.github.hoerire.free.log.VerboseLog
 /**
  * 内容拖拽：解除内容传送门的长按拖拽准入限制。
  *
- * 由「系统增强 → 内容拖拽」的应用名单控制（**默认关闭**）：只有名单里的包会被改写，
+ * 由「系统相关 → 内容拖拽」的应用名单控制（**默认关闭**）：只有名单里的包会被改写，
  * 其余应用保持原厂规则。全局补白名单会随 provider 数放大 binder 载荷，部分机型/应用
  * 在 bind 阶段直接崩，因此改成按应用生效。
  *
@@ -72,8 +72,8 @@ internal class DragUnlockHookInstaller(
         if (installed == 0) {
             ModuleLog.warn("DRAG_UNLOCK_NO_METHOD")
         } else {
-            // 唯一一条常开日志：hook 注入成功。诊断模式关闭时其余诊断全部静默，
-            // 这条走框架日志出口（不经 ModuleLog 的开关），用于确认注入发生过。
+            // hook 注入成功：纳入安装汇总（诊断模式开启时也会逐条记录），
+            // 不再直接写 LSPosed 日志。
             ModuleLog.install("DRAG_UNLOCK_INSTALLED_" + installed)
         }
     }

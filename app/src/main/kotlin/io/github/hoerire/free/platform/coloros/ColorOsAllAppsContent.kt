@@ -8,6 +8,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.core.view.isNotEmpty
+import io.github.hoerire.free.config.PanelDataSource
 import io.github.hoerire.free.apps.PanelField
 import io.github.hoerire.free.apps.PanelSymbol
 import io.github.hoerire.free.apps.SidebarAutoMapResult
@@ -24,6 +25,7 @@ internal class ColorOsAllAppsContent(
     private val loader: ClassLoader,
     target: ColorOsSidebarVisualTarget,
     private val auto: SidebarAutoMapResult?,
+    private val panelDataSourceProvider: () -> PanelDataSource = { PanelDataSource.ModuleData },
 ) {
     private val panel = requireNotNull(auto?.panel) { "PANEL_AUTOMAP_UNAVAILABLE" }
     private val classes = panel.classes
@@ -50,6 +52,8 @@ internal class ColorOsAllAppsContent(
     private val gap = target.panelGap
     private val sidebarBlur = ColorOsSidebarBlur(target.blur)
     private val shadow = target.shadow
+    // 数据来源在本次面板创建时定死：面板打开期间不随设置广播来回切换数据源。
+    private val dataSource: PanelDataSource = panelDataSourceProvider()
 
     // Service 用平台默认主题创建；原厂内容依赖 App 的配置与主题包装，不能直接把 Service 传进去。
     private val context = themedContext()
@@ -739,19 +743,27 @@ internal class ColorOsAllAppsContent(
         panelLog(
             "PANEL_BIND " + adapter.javaClass.simpleName +
                 " count=" + runCatching { adapter.javaClass.getMethod("getItemCount").invoke(adapter) }.getOrNull() +
-                " data=" + (adapterData(adapter)?.size ?: -1),
+                " data=" + (adapterData(adapter)?.size ?: -1) +
+                " source=" + dataSource.name,
         )
-        // 算完就地回写后由下面这个观察者决定是否可见时 notify。
-        FavoriteGroupInjector.bindApplyObserver(this) { changed ->
-            if (!closed && changed === boundAdapter) requestNotify()
+        if (dataSource.usesModuleData) {
+            // 算完就地回写后由下面这个观察者决定是否可见时 notify。
+            FavoriteGroupInjector.bindApplyObserver(this) { changed ->
+                if (!closed && changed === boundAdapter) requestNotify()
+            }
+            // 每次打开都强制重算：最近组要反映刚用过的应用，不能吃 15s 缓存；
+            // 先用上一份结果立刻上屏，算完再原地回写新顺序。
+            FavoriteGroupInjector.prepareAsync(context, adapter.javaClass.classLoader, force = true)
+            val initialChanged = FavoriteGroupInjector.apply(adapter, context)
+            if (initialChanged) requestNotify()
+        } else {
+            // 系统原生数据源：保留原厂列表与分组，只按「面板过滤」名单剔除应用。
+            val initialFiltered =
+                runCatching { FavoriteGroupInjector.applyHiddenFilter(adapter, context) }.getOrDefault(false)
+            if (initialFiltered) requestNotify()
         }
-        // 每次打开都强制重算：最近组要反映刚用过的应用，不能吃 15s 缓存；
-        // 先用上一份结果立刻上屏，算完再原地回写新顺序。
-        FavoriteGroupInjector.prepareAsync(context, adapter.javaClass.classLoader, force = true)
-        val initialChanged = FavoriteGroupInjector.apply(adapter, context)
-        if (initialChanged) requestNotify()
         // 系统会在面板显示后再次灌入原厂数据，覆盖先前写入的顺序。
-        // 监听 adapter 变化，原地改写为模块顺序，并在可见时统一 notify 一次。
+        // 监听 adapter 变化，原地改写为模块顺序（或系统原生模式下补一次过滤），并在可见时统一 notify 一次。
         // 观察者注册失败不能中断点击代理安装，否则系统原厂点击会绕过面板关闭流程。
         runCatching { attachDataObserver(adapter) }
             .onFailure { panelLog("PANEL_OBSERVER_FAILED_" + it.message) }
@@ -762,12 +774,18 @@ internal class ColorOsAllAppsContent(
                 // 搜索框有内容时一律不重排：把收藏/最近灌回 data 会覆盖搜索结果，
                 // 界面不刷新但数据已经换了，点第一行就落到收藏组里（搜「文件」点出「翻译」）。
                 if (currentQuery().isEmpty()) {
-                    FavoriteGroupInjector.prepareAsync(context, adapter.javaClass.classLoader)
-                    if (FavoriteGroupInjector.applyIfStale(adapter, context)) requestNotify()
+                    if (dataSource.usesModuleData) {
+                        FavoriteGroupInjector.prepareAsync(context, adapter.javaClass.classLoader)
+                        if (FavoriteGroupInjector.applyIfStale(adapter, context)) requestNotify()
+                    } else if (
+                        runCatching { FavoriteGroupInjector.applyHiddenFilter(adapter, context) }.getOrDefault(false)
+                    ) {
+                        requestNotify()
+                    }
                 }
             }, d)
         }
-        scheduleTitleRename()
+        if (dataSource.usesModuleData) scheduleTitleRename()
         val clickFieldSymbol = panel.adapter.itemClickField
         if (clickFieldSymbol == null) {
             panelLog("PANEL_CLICK_CALLBACK_UNAVAILABLE")
@@ -1181,15 +1199,21 @@ internal class ColorOsAllAppsContent(
         if (FavoriteGroupInjector.isNotifying()) return
         val source = pendingMutationSource
         panelLog("PANEL_OBSERVER_HOOK_" + source + " size=" + dataSizeLog() + " head=" + dataHeadLog())
-        if (currentQuery().isEmpty()) {
-            val changed =
-                runCatching { FavoriteGroupInjector.apply(adapter, context) }
-                    .onFailure { panelLog("PANEL_OBSERVER_APPLY_FAILED_" + it.message) }
-                    .getOrDefault(false)
-            if (changed) requestNotify()
-            // 系统重灌/重绑会重建标题视图，重新安排一次标题校正。
-            titlesRenamed = false
-            scheduleTitleRename()
+        if (dataSource.usesModuleData) {
+            if (currentQuery().isEmpty()) {
+                val changed =
+                    runCatching { FavoriteGroupInjector.apply(adapter, context) }
+                        .onFailure { panelLog("PANEL_OBSERVER_APPLY_FAILED_" + it.message) }
+                        .getOrDefault(false)
+                if (changed) requestNotify()
+                // 系统重灌/重绑会重建标题视图，重新安排一次标题校正。
+                titlesRenamed = false
+                scheduleTitleRename()
+            }
+        } else if (currentQuery().isEmpty()) {
+            if (runCatching { FavoriteGroupInjector.applyHiddenFilter(adapter, context) }.getOrDefault(false)) {
+                requestNotify()
+            }
         }
     }
 
@@ -1198,13 +1222,21 @@ internal class ColorOsAllAppsContent(
         if (closed) return
         val adapter = boundAdapter
         if (adapter != null && currentQuery().isEmpty()) {
-            runCatching {
-                if (FavoriteGroupInjector.applyIfStale(adapter, context)) requestNotify()
+            if (dataSource.usesModuleData) {
+                runCatching {
+                    if (FavoriteGroupInjector.applyIfStale(adapter, context)) requestNotify()
+                }
+            } else {
+                runCatching {
+                    if (FavoriteGroupInjector.applyHiddenFilter(adapter, context)) requestNotify()
+                }
             }
         }
-        requestNotify()
-        titlesRenamed = false
-        scheduleTitleRename()
+        if (dataSource.usesModuleData) {
+            requestNotify()
+            titlesRenamed = false
+            scheduleTitleRename()
+        }
     }
 
     private fun requestNotify() {
@@ -1227,8 +1259,10 @@ internal class ColorOsAllAppsContent(
         notifyPending = false
         val delivered = FavoriteGroupInjector.notifyAdapter(adapter, context)
         panelLog("PANEL_NOTIFY delivered=" + delivered + " size=" + dataSizeLog())
-        titlesRenamed = false
-        scheduleTitleRename()
+        if (dataSource.usesModuleData) {
+            titlesRenamed = false
+            scheduleTitleRename()
+        }
     }
 
     /**
@@ -1242,14 +1276,14 @@ internal class ColorOsAllAppsContent(
     private var titlesRenamed = false
 
     private fun scheduleTitleRename() {
-        if (closed || titlesRenamed) return
+        if (closed || titlesRenamed || !dataSource.usesModuleData) return
         listOf(0L, 120L, 400L, 900L, 1600L, 2600L).forEach { delay ->
             handler.postDelayed({ renameGroupTitles() }, delay)
         }
     }
 
     private fun renameGroupTitles() {
-        if (closed || titlesRenamed) return
+        if (closed || titlesRenamed || !dataSource.usesModuleData) return
         runCatching {
             val found = ArrayList<android.widget.TextView>()
             collectTitles(view, GROUP_TITLE_LABELS, found)

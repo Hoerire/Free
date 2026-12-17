@@ -185,7 +185,7 @@ internal fun NotificationsScreen(
                                 onCommit = onStatusScrollSpeedChange,
                                 showDpUnit = false,
                             )
-                            // 过滤列表：有名单要维护，单开二级页（与「更多过滤」同一节奏）。
+                            // 过滤列表：有名单要维护，单开二级页（与「面板过滤」同一节奏）。
                             ArrowPreference(
                                 title = stringResource(R.string.status_scroll_filter_title),
                                 summary = statusScrollFilterSummary(state),

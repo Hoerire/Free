@@ -47,6 +47,21 @@ class HorizontalTickerMotionTest {
     }
 
     @Test
+    fun `流体云遮挡时短消息也强制滚动`() {
+        // 正常短消息（中点判定）不滚
+        assertFalse(HorizontalTickerMotion.shouldScroll(120f, 523f))
+        assertFalse(HorizontalTickerMotion.shouldScroll(120f, 523f, fluidCloudCovers = false))
+        // 被流体云盖住时短消息也滚
+        assertTrue(HorizontalTickerMotion.shouldScroll(120f, 523f, fluidCloudCovers = true))
+        assertTrue(HorizontalTickerMotion.shouldScroll(523f, 523f, fluidCloudCovers = true))
+        // 长消息本来就滚
+        assertTrue(HorizontalTickerMotion.shouldScroll(900f, 523f, fluidCloudCovers = true))
+        // 非法尺寸即使有流体云也不滚
+        assertFalse(HorizontalTickerMotion.shouldScroll(0f, 523f, fluidCloudCovers = true))
+        assertFalse(HorizontalTickerMotion.shouldScroll(120f, 0f, fluidCloudCovers = true))
+    }
+
+    @Test
     fun `位移按像素每秒恒定推进`() {
         // 100ms 走 92px/s × 0.1s = 9.2px，起点 0 表示铺满可见
         assertEquals(-9.2f, HorizontalTickerMotion.advanceOffset(0f, 100L, 92f, 900f), 0.01f)

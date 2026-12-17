@@ -485,15 +485,16 @@ class MonoIconLogicTest {
                 "com.jingdong.app.mall",
                 "com.sankuai.meituan.takeoutnew",
                 "com.eg.android.AlipayGphone",
+                "com.finshell.wallet",
             )
-        assertEquals(22, handDrawn.size)
+        assertEquals(23, handDrawn.size)
         assertEquals(handDrawn, MonoIconLogic.HAND_DRAWN_PACKAGES)
         val gamePackages = MonoIconLogic.PROVIDED_LOGO_RESOURCES.keys
         assertEquals(10, gamePackages.size)
         val expected = special + gamePackages + handDrawn
-        assertEquals(36, expected.size)
+        assertEquals(37, expected.size)
         assertEquals(expected, MonoIconLogic.ADAPTED_PACKAGES)
-        assertEquals(36, MonoIconLogic.ADAPTED_PACKAGES.size)
+        assertEquals(37, MonoIconLogic.ADAPTED_PACKAGES.size)
         // 三张子表互不重叠
         assertTrue((special intersect gamePackages).isEmpty())
         assertTrue((special intersect handDrawn).isEmpty())
@@ -675,5 +676,311 @@ class MonoIconLogicTest {
         assertNull(MonoIconLogic.doubaoDetailMask(IntArray(size * size) { white }, size, size, white))
         assertNull(MonoIconLogic.doubaoDetailMask(IntArray(size * size) { 0 }, size, size, black))
         assertNull(MonoIconLogic.doubaoDetailMask(IntArray(size * size) { 0 }, size, size, white))
+    }
+
+    @Test
+    fun fullCanvasAppIconBackdropsAreRejectedAsBackdropPlates() {
+        // 画布 = 210（状态栏 3× 超采样），fit() 之前应用图标底板会铺满整个画布。
+        val size = 210
+        // 1) 方形底板（旧测试里的硬边方块）
+        val square = IntArray(size * size) { white }
+        assertEquals(100, MonoIconLogic.bboxFillPercent(square, size, size))
+        assertTrue(MonoIconLogic.isBackdropPlatePixels(square, size, size))
+        // 2) 圆角方形底板（ColorOS 自适应图标裁切形状，包围盒横纵都铺满画布）
+        val rounded = IntArray(size * size)
+        val corner = 30.0
+        for (y in 0 until size) {
+            for (x in 0 until size) {
+                val dx = when {
+                    x < corner -> corner - (x + 0.5)
+                    x >= size - corner -> (x + 0.5) - (size - corner)
+                    else -> 0.0
+                }
+                val dy = when {
+                    y < corner -> corner - (y + 0.5)
+                    y >= size - corner -> (y + 0.5) - (size - corner)
+                    else -> 0.0
+                }
+                if (dx * dx + dy * dy <= corner * corner) rounded[y * size + x] = white
+            }
+        }
+        val roundedFill = MonoIconLogic.bboxFillPercent(rounded, size, size)
+        assertTrue("rounded bbox fill=$roundedFill", roundedFill in 90..99)
+        assertTrue(MonoIconLogic.isBackdropPlatePixels(rounded, size, size))
+        // 3) 圆形底板（用户把系统图标形状设成圆形时的完整应用图标）
+        val circle = IntArray(size * size)
+        val center = size / 2.0
+        val radius = 100.0
+        val r2 = radius * radius
+        for (y in 0 until size) {
+            for (x in 0 until size) {
+                val dx = x + 0.5 - center
+                val dy = y + 0.5 - center
+                if (dx * dx + dy * dy <= r2) circle[y * size + x] = white
+            }
+        }
+        val circleFill = MonoIconLogic.bboxFillPercent(circle, size, size)
+        assertTrue("circle bbox fill=$circleFill", circleFill in 76..82)
+        assertTrue(MonoIconLogic.isBackdropPlateMask(IntArray(size * size) { circle[it] ushr 24 }, size, size))
+        assertTrue(MonoIconLogic.isBackdropPlatePixels(circle, size, size))
+    }
+
+    @Test
+    fun solidShieldForegroundOnPlateIsNotRejectedAsBackdrop() {
+        // 复现「白底板 + 绿色盾牌」类普通应用（手机管家/安全中心等）：去底后剩下实心盾牌，
+        // 包围盒填充率可达 76%~85%，但只占画布中部，不是铺满画布的整块底板。
+        val size = 210
+        val mask = IntArray(size * size)
+        // 上半矩形 + 下半收尖的盾牌：bbox 131×159（画布 62%×76%），填充率约 82%
+        for (y in 30..135) for (x in 40..170) mask[y * size + x] = 255
+        for (y in 136..188) {
+            val half = (188 - y) * 65 / 52
+            for (x in (105 - half)..(105 + half)) mask[y * size + x] = 255
+        }
+        val argb = IntArray(size * size) { index -> (mask[index] shl 24) or 0xFFFFFF }
+        val fill = MonoIconLogic.bboxFillPercent(argb, size, size)
+        assertTrue("shield fill=$fill", fill >= MonoIconLogic.SOLID_GLYPH_PERCENT)
+        // 仅凭填充率会误杀实心盾牌……
+        assertTrue(MonoIconLogic.isSolidGlyph(argb, size, size))
+        // ……但盾牌没有铺满画布，不应被当成整块底板拦掉。
+        assertFalse(MonoIconLogic.isBackdropPlateMask(mask, size, size))
+        val pixels = IntArray(size * size) { index -> if (mask[index] > 0) white else 0 }
+        assertFalse(MonoIconLogic.isBackdropPlatePixels(pixels, size, size))
+    }
+
+    @Test
+    fun solidEmblemAndGlyphsWithMarginsAreNotRejectedAsBackdrop() {
+        val size = 210
+        // 1) 实心圆形徽标（如彩色底板上的白色圆标）：填充率 ~78.5%，但四周有边距
+        val emblem = IntArray(size * size)
+        val cx = size / 2.0
+        val cy = size / 2.0
+        val radius = 52.0
+        val r2 = radius * radius
+        for (y in 0 until size) {
+            for (x in 0 until size) {
+                val dx = x + 0.5 - cx
+                val dy = y + 0.5 - cy
+                if (dx * dx + dy * dy <= r2) emblem[y * size + x] = 255
+            }
+        }
+        val emblemFill = MonoIconLogic.bboxFillPercent(
+            IntArray(size * size) { index -> (emblem[index] shl 24) or 0xFFFFFF },
+            size,
+            size,
+        )
+        assertTrue("emblem fill=$emblemFill", emblemFill >= MonoIconLogic.SOLID_GLYPH_PERCENT)
+        assertFalse(MonoIconLogic.isBackdropPlateMask(emblem, size, size))
+        // 2) 大号实心图案贴近画布边缘但仍有边距（≤ 画布 85%）也仍是前景图案
+        val large = IntArray(size * size)
+        for (y in 25 until 185) for (x in 25 until 185) large[y * size + x] = 255
+        assertEquals(
+            100,
+            MonoIconLogic.bboxFillPercent(
+                IntArray(size * size) { index -> (large[index] shl 24) or 0xFFFFFF },
+                size,
+                size,
+            ),
+        )
+        assertFalse(MonoIconLogic.isBackdropPlateMask(large, size, size))
+        // 3) 环形/双气泡类线稿：填充率低，也不是底板
+        val ring = IntArray(size * size)
+        val outer = 70.0
+        val inner = 54.0
+        for (y in 0 until size) {
+            for (x in 0 until size) {
+                val dx = x + 0.5 - cx
+                val dy = y + 0.5 - cy
+                val d2 = dx * dx + dy * dy
+                if (d2 <= outer * outer && d2 >= inner * inner) ring[y * size + x] = 255
+            }
+        }
+        val ringFill = MonoIconLogic.bboxFillPercent(
+            IntArray(size * size) { index -> (ring[index] shl 24) or 0xFFFFFF },
+            size,
+            size,
+        )
+        assertTrue("ring bbox fill=$ringFill", ringFill in 20..45)
+        assertFalse(MonoIconLogic.isBackdropPlateMask(ring, size, size))
+        // 4) 空画布/全透明画布
+        assertEquals(0, MonoIconLogic.bboxFillPercent(IntArray(size * size), size, size))
+        assertFalse(MonoIconLogic.isBackdropPlateMask(IntArray(size * size), size, size))
+        assertFalse(MonoIconLogic.isBackdropPlatePixels(IntArray(size * size), size, size))
+    }
+
+    @Test
+    fun paddedAppIconPlatesWithOuterMarginAreStillRejectedAsBackdrop() {
+        // 有些应用图标在底板外还有约 10% 留白（圆形头像底板、白边圆角方形底板等）：
+        // 去底后剩下的仍是铺满图标主体的整块底板，双轴跨度约画布 80%，填充率接近 100%。
+        val size = 210
+        // 1) 四周各留 21px（10%）的方形底板：bbox 168×168 = 画布 80%
+        val paddedSquare = IntArray(size * size)
+        for (y in 21 until 189) for (x in 21 until 189) paddedSquare[y * size + x] = 255
+        assertTrue(MonoIconLogic.isBackdropPlateMask(paddedSquare, size, size))
+        // 2) 四周各留 21px 的圆形底板（圆角/圆形裁切，bbox 168×168，填充率约 78.5%）
+        val paddedCircle = IntArray(size * size)
+        val center = size / 2.0
+        val radius = 84.0
+        val r2 = radius * radius
+        for (y in 0 until size) {
+            for (x in 0 until size) {
+                val dx = x + 0.5 - center
+                val dy = y + 0.5 - center
+                if (dx * dx + dy * dy <= r2) paddedCircle[y * size + x] = 255
+            }
+        }
+        val circleFill = MonoIconLogic.bboxFillPercent(
+            IntArray(size * size) { index -> (paddedCircle[index] shl 24) or 0xFFFFFF },
+            size,
+            size,
+        )
+        assertTrue("padded circle fill=$circleFill", circleFill in 76..82)
+        assertTrue(MonoIconLogic.isBackdropPlateMask(paddedCircle, size, size))
+        // 3) 留白更大（>20%）时不再按底板拦截；这类图标通常走自适应前景/单色层
+        val smallPlate = IntArray(size * size)
+        for (y in 30 until 180) for (x in 30 until 180) smallPlate[y * size + x] = 255
+        assertFalse(MonoIconLogic.isBackdropPlateMask(smallPlate, size, size))
+    }
+
+    @Test
+    fun negativePlateCutoutIconReturnsGlyphPattern() {
+        // 模拟主题/图标包的负片图标：整块不透明方块底板，中间挖空一个图案。
+        val size = 40
+        val alpha = IntArray(size * size) { 255 }
+        // 挖空两条竖向笔画（包围盒填充率低，避免被当成实心块）
+        for (y in 10 until 30) {
+            for (x in 10 until 14) alpha[y * size + x] = 0
+            for (x in 26 until 30) alpha[y * size + x] = 0
+        }
+        val glyph = MonoIconLogic.extractNegativePlateGlyph(alpha, size, size)
+        assertNotNull(glyph)
+        val out = glyph!!
+        // 挖空区域被反转成图案高 alpha，底板本体透明
+        assertEquals(255, out[20 * size + 12])
+        assertEquals(255, out[20 * size + 28])
+        assertEquals(0, out[20 * size + 20])
+        assertEquals(0, out[0])
+        // 图案尺寸保持不变，不应被填成整块
+        assertTrue(
+            MonoIconLogic.bboxFillPercent(
+                IntArray(size * size) { index -> (out[index] shl 24) or 0xFFFFFF },
+                size,
+                size,
+            ) < 76
+        )
+    }
+
+    @Test
+    fun negativePlateCutoutWorksForCircularRoundedThemeIcons() {
+        // 圆形底板：包围盒占画布 95%（≥90%），内部挖空 → 应识别为负片并反转。
+        val size = 40
+        val alpha = IntArray(size * size)
+        val center = 20.0
+        val radiusSq = 19.0 * 19.0
+        for (y in 0 until size) {
+            for (x in 0 until size) {
+                val dx = x + 0.5 - center
+                val dy = y + 0.5 - center
+                if (dx * dx + dy * dy <= radiusSq) alpha[y * size + x] = 255
+            }
+        }
+        // 在圆心挖空一条音符状图案（矩形 + 圆点）
+        for (y in 11 until 29) {
+            for (x in 18 until 22) alpha[y * size + x] = 0
+        }
+        for (y in 24 until 29) {
+            for (x in 14 until 19) {
+                val dx = x + 0.5 - 16.5
+                val dy = y + 0.5 - 26.0
+                if (dx * dx + dy * dy <= 9.0) alpha[y * size + x] = 0
+            }
+        }
+        val glyph = MonoIconLogic.extractNegativePlateGlyph(alpha, size, size)
+        assertNotNull(glyph)
+        val out = glyph!!
+        assertEquals(255, out[18 * size + 20])
+        assertEquals(0, out[0])
+        assertEquals(0, out[2 * size + 2])
+    }
+
+    @Test
+    fun negativePlateRejectsNormalGlyphsAndHolelessPlate() {
+        val size = 40
+        // 1) 带透明边距的普通图案（包围盒 span <90%）不应被反转
+        val inset = IntArray(size * size)
+        for (y in 10 until 30) for (x in 10 until 30) inset[y * size + x] = 255
+        assertNull(MonoIconLogic.extractNegativePlateGlyph(inset, size, size))
+        // 2) 无孔实心块不是负片
+        val solid = IntArray(size * size) { 255 }
+        assertNull(MonoIconLogic.extractNegativePlateGlyph(solid, size, size))
+        // 3) 菱形（包围盒填充率约 50%，不够实心底板率）即使有孔也不能反转为底板
+        val diamond = IntArray(size * size)
+        for (y in 0 until size) {
+            for (x in 0 until size) {
+                if (kotlin.math.abs(x - 20) + kotlin.math.abs(y - 20) <= 19) {
+                    diamond[y * size + x] = 255
+                }
+            }
+        }
+        for (y in 16 until 24) for (x in 16 until 24) diamond[y * size + x] = 0
+        assertNull(MonoIconLogic.extractNegativePlateGlyph(diamond, size, size))
+    }
+
+    @Test
+    fun unifiedSurfacePlanAppliesSameSupersampleToStatusBarScrollAndAod() {
+        // 状态栏 onView：视图画布约 70px，图形高度对齐 system drawing size 52px
+        val statusBar = MonoIconLogic.planMonoIconSurface(canvasPx = 70, targetHeightPx = 52)
+        assertEquals(70, statusBar.canvasPx)
+        assertEquals(52, statusBar.targetHeightPx)
+        assertEquals(MonoIconLogic.SUPERSAMPLE, statusBar.factor)
+        assertEquals(210, statusBar.renderCanvasPx)
+        assertEquals(156, statusBar.renderTargetHeightPx)
+
+        // 滚动通知：固定 72px 栅格，targetHeight=0 保持 HEIGHT_FILL 自适应比例（尺寸语义不变）
+        val scroll = MonoIconLogic.planMonoIconSurface(canvasPx = 72)
+        assertEquals(72, scroll.canvasPx)
+        assertEquals(0, scroll.targetHeightPx)
+        assertEquals(3, scroll.factor)
+        assertEquals(216, scroll.renderCanvasPx)
+        assertEquals(0, scroll.renderTargetHeightPx)
+
+        // AOD：同样走统一入口，按自己的 mIconSize 栅格超采样
+        val aod = MonoIconLogic.planMonoIconSurface(canvasPx = 56)
+        assertEquals(56, aod.canvasPx)
+        assertEquals(168, aod.renderCanvasPx)
+        assertEquals(0, aod.renderTargetHeightPx)
+
+        // 三种表面都使用同一预乘方框下采样回到各自 canvas 尺寸
+        for (surface in listOf(statusBar, scroll, aod)) {
+            val w = surface.renderCanvasPx
+            val src = IntArray(w * w) { white }
+            val out = MonoIconLogic.downsamplePremultiplied(src, w, w, surface.factor)
+            assertEquals(surface.canvasPx * surface.canvasPx, out.size)
+            assertEquals(255, out[0] ushr 24)
+        }
+    }
+
+    @Test
+    fun downsamplePremultipliedAveragesAlphaWithoutDarkFringe() {
+        // 3×3 源里只有左上角一个不透明白点：下采样到 1×1 后 alpha = 255/9 ≈ 28，
+        // 但 RGB 应保持白色（预乘平均），不能因为混入透明像素的黑色而变成暗灰毛边。
+        val src = IntArray(9) { 0 }
+        src[0] = white
+        val out = MonoIconLogic.downsamplePremultiplied(src, 3, 3, 3)
+        assertEquals(1, out.size)
+        val alpha = out[0] ushr 24
+        val r = (out[0] shr 16) and 0xFF
+        val g = (out[0] shr 8) and 0xFF
+        val b = out[0] and 0xFF
+        assertTrue("alpha=$alpha", alpha in 27..29)
+        assertEquals(255, r)
+        assertEquals(255, g)
+        assertEquals(255, b)
+        // 2×2 全不透明红 + 透明混合：alpha 减半，RGB 仍为红色
+        val red = 0xFFFF0000.toInt()
+        val mixed = MonoIconLogic.downsamplePremultiplied(intArrayOf(red, 0, red, 0), 2, 2, 2)
+        assertEquals(127, mixed[0] ushr 24)
+        assertEquals(255, (mixed[0] shr 16) and 0xFF)
+        assertEquals(0, (mixed[0] shr 8) and 0xFF)
     }
 }

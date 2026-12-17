@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import io.github.hoerire.free.config.StatusTickerIconMode
 import io.github.hoerire.free.apps.SelectableEntry
 import io.github.hoerire.free.config.OutsideTapCloseMode
+import io.github.hoerire.free.config.PanelDataSource
 import io.github.hoerire.free.config.PinnedTarget
 import io.github.hoerire.free.config.PredictiveBackMode
 import io.github.hoerire.free.config.RadialGroup
@@ -167,7 +168,7 @@ internal sealed interface AppRoute {
     /** 手势交互二级页：快速上滑 / 长按静音 / 关闭方式。 */
     object ZoomGesture : AppRoute { override val key = "zoom_gesture" }
 
-    /** 系统相关二级页：横条沉浸 / 内容拖拽 / 手势相关 / 更多过滤 / 贴边浮标。 */
+    /** 系统相关二级页：横条沉浸 / 内容拖拽 / 手势相关 / 更多面板 / 贴边浮标。 */
     object SystemEnhance : AppRoute { override val key = "system_enhance" }
 
     /** 灵动通知：气泡通知与滚动通知两个入口（滚动通知还带一层二级页）。 */
@@ -253,6 +254,7 @@ internal fun FreeNavHost(
     onPredictiveBackDesktopChange: (Boolean) -> Unit,
     onZoomExcludedChange: (List<String>) -> Unit,
     onPanelHiddenChange: (List<String>) -> Unit,
+    onPanelDataSourceChange: (PanelDataSource) -> Unit,
     onRadialInteractionEnabledChange: (Boolean) -> Unit,
     onZoomInteractionEnabledChange: (Boolean) -> Unit,
     onRadialKeepOpenChange: (Boolean) -> Unit,
@@ -723,6 +725,7 @@ internal fun FreeNavHost(
                                 onPredictiveBackTiltChange = onPredictiveBackTiltChange,
                                 onPredictiveBackDesktopChange = onPredictiveBackDesktopChange,
                                 onNavigateToPanelHidden = navigateToPanelHidden,
+                                onPanelDataSourceChange = onPanelDataSourceChange,
                                 // 贴边浮标整组已从「灵动小窗」搬进本页，回调与路由一并接过来。
                                 onFloatKeepAliveChange = onFloatKeepAliveChange,
                                 onFloatHandleWhiteBarChange = onFloatHandleWhiteBarChange,

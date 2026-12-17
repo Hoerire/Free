@@ -16,6 +16,7 @@ import androidx.core.graphics.drawable.toDrawable
 import dalvik.system.DexClassLoader
 import io.github.hoerire.free.config.PinnedTarget
 import io.github.hoerire.free.platform.coloros.SidebarEntryProtocol
+import io.github.hoerire.free.platform.coloros.ToolLaunchPolicy
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Modifier
 
@@ -94,7 +95,61 @@ internal class SidebarLocalTools(private val context: Context) {
             true
         } catch (caught: Throwable) {
             Log.w(TAG, "SIDEBAR_LOCAL_LAUNCH_FAILED_" + alias, unwrap(caught))
+            // 工具自身 handle() 异常、没有产出 Intent 时，走统一冷启动常量的应用入口兜底。
+            runCatching { fallbackColdStartApp(instance, alias) }
             false
+        }
+    }
+
+    /**
+     * 正常 handle() 失败后的统一冷启动兜底：解析工具声明的目标包并启动应用入口。
+     * 方法名只是候选（不同 ROM 可能混淆），解析不到/包不存在时安静放弃，由调用方汇报失败。
+     */
+    private fun fallbackColdStartApp(instance: Any, alias: String) {
+        val packageManager = try {
+            context.packageManager
+        } catch (_: Throwable) {
+            return
+        }
+        val candidates = LinkedHashSet<String>()
+        val entry = state?.entries?.firstOrNull { entry ->
+            val target = entry.pinned as? PinnedTarget.Sidebar
+            target?.kind == PinnedTarget.Kind.Tool && target.alias == alias
+        }
+        entry?.pkg?.takeIf { it.isNotBlank() }?.let(candidates::add)
+        var type: Class<*>? = instance.javaClass
+        while (type != null) {
+            for (name in listOf("getValidPkg", "getPkgs")) {
+                val method = type.declaredMethods.firstOrNull { m ->
+                    m.name == name && m.parameterCount == 0
+                } ?: continue
+                method.isAccessible = true
+                val value = runCatching { method.invoke(instance) }.getOrNull()
+                when (value) {
+                    is String -> if (value.isNotBlank()) candidates.add(value)
+                    is Array<*> -> value.filterIsInstance<String>().forEach {
+                        if (it.isNotBlank()) candidates.add(it)
+                    }
+                }
+            }
+            type = type.superclass
+        }
+        for (pkg in candidates) {
+            if (pkg == ToolLaunchPolicy.SIDEBAR_PACKAGE || pkg == ToolLaunchPolicy.MODULE_PACKAGE) continue
+            val installed =
+                runCatching {
+                    packageManager.getApplicationInfo(
+                        pkg,
+                        PackageManager.ApplicationInfoFlags.of(0),
+                    )
+                }.isSuccess
+            if (!installed) continue
+            if (io.github.hoerire.free.platform.coloros.ToolLaunchDispatcher
+                    .coldStartApp(pkg, "tool_error_" + alias)
+            ) {
+                Log.i(TAG, "SIDEBAR_LOCAL_COLD_START_APP_" + pkg + "_" + alias)
+                return
+            }
         }
     }
 

@@ -1,18 +1,27 @@
 package io.github.hoerire.free.ui
 
 import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.SystemClock
+import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -24,17 +33,25 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.hoerire.free.BuildConfig
 import io.github.hoerire.free.R
 import io.github.hoerire.free.config.OutsideTapCloseMode
+import io.github.hoerire.free.config.ScopeRestartProtocol
 import io.github.hoerire.free.framework.FrameworkConnectionIssue
 import io.github.hoerire.free.framework.FrameworkConnectionState
 import io.github.hoerire.free.framework.FrameworkConnectionStatus
+import io.github.hoerire.free.framework.ScopeRestartClient
+import io.github.hoerire.free.log.ModuleLog
+import io.github.hoerire.free.logic.ScopeRestartBlock
+import io.github.hoerire.free.logic.ScopeRestartPolicy
 import io.github.hoerire.free.ui.component.ArrowPreference
 import io.github.hoerire.free.ui.component.BasicComponent
+import io.github.hoerire.free.ui.component.FreeAlertDialog
+import io.github.hoerire.free.ui.component.FreeDialogButtonBar
 import io.github.hoerire.free.ui.component.HomeScaffold
 import io.github.hoerire.free.ui.component.PreferenceIcon
 import io.github.hoerire.free.ui.component.SettingsGroup
@@ -46,6 +63,10 @@ import kotlin.math.roundToInt
 import io.github.hoerire.free.ui.component.FreeText
 import io.github.hoerire.free.ui.component.FreeIcons
 import io.github.hoerire.free.ui.component.FreeIconSpec
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * 首页分组标题与状态卡文案。
@@ -53,6 +74,130 @@ import io.github.hoerire.free.ui.component.FreeIconSpec
  * 直接写在文件里：本次改动范围仅限本文件，不新增字符串资源；应用目前也只有中文资源。
  * 日后若要把这些文案抽到 strings.xml，集中在这里替换即可。
  */
+
+private const val SCOPE_RESTART_ACK_WINDOW_MS = 1_000L
+private const val SCOPE_RESTART_PROBE_DELAY_MS = 800L
+private const val SCOPE_RESTART_PROBE_INTERVAL_MS = 700L
+private const val SCOPE_RESTART_PID_TIMEOUT_MS = 15_000L
+
+private data class ScopeRestartResult(val completed: Int, val total: Int)
+
+/**
+ * 一次性重启所有可重启作用域，并等待新 PID 确认。
+ *
+ * 1. 向每个作用域包发显式重启广播；新版模块回执 accepted 后记录旧 PID；
+ * 2. SystemUI 若在回执窗口内没有响应（更新后仍是旧版模块），启动其导出辅助 Activity，
+ *    由 :tuner 进程（同 UID，已加载新版模块）触发 SystemUI 自带重启入口；
+ * 3. 桌面（HOME/Launcher）同样需要真正重启：新版 hook 受理后 500ms 自行退出、由系统/SystemUI
+ *    绑定自动拉起；旧版无 hook 时由同一辅助进程直接停止桌面包进程，由系统自动重新拉起；
+ * 4. 对每个已受理的目标轮询探测，收到新 PID 回执才算完成；超时则计为未响应。
+ */
+private suspend fun runScopeRestartFlow(
+    client: ScopeRestartClient,
+    acks: Channel<ScopeRestartClient.Ack>,
+    packages: List<String>,
+    launcherPackages: Set<String>,
+    requestIds: AtomicLong,
+): ScopeRestartResult {
+    while (acks.tryReceive().isSuccess) {
+        // 清掉上一轮残留回执。
+    }
+    val expected = packages.toSet()
+    ModuleLog.debug("Free") {
+        "SCOPE_RESTART_TARGETS_" + packages.joinToString(",") +
+            "_LAUNCHERS_" + launcherPackages.joinToString(",")
+    }
+    val restartIds = mutableMapOf<String, Long>()
+    val oldPids = mutableMapOf<String, MutableSet<Int>>()
+    val accepted = mutableSetOf<String>()
+    val completed = mutableSetOf<String>()
+    val failed = mutableSetOf<String>()
+    for (pkg in packages) {
+        val id = requestIds.getAndIncrement()
+        restartIds[pkg] = id
+        if (!client.requestRestart(pkg, id)) failed += pkg
+    }
+    val systemUi = ScopeRestartProtocol.SYSTEM_UI_PACKAGE
+    val systemUiNeedsHelper = systemUi in expected && systemUi !in failed
+    val ackWindowEnd = SystemClock.elapsedRealtime() + SCOPE_RESTART_ACK_WINDOW_MS
+    while (SystemClock.elapsedRealtime() < ackWindowEnd) {
+        val wait = (ackWindowEnd - SystemClock.elapsedRealtime()).coerceIn(1L, 100L)
+        val ack = withTimeoutOrNull(wait) { acks.receive() } ?: continue
+        if (ack.kind != ScopeRestartProtocol.KIND_RESTART) continue
+        if (ack.packageName !in expected || ack.requestId != restartIds[ack.packageName]) continue
+        if (ack.accepted) {
+            accepted += ack.packageName
+            if (ack.pid > 0) {
+                oldPids.getOrPut(ack.packageName) { mutableSetOf() }.add(ack.pid)
+            }
+        } else {
+            failed += ack.packageName
+        }
+    }
+    // SystemUI 未回执（更新后仍是旧版模块）时才走导出辅助 Activity 兜底，
+    // 避免新版 hook 已受理时再次触发 SystemUI 重启。
+    val systemUiHelperWanted = systemUiNeedsHelper && systemUi !in accepted
+    val helperLaunched = systemUiHelperWanted && client.startSystemUiHelper()
+    if (systemUiHelperWanted) {
+        ModuleLog.debug("Free") {
+            "SCOPE_RESTART_SYSTEMUI_HELPER_" + if (helperLaunched) "STARTED" else "FAILED"
+        }
+    }
+    val pollTargets = accepted.toMutableSet()
+    // 无旧 PID 可比的兜底目标（旧版无 hook）：收到任意新进程探测回执即算完成。
+    val directProbeTargets = mutableSetOf<String>()
+    if (helperLaunched && systemUi in expected) {
+        pollTargets += systemUi
+        directProbeTargets += systemUi
+    }
+    val helperLaunchedLaunchers = mutableSetOf<String>()
+    for (launcher in launcherPackages) {
+        if (launcher !in expected) continue
+        if (launcher in accepted) continue
+        if (launcher in failed) continue
+        // 旧版桌面没有新 hook：由辅助进程直接停止桌面进程，系统自动重新拉起新进程。
+        val helperStarted = client.startLauncherHelper(launcher)
+        ModuleLog.debug("Free") {
+            "SCOPE_RESTART_LAUNCHER_HELPER_" +
+                (if (helperStarted) "STARTED_" else "FAILED_") + launcher
+        }
+        if (helperStarted) {
+            helperLaunchedLaunchers += launcher
+        }
+    }
+    pollTargets += helperLaunchedLaunchers
+    directProbeTargets += helperLaunchedLaunchers
+    val pollDeadline = SystemClock.elapsedRealtime() + SCOPE_RESTART_PID_TIMEOUT_MS
+    var nextProbe = SystemClock.elapsedRealtime() + SCOPE_RESTART_PROBE_DELAY_MS
+    while (pollTargets.any { it !in completed } && SystemClock.elapsedRealtime() < pollDeadline) {
+        val now = SystemClock.elapsedRealtime()
+        if (now >= nextProbe) {
+            for (pkg in pollTargets) {
+                if (pkg in completed) continue
+                client.probe(pkg, requestIds.getAndIncrement())
+            }
+            nextProbe = now + SCOPE_RESTART_PROBE_INTERVAL_MS
+        }
+        val wait =
+            minOf(
+                100L,
+                (pollDeadline - now).coerceAtLeast(1L),
+                (nextProbe - now).coerceAtLeast(1L),
+            )
+        val ack = withTimeoutOrNull(wait.coerceAtLeast(1L)) { acks.receive() } ?: continue
+        if (ack.kind != ScopeRestartProtocol.KIND_PROBE) continue
+        if (ack.packageName !in pollTargets || ack.pid <= 0) continue
+        val olds = oldPids[ack.packageName]
+        val isNew =
+            when {
+                !olds.isNullOrEmpty() -> ScopeRestartPolicy.isNewProcess(olds, ack.pid)
+                ack.packageName in directProbeTargets -> true
+                else -> false
+            }
+        if (isNew) completed += ack.packageName
+    }
+    return ScopeRestartResult(completed = completed.size, total = expected.size)
+}
 
 /** 系统版本与内核版本：进页面时读一次，不随重组刷新。 */
 private data class VersionInfo(
@@ -133,6 +278,138 @@ internal fun ControlScreen(
     onNavigateToSystemEnhance: () -> Unit,
     onNavigateToAbout: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val restartClient = remember(context) { ScopeRestartClient(context) }
+    val restartAcks = remember { Channel<ScopeRestartClient.Ack>(Channel.UNLIMITED) }
+    val restartRequestIds = remember { AtomicLong(1L) }
+    val restartScope = rememberCoroutineScope()
+    var receiverReady by remember { mutableStateOf(false) }
+    var showRestartConfirm by remember { mutableStateOf(false) }
+    var restarting by remember { mutableStateOf(false) }
+    val homePackages =
+        remember(context) {
+            runCatching {
+                val homeIntent =
+                    Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_HOME) }
+                context.packageManager
+                    .queryIntentActivities(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+                    .mapNotNull { it.activityInfo?.packageName }
+                    .toSet()
+            }.getOrDefault(emptySet())
+        }
+    val restartableScopes =
+        remember(state.moduleScopes, state.runningScopePackages, homePackages) {
+            // 运行列表可能漏掉较早启动的旧版桌面进程：桌面（HOME/Launcher）始终作为目标。
+            ScopeRestartPolicy.restartTargets(
+                scopes = state.moduleScopes,
+                runningScopes = state.runningScopePackages,
+                homePackages = homePackages,
+            )
+        }
+    val launcherPackages =
+        remember(restartableScopes, homePackages) {
+            ScopeRestartPolicy.launcherScopes(restartableScopes, homePackages)
+        }
+    val allowedScopePackages = rememberUpdatedState(restartableScopes.toSet())
+
+    val restartReadiness =
+        ScopeRestartPolicy.evaluate(
+            serviceAvailable = state.serviceAvailable,
+            moduleEnabled = state.settings.enabled,
+            scopes = restartableScopes,
+            requestInFlight = restarting,
+        )
+
+    val showRestartBlockedToast: (ScopeRestartBlock?) -> Unit = { block ->
+        val resId =
+            when (block) {
+                ScopeRestartBlock.FrameworkUnavailable ->
+                    R.string.scope_restart_block_framework
+                ScopeRestartBlock.ModuleDisabled ->
+                    R.string.scope_restart_block_disabled
+                ScopeRestartBlock.NoScopes ->
+                    R.string.scope_restart_block_no_scopes
+                ScopeRestartBlock.RequestInFlight ->
+                    R.string.scope_restart_in_progress
+                null -> null
+            }
+        if (resId != null) {
+            Toast.makeText(context, resId, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    DisposableEffect(restartClient) {
+        receiverReady =
+            restartClient.register(
+                allowed = { allowedScopePackages.value },
+                onAck = { restartAcks.trySend(it) },
+            )
+        onDispose {
+            receiverReady = false
+            restartClient.unregister()
+        }
+    }
+
+    val onHomeTitleClick: () -> Unit = {
+        if (restartReadiness.canRestart) {
+            showRestartConfirm = true
+        } else {
+            showRestartBlockedToast(restartReadiness.block)
+        }
+    }
+
+    val confirmRestart: () -> Unit = {
+        showRestartConfirm = false
+        if (ScopeRestartPolicy.acceptsRestart(confirmed = true, readiness = restartReadiness)) {
+            if (!receiverReady) {
+                Toast.makeText(context, R.string.scope_restart_failed, Toast.LENGTH_SHORT).show()
+            } else {
+                val packages = restartableScopes
+                restarting = true
+                Toast.makeText(
+                    context,
+                    R.string.scope_restart_in_progress,
+                    Toast.LENGTH_SHORT,
+                ).show()
+                restartScope.launch {
+                    val result = runScopeRestartFlow(
+                        client = restartClient,
+                        acks = restartAcks,
+                        packages = packages,
+                        launcherPackages = launcherPackages,
+                        requestIds = restartRequestIds,
+                    )
+                    restarting = false
+                    when {
+                        ScopeRestartPolicy.isAllRestarted(result.completed, result.total) ->
+                            Toast.makeText(
+                                context,
+                                R.string.scope_restart_done,
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        result.completed > 0 ->
+                            Toast.makeText(
+                                context,
+                                context.getString(
+                                    R.string.scope_restart_partial,
+                                    result.completed,
+                                ),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        else ->
+                            Toast.makeText(
+                                context,
+                                R.string.scope_restart_failed,
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                    }
+                }
+            }
+        } else {
+            showRestartBlockedToast(restartReadiness.block)
+        }
+    }
+
     // Waiting（模块刚更新、尚未重启）时强制置灰「启用模块」与「排除列表」两项，
     // 即使诊断模式下 settingsEditable 为 true 也不放行：这两项必须等框架重启后才生效。
     // 诊断模式的临时编辑只对其它设置项开放（仍由 settingsEditable 控制）。
@@ -143,11 +420,35 @@ internal fun ControlScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         HomeScaffold(
             title = stringResource(R.string.app_name),
+            onTitleClick = onHomeTitleClick,
+            titleClickLabel = stringResource(R.string.scope_restart_label),
             overlay = {
                 UpdateOverlay(
                     update = update,
                     onDismissUpdate = onDismissUpdate,
                 )
+                FreeAlertDialog(
+                    show = showRestartConfirm,
+                    title = stringResource(R.string.scope_restart_title),
+                    onDismissRequest = { showRestartConfirm = false },
+                ) {
+                    FreeText(
+                        text = stringResource(R.string.scope_restart_message),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp),
+                        style = FreeUI.textStyles.bodyS,
+                        color = FreeUI.colors.labelSecondary,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    FreeDialogButtonBar(
+                        negativeText = stringResource(R.string.scope_restart_cancel),
+                        onNegative = { showRestartConfirm = false },
+                        positiveText = stringResource(R.string.scope_restart_confirm),
+                        onPositive = confirmRestart,
+                    )
+                }
             },
         ) {
             // 首页整页只有一张卡：模块状态、排除列表与版本信息并在一起，

@@ -22,13 +22,14 @@ import io.github.hoerire.free.R
 import io.github.hoerire.free.config.StatusTickerIconMode
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.logic.MonoIconLogic
+import io.github.hoerire.free.logic.NotificationIconScope
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import java.util.Collections
 import java.util.WeakHashMap
 
 /**
- * 单色通知图标（"系统增强 → 状态图标 → 单色图标"）。
+ * 单色通知图标（"系统相关 → 状态图标 → 单色图标"）。
  *
  * 只做一件事：按包名从 PackageManager 取**应用图标**（唯一来源，不解析通知内容 /
  * 通知 smallIcon / 群头像 / category / tag / channel），把其中的**图案**取出来，
@@ -51,8 +52,8 @@ internal class NotificationIconMonoHook(
     private val configuration: ProcessConfiguration,
 ) {
     internal companion object {
-        /** 位图渲染的超采样倍数：出图放大 N 倍，交给系统缩回，边缘更锐。 */
-        const val SUPERSAMPLE = 3
+        /** 位图渲染的超采样倍数：与 [MonoIconLogic.SUPERSAMPLE] 共用，所有表面一致。 */
+        const val SUPERSAMPLE = MonoIconLogic.SUPERSAMPLE
 
         /**
          * 当前进程里的实例。
@@ -133,7 +134,8 @@ internal class NotificationIconMonoHook(
 
     private val replacements = WeakHashMap<ImageView, Replacement>()
     private val lastColors = WeakHashMap<ImageView, Int>()
-    private val notificationIcons = WeakHashMap<ImageView, Boolean>()
+    /** view → 命中时的根视图；根视图变化（如被挪进通知架/面板）后缓存自动失效。 */
+    private val notificationIcons = WeakHashMap<ImageView, View>()
     private val keyguardSeen = Collections.synchronizedSet(HashSet<String>())
 
     /** 已挂钩的 AOD 图标行类（由插件 APK 的 ClassLoader 加载，按类名去重）。 */
@@ -512,14 +514,21 @@ internal class NotificationIconMonoHook(
     }
 
     /**
-     * 单色图标的统一入口（滚动通知 / 状态栏 / AOD / eg notification view 共用）。
+     * 单色图标的唯一渲染入口：状态栏通知图标（[onView]）、滚动通知、AOD 全部走这里。
      *
-     * 只按传入的包名从 PackageManager 取应用图标，完全忽略通知自带的 source 图标内容；
-     * 包名为空或应用图标取不到时返回统一占位气泡。
+     * 统一链路：
+     * 1. 只按包名从 PackageManager 取应用图标（完全忽略通知自带的 source 图标内容），
+     *    统一经过包名适配（QQ/豆包/番茄/美团/游戏/手绘描摹等）与 [renderAppIconMono]；
+     * 2. 统一按 [MonoIconLogic.SUPERSAMPLE] 倍超采样出图，再用预乘 alpha 方框下采样
+     *    回目标画布（各表面的 canvas 尺寸、targetHeight 与颜色由调用方决定）；
+     *    方块拦截和抗锯齿/毛边修复因此同时覆盖状态栏与滚动通知；
+     * 3. 包名为空或应用图标取不到时返回统一占位气泡。
      *
      * @param pkg 应用包名。
      * @param color 目标颜色（状态栏 tint / 滚动条前景色 / AOD 前景色）。
-     * @param canvas 画布边长（各表面自己的图标槽尺寸）。
+     * @param canvas 最终位图边长（各表面自己的图标槽栅格尺寸）。
+     * @param targetHeight 最终位图里图形包围盒的目标高度；0 表示按 HEIGHT_FILL 自适应
+     *   （滚动通知/AOD 保持原尺寸比例，状态栏传 drawing size）。
      */
     fun renderMonoIcon(
         context: android.content.Context,
@@ -527,9 +536,25 @@ internal class NotificationIconMonoHook(
         pkg: String?,
         color: Int,
         canvas: Int,
+        targetHeight: Int = 0,
     ): Bitmap? {
         if (canvas <= 0) return null
-        val bitmap = renderAppIconMono(context, pkg, color, canvas) ?: return null
+        val surface = MonoIconLogic.planMonoIconSurface(canvas, targetHeight)
+        val rendered =
+            renderAppIconMono(
+                context = context,
+                pkg = pkg,
+                color = color,
+                canvas = surface.renderCanvasPx,
+                targetHeight = surface.renderTargetHeightPx,
+            ) ?: return null
+        val bitmap =
+            downsampleToCanvas(
+                source = rendered,
+                targetCanvas = surface.canvasPx,
+                factor = surface.factor,
+                resources = context.resources,
+            ) ?: return null
         val diagPkg = pkg?.takeIf { it.isNotEmpty() } ?: "?"
         if (diagSeen.add("render:" + diagPkg)) {
             ModuleLog.debug("Free") {
@@ -539,6 +564,121 @@ internal class NotificationIconMonoHook(
             }
         }
         return bitmap
+    }
+
+    /**
+     * 默认应用图标的候选提取顺序：plateInk（Tiger）→ 四角白底分割 → 区域生长 glyph → stencil。
+     * 每个候选都做「不是整块底板」校验，防止整块应用图标被当成单色图案返回。
+     */
+    private fun extractDefaultMono(
+        pixels: IntArray,
+        canvas: Int,
+        color: Int,
+        fillHoles: Boolean,
+        plateInkAllowed: Boolean,
+        targetHeight: Int,
+    ): Bitmap? {
+        if (canvas <= 0) return null
+        if (plateInkAllowed) {
+            val plateInk =
+                runCatching {
+                    plateInkBitmap(pixels, canvas, canvas, color, canvas, targetHeight)
+                }.getOrNull()
+            if (plateInk != null && hasVisiblePixels(plateInk)) {
+                return plateInk
+            }
+        }
+        // 主题/图标包的「负片」图标：整块不透明底板 + 透明挖空图案（白底镂空音符/企鹅等）。
+        // 必须在 glyph/平底分割之前处理，否则会把整块底板当图案或由 stencil 产出反相图形。
+        val negativePlateGround =
+            runCatching {
+                MonoIconLogic.extractNegativePlateGlyph(
+                    IntArray(canvas * canvas) { index -> (pixels[index] ushr 24) and 0xFF },
+                    canvas,
+                    canvas,
+                )
+            }.getOrNull()
+        if (negativePlateGround != null) {
+            val negativeMask =
+                if (fillHoles) {
+                    MonoIconLogic.fillEnclosedTransparent(
+                        negativePlateGround,
+                        canvas,
+                        canvas,
+                    )
+                } else {
+                    negativePlateGround
+                }
+            val painted =
+                runCatching {
+                    paint(negativeMask, canvas, canvas, color, canvas, targetHeight)
+                }.getOrNull()
+            if (painted != null && hasVisiblePixels(painted)) {
+                report("MONO_ICON_THEME_NEGATIVE")
+                return painted
+            }
+        }
+        if (coveragePercent(pixels) >= GLYPH_COVERAGE) {
+            val flatMask =
+                runCatching { flatBackgroundMask(pixels, canvas, canvas, fillHoles) }
+                    .getOrNull()
+            val flat =
+                if (flatMask != null &&
+                    !MonoIconLogic.isBackdropPlateMask(flatMask, canvas, canvas)
+                ) {
+                    runCatching {
+                        paint(flatMask, canvas, canvas, color, canvas, targetHeight)
+                    }.getOrNull()
+                        ?.takeIf { hasVisiblePixels(it) }
+                } else {
+                    null
+                }
+            if (flat != null) return flat
+        }
+        val glyphBitmap =
+            runCatching {
+                glyph(pixels, canvas, canvas, color, canvas, fillHoles, targetHeight)
+            }.getOrNull()
+                ?.takeIf { hasVisiblePixels(it) }
+        if (glyphBitmap != null) return glyphBitmap
+        // 主题/图标包的深色或彩色整块底板：沿用同一套「四角取底色 → 去底」逻辑，但允许
+        // 任意底色（不限白底）。放在 glyph 之后、stencil 之前，替代原先会反相明暗的 stencil：
+        // 黑底白图案会被正确抽成白色图案，而不是「白色底板挖掉图案」。
+        if (coveragePercent(pixels) >= GLYPH_COVERAGE) {
+            val themeFlatMask =
+                runCatching {
+                    flatBackgroundMask(
+                        pixels,
+                        canvas,
+                        canvas,
+                        fillHoles,
+                        requireLightBase = false,
+                    )
+                }.getOrNull()
+            val themeFlat =
+                if (themeFlatMask != null &&
+                    !MonoIconLogic.isBackdropPlateMask(themeFlatMask, canvas, canvas)
+                ) {
+                    runCatching {
+                        paint(themeFlatMask, canvas, canvas, color, canvas, targetHeight)
+                    }.getOrNull()
+                        ?.takeIf { hasVisiblePixels(it) }
+                } else {
+                    null
+                }
+            if (themeFlat != null) {
+                report("MONO_ICON_THEME_FLAT")
+                return themeFlat
+            }
+        }
+        // 照片式：按亮度映射 alpha（人像类图标只能这样保留住长相）。
+        val stencilled =
+            runCatching {
+                stencil(pixels, canvas, canvas, color, canvas, fillHoles, targetHeight)
+            }.getOrNull()
+                ?.takeIf { hasVisiblePixels(it) }
+        if (stencilled != null) report("MONO_ICON_STENCIL")
+        return stencilled
     }
 
     /**
@@ -659,74 +799,65 @@ internal class NotificationIconMonoHook(
         }
         val fillHoles = MonoIconLogic.shouldFillEnclosedHoles(color, pkg)
         val plateInkAllowed = MonoIconLogic.allowsPlateInkExtraction(pkg)
-        // Tiger 这类「不透明彩色底板 + 深色线稿」的图标：先按对比度抽出线稿再上色，
-        // 否则只取 alpha 会把整块圆盘涂成实心球。整图标没命中时，再用同一份应用图标的
-        // 自适应前景/单色层作为候选（仍不读通知内容）。
-        var bitmap: Bitmap? =
-            if (plateInkAllowed) {
-                runCatching {
-                    plateInkBitmap(pixels, canvas, canvas, color, canvas, targetHeight)
-                }.getOrNull()
-                    ?: adaptiveForegroundPixels(context, icon, canvas)?.let { layerPixels ->
-                        runCatching {
-                            plateInkBitmap(layerPixels, canvas, canvas, color, canvas, targetHeight)
-                        }.getOrNull()
-                    }
-            } else {
-                null
+        // Android 13+ 主题单色层（monochrome）：应用/主题提供的单色形态，优先于完整图标，
+        // 避免第三方主题或图标包改掉完整图标背景（深色底板/负片/反相）后把整块底板当图案。
+        // 仍按包名策略应用 QQ 填孔等规则，且仍只来自应用图标。
+        var bitmap: Bitmap? = null
+        val adaptive = icon as? AdaptiveIconDrawable
+        val monoLayerPixels =
+            adaptive?.monochrome?.let { layer ->
+                runCatching { renderAppIconDrawablePixels(context, layer, canvas) }.getOrNull()
             }
-        if (bitmap == null && coveragePercent(pixels) >= GLYPH_COVERAGE) {
-            bitmap =
-                runCatching { flatBackgroundMask(pixels, canvas, canvas, fillHoles) }
-                    .getOrNull()
-                    ?.let { mask ->
-                        runCatching {
-                            paint(mask, canvas, canvas, color, canvas, targetHeight)
-                        }.getOrNull()
-                    }
-                    ?.takeIf { hasVisiblePixels(it) }
+        if (monoLayerPixels != null) {
+            val monoMask =
+                IntArray(canvas * canvas) { index -> (monoLayerPixels[index] ushr 24) and 0xFF }
+            if (fillHoles) MonoIconLogic.fillEnclosedTransparent(monoMask, canvas, canvas)
+            if (!MonoIconLogic.isBackdropPlateMask(monoMask, canvas, canvas)) {
+                val monoPainted =
+                    runCatching {
+                        paint(monoMask, canvas, canvas, color, canvas, targetHeight)
+                    }.getOrNull()
+                if (monoPainted != null && hasVisiblePixels(monoPainted)) {
+                    bitmap = monoPainted
+                }
+            }
+        }
+        // Tiger 这类「不透明彩色底板 + 深色线稿」的图标：先按对比度抽出线稿再上色，
+        // 否则只取 alpha 会把整块圆盘涂成实心球。完整图标没命中时，再用同一份应用图标的
+        // 自适应前景/单色层作为候选（仍不读通知内容）。
+        if (bitmap == null) {
+            bitmap = extractDefaultMono(pixels, canvas, color, fillHoles, plateInkAllowed, targetHeight)
         }
         if (bitmap == null) {
-            bitmap =
-                runCatching {
-                    glyph(pixels, canvas, canvas, color, canvas, fillHoles, targetHeight)
-                }.getOrNull()
-        }
-        if (bitmap != null && isSolidBlock(bitmap)) {
-            bitmap = null
-            report("MONO_ICON_SOLID")
-        }
-        if (bitmap == null || !hasVisiblePixels(bitmap)) {
-            // 照片式：按亮度映射 alpha（人像类图标只能这样保留住长相）。
-            val stencilled =
-                runCatching {
-                    stencil(pixels, canvas, canvas, color, canvas, fillHoles, targetHeight)
-                }.getOrNull()
-            if (stencilled != null && hasVisiblePixels(stencilled) && !isSolidBlock(stencilled)) {
-                bitmap = stencilled
-                report("MONO_ICON_STENCIL")
+            // 完整图标的底板是渐变/图标包样式时，区域生长/白底分割可能整块失败；
+            // 改用同一应用图标的 monochrome / foreground 透明底图案层再试，仍只来自应用图标。
+            val layers = adaptiveLayerPixels(context, icon, canvas)
+            for (layerPixels in layers) {
+                val extracted =
+                    extractDefaultMono(
+                        layerPixels,
+                        canvas,
+                        color,
+                        fillHoles,
+                        plateInkAllowed,
+                        targetHeight,
+                    )
+                if (extracted != null && hasVisiblePixels(extracted)) {
+                    bitmap = extracted
+                    break
+                }
             }
         }
         if (bitmap == null || !hasVisiblePixels(bitmap)) {
             // 抠不出主体：用应用图标本身做黑白灰（仍只来自应用图标），不退回通知图标。
-            bitmap =
-                runCatching {
-                    grayscale(pixels, canvas, canvas, canvas, color, pkg, targetHeight)
-                }.getOrNull()
+            // 但整块底板转灰度就是实心方块（或整块灰块），必须拦掉，宁可用统一气泡。
+            bitmap = fallbackGrayscale(pixels, canvas, color, pkg, targetHeight)
         }
         if (bitmap != null && bitmap.width > 0 &&
             inkMaxDimension(bitmap) * 100 / bitmap.width < 35
         ) {
-            val gray =
-                runCatching {
-                    grayscale(pixels, canvas, canvas, canvas, color, pkg, targetHeight)
-                }.getOrNull()
-            bitmap =
-                if (gray != null && hasVisiblePixels(gray)) {
-                    gray
-                } else {
-                    runCatching { bubble(color, canvas) }.getOrNull()
-                }
+            val gray = fallbackGrayscale(pixels, canvas, color, pkg, targetHeight)
+            bitmap = gray ?: runCatching { bubble(color, canvas) }.getOrNull()
             if (bitmap == null) return null
         }
         if (bitmap == null || !hasVisiblePixels(bitmap)) {
@@ -866,15 +997,27 @@ internal class NotificationIconMonoHook(
         return runCatching { renderLayer(drawable, canvas) }.getOrNull()
     }
 
-    /** 应用图标（AdaptiveIconDrawable）的前景/单色层候选，仍来自同一份应用图标。 */
-    private fun adaptiveForegroundPixels(
+    /**
+     * 应用图标（AdaptiveIconDrawable）的单色层 / 前景层候选，仍来自同一份应用图标。
+     *
+     * 顺序：Android 13+ 主题单色层（monochrome）优先，其次前景层（foreground）。
+     * 两者通常都是透明底图案；当完整应用图标是渐变/图标包底板、区域生长抠不掉时，
+     * 用它们提取干净的单色图形。
+     */
+    private fun adaptiveLayerPixels(
         context: android.content.Context,
         icon: Drawable,
         canvas: Int,
-    ): IntArray? {
-        val adaptive = icon as? AdaptiveIconDrawable ?: return null
-        val layer = adaptive.monochrome ?: adaptive.foreground ?: return null
-        return renderAppIconDrawablePixels(context, layer, canvas)
+    ): List<IntArray> {
+        val adaptive = icon as? AdaptiveIconDrawable ?: return emptyList()
+        val layers = ArrayList<IntArray>(2)
+        adaptive.monochrome?.let { layer ->
+            renderAppIconDrawablePixels(context, layer, canvas)?.let { layers.add(it) }
+        }
+        adaptive.foreground?.let { layer ->
+            renderAppIconDrawablePixels(context, layer, canvas)?.let { layers.add(it) }
+        }
+        return layers
     }
 
     /**
@@ -902,8 +1045,9 @@ internal class NotificationIconMonoHook(
         }
         for (pixels in candidates) {
             val mask = MonoIconLogic.doubaoDetailMask(pixels, canvas, canvas, color) ?: continue
+            if (MonoIconLogic.isBackdropPlateMask(mask, canvas, canvas)) continue
             val painted = paint(mask, canvas, canvas, color, canvas, targetHeight) ?: continue
-            if (hasVisiblePixels(painted) && !isSolidBlock(painted)) return painted
+            if (hasVisiblePixels(painted)) return painted
         }
         return null
     }
@@ -939,7 +1083,11 @@ internal class NotificationIconMonoHook(
     private fun onDecorColor(view: ImageView, color: Int) {
         if (Color.alpha(color) == 0) return
         lastColors[view] = color
-        if (!isKeyguardIcon(view)) lastStatusBarColor = color
+        if (!isKeyguardIcon(view) &&
+            NotificationIconScope.isMainStatusBarRoot(view.rootView.javaClass.name)
+        ) {
+            lastStatusBarColor = color
+        }
         onView(view)
     }
 
@@ -951,16 +1099,17 @@ internal class NotificationIconMonoHook(
         val previous = replacements[view]
         val source = if (previous != null && current === previous.drawable) previous.source else current
         if (previous != null && current === previous.drawable && previous.color == color) return
-        // 2× 超采样：按视图尺寸的两倍出图，系统再缩回实际大小，边缘不会糊。
+        // 与滚动通知/AOD 共用 renderMonoIcon：同一套应用图标来源、包名适配、
+        // 3× 超采样 + 预乘 alpha 方框下采样（视图画布 70px，而不是把 210px 位图
+        // 直接交给系统做 4 倍双线性缩小）。
         val baseCanvas = targetCanvas(view)
-        val canvas = baseCanvas * SUPERSAMPLE
-        val targetHeight = targetHeightPx(view, baseCanvas) * SUPERSAMPLE
+        val targetHeight = targetHeightPx(view, baseCanvas)
         // 只解析应用包名（通知的 packageName 优先，其次图标视图 mSlot 的包名），
         // 不读 smallIcon / 通知图标像素 / category / tag / channel / override。
         val pkg = packageOf(view)
         val bitmap =
             runCatching {
-                renderAppIconMono(view.context, pkg, color, canvas, targetHeight)
+                renderMonoIcon(view.context, null, pkg, color, baseCanvas, targetHeight)
             }.getOrNull() ?: return
         replace(view, source, color, bitmap)
         val diagPkg = pkg ?: "?"
@@ -969,7 +1118,7 @@ internal class NotificationIconMonoHook(
                 "MONO_ICON_SRC pkg=" + diagPkg +
                     " root=" + view.rootView.javaClass.simpleName +
                     " src=appIcon" +
-                    " canvas=" + canvas +
+                    " canvas=" + (baseCanvas * SUPERSAMPLE) +
                     " ink=" + inkMaxDimension(bitmap) * 100 / bitmap.width + "%"
             }
         }
@@ -1053,18 +1202,33 @@ internal class NotificationIconMonoHook(
                 }
             }
         }
+        // 整块底板（圆角方形/圆形、横纵铺满画布）转 alpha 后仍是整块图形，必须拦掉；
+        // 普通实心图案（盾牌/圆徽标）在画布内留有边距，不应被误判为底板。
+        if (MonoIconLogic.isBackdropPlateMask(inkMask, width, height)) return null
         val source = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         source.setPixels(out, 0, width, 0, 0, width, height)
         return fit(source, canvas, targetHeight)
     }
 
-    /** 位移到画布后仍然近乎实心（覆盖率很高）→ 判定为无效图形。 */
-    private fun isSolidBlock(bitmap: Bitmap): Boolean {
-        val pixels = IntArray(bitmap.width * bitmap.height)
-        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-        var visible = 0
-        for (pixel in pixels) if ((pixel ushr 24) > 8) visible++
-        return visible * 100 / pixels.size.coerceAtLeast(1) >= 80
+    /**
+     * 通用灰度兜底：抠不出主体时把原应用图标转黑白灰。
+     *
+     * 原图标本身是铺满画布的整块底板（圆角方形/圆形）时，转灰度仍是整块方块/灰块，
+     * 直接放弃（调用方会退回统一占位气泡）；带边距的实心前景图案不受影响。
+     */
+    private fun fallbackGrayscale(
+        pixels: IntArray,
+        canvas: Int,
+        color: Int,
+        pkg: String?,
+        targetHeight: Int,
+    ): Bitmap? {
+        if (canvas <= 0) return null
+        if (MonoIconLogic.isBackdropPlatePixels(pixels, canvas, canvas)) return null
+        return runCatching {
+            grayscale(pixels, canvas, canvas, canvas, color, pkg, targetHeight)
+        }.getOrNull()
+            ?.takeIf { hasVisiblePixels(it) }
     }
 
     /**
@@ -1211,6 +1375,7 @@ internal class NotificationIconMonoHook(
         width: Int,
         height: Int,
         fillHoles: Boolean = false,
+        requireLightBase: Boolean = true,
     ): IntArray? {
         if (coveragePercent(pixels) < GLYPH_COVERAGE) return null
         val limit = minOf(width, height) * 20 / 100
@@ -1239,11 +1404,14 @@ internal class NotificationIconMonoHook(
         for (index in 1 until samples.size) {
             if (colorDistance(samples[index], base) > 24) return null
         }
-        // 只认浅色/白色底板：深色底板的图案化处理交给原来的区域生长。
-        val r = (base shr 16) and 0xFF
-        val g = (base shr 8) and 0xFF
-        val b = base and 0xFF
-        if ((r * 299 + g * 587 + b * 114) / 1000 < 235) return null
+        // 默认只认浅色/白色底板；主题/图标包的深色或彩色底板走 requireLightBase=false 的
+        // 通用去底（在白色底板和区域生长之后作为兜底，避免误伤普通图标）。
+        if (requireLightBase) {
+            val r = (base shr 16) and 0xFF
+            val g = (base shr 8) and 0xFF
+            val b = base and 0xFF
+            if ((r * 299 + g * 587 + b * 114) / 1000 < 235) return null
+        }
         val mask = IntArray(pixels.size)
         var ink = 0
         for (index in pixels.indices) {
@@ -1314,8 +1482,9 @@ internal class NotificationIconMonoHook(
         targetHeight: Int = 0,
     ): Bitmap? {
         val mask = MonoIconLogic.extractPlateInkMask(pixels, width, height) ?: return null
+        if (MonoIconLogic.isBackdropPlateMask(mask, width, height)) return null
         val painted = paint(mask, width, height, color, canvas, targetHeight) ?: return null
-        return painted.takeIf { hasVisiblePixels(it) && !isSolidBlock(it) }
+        return painted.takeIf { hasVisiblePixels(it) }
     }
 
     private fun glyph(
@@ -1328,6 +1497,7 @@ internal class NotificationIconMonoHook(
         targetHeight: Int = 0,
     ): Bitmap? {
         val mask = glyphMask(pixels, width, height, fillHoles) ?: return null
+        if (MonoIconLogic.isBackdropPlateMask(mask, width, height)) return null
         return paint(mask, width, height, color, canvas, targetHeight)
     }
 
@@ -1345,7 +1515,7 @@ internal class NotificationIconMonoHook(
         var bottom = -1
         for (y in 0 until height) {
             for (x in 0 until width) {
-                if (mask[y * width + x] > 8) {
+                if (mask[y * width + x] > 0) {
                     if (x < left) left = x
                     if (x > right) right = x
                     if (y < top) top = y
@@ -1359,7 +1529,7 @@ internal class NotificationIconMonoHook(
         val out = IntArray(mask.size)
         for (index in mask.indices) {
             val alpha = mask[index]
-            if (alpha <= 8) continue
+            if (alpha <= 0) continue
             out[index] = ((alpha * colorAlpha / 255) shl 24) or rgb
         }
         val source = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -1379,7 +1549,7 @@ internal class NotificationIconMonoHook(
         var bottom = -1
         for (y in 0 until height) {
             for (x in 0 until width) {
-                if ((pixels[y * width + x] ushr 24) > 8) {
+                if ((pixels[y * width + x] ushr 24) > 0) {
                     if (x < left) left = x
                     if (x > right) right = x
                     if (y < top) top = y
@@ -1396,15 +1566,16 @@ internal class NotificationIconMonoHook(
         val target = if (targetHeight > 0) targetHeight.toFloat() else canvas * HEIGHT_FILL
         // 统一按高度对齐；宽度放到画布 100%，宽图形也能尽量顶到同一高度。
         val scale = minOf(target / boxH, canvas.toFloat() / boxW)
-        val drawW = (boxW * scale).toInt().coerceIn(1, canvas)
-        val drawH = (boxH * scale).toInt().coerceIn(1, canvas)
-        val offsetX = (canvas - drawW) / 2
-        val offsetY = (canvas - drawH) / 2
+        // 目标位置保留浮点，避免取整造成左右/上下 1px 偏移与边缘不对称。
+        val drawW = (boxW * scale).coerceIn(1f, canvas.toFloat())
+        val drawH = (boxH * scale).coerceIn(1f, canvas.toFloat())
+        val offsetX = (canvas - drawW) / 2f
+        val offsetY = (canvas - drawH) / 2f
         val out = Bitmap.createBitmap(canvas, canvas, Bitmap.Config.ARGB_8888)
         Canvas(out).drawBitmap(
             source,
             Rect(left, top, right + 1, bottom + 1),
-            Rect(offsetX, offsetY, offsetX + drawW, offsetY + drawH),
+            android.graphics.RectF(offsetX, offsetY, offsetX + drawW, offsetY + drawH),
             Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG),
         )
         source.recycle()
@@ -1469,6 +1640,49 @@ internal class NotificationIconMonoHook(
         paint.color = color
         Canvas(bitmap).drawPath(path, paint)
         return bitmap
+    }
+
+    /**
+     * 把超采样结果按整数倍做预乘 alpha 方框下采样，并把密度对齐到当前屏幕，避免
+     * BitmapDrawable 再做一次密度/双线性缩放造成锯齿或发虚。状态栏、滚动通知、AOD 共用。
+     */
+    private fun downsampleToCanvas(
+        source: Bitmap,
+        targetCanvas: Int,
+        factor: Int,
+        resources: android.content.res.Resources,
+    ): Bitmap? {
+        val width = source.width
+        val height = source.height
+        if (width <= 0 || height <= 0) {
+            source.recycle()
+            return null
+        }
+        val pixels = IntArray(width * height)
+        source.getPixels(pixels, 0, width, 0, 0, width, height)
+        source.recycle()
+        val outPixels: IntArray
+        val outWidth: Int
+        val outHeight: Int
+        if (factor >= 2 && width == targetCanvas * factor && height == targetCanvas * factor) {
+            outPixels = MonoIconLogic.downsamplePremultiplied(pixels, width, height, factor)
+            outWidth = targetCanvas
+            outHeight = targetCanvas
+        } else if (width == targetCanvas && height == targetCanvas) {
+            outPixels = pixels
+            outWidth = width
+            outHeight = height
+        } else {
+            // 理论上不会走到（renderMonoIcon 总是按 plan 输出 targetCanvas*factor）；
+            // 兜底保持原尺寸，避免尺寸不匹配时崩掉。
+            outPixels = pixels
+            outWidth = width
+            outHeight = height
+        }
+        val out = Bitmap.createBitmap(outWidth, outHeight, Bitmap.Config.ARGB_8888)
+        out.setPixels(outPixels, 0, outWidth, 0, 0, outWidth, outHeight)
+        out.density = resources.displayMetrics.densityDpi
+        return out
     }
 
     private fun replace(view: ImageView, source: Drawable, color: Int, bitmap: Bitmap) {
@@ -1612,42 +1826,54 @@ internal class NotificationIconMonoHook(
     }
 
     private fun isNotificationIcon(view: ImageView): Boolean {
-        if (notificationIcons[view] == true) return true
+        val root = view.rootView
+        // 根视图变了（例如视图被挪进通知架/展开面板）就重新判定，不能让旧缓存放行。
+        if (notificationIcons[view] === root) return true
+        val rootName = root?.javaClass?.name
+        val keyguard = isKeyguardIcon(view)
         var parent: ViewParent? = view.parent
         var inArea = false
+        val ancestorClasses = ArrayList<String>(8)
+        val ancestorIds = ArrayList<String?>(8)
         var depth = 0
         while (parent is View && depth < 16) {
             val candidate = parent
-            if (candidate is ViewGroup &&
-                candidate.javaClass.name.contains("NotificationIconContainer")
-            ) {
-                inArea = true
-            }
-            if (candidate.id != View.NO_ID) {
-                val name =
+            val className = candidate.javaClass.name
+            ancestorClasses.add(className)
+            val idName =
+                if (candidate.id != View.NO_ID) {
                     runCatching { candidate.resources.getResourceEntryName(candidate.id) }
                         .getOrNull()
-                if (name == "notificationIcons" || name == "notification_icon_area") {
-                    inArea = true
+                } else {
+                    null
                 }
+            ancestorIds.add(idName)
+            if (NotificationIconScope.isNotificationAreaId(idName)) {
+                inArea = true
             }
             parent = candidate.parent
             depth++
         }
-        // 状态栏：必须在通知图标区里且挂在状态栏窗口下（原判据，保持不变）。
+        // 主状态栏：必须挂在 StatusBarWindowView 根下、位于 notificationIcons /
+        // notification_icon_area 子树内，且父链不能命中通知中心/控制中心/通知架/锁屏面板。
         // 息屏显示（AOD）：图标挂在 KeyguardRootView 下，容器名可能是厂商自己的，
-        // 只认「钥匙屏根 + StatusBarIconView」——钥匙屏里只有通知图标是这个类。
+        // 只认「钥匙屏根 + 通知区 / StatusBarIconView」——钥匙屏里只有通知图标是这个类。
         val matched =
-            if (isKeyguardIcon(view)) {
-                inArea || view.javaClass.name.contains("StatusBarIconView")
+            if (keyguard) {
+                NotificationIconScope.isKeyguardNotification(inArea, view.javaClass.name)
             } else {
-                inArea && view.rootView.javaClass.name.contains("StatusBarWindowView")
+                NotificationIconScope.isMainStatusBarNotification(
+                    rootClassName = rootName,
+                    ancestorClassNames = ancestorClasses,
+                    ancestorIds = ancestorIds,
+                    selfClassName = view.javaClass.name,
+                )
             }
         if (!matched) {
             diagnoseKeyguardIcon(view)
             return false
         }
-        notificationIcons[view] = true
+        if (root != null) notificationIcons[view] = root
         return true
     }
 
@@ -1708,6 +1934,14 @@ internal class NotificationIconMonoHook(
         private val fixedWidth: Int,
         private val fixedHeight: Int,
     ) : BitmapDrawable(res, bitmap) {
+        init {
+            // 显式开启滤波/抖动，并让 Bitmap 密度与目标屏幕一致，避免系统再按密度做一次
+            // 额外缩放导致边缘发虚或锯齿。
+            isFilterBitmap = true
+            bitmap.density = res.displayMetrics.densityDpi
+            setTargetDensity(res.displayMetrics)
+        }
+
         override fun getIntrinsicWidth(): Int = fixedWidth
 
         override fun getIntrinsicHeight(): Int = fixedHeight

@@ -59,8 +59,8 @@ internal object InstallReport {
     /**
      * 记下一次失败：失败不受「诊断模式」开关影响，始终输出。
      *
-     * LSPosed 的模块日志只写消息、不展开异常对象，所以这里把异常类型与信息
-     * 直接拼进这一行，看到就能知道是哪一项、为什么失败。
+     * 本地日志导出只展示单行文本，所以这里把异常类型与信息直接拼进这一行，
+     * 看到就能知道是哪一项、为什么失败。
      */
     fun fail(name: String, error: Throwable?) {
         if (recording) failures += Failure(name)

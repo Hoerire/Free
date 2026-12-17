@@ -15,6 +15,7 @@ import androidx.core.graphics.drawable.toDrawable
 import io.github.hoerire.free.window.IconContentMetrics
 import io.github.hoerire.free.apps.AppSelectionPolicy
 import io.github.hoerire.free.apps.SelectableEntry
+import io.github.hoerire.free.logic.PanelListPolicy
 import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.config.ModuleSettingsSnapshot
 import io.github.hoerire.free.config.PinnedTarget
@@ -63,7 +64,8 @@ internal data class AppCatalogSnapshot(
     fun matches(settings: ModuleSettingsSnapshot): Boolean =
         this.settings.pinsSaved == settings.pinsSaved &&
             this.settings.pinnedTargets == settings.pinnedTargets &&
-            this.settings.alternatePinnedTargets == settings.alternatePinnedTargets
+            this.settings.alternatePinnedTargets == settings.alternatePinnedTargets &&
+            this.settings.panelHiddenPackages == settings.panelHiddenPackages
 
     /** 换成「某一侧实际要画的那一组」：菜单视图只认 [radialApps]，不需要知道分组。 */
     fun forGroup(group: RadialGroup): AppCatalogSnapshot = when (group) {
@@ -136,6 +138,7 @@ internal class ColorOsAppCatalog(
                     cached.settings.pinsSaved == settings.pinsSaved &&
                     cached.settings.pinnedTargets == settings.pinnedTargets &&
                     cached.settings.alternatePinnedTargets == settings.alternatePinnedTargets &&
+                    cached.settings.panelHiddenPackages == settings.panelHiddenPackages &&
                     // 只有显式要求（打开「更多」面板）时才按最近任务重建。
                     (!forceRecentOrder || cached.recentKey == recentKey)
                 ) {
@@ -245,7 +248,10 @@ internal class ColorOsAppCatalog(
                 all = alphabetical,
                 excluded = excluded,
                 identity = RadialEntry::target,
-            )
+            ).filterNot { entry ->
+                // 面板过滤对自绘兜底面板同样生效；系统原生数据源在侧边栏进程里按同一名单过滤。
+                PanelListPolicy.isHidden(panelPackageName(entry.target), settings.panelHiddenPackages)
+            }
         val activityByComponent = activities.associateBy { it.componentName.toTarget() }
         // 分身和主应用共用一个图标资源；包里只有单个入口时直接复用主用户的自适应图标，塑形方式与普通应用一致。
         val clones = sidebar
@@ -314,6 +320,14 @@ internal class ColorOsAppCatalog(
             ?.let { entry.pinned to it }
 
     private fun ComponentName.toTarget() = PinnedTarget.App(packageName, className)
+
+    /** 面板条目用于「面板过滤」匹配的包名；工具 alias 不是包名，不参与过滤。 */
+    private fun panelPackageName(target: PinnedTarget): String? =
+        when (target) {
+            is PinnedTarget.App -> target.packageName
+            is PinnedTarget.Sidebar ->
+                target.alias.substringBefore('#').takeIf { it.contains('.') }
+        }
 
     private fun recentComponents(): List<ComponentName> {
         val activityManager = context.getSystemService(ActivityManager::class.java) ?: return emptyList()

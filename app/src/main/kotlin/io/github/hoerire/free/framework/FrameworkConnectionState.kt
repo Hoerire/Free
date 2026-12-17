@@ -22,6 +22,10 @@ internal data class FrameworkConnectionState(
     val apiVersion: Int? = null,
     val settings: ModuleSettingsSnapshot = ModuleSettingsSnapshot(),
     val grantedScopes: Set<String> = emptySet(),
+    /** LSPosed 里本模块的完整作用域包名（用于重启所有作用域，含 system 伪条目）。 */
+    val moduleScopes: Set<String> = emptySet(),
+    /** 当前正在运行、已加载本模块的作用域包名（不含 system_server，用于确定需要重启的进程）。 */
+    val runningScopePackages: Set<String> = emptySet(),
     val isUpdating: Boolean = false,
     val isRequestingScope: Boolean = false,
     val issue: FrameworkConnectionIssue? = null,
