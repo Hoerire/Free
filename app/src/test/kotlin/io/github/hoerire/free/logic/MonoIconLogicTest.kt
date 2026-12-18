@@ -477,6 +477,9 @@ class MonoIconLogicTest {
                 "com.coloros.weather2",
                 "com.coloros.weather",
                 "com.oplus.weather",
+                // 安全隐私（权限管理）
+                "com.oplus.securitypermission",
+                "com.coloros.securitypermission",
                 // 软件更新
                 "com.oplus.ota",
                 "com.oplus.romupdate",
@@ -490,14 +493,14 @@ class MonoIconLogicTest {
                 // 拼多多（写死包名手绘/描摹字形）
                 "com.xunmeng.pinduoduo",
             )
-        assertEquals(25, handDrawn.size)
+        assertEquals(27, handDrawn.size)
         assertEquals(handDrawn, MonoIconLogic.HAND_DRAWN_PACKAGES)
         val gamePackages = MonoIconLogic.PROVIDED_LOGO_RESOURCES.keys
         assertEquals(10, gamePackages.size)
         val expected = special + gamePackages + handDrawn
-        assertEquals(39, expected.size)
+        assertEquals(41, expected.size)
         assertEquals(expected, MonoIconLogic.ADAPTED_PACKAGES)
-        assertEquals(39, MonoIconLogic.ADAPTED_PACKAGES.size)
+        assertEquals(41, MonoIconLogic.ADAPTED_PACKAGES.size)
         // 三张子表互不重叠
         assertTrue((special intersect gamePackages).isEmpty())
         assertTrue((special intersect handDrawn).isEmpty())

@@ -25,6 +25,8 @@ import io.github.hoerire.free.logic.NotificationIconPackages
  * - 中国电信（com.ct.client）：从应用图标上半部的蓝色天翼标志描摹的完整外轮廓（单个连通部件、无闭合孔洞，不含白底/促销条）。
  * - 拼多多（com.xunmeng.pinduoduo）：按包名写死；从 ColorOS 对拼多多渲染的单色图标描摹「拼多多」四字标志，
  *   以后拼多多怎么更新、图标或通知内容图标怎么变化，单色通知图标都固定用这一张（不含促销横幅）。
+ * - 安全隐私（com.oplus.securitypermission）：原图标是蓝底细线盾牌 + 钥匙孔，线宽太细，状态栏几乎不可见，
+ *   按原图重画加粗的盾牌 + 钥匙孔线稿。
  *
  * 豆包（com.larus.nova）已不在本表：统一由 [NotificationIconMonoHook] 从原应用图标提取
  * 完整实心剪影（亮/暗页面都填孔），不再使用手绘头像。
@@ -64,6 +66,13 @@ internal object NotificationIconOverrides {
 
     /** 天气：原图标是蓝底 + 云 + 后面的太阳。 */
     private val WEATHER_PACKAGES: Set<String> = NotificationIconPackages.WEATHER_PACKAGES
+
+    /**
+     * 安全隐私（权限管理）：原图标是蓝底 + 细线白盾牌 + 钥匙孔。
+     * 自动抠图只剩 1px 细线，状态栏尺寸下几乎看不见，这里按原图标加粗重画。
+     */
+    private val SECURITY_PERMISSION_PACKAGES: Set<String> =
+        NotificationIconPackages.SECURITY_PERMISSION_PACKAGES
 
     /**
      * 难对付的图标：按包名写死「按原图标描出来的矢量字形」。
@@ -163,6 +172,7 @@ internal object NotificationIconOverrides {
     private var clockPath: Path? = null
     private var taobaoPath: Path? = null
     private var weatherPath: Path? = null
+    private var securityPermissionPath: Path? = null
 
     /**
      * 单色通知的手绘字形登记表：包名集合 → 字形工厂。
@@ -195,6 +205,7 @@ internal object NotificationIconOverrides {
             CLOCK_PACKAGES to ::clock,
             TAOBAO_PACKAGES to ::taobao,
             WEATHER_PACKAGES to ::weather,
+            SECURITY_PERMISSION_PACKAGES to ::securityPermission,
         )
 
     /**
@@ -532,6 +543,53 @@ internal object NotificationIconOverrides {
         path.op(cloud, Path.Op.UNION)
         weatherPath = path
         return path
+    }
+
+    /**
+     * 安全隐私（权限管理）：照原图标重画的盾牌 + 钥匙孔。
+     *
+     * 原图标是蓝底上的细线白盾牌（线宽约 6/213px，换算到 24 网格只有约 1 格），
+     * 自动提取后状态栏 20 多像素下只剩 1px 细线、几乎不可见。这里按原图比例保留
+     * 盾牌外形和中间的圆环 + 竖柄钥匙孔，把线宽统一加粗到约 1.9 格（盾牌外框
+     * 外 15.8 × 高 20.2；钥匙孔圆心 (12, 9.5)、外径 3.8 / 内径 1.9），小尺寸下也清楚。
+     */
+    private fun securityPermission(): Path {
+        securityPermissionPath?.let { return it }
+        val outer = Path()
+        outer.moveTo(12f, 2f)
+        outer.lineTo(19f, 3.6f)
+        outer.quadTo(19.9f, 3.9f, 19.9f, 5.3f)
+        outer.lineTo(19.9f, 14.6f)
+        outer.cubicTo(19.9f, 17.2f, 17f, 19.6f, 13.2f, 21.6f)
+        outer.quadTo(12f, 22.2f, 10.8f, 21.6f)
+        outer.cubicTo(7f, 19.6f, 4.1f, 17.2f, 4.1f, 14.6f)
+        outer.lineTo(4.1f, 5.3f)
+        outer.quadTo(4.1f, 3.9f, 5f, 3.6f)
+        outer.close()
+        val inner = Path()
+        inner.moveTo(12f, 3.95f)
+        inner.lineTo(17.55f, 5.16f)
+        inner.quadTo(18f, 5.5f, 18f, 6.2f)
+        inner.lineTo(18f, 13.8f)
+        inner.cubicTo(18f, 15.8f, 15.6f, 18f, 13.1f, 19.85f)
+        inner.quadTo(12f, 20.45f, 10.9f, 19.85f)
+        inner.cubicTo(8.4f, 18f, 6f, 15.8f, 6f, 13.8f)
+        inner.lineTo(6f, 6.2f)
+        inner.quadTo(6f, 5.5f, 6.45f, 5.16f)
+        inner.close()
+        val shield = Path()
+        shield.op(outer, inner, Path.Op.DIFFERENCE)
+        val ring = Path()
+        ring.addCircle(12f, 9.5f, 3.8f, Path.Direction.CW)
+        val hole = Path()
+        hole.addCircle(12f, 9.5f, 1.9f, Path.Direction.CW)
+        ring.op(hole, Path.Op.DIFFERENCE)
+        val stem = Path()
+        stem.addRoundRect(RectF(11.05f, 11.4f, 12.95f, 16.6f), 0.95f, 0.95f, Path.Direction.CW)
+        ring.op(stem, Path.Op.UNION)
+        shield.op(ring, Path.Op.UNION)
+        securityPermissionPath = shield
+        return shield
     }
 
     /** 云：三团椭圆 + 圆角底座；[inflate] 用于生成"云外扩一圈"的形状。 */

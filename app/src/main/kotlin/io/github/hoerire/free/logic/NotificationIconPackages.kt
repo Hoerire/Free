@@ -43,6 +43,13 @@ internal object NotificationIconPackages {
             "com.google.android.deskclock",
         )
 
+    /** 安全隐私（权限管理）：ColorOS 17 为 com.oplus.securitypermission，老版本为 com.coloros.securitypermission。 */
+    val SECURITY_PERMISSION_PACKAGES: Set<String> =
+        setOf(
+            "com.oplus.securitypermission",
+            "com.coloros.securitypermission",
+        )
+
     /** 淘宝。 */
     const val TAOBAO_PACKAGE = "com.taobao.taobao"
 
@@ -98,6 +105,7 @@ internal object NotificationIconPackages {
             addAll(CLOCK_PACKAGES)
             add(TAOBAO_PACKAGE)
             addAll(WEATHER_PACKAGES)
+            addAll(SECURITY_PERMISSION_PACKAGES)
             addAll(SOFTWARE_UPDATE_PACKAGES)
             addAll(TRACED_PACKAGES)
         }

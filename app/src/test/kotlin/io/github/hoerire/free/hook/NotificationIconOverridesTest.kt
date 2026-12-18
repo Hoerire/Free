@@ -65,6 +65,9 @@ class NotificationIconOverridesTest {
                 "com.coloros.weather2",
                 "com.coloros.weather",
                 "com.oplus.weather",
+                // 安全隐私（权限管理）
+                "com.oplus.securitypermission",
+                "com.coloros.securitypermission",
                 // 软件更新
                 "com.oplus.ota",
                 "com.oplus.romupdate",
