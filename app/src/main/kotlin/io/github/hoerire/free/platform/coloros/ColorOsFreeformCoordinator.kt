@@ -371,6 +371,8 @@ internal class ColorOsFreeformCoordinator(
     /** 只负责接触摸的小窗口；主窗口 FLAG_NOT_TOUCHABLE，点选靠它。 */
     private var touchRegion: CornerTouchRegionView? = null
     private var overlay: CornerRadialOverlayView? = null
+    /** 主线程写、手势线程（Free-corner-system）读，必须 volatile，否则改完开关读到的还是旧快照。 */
+    @Volatile
     private var lastSettings = ModuleSettingsSnapshot(enabled = false)
     private var activeEnvironmentApproved = false
     private var activeGestureConfig: CornerGestureConfig? = null

@@ -1491,6 +1491,11 @@ internal class FloatKeepAliveHook(
                         .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                         .setId("free.low_freeze_" + className.hashCode() + "_" + method.name.hashCode())
                         .intercept { hookCall ->
+                            // 开关关掉后不再豁免冻结：以前只判「这个任务是否在保活名单里」，
+                            // 关掉「浮标保活」后已贴边的任务仍会被取出来跳过冻结。
+                            if (!configuration.snapshot.floatKeepAliveEffective) {
+                                return@intercept hookCall.proceed()
+                            }
                             val kept = keptFloatIdentities()
                             val hit =
                                 hookCall.args.any { arg ->
@@ -1541,6 +1546,9 @@ internal class FloatKeepAliveHook(
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                 .setId("free.hans.freeze_$index")
                 .intercept { hookCall ->
+                    if (!configuration.snapshot.floatKeepAliveEffective) {
+                        return@intercept hookCall.proceed()
+                    }
                     runCatching { logHansFreezeCall(method.name, hookCall.args) }
                     val kept = keptFloatIdentities()
                     val packages = keptFloatPackages().toSet()
@@ -1572,6 +1580,9 @@ internal class FloatKeepAliveHook(
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                 .setId("free.hans.exempt_" + method.name.hashCode())
                 .intercept { hookCall ->
+                    if (!configuration.snapshot.floatKeepAliveEffective) {
+                        return@intercept hookCall.proceed()
+                    }
                     val uid = hookCall.getArg(0) as? Int ?: -1
                     if (uid in keptFloatIdentities()) true else hookCall.proceed()
                 }

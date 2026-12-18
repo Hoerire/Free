@@ -204,30 +204,8 @@ internal class MediaProviderFileWatcherInstaller(
     }
 
     private fun installSettingsObserver(context: Context) {
-        val receiver =
-            object : BroadcastReceiver() {
-                override fun onReceive(receiverContext: Context?, intent: Intent?) {
-                    if (intent?.action != ModulePreferences.ACTION_PINNED_TARGETS_CHANGED) return
-                    val pushed =
-                        SettingsBridge.readMap(intent.extras)?.let { map ->
-                            runCatching { SettingsBridge.decode(map) }.getOrNull()
-                        }
-                    if (pushed != null) {
-                        configuration.override(pushed)
-                    } else {
-                        configuration.forceReload()
-                    }
-                }
-            }
-        runCatching {
-            context.registerReceiver(
-                receiver,
-                IntentFilter(ModulePreferences.ACTION_PINNED_TARGETS_CHANGED),
-                Context.RECEIVER_EXPORTED,
-            )
-        }.onFailure {
-            ModuleLog.warn("MEDIA_PROVIDER_SETTINGS_OBSERVER_FAILED", it)
-        }
+        // 统一入口：幂等 + 校验发送方 UID + 注册后补读一次磁盘。
+        SettingsPushRegistrar.install(context, configuration, "MEDIA_PROVIDER")
     }
 
     private fun sendSuggestion(context: Context, file: File) {

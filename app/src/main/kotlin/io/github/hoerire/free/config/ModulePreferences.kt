@@ -48,6 +48,15 @@ internal object ModulePreferences {
     const val EXTRA_PINS_SAVED = "pins_saved"
     const val EXTRA_MODULE_ENABLED = "module_enabled"
     const val KEY_MODULE_ENABLED = "enabled"
+
+    /**
+     * 设置快照的单调递增版本号。
+     *
+     * 每写一笔设置就 +1，随快照一起写盘、一起广播。接收方据此丢弃「比自己手里的更旧」的读数：
+     * hook 进程里的远程偏好句柄偶尔读不到刚写进去的新值（见 [SettingsBridge] 的说明），
+     * 兜底重读若不比对版本号，就会把广播刚推下来的新快照覆盖回旧值——表现为「开关改完过几秒又自己变回去」。
+     */
+    const val KEY_SETTINGS_REVISION = "settings_revision_v1"
     const val KEY_LEFT_CORNER_ENABLED = "corner_left_enabled"
     const val KEY_RIGHT_CORNER_ENABLED = "corner_right_enabled"
     const val KEY_CORNER_TRIGGER_RANGE_DP = "corner_trigger_range_dp"

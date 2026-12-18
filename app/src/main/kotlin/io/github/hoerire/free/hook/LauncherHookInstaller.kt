@@ -56,6 +56,10 @@ internal class LauncherHookInstaller(
     private val installationStarted = AtomicBoolean(false)
     private val settingsSyncInstalled = AtomicBoolean(false)
 
+    /** 最近一次挂过返回手势排除区的桌面根视图：设置一变就要按新开关重算一次。 */
+    private var backGestureRoot: java.lang.ref.WeakReference<android.view.View>? = null
+    private val backGestureObserverBound = AtomicBoolean(false)
+
     fun install(classLoader: ClassLoader, applicationInfo: ApplicationInfo) {
         if (!installationStarted.compareAndSet(false, true)) return
         val apk = File(applicationInfo.sourceDir)
@@ -167,6 +171,7 @@ internal class LauncherHookInstaller(
                 val proceeded = hookCall.proceed()
                 val view = hookCall.thisObject as? View ?: return@intercept proceeded
                 runCatching {
+                    backGestureRoot = java.lang.ref.WeakReference(view)
                     // 桌面进程尽早挂上设置同步：切回桌面时才能拿到最新的「桌面支持」开关。
                     installSettingsSync(view.context)
                     applyLauncherBackExclusion(view)
@@ -537,23 +542,27 @@ internal class LauncherHookInstaller(
      * 桌面进程只在底角按下时读设置，不重读会一直拿着开机那一刻的快照；
      * 广播里带的整份快照由 SystemUI / 侧边栏等校验过身份的作用域进程消费。
      */
+    /**
+     * 设置同步：统一入口负责注册时机、幂等与发送方校验。
+     *
+     * 这里保留一个本地标记，只用来避免每次触摸都重复调用（注册本身也是幂等的）。
+     */
     private fun installSettingsSync(context: android.content.Context) {
-        if (!settingsSyncInstalled.compareAndSet(false, true)) return
-        val receiver = object : android.content.BroadcastReceiver() {
-            override fun onReceive(c: android.content.Context?, intent: android.content.Intent?) {
-                if (intent?.action ==
-                    io.github.hoerire.free.config.ModulePreferences.ACTION_PINNED_TARGETS_CHANGED
-                ) {
-                    configuration.forceReload()
+        if (settingsSyncInstalled.compareAndSet(false, true)) {
+            // 「桌面支持」这类开关只影响排除区，桌面自己不会因此重新计算：
+            // 快照一变就按新的开关把最近那个根视图重算一遍，不必等下次回到桌面。
+            backGestureObserverBound.set(true)
+            configuration.observe { _ ->
+                mainHandler.post {
+                    val view = backGestureRoot?.get() ?: return@post
+                    runCatching { applyLauncherBackExclusion(view) }
+                        .onFailure {
+                            ModuleLog.warn("LAUNCHER_BACK_EXCLUSION_REFRESH_FAILED", it as? RuntimeException)
+                        }
                 }
             }
         }
-        runCatching {
-            context.registerReceiver(receiver, android.content.IntentFilter().apply {
-                addAction(io.github.hoerire.free.config.ModulePreferences.ACTION_PINNED_TARGETS_CHANGED)
-            }, android.content.Context.RECEIVER_EXPORTED)
-            ModuleLog.info("LAUNCHER_SETTINGS_SYNC_REGISTERED")
-        }.onFailure { ModuleLog.warn("LAUNCHER_SETTINGS_SYNC_FAILED", it) }
+        SettingsPushRegistrar.install(context, configuration, "LAUNCHER")
     }
 
     private companion object {

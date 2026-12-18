@@ -23,6 +23,10 @@ internal class ProcessConfiguration {
     private val watchers = CopyOnWriteArrayList<(ModuleSettingsSnapshot) -> Unit>()
     private var source: SharedPreferences? = null
 
+    /** 最近一次收到推送的时刻：过期读数保护只在推过之后的一小段时间内生效。 */
+    @Volatile
+    private var lastPushAt = 0L
+
     /**
      * 记住配置来源并读一次快照。
      *
@@ -59,14 +63,34 @@ internal class ProcessConfiguration {
     fun override(next: ModuleSettingsSnapshot) {
         isAvailable = true
         VerboseLog.update(next.verboseLogEnabled)
+        // 广播按理只会推最新快照，但多进程并发写入时旧广播可能后到；先按版本号挡一道。
+        if (next.revision < snapshot.revision) {
+            ModuleLog.debug(ModuleLog.TAG) {
+                "MODULE_STATE_STALE_PUSH_IGNORED_in" + next.revision +
+                    "_mem" + snapshot.revision
+            }
+            return
+        }
         if (next == snapshot) return
         snapshot = next
+        lastPushAt = android.os.SystemClock.uptimeMillis()
         notifyWatchers(next)
     }
 
     private fun reload(preferences: SharedPreferences, initial: Boolean) {
         val previous = snapshot
         val next = read(preferences)
+        // 过期读数直接丢弃：兜底重读用的远程偏好句柄在 hook 进程里可能读不到刚写入的新值，
+        // 这时读回来的 revision 比内存里已被广播推高的更小。照单全收会把新快照覆盖回旧值，
+        // 表现为「开关关掉几秒后自己又打开」。进程启动那次（initial）不设限：磁盘即权威。
+        if (!initial && next.revision < previous.revision &&
+            android.os.SystemClock.uptimeMillis() - lastPushAt < STALE_READ_GUARD_MS
+        ) {
+            ModuleLog.debug(ModuleLog.TAG) {
+                "MODULE_STATE_STALE_IGNORED_disk" + next.revision + "_mem" + previous.revision
+            }
+            return
+        }
         VerboseLog.update(next.verboseLogEnabled)
         snapshot = next
         val changed = next != previous
@@ -99,6 +123,12 @@ internal class ProcessConfiguration {
     }
 
     private companion object {
+        /**
+         * 过期读数保护窗口：兜底重读的周期最长 15 秒，窗口取两分钟足够覆盖，
+         * 又不会在极端情况（例如模块数据被清空、版本号从 0 重来）下把进程永久锁死。
+         */
+        const val STALE_READ_GUARD_MS = 120_000L
+
         val CLOSED_DEFAULT = ModuleSettingsSnapshot(
             enabled = false,
             leftCornerEnabled = false,

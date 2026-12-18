@@ -424,9 +424,12 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
     private fun updateSettings(change: (ModuleSettingsSnapshot) -> ModuleSettingsSnapshot) = post {
         val link = liveLink ?: return@post
         val before = published.value
-        val after = change(before.settings)
+        val changed = change(before.settings)
+        // 只比内容，不比版本号：版本号由本方法自己抬。
+        if (changed.copy(revision = before.settings.revision) == before.settings) return@post
+        // 每落一笔设置就抬一版：接收方据此丢弃自己的过期读数（见 ProcessConfiguration）。
+        val after = changed.copy(revision = before.settings.revision + 1)
         if (!before.canChangeSettings && !diagnosticModeUnlock(before, after)) return@post
-        if (after == before.settings) return@post
         publish(before.copy(isUpdating = true, issue = null))
         val stored = writeSettings(link.remotePrefs, after)
         if (liveLink?.binder !== link.binder) return@post

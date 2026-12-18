@@ -213,7 +213,9 @@ internal fun BubbleAppearancePage(
     onSettingsChange: (transform: BubbleSettingsTransform) -> Unit,
 ) {
     val settings = state.settings
-    val bubbleEditable = state.settingsEditable && settings.enabled && settings.bubbleEnabled
+    val bubbleEditable =
+        state.settingsEditable && settings.enabled &&
+            (settings.bubbleEnabled || settings.suggestionsEnabled)
     SettingsPage(title = stringResource(R.string.bubble_group_appearance), onBack = onBack) {
         item(key = "appearance") {
             SettingsGroup(modifier = Modifier.fillMaxWidth()) {
@@ -303,7 +305,9 @@ internal fun BubbleTimingPage(
     onSettingsChange: (transform: BubbleSettingsTransform) -> Unit,
 ) {
     val settings = state.settings
-    val bubbleEditable = state.settingsEditable && settings.enabled && settings.bubbleEnabled
+    val bubbleEditable =
+        state.settingsEditable && settings.enabled &&
+            (settings.bubbleEnabled || settings.suggestionsEnabled)
     // 停留时长在「只通知」模式下同样生效：该模式到点必定消失，时长是唯一的收场手段。
     val timeoutEditable =
         bubbleEditable && (settings.bubbleAutoDismiss || settings.bubbleNoticeOnly)
@@ -430,7 +434,9 @@ internal fun BubblePreviewPage(
     onSettingsChange: (transform: BubbleSettingsTransform) -> Unit,
 ) {
     val settings = state.settings
-    val bubbleEditable = state.settingsEditable && settings.enabled && settings.bubbleEnabled
+    val bubbleEditable =
+        state.settingsEditable && settings.enabled &&
+            (settings.bubbleEnabled || settings.suggestionsEnabled)
     SettingsPage(title = stringResource(R.string.bubble_group_preview), onBack = onBack) {
         item(key = "preview") {
             SettingsGroup(modifier = Modifier.fillMaxWidth()) {
@@ -487,7 +493,8 @@ internal fun BubbleSuggestionsPage(
     onSettingsChange: (transform: BubbleSettingsTransform) -> Unit,
 ) {
     val settings = state.settings
-    val bubbleEditable = state.settingsEditable && settings.enabled && settings.bubbleEnabled
+    // 即时建议与气泡通知独立：关掉「气泡通知」后仍可在这里改建议的配置。
+    val suggestionEditable = state.settingsEditable && settings.enabled
     SettingsPage(title = stringResource(R.string.bubble_group_suggestions), onBack = onBack) {
         item(key = "suggestions") {
             SettingsGroup(modifier = Modifier.fillMaxWidth()) {
@@ -498,8 +505,8 @@ internal fun BubbleSuggestionsPage(
                     },
                     title = stringResource(R.string.bubble_suggestion_master_title),
                     summary = stringResource(R.string.bubble_suggestion_master_summary),
-                    enabled = bubbleEditable,
-                    startAction = { PreferenceIcon(FreeIcons.Lightbulb, bubbleEditable) },
+                    enabled = suggestionEditable,
+                    startAction = { PreferenceIcon(FreeIcons.Lightbulb, suggestionEditable) },
                 )
                 SwitchPreference(
                     checked = settings.suggestionFlashlight,
@@ -508,8 +515,8 @@ internal fun BubbleSuggestionsPage(
                     },
                     title = stringResource(R.string.bubble_suggestion_flashlight_title),
                     summary = stringResource(R.string.bubble_suggestion_flashlight_summary),
-                    enabled = bubbleEditable && settings.suggestionsEnabled,
-                    startAction = { PreferenceIcon(FreeIcons.Flashlight, bubbleEditable) },
+                    enabled = suggestionEditable && settings.suggestionsEnabled,
+                    startAction = { PreferenceIcon(FreeIcons.Flashlight, suggestionEditable) },
                 )
                 SwitchPreference(
                     checked = settings.suggestionMusic,
@@ -518,8 +525,8 @@ internal fun BubbleSuggestionsPage(
                     },
                     title = stringResource(R.string.bubble_suggestion_music_title),
                     summary = stringResource(R.string.bubble_suggestion_music_summary),
-                    enabled = bubbleEditable && settings.suggestionsEnabled,
-                    startAction = { PreferenceIcon(FreeIcons.Notifications, bubbleEditable) },
+                    enabled = suggestionEditable && settings.suggestionsEnabled,
+                    startAction = { PreferenceIcon(FreeIcons.Notifications, suggestionEditable) },
                 )
                 SwitchPreference(
                     checked = settings.suggestionAppInstall,
@@ -528,8 +535,8 @@ internal fun BubbleSuggestionsPage(
                     },
                     title = stringResource(R.string.bubble_suggestion_app_install_title),
                     summary = stringResource(R.string.bubble_suggestion_app_install_summary),
-                    enabled = bubbleEditable && settings.suggestionsEnabled,
-                    startAction = { PreferenceIcon(FreeIcons.Widgets, bubbleEditable) },
+                    enabled = suggestionEditable && settings.suggestionsEnabled,
+                    startAction = { PreferenceIcon(FreeIcons.Widgets, suggestionEditable) },
                 )
                 SwitchPreference(
                     checked = settings.suggestionClipboard,
@@ -538,8 +545,8 @@ internal fun BubbleSuggestionsPage(
                     },
                     title = stringResource(R.string.bubble_suggestion_clipboard_title),
                     summary = stringResource(R.string.bubble_suggestion_clipboard_summary),
-                    enabled = bubbleEditable && settings.suggestionsEnabled,
-                    startAction = { PreferenceIcon(FreeIcons.ContentCopy, bubbleEditable) },
+                    enabled = suggestionEditable && settings.suggestionsEnabled,
+                    startAction = { PreferenceIcon(FreeIcons.ContentCopy, suggestionEditable) },
                 )
                 SwitchPreference(
                     checked = settings.suggestionKeepAwake,
@@ -548,8 +555,8 @@ internal fun BubbleSuggestionsPage(
                     },
                     title = stringResource(R.string.bubble_suggestion_keep_awake_title),
                     summary = stringResource(R.string.bubble_suggestion_keep_awake_summary),
-                    enabled = bubbleEditable && settings.suggestionsEnabled,
-                    startAction = { PreferenceIcon(FreeIcons.LightMode, bubbleEditable) },
+                    enabled = suggestionEditable && settings.suggestionsEnabled,
+                    startAction = { PreferenceIcon(FreeIcons.LightMode, suggestionEditable) },
                 )
                 SwitchPreference(
                     checked = settings.suggestionFileSave,
@@ -558,8 +565,8 @@ internal fun BubbleSuggestionsPage(
                     },
                     title = stringResource(R.string.bubble_suggestion_file_save_title),
                     summary = stringResource(R.string.bubble_suggestion_file_save_summary),
-                    enabled = bubbleEditable && settings.suggestionsEnabled,
-                    startAction = { PreferenceIcon(FreeIcons.Description, bubbleEditable) },
+                    enabled = suggestionEditable && settings.suggestionsEnabled,
+                    startAction = { PreferenceIcon(FreeIcons.Description, suggestionEditable) },
                 )
             }
         }

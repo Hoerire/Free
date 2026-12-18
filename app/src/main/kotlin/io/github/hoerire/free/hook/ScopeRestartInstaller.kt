@@ -35,12 +35,18 @@ internal class ScopeRestartInstaller(
                 .intercept { hookCall ->
                     val application = hookCall.getArg(0) as? Context
                     if (application != null && bound.compareAndSet(false, true)) {
+                        val host = application.applicationContext ?: application
                         runCatching {
-                            ScopeRestartHook(
-                                application.applicationContext ?: application,
-                            ) { configuration.snapshot.enabled }.install()
+                            ScopeRestartHook(host) { configuration.snapshot.enabled }.install()
                         }.onFailure {
                             ModuleLog.warn("SCOPE_RESTART_INSTALL_FAILED", it)
+                        }
+                        // 设置推送也在这里装：这是本进程最早能拿到 applicationContext 的时机，
+                        // 且不依赖 bind Service / 首次触摸，子进程（如侧边栏 :edgepanel）同样覆盖。
+                        runCatching {
+                            SettingsPushRegistrar.install(host, configuration, "SCOPE")
+                        }.onFailure {
+                            ModuleLog.warn("SCOPE_SETTINGS_SYNC_FAILED", it)
                         }
                     }
                     hookCall.proceed()

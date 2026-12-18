@@ -28,7 +28,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** 仅注入侧栏 UI 进程：服务方法照常执行一次，应用与工具仍由原厂路由拉起。 */
 internal class SidebarHookInstaller(private val module: XposedModule, private val configuration: ProcessConfiguration) {
     private var endpoint: ColorOsAllAppsEndpoint? = null
-    private val settingsSyncInstalled = AtomicBoolean(false)
+    /** 面板焦点广播只在注册成功后置位；一次失败还能重试。 */
+    private val panelFocusInstalled = AtomicBoolean(false)
 
     @Volatile
     private var visualTarget: ColorOsSidebarVisualTarget? = null
@@ -335,8 +336,7 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
                     // 再打开模块时只能靠这条广播把快照更新过来；否则进程会一直停在关闭
                     // 状态，原生面板通道不会接上，只能退回内建面板。
                     if (boundService != null &&
-                        boundIntent?.action == ColorOsSidebarTarget.BIND_ACTION &&
-                        settingsSyncInstalled.compareAndSet(false, true)
+                        boundIntent?.action == ColorOsSidebarTarget.BIND_ACTION
                     ) {
                         installSettingsSync(boundService)
                     }
@@ -482,12 +482,17 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
      */
     private fun installSettingsSync(context: android.content.Context) {
         rememberContext(context)
-        val receiver =
-            object : android.content.BroadcastReceiver() {
-                override fun onReceive(receiverContext: android.content.Context?, intent: android.content.Intent?) {
-                    if (intent?.action ==
-                        io.github.hoerire.free.config.ModulePreferences.ACTION_PANEL_FOCUS
-                    ) {
+        // 面板焦点广播是侧边栏自有语义，单独一条过滤器；置位放在注册成功之后，
+        // 一次注册抛异常不会让这个进程永久失去该通道。
+        if (panelFocusInstalled.compareAndSet(false, true)) {
+            val receiver =
+                object : android.content.BroadcastReceiver() {
+                    override fun onReceive(receiverContext: android.content.Context?, intent: android.content.Intent?) {
+                        if (intent?.action !=
+                            io.github.hoerire.free.config.ModulePreferences.ACTION_PANEL_FOCUS
+                        ) {
+                            return
+                        }
                         io.github.hoerire.free.platform.coloros.PanelFocusState.update(
                             intent.getStringExtra(
                                 io.github.hoerire.free.config.ModulePreferences.EXTRA_PANEL_FOCUS_PACKAGE,
@@ -497,32 +502,25 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
                                 0,
                             ),
                         )
-                        return
                     }
-                    if (intent?.action !=
-                        io.github.hoerire.free.config.ModulePreferences.ACTION_PINNED_TARGETS_CHANGED
-                    ) return
-                    val map = io.github.hoerire.free.config.SettingsBridge.readMap(intent.extras)
-                    if (map == null) {
-                        configuration.forceReload()
-                        return
-                    }
-                    runCatching { io.github.hoerire.free.config.SettingsBridge.decode(map) }
-                        .onSuccess { configuration.override(it) }
-                        .onFailure { log(Log.WARN, "SIDEBAR_SETTINGS_DECODE_FAILED", it) }
                 }
+            val ok =
+                runCatching {
+                    context.registerReceiver(
+                        receiver,
+                        android.content.IntentFilter(
+                            io.github.hoerire.free.config.ModulePreferences.ACTION_PANEL_FOCUS,
+                        ),
+                        android.content.Context.RECEIVER_EXPORTED,
+                    )
+                }.isSuccess
+            if (!ok) {
+                panelFocusInstalled.set(false)
+                log(Log.WARN, "SIDEBAR_PANEL_FOCUS_REGISTER_FAILED", null)
             }
-        runCatching {
-            context.registerReceiver(
-                receiver,
-                android.content.IntentFilter().apply {
-                    addAction(io.github.hoerire.free.config.ModulePreferences.ACTION_PINNED_TARGETS_CHANGED)
-                    addAction(io.github.hoerire.free.config.ModulePreferences.ACTION_PANEL_FOCUS)
-                },
-                android.content.Context.RECEIVER_EXPORTED,
-            )
-            log(Log.INFO, "SIDEBAR_SETTINGS_SYNC_REGISTERED", null)
-        }.onFailure { log(Log.WARN, "SIDEBAR_SETTINGS_SYNC_FAILED", it) }
+        }
+        // 设置通道交给统一入口：它自己幂等、校验发送方 UID、并在注册成功后补读一次磁盘。
+        SettingsPushRegistrar.install(context, configuration, "SIDEBAR")
     }
 
     private fun resolveVisualTarget(loader: ClassLoader, info: ApplicationInfo) {

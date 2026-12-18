@@ -218,6 +218,13 @@ internal data class ModuleSettingsSnapshot(
     val suggestionFileSave: Boolean = ModulePreferences.DEFAULT_SUGGESTION_FILE_SAVE,
     /** 建议气泡不贴边（保持自由位置）。 */
 
+    /**
+     * 快照版本号：每写一笔设置 +1，随快照一起落盘并广播。
+     *
+     * 接收方用它丢弃过期读数——hook 进程里的远程偏好句柄读不到刚写入的新值时，
+     * 兜底重读会拿到更旧的 revision，此时必须放弃覆盖，否则新快照被悄悄改回旧值。
+     */
+    val revision: Int = 0,
 ) {
 
     /**
@@ -365,8 +372,14 @@ internal data class ModuleSettingsSnapshot(
     /** 状态栏滚动：独立开关，不看气泡通知与「应用范围」名单；只跟模块总开关走。 */
     val statusScrollActive: Boolean get() = enabled && statusScrollEnabled
 
-    /** 即时建议总闸：随气泡功能总闸。 */
-    val suggestionsActive: Boolean get() = bubbleActive && suggestionsEnabled
+    /**
+     * 即时建议总闸：**只跟模块总开关与自己的开关走**。
+     *
+     * 即时建议与气泡通知是两项独立功能：气泡只是它复用的一种呈现方式。
+     * 以前这里乘了 [bubbleActive]，关掉「气泡通知」会把剪贴板、文件保存、常亮、手电筒
+     * 这些建议一并停掉，表现为「关气泡把建议也关了」。
+     */
+    val suggestionsActive: Boolean get() = enabled && suggestionsEnabled
 
     /** 该身份是否在气泡白名单里；主应用与分身各查各的组。 */
     fun acceptsBubble(packageName: String?, userId: Int): Boolean {
@@ -685,6 +698,7 @@ internal data class ModuleSettingsSnapshot(
         editor
             .putInt(ModulePreferences.KEY_SECONDARY_GROUP_SIDE, secondaryGroupSide.storedValue)
         editor.remove(ModulePreferences.KEY_CORNER_PINS)
+        editor.putInt(ModulePreferences.KEY_SETTINGS_REVISION, revision)
         return editor
     }
 
@@ -830,6 +844,8 @@ internal data class ModuleSettingsSnapshot(
             fun sceneInherit(key: String): Boolean =
                 legacyMaster && preferences.getBoolean(key, legacyInterApp)
             return ModuleSettingsSnapshot(
+                revision =
+                    preferences.getInt(ModulePreferences.KEY_SETTINGS_REVISION, 0),
                 enabled = enabled,
                 zoomLaunchNotice = scene(ModulePreferences.KEY_ZOOM_LAUNCH_NOTICE),
                 zoomLaunchHeadsUp = scene(ModulePreferences.KEY_ZOOM_LAUNCH_HEADS_UP),

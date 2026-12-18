@@ -34,6 +34,20 @@ internal class BubbleEnvironmentGate(context: Context) {
     private var lockedAt = 0L
     private var locked: Boolean = false
 
+    /**
+     * 即时建议的显示门槛：只看屏幕是否可用。
+     *
+     * 建议不是通知，「应用范围」里那三项免打扰（当前应用 / 游戏 / 锁屏）只约束通知气泡，
+     * 不作用于建议——包括打游戏时建议照常弹。唯一保留的条件是屏幕熄灭或锁屏：
+     * 那时用户根本看不到，弹了也只是白跑一趟。
+     */
+    fun suggestionBlockedReason(): String? =
+        when {
+            !isScreenInteractive() -> "SCREEN_OFF"
+            isLocked() -> "LOCKED"
+            else -> null
+        }
+
     /** 该包此刻是否应当被抑制；返回原因码，null 表示可以显示。 */
     fun suppressionReason(packageName: String, userId: Int, settings: BubbleSettings): String? {
         if (settings.skipLocked && (isLocked() || !isScreenInteractive())) return "LOCKED"

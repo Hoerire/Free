@@ -100,6 +100,10 @@ internal fun NotificationsScreen(
     val goBack: () -> Unit = { if (page == NotificationsPage.Overview) onBack() else popOne() }
     val masterEditable = state.settingsEditable && state.settings.enabled
     val bubbleEditable = masterEditable && state.settings.bubbleEnabled
+    // 外观、停留时长、内容卡是气泡与即时建议**共用**的设置：
+    // 关掉「气泡通知」但还开着即时建议时，这些项必须仍可改，否则建议只能用默认外观。
+    val sharedEditable =
+        masterEditable && (state.settings.bubbleEnabled || state.settings.suggestionsEnabled)
     // 滚动通知的单色图标样式仅 ColorOS 17+ 可用；通知本身与滚动功能在 15/16/17 均可用。
     val monoIconSupported =
         ColorOsSupportPolicy.monoIconSupported(ColorOsPlatform.support)
@@ -251,22 +255,22 @@ internal fun NotificationsScreen(
                                         state.settings.bubbleIconPercent,
                                     ),
                                 onClick = { navigateTo(NotificationsPage.BubbleAppearance) },
-                                enabled = bubbleEditable,
-                                startAction = { PreferenceIcon(FreeIcons.Layers, bubbleEditable) },
+                                enabled = sharedEditable,
+                                startAction = { PreferenceIcon(FreeIcons.Layers, sharedEditable) },
                             )
                             ArrowPreference(
                                 title = stringResource(R.string.bubble_group_timing),
                                 summary = timingSummary(state.settings),
                                 onClick = { navigateTo(NotificationsPage.BubbleTiming) },
-                                enabled = bubbleEditable,
+                                enabled = sharedEditable,
                                 startAction = {
-                                    PreferenceIcon(FreeIcons.Timer, bubbleEditable)
+                                    PreferenceIcon(FreeIcons.Timer, sharedEditable)
                                 },
                             )
                         }
                     }
-                    // 来电与即时建议：都靠气泡接管——来电被拦下、场景建议弹出来，所以并成一片。
-                    // 来电通知不看气泡白名单，只看模块总开关。
+                    // 来电与即时建议：都靠气泡窗口呈现，所以并成一片。
+                    // 两者都不看「气泡通知」开关与白名单，只看模块总开关与自己的开关。
                     item(key = "takeover") {
                         SettingsSection(title = stringResource(R.string.notifications_group_takeover)) {
                             SwitchPreference(
@@ -294,9 +298,10 @@ internal fun NotificationsScreen(
                                         },
                                     ),
                                 onClick = { navigateTo(NotificationsPage.BubbleSuggestions) },
-                                enabled = bubbleEditable,
+                                // 即时建议是独立功能：气泡通知关掉时仍要能进这个页面改配置。
+                                enabled = masterEditable,
                                 startAction = {
-                                    PreferenceIcon(FreeIcons.Lightbulb, bubbleEditable)
+                                    PreferenceIcon(FreeIcons.Lightbulb, masterEditable)
                                 },
                             )
                         }

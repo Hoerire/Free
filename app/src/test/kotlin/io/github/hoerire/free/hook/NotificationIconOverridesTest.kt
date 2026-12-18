@@ -33,6 +33,8 @@ class NotificationIconOverridesTest {
         assertTrue(NotificationIconOverrides.isTracedGlyph("com.ct.client"))
         // 拼多多：写死包名的描摹字形，不随应用图标/通知内容图标更新变化
         assertTrue(NotificationIconOverrides.isTracedGlyph("com.xunmeng.pinduoduo"))
+        // 闲鱼：单色通知图标下半部分的鱼形（吉祥物本体）
+        assertTrue(NotificationIconOverrides.isTracedGlyph("com.taobao.idlefish"))
         // QQ / 番茄不在 override 表里（走自动链路 + 按包策略）
         assertFalse(NotificationIconOverrides.isTracedGlyph("com.tencent.mobileqq"))
         assertFalse(NotificationIconOverrides.isTracedGlyph("com.dragon.read"))
@@ -84,6 +86,8 @@ class NotificationIconOverridesTest {
                 "com.ct.client",
                 // 拼多多（写死手绘/描摹字形）
                 "com.xunmeng.pinduoduo",
+                // 闲鱼（单色图标下半部分的鱼形）
+                "com.taobao.idlefish",
             )
         for (pkg in registered) {
             assertTrue("expected override for " + pkg, NotificationIconOverrides.hasPackageOverride(pkg))
@@ -195,6 +199,97 @@ class NotificationIconOverridesTest {
         assertFalse("顶部两瓣之间的开口不能填死", inside(14.55f, 3.2f))
         assertFalse("右上角留白", inside(18.5f, 2.8f))
         assertFalse("左下角留白", inside(6.0f, 14.0f))
+    }
+
+    @Test
+    fun idlefishGlyphTracesTheFishMascotOnly() {
+        val data = NotificationIconOverrides.tracedGlyphData("com.taobao.idlefish")
+        assertNotNull(data)
+        // 环分隔符 | 可能紧贴坐标（如 3.30,20.77|7.59,10.69），与 [NotificationIconOverrides.traced] 的解析口径一致。
+        val loops = data!!.replace(" M", "|M").split("|")
+        // 鱼形 = 1 条外轮廓 + 2 颗眼球。眼睛的白区是通到背景的开口（不是闭合孔），
+        // 所以只有 3 条环；背鳍尖角之间的缝隙同理由外轮廓直接绕开。
+        assertEquals("鱼形应为 1 条外轮廓 + 2 颗眼球：" + loops.size, 3, loops.size)
+        val tokenPattern = Regex("-?\\d+(?:\\.\\d+)?,-?\\d+(?:\\.\\d+)?")
+        val points =
+            loops.map { loop ->
+                loop.trim().split(Regex("\\s+")).filter { t -> t.isNotEmpty() }.map { token ->
+                    assertTrue("坐标 token 畸形（相邻段粘连？）：" + token, tokenPattern.matches(token))
+                    val (xs, ys) = token.split(',')
+                    xs.toFloat() to ys.toFloat()
+                }
+            }
+        for (loop in points) {
+            assertTrue("每条闭合环至少 3 个点：" + loop.size, loop.size >= 3)
+            for ((x, y) in loop) {
+                assertTrue("x 超出 24 网格：" + x, x in 0f..24f)
+                assertTrue("y 超出 24 网格：" + y, y in 0f..24f)
+            }
+        }
+        val tokens = points.fold(0) { acc, loop -> acc + loop.size }
+        assertTrue("点数应控制在 160 以内（渲染开销）：" + tokens, tokens in 60..160)
+        val all = points.flatten()
+        val minX = all.minOf { it.first }
+        val maxX = all.maxOf { it.first }
+        val minY = all.minOf { it.second }
+        val maxY = all.maxOf { it.second }
+        val width = maxX - minX
+        val height = maxY - minY
+        // 源图鱼形主体 140×136 px，接近方形；横排两字是 1.98 的扁条，形态完全不同
+        assertEquals(1.03f, width / height, 0.08f)
+        assertTrue("鱼形应铺满画布宽度：" + width, width in 19.8f..22.6f)
+        assertTrue("鱼形应铺满画布高度：" + height, height in 19.0f..22.4f)
+
+        fun areaOf(loop: List<Pair<Float, Float>>): Float {
+            var twice = 0f
+            for (i in loop.indices) {
+                val (x1, y1) = loop[i]
+                val (x2, y2) = loop[(i + 1) % loop.size]
+                twice += x1 * y2 - x2 * y1
+            }
+            return abs(twice) / 2f
+        }
+
+        // 单主体：最大的环（外轮廓）自己就横跨整个图形的左右沿，不再有「两字并排」的中缝
+        val outline = points.maxByOrNull { areaOf(it) }!!
+        assertEquals("外轮廓应到达图形左沿：" + minX, minX, outline.minOf { it.first }, 0.01f)
+        assertEquals("外轮廓应到达图形右沿：" + maxX, maxX, outline.maxOf { it.first }, 0.01f)
+        val eyeAreas = points.filter { it !== outline }.map { areaOf(it) }.sorted()
+        assertEquals("除轮廓外应只剩两颗眼球：" + eyeAreas.size, 2, eyeAreas.size)
+        assertTrue("眼球面积应约 2~3 格²：" + eyeAreas, eyeAreas.all { it in 1.5f..4.5f })
+
+        fun ink(
+            px: Float,
+            py: Float,
+        ): Boolean {
+            var hit = false
+            for (loop in points) {
+                var j = loop.size - 1
+                for (i in loop.indices) {
+                    val (xi, yi) = loop[i]
+                    val (xj, yj) = loop[j]
+                    if ((yi > py) != (yj > py) && px < (xj - xi) * (py - yi) / (yj - yi) + xi) hit = !hit
+                    j = i
+                }
+            }
+            return hit
+        }
+
+        // 鱼身、尾巴、左侧胸鳍按实心处理（都是同一 tint 的墨迹）
+        assertTrue("鱼身应填实", ink(10.5f, 17.5f))
+        assertTrue("鱼身应填实", ink(4.5f, 14.5f))
+        assertTrue("尾巴应填实", ink(20.5f, 10.5f))
+        // 眼睛：眼白留空、眼球独立可见
+        assertFalse("两眼之间的眼白不能填死", ink(11.5f, 9.2f))
+        assertFalse("左眼白不能填死", ink(9.5f, 8.6f))
+        assertTrue("左眼球应可见", ink(7.8f, 9.3f))
+        assertTrue("右眼球应可见", ink(12.2f, 10.9f))
+        // 背鳍尖角之间的缝隙
+        assertFalse("背鳍尖角之间的缝隙不能填死", ink(12.5f, 6.5f))
+        // 四角留白
+        assertFalse("左上角留白", ink(1.5f, 1.5f))
+        assertFalse("右上角留白", ink(22.5f, 2.5f))
+        assertFalse("左下角留白", ink(2.5f, 21.5f))
     }
 
     @Test

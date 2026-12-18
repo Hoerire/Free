@@ -1013,8 +1013,9 @@ internal class BubbleCoordinator(
 
     private fun enqueueSuggestion(suggestion: ImmediateSuggestionController.Suggestion) {
         if (!settings.suggestionsActive) return
-        // 建议同样受免打扰约束：来源应用正在前台、游戏模式、锁屏息屏都不弹。
-        environment.suppressionReason(suggestion.sourcePackage, 0, settings)?.let { reason ->
+        // 建议不受「应用范围」里的免打扰约束（那不是通知，游戏里也照常弹）：
+        // 只在屏幕熄灭或锁屏时不弹，见 BubbleEnvironmentGate.suggestionBlockedReason。
+        environment.suggestionBlockedReason()?.let { reason ->
             log("BUBBLE_SUGGESTION_SKIP_" + reason + "_" + suggestion.id, null)
             return
         }
@@ -1144,14 +1145,24 @@ internal class BubbleCoordinator(
         // 常亮建议的轮询跟随开关，关掉就立刻停手并释放已经拿到的常亮。
         suggestions?.onSettingsChanged()
         if (!updated.active) {
-            // 气泡总闸关闭时，「来电通知」接管的通话气泡仍然保留。
-            queue.prune { it.isCall && updated.takeoverFullscreen }
+            // 气泡总闸关闭时，「来电通知」接管的通话气泡与即时建议仍然保留——
+            // 前者按设计不受应用范围约束，后者是与气泡通知并列的独立功能，只是复用了气泡窗口。
+            queue.prune { item ->
+                (item.isCall && updated.takeoverFullscreen) || item.suggestionId != null
+            }
             if (queue.head == null) {
                 if (previous.active) dismissAll()
                 return
             }
         } else {
-            queue.prune { updated.accepts(it.identity) }
+            // 白名单收窄只清真正受名单约束的气泡：
+            // 来电接管按设计不受「应用范围」约束，即时建议的来源包（如手电筒是 SystemUI）
+            // 也不在白名单里——两者被剪掉会让正在显示的提示凭空消失。
+            queue.prune { item ->
+                (item.isCall && updated.takeoverFullscreen) ||
+                    item.suggestionId != null ||
+                    updated.accepts(item.identity)
+            }
         }
         val head = queue.head
         val bubble = windows.bubble
@@ -1171,6 +1182,12 @@ internal class BubbleCoordinator(
             return
         }
         if (bubble != null && head != null) {
+            // 「大小 / 图标大小 / 装饰动效」滑条实时生效：不必等下一颗气泡。
+            bubble.applyAppearance(
+                bubblePercent = updated.sizePercent,
+                iconPercent = updated.iconPercent,
+                continuousMotion = updated.continuousMotion,
+            )
             // 「角标大小」滑条实时生效：未读数量徽标与应用角标一起等比缩放。
             bubble.applyBadgeSizePercent(updated.badgePercent)
             // 「只通知」等开关实时变化时，吸附能力也要跟着当前条目重算。

@@ -55,7 +55,7 @@ internal class BubbleSurfaceView(
     private val iconBounds = Rect()
     private val iconClip = Path()
     private val coreClip = Path()
-    private val mainAnimationContinuous: Boolean
+    private var mainAnimationContinuous: Boolean
     private val darkMode: Boolean
 
     private var notificationIcon: Drawable? = null
@@ -318,6 +318,52 @@ internal class BubbleSurfaceView(
 
     fun setStackCount(count: Int) {
         stackedCount = Math.max(0, count)
+        invalidate()
+    }
+
+    /**
+     * 设置实时变化时同步外观：大小、图标大小与装饰动效。
+     *
+     * 这三项原先只在 [init] 里取一次，改完滑条要等下一颗气泡才生效。
+     * 大小变化必须连窗口一起改：绘制坐标系是固定的 designSize，缩放只体现在窗口边长上。
+     */
+    fun applyAppearance(bubblePercent: Int, iconPercent: Int, continuousMotion: Boolean) {
+        val nextIcon = clampIconPercent(iconPercent) / 100f
+        if (nextIcon != iconScale) {
+            iconScale = nextIcon
+            invalidate()
+        }
+        if (mainAnimationContinuous != continuousMotion) {
+            mainAnimationContinuous = continuousMotion
+            // 关掉常驻动效时把已经在跑的呼吸/色散收回去，避免停在半透明中间态。
+            if (!continuousMotion) {
+                stopBreathingAnimation()
+                stopDockBreathing()
+                restoreVisibleAlpha()
+            } else if (attached && !dismissing) {
+                if (dockedEdge != 0) startDockBreathing() else if (!timeoutDimmed) startBreathingAnimation()
+            }
+        }
+        val nextScale = clampBubblePercent(bubblePercent) / 100f
+        if (nextScale == bubbleScale) return
+        val previousSize = viewSize
+        bubbleScale = nextScale
+        viewSize = BubbleGeometry.windowSizePx(designSize, bubbleScale)
+        val delta = (viewSize - previousSize) / 2
+        // 以中心为锚缩放：位置不动会让气泡看起来往右下角长。
+        params.x += delta
+        params.y += delta
+        params.width = viewSize
+        params.height = viewSize
+        params.setTitle("Bubble notification#" + bubbleScale)
+        if (attached && !dismissing) {
+            try {
+                windowManager!!.updateViewLayout(this, params)
+            } catch (error: Throwable) {
+                ModuleLog.warn("BUBBLE_RESIZE_FAILED", error)
+            }
+        }
+        requestLayout()
         invalidate()
     }
 

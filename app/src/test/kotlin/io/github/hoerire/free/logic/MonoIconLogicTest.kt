@@ -496,15 +496,17 @@ class MonoIconLogicTest {
                 "com.ct.client",
                 // 拼多多（写死包名手绘/描摹字形）
                 "com.xunmeng.pinduoduo",
+                // 闲鱼（「闲鱼」两个字的字形）
+                "com.taobao.idlefish",
             )
-        assertEquals(29, handDrawn.size)
+        assertEquals(30, handDrawn.size)
         assertEquals(handDrawn, MonoIconLogic.HAND_DRAWN_PACKAGES)
         val gamePackages = MonoIconLogic.PROVIDED_LOGO_RESOURCES.keys
         assertEquals(10, gamePackages.size)
         val expected = special + gamePackages + handDrawn
-        assertEquals(43, expected.size)
+        assertEquals(44, expected.size)
         assertEquals(expected, MonoIconLogic.ADAPTED_PACKAGES)
-        assertEquals(43, MonoIconLogic.ADAPTED_PACKAGES.size)
+        assertEquals(44, MonoIconLogic.ADAPTED_PACKAGES.size)
         // 三张子表互不重叠
         assertTrue((special intersect gamePackages).isEmpty())
         assertTrue((special intersect handDrawn).isEmpty())

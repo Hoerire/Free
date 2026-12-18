@@ -81,6 +81,13 @@ internal class NotifBundleHook(
             ModuleLog.info("NOTIF_BUNDLE_SKIP_CALL")
             return
         }
+        // 分身用户的通知不改写：小窗启动参数只对主用户成立，
+        // 写进分身启动会让窗口建不出来（system_server 侧有同一道闸门）。
+        val entryUserId = userIdOf(entry)
+        if (entryUserId != 0) {
+            ModuleLog.info("NOTIF_BUNDLE_SKIP_OTHER_USER_u" + entryUserId)
+            return
+        }
         val pkg = packageOf(entry)
         if (pkg != null && pkg in SKIP_PACKAGES) return
         // 黑名单（暂停增强）与排除列表（禁用浮窗）都保持系统原有启动方式。
@@ -94,6 +101,17 @@ internal class NotifBundleHook(
         // 只判「通知横幅」会让关掉「通知中心」后仍从这里以小窗启动。
         val key = keyOf(entry)
         val headsUp = isHeadsUp(key)
+        // 把这个事实同步给 system_server：它读不到我们写进 options 的键（实测 alwaysZoom 恒 0），
+        // 只能按「两个开关任一开就接管」判定，于是「关掉横幅、只留通知中心」时点横幅也会被改成小窗。
+        // 必须在下面的 allowed 判断**之前**发布：开关关掉时本函数会直接 return。
+        io.github.hoerire.free.hook.launch.ZoomLaunchSpec.publishScene(
+            context.contentResolver,
+            if (headsUp) {
+                io.github.hoerire.free.hook.launch.ZoomLaunchSpec.SCENE_HEADS_UP
+            } else {
+                io.github.hoerire.free.hook.launch.ZoomLaunchSpec.SCENE_NOTICE
+            },
+        )
         val allowed =
             if (headsUp) settings.zoomLaunchHeadsUpEffective else settings.zoomLaunchNoticeEffective
         if (!allowed) {
@@ -272,6 +290,15 @@ internal class NotifBundleHook(
             val sbn = entry?.javaClass?.getMethod("getSbn")?.invoke(entry)
             sbn?.javaClass?.getMethod("getNotification")?.invoke(sbn) as? android.app.Notification
         }.getOrNull()
+
+    /** 通知所属用户：主用户返回 0；取不到时按主用户处理（宁可放行也不误拦）。 */
+    private fun userIdOf(entry: Any?): Int {
+        if (entry == null) return 0
+        return runCatching {
+            val sbn = entry.javaClass.getMethod("getSbn").invoke(entry)
+            (sbn?.javaClass?.getMethod("getUserId")?.invoke(sbn) as? Int) ?: 0
+        }.getOrDefault(0)
+    }
 
     private fun packageOf(entry: Any?): String? {
         if (entry == null) return null

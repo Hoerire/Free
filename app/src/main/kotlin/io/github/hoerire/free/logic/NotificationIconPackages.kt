@@ -75,7 +75,7 @@ internal object NotificationIconPackages {
             "com.oplus.cota",
         )
 
-    /** 描摹字形：京东 / 美团外卖 / 支付宝 / FinShell 钱包 / 中国电信 / 拼多多。 */
+    /** 描摹字形：京东 / 美团外卖 / 支付宝 / FinShell 钱包 / 中国电信 / 拼多多 / 闲鱼。 */
     const val JD_PACKAGE = "com.jingdong.app.mall"
     const val MEITUAN_TAKEOUT_PACKAGE = "com.sankuai.meituan.takeoutnew"
     const val ALIPAY_PACKAGE = "com.eg.android.AlipayGphone"
@@ -91,6 +91,15 @@ internal object NotificationIconPackages {
      */
     const val PINDUODUO_PACKAGE = "com.xunmeng.pinduoduo"
 
+    /**
+     * 闲鱼：用「闲鱼」两个中文字的字形当单色通知图标。
+     *
+     * 原图标是黄底 + 白色「闲鱼」字样 + 鱼头，抠图在状态栏尺寸下只剩碎块、认不出是哪个应用；
+     * 直接把两个字描摹成 24 网格字形（见 NotificationIconOverrides 的 TRACED_GLYPHS），
+     * 与闲鱼怎么更新、通知自带的图标怎么变化无关，始终渲染这一张。
+     */
+    const val IDLEFISH_PACKAGE = "com.taobao.idlefish"
+
     val TRACED_PACKAGES: Set<String> =
         setOf(
             JD_PACKAGE,
@@ -99,6 +108,7 @@ internal object NotificationIconPackages {
             FINSHELL_WALLET_PACKAGE,
             CHINA_TELECOM_PACKAGE,
             PINDUODUO_PACKAGE,
+            IDLEFISH_PACKAGE,
         )
 
     /** 所有登记了手绘 / 描摹 / 软件更新字形 override 的包名。 */
