@@ -48,6 +48,8 @@ import io.github.hoerire.free.agreement.AgreementBlock
 import io.github.hoerire.free.agreement.AgreementGate
 import io.github.hoerire.free.agreement.AgreementText
 import io.github.hoerire.free.ui.component.FreeText
+import io.github.hoerire.free.ui.component.SectionTitle
+import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.theme.FreeUI
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -186,17 +188,28 @@ internal fun UserAgreementScreen(
                     }
                 }
                 is AgreementUiState.Loaded -> {
+                    // 与「更新记录」同一套排版：章节标题 + 一张圆角卡片，条目带序号列。
                     // 只把滚动偏移交给 derivedStateOf 读取：滚动时不会逐帧重组整页内容。
+                    val sections = remember(state.blocks) { agreementSections(state.blocks) }
                     Column(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
                                 .verticalScroll(scrollState)
-                                .onSizeChanged { contentHeight = it.height }
-                                .padding(horizontal = 24.dp),
+                                .onSizeChanged { contentHeight = it.height },
                     ) {
-                        state.blocks.forEach { block -> AgreementBlockView(block) }
-                        Spacer(Modifier.height(8.dp))
+                        sections.forEach { section ->
+                            section.heading?.let { heading -> SectionTitle(text = heading) }
+                            SettingsGroup {
+                                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                                    section.paragraphs.forEachIndexed { index, paragraph ->
+                                        if (index > 0) Spacer(Modifier.height(10.dp))
+                                        AgreementParagraph(paragraph)
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
                     }
                 }
             }
@@ -240,27 +253,62 @@ internal fun UserAgreementScreen(
     }
 }
 
-/** 协议页的一段：章节标题加粗并带段前距，正文按 15sp / 22sp 行高排版。 */
+/** 协议的一个章节：标题为空表示正文开头那段没有章节的引导语。 */
+private data class AgreementSection(val heading: String?, val paragraphs: List<String>)
+
+/** 把解析结果按章节标题切成若干段，供排版成「标题 + 卡片」。 */
+private fun agreementSections(blocks: List<AgreementBlock>): List<AgreementSection> {
+    val sections = ArrayList<AgreementSection>()
+    var heading: String? = null
+    val paragraphs = ArrayList<String>()
+    for (block in blocks) {
+        if (block.heading) {
+            if (heading != null || paragraphs.isNotEmpty()) {
+                sections.add(AgreementSection(heading, paragraphs.toList()))
+            }
+            heading = block.text
+            paragraphs.clear()
+        } else {
+            paragraphs.add(block.text)
+        }
+    }
+    if (heading != null || paragraphs.isNotEmpty()) {
+        sections.add(AgreementSection(heading, paragraphs.toList()))
+    }
+    return sections
+}
+
+/** 条款序号前缀：「1.」「2、」这种。 */
+private val AGREEMENT_NUMBER = Regex("^(\\d+)[.、]\\s*")
+
+/** 一条正文：带序号的排成「序号列 + 正文」，没有序号的整段排版。 */
 @Composable
-private fun AgreementBlockView(block: AgreementBlock) {
+private fun AgreementParagraph(text: String) {
     val colors = FreeUI.colors
-    if (block.heading) {
-        Spacer(Modifier.height(14.dp))
+    val match = AGREEMENT_NUMBER.find(text)
+    if (match == null) {
         FreeText(
-            text = block.text,
-            style = FreeUI.textStyles.rowTitle,
-            color = colors.labelPrimary,
-            modifier = Modifier.semantics { heading() },
-        )
-        Spacer(Modifier.height(8.dp))
-    } else {
-        FreeText(
-            text = block.text,
+            text = text,
             style = FreeUI.textStyles.bodyM,
             color = colors.labelPrimary,
             lineHeight = 22.sp,
         )
-        Spacer(Modifier.height(10.dp))
+        return
+    }
+    Row(verticalAlignment = Alignment.Top) {
+        FreeText(
+            text = match.groupValues[1] + ".",
+            modifier = Modifier.width(20.dp),
+            style = FreeUI.textStyles.bodyS,
+            color = colors.labelSecondary,
+        )
+        FreeText(
+            text = text.substring(match.range.last + 1),
+            modifier = Modifier.weight(1f),
+            style = FreeUI.textStyles.bodyM,
+            color = colors.labelPrimary,
+            lineHeight = 22.sp,
+        )
     }
 }
 

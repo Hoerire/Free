@@ -61,5 +61,6 @@ private fun routeOfKey(key: String): AppRoute? =
         AppRoute.Notifications.key -> AppRoute.Notifications
         AppRoute.About.key -> AppRoute.About
         AppRoute.Licenses.key -> AppRoute.Licenses
+        AppRoute.Changelog.key -> AppRoute.Changelog
         else -> null
     }

@@ -1,6 +1,8 @@
 package io.github.hoerire.free.agreement
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -12,8 +14,24 @@ class AgreementGateTest {
     }
 
     @Test
-    fun `已同意后不再展示协议`() {
-        assertFalse(AgreementGate.shouldShow(accepted = true))
+    fun `已同意且正文未变时不再展示协议`() {
+        assertFalse(AgreementGate.shouldShow(accepted = true, acceptedRevision = "abc", currentRevision = "abc"))
+    }
+
+    @Test
+    fun `协议正文改过之后重新展示`() {
+        assertTrue(AgreementGate.shouldShow(accepted = true, acceptedRevision = "abc", currentRevision = "def"))
+        // 旧版本没有指纹记录时（空串）也重新展示一次，确保新条款被看到。
+        assertTrue(AgreementGate.shouldShow(accepted = true, acceptedRevision = "", currentRevision = "def"))
+    }
+
+    @Test
+    fun `正文指纹随内容变化且稳定`() {
+        val a = AgreementGate.revisionOf("协议正文 A")
+        val b = AgreementGate.revisionOf("协议正文 B")
+        assertEquals(a, AgreementGate.revisionOf("协议正文 A"))
+        assertNotEquals(a, b)
+        assertEquals(16, a.length)
     }
 
     @Test

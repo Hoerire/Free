@@ -340,6 +340,8 @@
     <string name="about_feedback_summary">点击加入 QQ 群</string>
     <string name="about_own_repo_title">项目地址</string>
     <string name="about_own_repo_summary">Hoerire/Free</string>
+    <string name="changelog_title">更新记录</string>
+    <string name="changelog_summary">版本变更记录</string>
     <string name="about_licenses_title">开源许可</string>
     <string name="about_licenses_summary">GPL-3.0 与第三方许可文本</string>
     <string name="licenses_title">开源许可</string>
@@ -464,6 +466,7 @@
     <string name="tab_enhance">系统</string>
     <string name="tab_notifications">通知</string>
     <string name="software_version_title">软件版本</string>
+    <string name="device_name_title">手机名称</string>
     <string name="system_version_title">系统版本</string>
     <string name="kernel_version_title">内核版本</string>
     <string name="about_entry_summary">检测更新、反馈与仓库</string>

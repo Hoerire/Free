@@ -487,6 +487,35 @@ internal object FreeIcons {
         roundRect(8.8f, 13.7f, 15.2f, 15.9f, 1.1f, filled = true)
     }
 
+    /** 诊断模式：一条心电折线，语义是「检测 / 诊断」 */
+    val Diagnostics = FreeIconSpec {
+        path(
+            listOf(
+                2.8f to 12f, 7f to 12f, 9f to 6.4f, 12.2f to 17.6f, 14.6f to 12f, 21.2f to 12f,
+            ),
+            width = 2.2f,
+        )
+    }
+
+    /** 分享日志：三个节点 + 两条连线（经典分享图形） */
+    val Share = FreeIconSpec {
+        path(listOf(9.2f to 10.6f, 15.2f to 7f), width = 2.2f)
+        path(listOf(9.2f to 13.4f, 15.2f to 17f), width = 2.2f)
+        circle(17.4f, 5.6f, 3f, filled = true)
+        circle(6.4f, 12f, 3f, filled = true)
+        circle(17.4f, 18.4f, 3f, filled = true)
+    }
+
+    /** 更新记录：左侧三个时间点 + 三条记录行（行宽递减），语义是「按时间排列的记录」 */
+    val Changelog = FreeIconSpec {
+        circle(5.2f, 6.8f, 1.4f, filled = true)
+        circle(5.2f, 12f, 1.4f, filled = true)
+        circle(5.2f, 17.2f, 1.4f, filled = true)
+        roundRect(8.6f, 5.9f, 19.6f, 7.7f, 0.9f, filled = true)
+        roundRect(8.6f, 11.1f, 19.6f, 12.9f, 0.9f, filled = true)
+        roundRect(8.6f, 16.3f, 16.4f, 18.1f, 0.9f, filled = true)
+    }
+
     /** 文档：实心外框 + 三条实心文本行，行与框之间留白 */
     val Description = FreeIconSpec {
         roundRect(4.6f, 3.2f, 19.4f, 5.6f, 1.2f, filled = true)

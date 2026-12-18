@@ -18,7 +18,7 @@ class AgreementStoreTest {
     fun `没有记录时展示协议`() {
         val preferences = FakePreferences()
         val store = store(preferences)
-        assertTrue(store.shouldShow())
+        assertTrue(store.shouldShow(CURRENT_REVISION))
         assertNull(store.acceptedRecord())
         assertEquals(0L, store.acceptedAtMs())
     }
@@ -26,7 +26,9 @@ class AgreementStoreTest {
     @Test
     fun `同意后写入标记、时间与版本并可跨实例读取`() {
         val preferences = FakePreferences()
-        val record = store(preferences).accept(versionCode = 2026121502L, versionName = "4.2.1")
+        val record =
+            store(preferences)
+                .accept(versionCode = 2026121502L, versionName = "4.2.1", revision = CURRENT_REVISION)
         assertEquals(acceptedAt, record.acceptedAtMs)
         assertEquals(2026121502L, record.versionCode)
         assertEquals("4.2.1", record.versionName)
@@ -38,22 +40,36 @@ class AgreementStoreTest {
 
         // 重新创建存储（模拟重启应用）后仍然视为已同意，且记录一致。
         val reopened = AgreementStore(preferences)
-        assertFalse(reopened.shouldShow())
+        assertFalse(reopened.shouldShow(CURRENT_REVISION))
         assertEquals(record, reopened.acceptedRecord())
     }
 
     @Test
     fun `同意一次后应用升级仍不再展示`() {
         val preferences = FakePreferences()
-        store(preferences).accept(versionCode = 2026121502L, versionName = "4.2.1")
-        // 升级后安装包的版本号/版本名会变化；展示判定只看已同意标记，不比较版本。
+        store(preferences)
+            .accept(versionCode = 2026121502L, versionName = "4.2.1", revision = CURRENT_REVISION)
+        // 升级后安装包的版本号/版本名会变化；展示判定只看已同意标记与正文指纹，不比较版本。
         val upgraded = AgreementStore(preferences)
-        assertFalse(upgraded.shouldShow())
+        assertFalse(upgraded.shouldShow(CURRENT_REVISION))
         assertEquals(2026121502L, upgraded.acceptedRecord()?.versionCode)
 
         // 即使留档版本与当前安装包不同（旧版本同意后升级），也不会重新弹出。
         preferences.edit().putLong(AgreementGate.KEY_ACCEPTED_VERSION_CODE, 2026010101L).apply()
-        assertFalse(AgreementStore(preferences).shouldShow())
+        assertFalse(AgreementStore(preferences).shouldShow(CURRENT_REVISION))
+    }
+
+    @Test
+    fun `协议正文改过之后重新展示`() {
+        val preferences = FakePreferences()
+        store(preferences)
+            .accept(versionCode = 2026121502L, versionName = "4.2.1", revision = "old-revision")
+        // 正文追加条款后指纹变化：即使已同意过，也要重新弹出。
+        assertTrue(AgreementStore(preferences).shouldShow(CURRENT_REVISION))
+    }
+
+    private companion object {
+        const val CURRENT_REVISION = "rev-current"
     }
 }
 

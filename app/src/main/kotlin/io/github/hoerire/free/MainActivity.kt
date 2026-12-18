@@ -54,9 +54,12 @@ class MainActivity : ComponentActivity() {
             val apps = appRepository.apps.collectAsState().value
             val appsLoading = appRepository.loading.collectAsState().value
             val update = updateChecker.state.collectAsState().value
-            // 用户协议只在从未同意过时展示；同意记录保存在应用私有的独立偏好文件中。
+            // 用户协议在「从未同意过」或「正文改过」时展示：指纹取自 res/raw 正文，
+            // 同意记录（含当时的指纹）保存在应用私有的独立偏好文件中。
             val agreementStore = remember { AgreementStore.from(applicationContext) }
-            var agreementAccepted by remember { mutableStateOf(!agreementStore.shouldShow()) }
+            val agreementRevision = remember { AgreementStore.revisionFrom(applicationContext) }
+            var agreementAccepted by
+                remember { mutableStateOf(!agreementStore.shouldShow(agreementRevision)) }
             // 应用列表包含全部已安装应用，使没有桌面图标的组件也能加入排除名单。
             androidx.compose.runtime.LaunchedEffect(Unit) {
                 appRepository.refresh()
@@ -151,6 +154,7 @@ class MainActivity : ComponentActivity() {
                             agreementStore.accept(
                                 versionCode = BuildConfig.VERSION_CODE.toLong(),
                                 versionName = BuildConfig.VERSION_NAME,
+                                revision = agreementRevision,
                             )
                             agreementAccepted = true
                         },

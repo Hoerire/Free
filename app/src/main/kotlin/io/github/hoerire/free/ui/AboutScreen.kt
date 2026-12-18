@@ -56,6 +56,7 @@ internal fun AboutScreen(
     onCheckUpdate: () -> Unit,
     onDismissUpdate: (String) -> Unit,
     onNavigateToLicenses: () -> Unit,
+    onNavigateToChangelog: () -> Unit,
 ) {
     SettingsPage(
         title = stringResource(R.string.about_title),
@@ -77,6 +78,7 @@ internal fun AboutScreen(
                     onCheckUpdate = onCheckUpdate,
                     onDismissUpdate = onDismissUpdate,
                     onNavigateToLicenses = onNavigateToLicenses,
+                    onNavigateToChangelog = onNavigateToChangelog,
                 )
             }
         }
@@ -106,6 +108,7 @@ internal fun AboutSettings(
     onCheckUpdate: () -> Unit,
     onDismissUpdate: (String) -> Unit,
     onNavigateToLicenses: () -> Unit,
+    onNavigateToChangelog: () -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
@@ -238,6 +241,12 @@ internal fun AboutSettings(
         },
     )
     ArrowPreference(
+        title = stringResource(R.string.changelog_title),
+        summary = stringResource(R.string.changelog_summary),
+        onClick = onNavigateToChangelog,
+        startAction = { PreferenceIcon(FreeIcons.Changelog) },
+    )
+    ArrowPreference(
         title = stringResource(R.string.about_licenses_title),
         summary = stringResource(R.string.about_licenses_summary),
         onClick = onNavigateToLicenses,
@@ -265,7 +274,7 @@ internal fun AboutSettings(
         summary = stringResource(R.string.verbose_log_summary),
         enabled = optionsEnabled,
         startAction = {
-            PreferenceVectorIcon(resId = R.drawable.ic_log, enabled = optionsEnabled)
+            PreferenceIcon(FreeIcons.Diagnostics, optionsEnabled)
         },
     )
     BasicComponent(
@@ -283,10 +292,7 @@ internal fun AboutSettings(
         // 与项目内其他禁用行一致；非 ColorOS 时选项整体禁用；onExportLog 内仍保留运行时保护。
         enabled = optionsEnabled && verboseLogEnabled,
         startAction = {
-            PreferenceVectorIcon(
-                resId = R.drawable.ic_log,
-                enabled = optionsEnabled && verboseLogEnabled,
-            )
+            PreferenceIcon(FreeIcons.Share, optionsEnabled && verboseLogEnabled)
         },
     )
 }

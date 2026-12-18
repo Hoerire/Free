@@ -200,14 +200,16 @@ private suspend fun runScopeRestartFlow(
     return ScopeRestartResult(completed = completed.size, total = expected.size)
 }
 
-/** 系统版本与内核版本：进页面时读一次，不随重组刷新。 */
+/** 手机名称、系统版本与内核版本：进页面时读一次，不随重组刷新。 */
 private data class VersionInfo(
+    val model: String,
     val colorOs: String,
     val kernel: String,
 )
 
 private fun versionInfo(): VersionInfo =
     VersionInfo(
+        model = deviceModel(),
         colorOs = colorOsVersion(),
         kernel = kernelVersion(),
     )
@@ -240,6 +242,21 @@ private fun colorOsVersion(): String {
             ?: readSystemProperty("ro.build.version.oplusrom")
             ?: readSystemProperty("ro.build.version.oplusrom.display")
     return vendor?.takeIf { it.isNotBlank() } ?: android.os.Build.VERSION.RELEASE
+}
+
+/**
+ * 手机名称。
+ *
+ * ColorOS / 一加把机型名放在厂商属性里（`ro.vendor.oplus.market.name`，例如「一加 Ace 6」），
+ * `Build.MODEL` 只有 PLQ110 这种代号；属性读不到时退回「厂商 + 型号」。
+ */
+private fun deviceModel(): String {
+    val vendor =
+        readSystemProperty("ro.vendor.oplus.market.name")
+            ?: readSystemProperty("ro.product.marketname")
+            ?: readSystemProperty("ro.oplus.product.marketname")
+    if (!vendor.isNullOrBlank()) return vendor
+    return (android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL).trim()
 }
 
 private fun readSystemProperty(key: String): String? {
@@ -504,9 +521,15 @@ internal fun ControlScreen(
                         startAction = { PreferenceIcon(FreeIcons.Inventory2) },
                     )
                     BasicComponent(
+                        title = stringResource(R.string.device_name_title),
+                        summary = info.model,
+                        // 手机形状：与下面「系统版本」（SystemUpdate）区分开。
+                        startAction = { PreferenceIcon(FreeIcons.PhoneAndroid) },
+                    )
+                    BasicComponent(
                         title = stringResource(R.string.system_version_title),
                         summary = info.colorOs,
-                        startAction = { PreferenceIcon(FreeIcons.PhoneAndroid) },
+                        startAction = { PreferenceIcon(FreeIcons.SystemUpdate) },
                     )
                     BasicComponent(
                         title = stringResource(R.string.kernel_version_title),

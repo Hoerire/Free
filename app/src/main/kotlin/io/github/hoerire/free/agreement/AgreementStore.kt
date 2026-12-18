@@ -20,9 +20,14 @@ internal class AgreementStore(
     private val preferences: SharedPreferences,
     private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
-    /** 是否还需要展示协议：仅当从未同意过时为 true。 */
-    fun shouldShow(): Boolean =
-        AgreementGate.shouldShow(preferences.getBoolean(AgreementGate.KEY_ACCEPTED, false))
+    /** 是否还需要展示协议：从未同意过，或同意时的正文指纹与 [currentRevision] 不一致。 */
+    fun shouldShow(currentRevision: String): Boolean =
+        AgreementGate.shouldShow(
+            accepted = preferences.getBoolean(AgreementGate.KEY_ACCEPTED, false),
+            acceptedRevision =
+                preferences.getString(AgreementGate.KEY_ACCEPTED_REVISION, "").orEmpty(),
+            currentRevision = currentRevision,
+        )
 
     fun acceptedAtMs(): Long = preferences.getLong(AgreementGate.KEY_ACCEPTED_AT, 0L)
 
@@ -37,8 +42,8 @@ internal class AgreementStore(
         )
     }
 
-    /** 记录用户同意：写入已同意标记、同意时间与当时的版本信息。 */
-    fun accept(versionCode: Long, versionName: String): AgreementRecord {
+    /** 记录用户同意：写入已同意标记、同意时间、当时的版本信息与协议正文指纹。 */
+    fun accept(versionCode: Long, versionName: String, revision: String): AgreementRecord {
         val acceptedAt = nowMs()
         preferences
             .edit()
@@ -46,6 +51,7 @@ internal class AgreementStore(
             .putLong(AgreementGate.KEY_ACCEPTED_AT, acceptedAt)
             .putLong(AgreementGate.KEY_ACCEPTED_VERSION_CODE, versionCode)
             .putString(AgreementGate.KEY_ACCEPTED_VERSION_NAME, versionName)
+            .putString(AgreementGate.KEY_ACCEPTED_REVISION, revision)
             .apply()
         return AgreementRecord(
             acceptedAtMs = acceptedAt,
@@ -55,6 +61,15 @@ internal class AgreementStore(
     }
 
     companion object {
+        /** 当前协议正文的指纹：正文一改，应用就会重新弹出协议。 */
+        fun revisionFrom(context: Context): String =
+            runCatching {
+                context.resources
+                    .openRawResource(io.github.hoerire.free.R.raw.user_agreement)
+                    .bufferedReader(Charsets.UTF_8)
+                    .use { AgreementGate.revisionOf(it.readText()) }
+            }.getOrElse { AgreementGate.revisionOf("") }
+
         fun from(context: Context): AgreementStore =
             AgreementStore(
                 context.applicationContext.getSharedPreferences(

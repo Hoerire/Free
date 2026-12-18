@@ -178,6 +178,10 @@ internal sealed interface AppRoute {
 
     /** 关于页里的「开源许可」：展示随 APK 分发的许可文本。 */
     object Licenses : AppRoute { override val key = "licenses" }
+
+    /** 关于页里的「更新记录」：已发布版本的变更。 */
+    object Changelog : AppRoute { override val key = "changelog" }
+
 }
 
 /**
@@ -530,6 +534,8 @@ internal fun FreeNavHost(
     val navigateToAbout: () -> Unit = remember(pushRoute) { { pushRoute(AppRoute.About) } }
     // 「开源许可」压在关于页之上：返回回到关于，再返回回首页。
     val navigateToLicenses: () -> Unit = remember(pushRoute) { { pushRoute(AppRoute.Licenses) } }
+    // 「更新记录」与「开源许可」同级，同样压在关于页之上。
+    val navigateToChangelog: () -> Unit = remember(pushRoute) { { pushRoute(AppRoute.Changelog) } }
     // 标签根页没有上级：页面自带的返回箭头指向「首页」；系统返回键在栈底交给系统处理。
     // 只改 onBack 的落点，各页面的签名与回调参数保持不变。
     val backToHomeTab: () -> Unit = remember(selectTab) { { selectTab(FreeTab.Home) } }
@@ -675,9 +681,12 @@ internal fun FreeNavHost(
                                 onCheckUpdate = onCheckUpdate,
                                 onDismissUpdate = onDismissUpdate,
                                 onNavigateToLicenses = navigateToLicenses,
+                                onNavigateToChangelog = navigateToChangelog,
                             )
                         AppRoute.Licenses ->
                             LicensesScreen(onBack = popBackStack)
+                        AppRoute.Changelog ->
+                            ChangelogScreen(onBack = popBackStack)
                         AppRoute.RadialSettings ->
                             RadialSettingsScreen(
                                 state = state,
