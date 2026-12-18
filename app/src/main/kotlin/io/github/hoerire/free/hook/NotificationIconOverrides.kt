@@ -162,6 +162,9 @@ internal object NotificationIconOverrides {
     /** 淘宝：原图标是橙底白「淘」+ 左上黄点，通知里解析不出来，直接描字形。 */
     private val TAOBAO_PACKAGES: Set<String> = setOf(NotificationIconPackages.TAOBAO_PACKAGE)
 
+    private val BAIDU_NETDISK_PACKAGES: Set<String> =
+        setOf(NotificationIconPackages.BAIDU_NETDISK_PACKAGE)
+
     /** 软件更新 / 系统升级：不同机型包名不同，三个都兜住（channel/tag 里带 ota 的也算）。 */
     private val SOFTWARE_UPDATE_PACKAGES: Set<String> =
         NotificationIconPackages.SOFTWARE_UPDATE_PACKAGES
@@ -176,6 +179,7 @@ internal object NotificationIconOverrides {
     private var taobaoPath: Path? = null
     private var galleryPath: Path? = null
     private var weatherPath: Path? = null
+    private var baiduNetdiskPath: Path? = null
     private var securityPermissionPath: Path? = null
 
     /**
@@ -209,6 +213,7 @@ internal object NotificationIconOverrides {
             CLOCK_PACKAGES to ::clock,
             GALLERY_PACKAGES to ::gallery,
             TAOBAO_PACKAGES to ::taobao,
+            BAIDU_NETDISK_PACKAGES to ::baiduNetdisk,
             WEATHER_PACKAGES to ::weather,
             SECURITY_PERMISSION_PACKAGES to ::securityPermission,
         )
@@ -647,6 +652,35 @@ internal object NotificationIconOverrides {
         sun.addCircle(16.4f, 9.2f, 1.35f, Path.Direction.CW)
         path.op(sun, Path.Op.UNION)
         galleryPath = path
+        return path
+    }
+
+    /**
+     * 百度网盘：三个环套在一起，右下那个留一道开口（原图标的主体）。
+     *
+     * 24×24 网格：三个等宽圆环（上、左下、右下）互相咬合；先用 Paint.getFillPath
+     * 把描边转成实心轮廓，再从右下挖一道楔形缺口，对应原图标那个开口。
+     */
+    private fun baiduNetdisk(): Path {
+        baiduNetdiskPath?.let { return it }
+        val rings = Path()
+        rings.addCircle(12.3f, 9.2f, 3.7f, Path.Direction.CW)
+        rings.addCircle(7.7f, 14.4f, 3.1f, Path.Direction.CW)
+        rings.addCircle(16.5f, 14.6f, 2.9f, Path.Direction.CW)
+        val stroke = Paint()
+        stroke.style = Paint.Style.STROKE
+        stroke.strokeWidth = 2f
+        stroke.strokeCap = Paint.Cap.ROUND
+        stroke.strokeJoin = Paint.Join.ROUND
+        val path = Path()
+        stroke.getFillPath(rings, path)
+        val gap = Path()
+        gap.moveTo(15.2f, 19f)
+        gap.lineTo(19.8f, 19f)
+        gap.lineTo(18f, 14.6f)
+        gap.close()
+        path.op(gap, Path.Op.DIFFERENCE)
+        baiduNetdiskPath = path
         return path
     }
 

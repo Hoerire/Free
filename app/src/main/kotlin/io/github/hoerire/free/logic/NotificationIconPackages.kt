@@ -56,6 +56,9 @@ internal object NotificationIconPackages {
     /** 淘宝。 */
     const val TAOBAO_PACKAGE = "com.taobao.taobao"
 
+    /** 百度网盘。 */
+    const val BAIDU_NETDISK_PACKAGE = "com.baidu.netdisk"
+
     /** 天气。 */
     val WEATHER_PACKAGES: Set<String> =
         setOf(
@@ -108,6 +111,7 @@ internal object NotificationIconPackages {
             addAll(CLOCK_PACKAGES)
             add(GALLERY_PACKAGE)
             add(TAOBAO_PACKAGE)
+            add(BAIDU_NETDISK_PACKAGE)
             addAll(WEATHER_PACKAGES)
             addAll(SECURITY_PERMISSION_PACKAGES)
             addAll(SOFTWARE_UPDATE_PACKAGES)

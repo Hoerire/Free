@@ -473,6 +473,8 @@ class MonoIconLogicTest {
                 "com.google.android.deskclock",
                 // 淘宝
                 "com.taobao.taobao",
+                // 百度网盘
+                "com.baidu.netdisk",
                 // 相册
                 "com.coloros.gallery3d",
                 // 天气
@@ -495,14 +497,14 @@ class MonoIconLogicTest {
                 // 拼多多（写死包名手绘/描摹字形）
                 "com.xunmeng.pinduoduo",
             )
-        assertEquals(28, handDrawn.size)
+        assertEquals(29, handDrawn.size)
         assertEquals(handDrawn, MonoIconLogic.HAND_DRAWN_PACKAGES)
         val gamePackages = MonoIconLogic.PROVIDED_LOGO_RESOURCES.keys
         assertEquals(10, gamePackages.size)
         val expected = special + gamePackages + handDrawn
-        assertEquals(42, expected.size)
+        assertEquals(43, expected.size)
         assertEquals(expected, MonoIconLogic.ADAPTED_PACKAGES)
-        assertEquals(42, MonoIconLogic.ADAPTED_PACKAGES.size)
+        assertEquals(43, MonoIconLogic.ADAPTED_PACKAGES.size)
         // 三张子表互不重叠
         assertTrue((special intersect gamePackages).isEmpty())
         assertTrue((special intersect handDrawn).isEmpty())
