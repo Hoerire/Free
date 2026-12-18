@@ -278,6 +278,15 @@ internal fun NotificationsScreen(
                                     PreferenceIcon(FreeIcons.Timer, sharedEditable)
                                 },
                             )
+                            ArrowPreference(
+                                title = stringResource(R.string.bubble_group_preview),
+                                summary = previewSummary(state.settings),
+                                onClick = { navigateTo(NotificationsPage.BubblePreview) },
+                                enabled = sharedEditable,
+                                startAction = {
+                                    PreferenceIcon(FreeIcons.ContentCopy, sharedEditable)
+                                },
+                            )
                             // 通知模式：气泡不接收触摸，点按与拖动直接穿透到下层应用。
                             SwitchPreference(
                                 checked = state.settings.bubbleNoticeOnly,
@@ -291,15 +300,6 @@ internal fun NotificationsScreen(
                                 enabled = sharedEditable,
                                 startAction = {
                                     PreferenceIcon(FreeIcons.Notifications, sharedEditable)
-                                },
-                            )
-                            ArrowPreference(
-                                title = stringResource(R.string.bubble_group_preview),
-                                summary = previewSummary(state.settings),
-                                onClick = { navigateTo(NotificationsPage.BubblePreview) },
-                                enabled = sharedEditable,
-                                startAction = {
-                                    PreferenceIcon(FreeIcons.ContentCopy, sharedEditable)
                                 },
                             )
                         }

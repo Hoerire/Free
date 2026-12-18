@@ -394,7 +394,7 @@
     <string name="bubble_dismiss_on_timeout_title">自动消失</string>
     <string name="bubble_dismiss_on_timeout_summary">开启后到点直接把气泡收掉，不贴边、不变暗（与「到点变暗留置」二选一）</string>
     <string name="bubble_notice_only_title">通知模式</string>
-    <string name="bubble_notice_only_summary">气泡只用来提示：点不动、拖不走，触摸直接穿透到下层应用；到点自行消失</string>
+    <string name="bubble_notice_only_summary">气泡仅作提示，不响应触摸，到点自动消失</string>
     <string name="bubble_preview_enabled_title">自动展开</string>
     <string name="bubble_preview_enabled_summary">气泡出现时展开内容卡；短内容停 3 秒，超长内容滚完再停 3 秒</string>
     <string name="bubble_suppress_banner_title">接管横幅</string>
