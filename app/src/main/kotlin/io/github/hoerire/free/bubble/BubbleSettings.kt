@@ -48,9 +48,13 @@ internal data class BubbleSettings(
     val statusScrollSpeed: Int = ModulePreferences.DEFAULT_STATUS_SCROLL_SPEED,
     /** 滚动通知的过滤列表：键与气泡白名单同一套（主应用 `包名`、分身 `包名#userId`）。 */
     val statusScrollExcluded: Set<String> = emptySet(),
-    /** 滚动通知左侧图标：跟随系统 / 单色图标（单色复用「单色通知」的取图）。 */
-    val statusTickerIconMode: StatusTickerIconMode =
-        ModulePreferences.DEFAULT_STATUS_TICKER_ICON_MODE,
+    /**
+     * 滚动通知左侧图标：直接跟随「系统相关 → 状态图标 → 通知图标」。
+     *
+     * 滚动通知自己不再有独立的图标样式开关（那一项连同设置项一起移除）。
+     */
+    val notificationIconStyle: StatusTickerIconMode =
+        ModulePreferences.DEFAULT_NOTIFICATION_ICON_STYLE,
     /** 状态栏短消息停留时长（秒）：只对不滚动的短通知生效。 */
     val statusTickerDwellSeconds: Int = ModulePreferences.DEFAULT_STATUS_TICKER_DWELL_SECONDS,
     /** 免打扰：三种场景各自独立，见 [BubbleEnvironmentGate]。 */
@@ -87,8 +91,16 @@ internal data class BubbleSettings(
     fun accepts(identity: BubbleIdentity): Boolean =
         accepts(identity.packageName, identity.userId)
 
-    fun accepts(packageName: String, userId: Int): Boolean {
-        if (!active) return false
+    fun accepts(packageName: String, userId: Int): Boolean =
+        active && inScope(packageName, userId)
+
+    /**
+     * 「应用范围」判定：不看气泡通知总闸。
+     *
+     * 这份名单同时管控气泡通知与即时建议——两个功能独立开关，但共用同一份应用范围；
+     * 因此即时建议不能走 [accepts]（那里会被气泡总闸短路）。
+     */
+    fun inScope(packageName: String, userId: Int): Boolean {
         val key = BubbleKey.key(packageName, userId)
         return if (userId > 0) cloneWhitelist.contains(key) else whitelist.contains(packageName)
     }
@@ -121,7 +133,7 @@ internal data class BubbleSettings(
                 statusScrollRounds = ModulePreferences.DEFAULT_STATUS_SCROLL_ROUNDS,
                 statusScrollSpeed = ModulePreferences.DEFAULT_STATUS_SCROLL_SPEED,
                 statusScrollExcluded = emptySet(),
-                statusTickerIconMode = ModulePreferences.DEFAULT_STATUS_TICKER_ICON_MODE,
+                notificationIconStyle = ModulePreferences.DEFAULT_NOTIFICATION_ICON_STYLE,
                 statusTickerDwellSeconds = ModulePreferences.DEFAULT_STATUS_TICKER_DWELL_SECONDS,
                 suggestionsActive = false,
             )
@@ -152,7 +164,7 @@ internal data class BubbleSettings(
                 statusScrollSpeed =
                     ModulePreferences.coerceStatusScrollSpeed(snapshot.statusScrollSpeed),
                 statusScrollExcluded = snapshot.statusScrollExcluded.toSet(),
-                statusTickerIconMode = snapshot.statusTickerIconMode,
+                notificationIconStyle = snapshot.notificationIconStyleEffective,
                 statusTickerDwellSeconds =
                     ModulePreferences.coerceStatusTickerDwellSeconds(snapshot.statusTickerDwellSeconds),
                 skipForeground = snapshot.bubbleSkipForeground,

@@ -35,6 +35,8 @@ class NotificationIconOverridesTest {
         assertTrue(NotificationIconOverrides.isTracedGlyph("com.xunmeng.pinduoduo"))
         // 闲鱼：单色通知图标下半部分的鱼形（吉祥物本体）
         assertTrue(NotificationIconOverrides.isTracedGlyph("com.taobao.idlefish"))
+        // Nano：logo 里那个斜切口的「R」
+        assertTrue(NotificationIconOverrides.isTracedGlyph("com.nanocloud"))
         // QQ / 番茄不在 override 表里（走自动链路 + 按包策略）
         assertFalse(NotificationIconOverrides.isTracedGlyph("com.tencent.mobileqq"))
         assertFalse(NotificationIconOverrides.isTracedGlyph("com.dragon.read"))
@@ -88,6 +90,8 @@ class NotificationIconOverridesTest {
                 "com.xunmeng.pinduoduo",
                 // 闲鱼（单色图标下半部分的鱼形）
                 "com.taobao.idlefish",
+                // Nano（logo 里那个斜切口的「R」）
+                "com.nanocloud",
             )
         for (pkg in registered) {
             assertTrue("expected override for " + pkg, NotificationIconOverrides.hasPackageOverride(pkg))
@@ -328,5 +332,77 @@ class NotificationIconOverridesTest {
         // 没有任何覆盖整幅的底板/横幅：最外圈坐标远离画布边缘
         assertTrue("顶部不应有底板/横幅：$minY", minY > 4f)
         assertTrue("底部不应有底板/横幅：$maxY", maxY < 20f)
+    }
+
+    @Test
+    fun nanoGlyphTracesTheRMark() {
+        val data = NotificationIconOverrides.tracedGlyphData("com.nanocloud")
+        assertNotNull(data)
+        // 环分隔符 | 可能紧贴坐标，与 [NotificationIconOverrides.traced] 的解析口径一致。
+        val loops = data!!.replace(" M", "|M").split("|")
+        // logo 的斜切口从左上切穿左柱、一路通到上半圈内部那块叶形「孔」，所以「孔」不是独立闭环：
+        // 整个 R 只有 1 条外轮廓，斜切口是轮廓上的深凹口（靠外轮廓本身留白）。
+        assertEquals("R 只有一条外轮廓（斜切口通到内部的「孔」）：" + loops.size, 1, loops.size)
+        val tokenPattern = Regex("-?\\d+(?:\\.\\d+)?,-?\\d+(?:\\.\\d+)?")
+        val points =
+            loops[0].trim().split(Regex("\\s+")).filter { t -> t.isNotEmpty() }.map { token ->
+                assertTrue("坐标 token 畸形（相邻段粘连？）：" + token, tokenPattern.matches(token))
+                val (xs, ys) = token.split(',')
+                val x = xs.toFloat()
+                val y = ys.toFloat()
+                assertTrue("x 超出 24 网格：" + x, x in 0f..24f)
+                assertTrue("y 超出 24 网格：" + y, y in 0f..24f)
+                x to y
+            }
+        assertTrue("点数应控制在 60..200（渲染开销）：" + points.size, points.size in 60..200)
+        val minX = points.minOf { it.first }
+        val maxX = points.maxOf { it.first }
+        val minY = points.minOf { it.second }
+        val maxY = points.maxOf { it.second }
+        val width = maxX - minX
+        val height = maxY - minY
+        // 源图里的 R 是 683×736 px（宽高比 0.93）的竖长大字，不是方块也不是宽扁字形
+        val ratio = width / height
+        assertEquals(0.93f, ratio, 0.06f)
+        assertTrue("宽高比应在 0.75..1.05：" + ratio, ratio in 0.75f..1.05f)
+        assertTrue("R 应铺满 24 网格的高度：" + height, height in 20.5f..23.2f)
+        assertTrue("R 宽度应约 20 格：" + width, width in 19.0f..22.5f)
+        // 墨量：笔画面积 / 包围盒 ≈ 0.69（填成实心块会接近 1）
+        var twiceArea = 0f
+        for (i in points.indices) {
+            val (x1, y1) = points[i]
+            val (x2, y2) = points[(i + 1) % points.size]
+            twiceArea += x1 * y2 - x2 * y1
+        }
+        val fill = abs(twiceArea) / 2f / (width * height)
+        assertEquals(0.69f, fill, 0.06f)
+
+        fun ink(
+            px: Float,
+            py: Float,
+        ): Boolean {
+            var hit = false
+            var j = points.size - 1
+            for (i in points.indices) {
+                val (xi, yi) = points[i]
+                val (xj, yj) = points[j]
+                if ((yi > py) != (yj > py) && px < (xj - xi) * (py - yi) / (yj - yi) + xi) hit = !hit
+                j = i
+            }
+            return hit
+        }
+
+        // 笔画：顶横（两段）、左柱下端、右下腿、上圈右侧、中横
+        assertTrue("顶横应填实", ink(10.74f, 2.45f))
+        assertTrue("顶横左段应填实", ink(8.35f, 2.45f))
+        assertTrue("左柱下端应填实", ink(4.77f, 21.88f))
+        assertTrue("右下腿应填实", ink(18.22f, 20.68f))
+        assertTrue("上圈右侧应填实", ink(20.61f, 7.24f))
+        assertTrue("中横应填实", ink(13.73f, 11.42f))
+        // 镂空：斜切口、上半圈内部的叶形「孔」、左柱与右腿之间的空当、左上角留白
+        assertFalse("斜切口不能填死", ink(6.26f, 7.83f))
+        assertFalse("上半圈内部的「孔」不能填死", ink(13.73f, 6.63f))
+        assertFalse("左柱与右下腿之间的空当不能填死", ink(11.34f, 19.19f))
+        assertFalse("左上角留白", ink(2.67f, 1.25f))
     }
 }

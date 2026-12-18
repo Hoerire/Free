@@ -75,7 +75,7 @@ internal object NotificationIconPackages {
             "com.oplus.cota",
         )
 
-    /** 描摹字形：京东 / 美团外卖 / 支付宝 / FinShell 钱包 / 中国电信 / 拼多多 / 闲鱼。 */
+    /** 描摹字形：京东 / 美团外卖 / 支付宝 / FinShell 钱包 / 中国电信 / 拼多多 / 闲鱼 / Nano。 */
     const val JD_PACKAGE = "com.jingdong.app.mall"
     const val MEITUAN_TAKEOUT_PACKAGE = "com.sankuai.meituan.takeoutnew"
     const val ALIPAY_PACKAGE = "com.eg.android.AlipayGphone"
@@ -100,6 +100,15 @@ internal object NotificationIconPackages {
      */
     const val IDLEFISH_PACKAGE = "com.taobao.idlefish"
 
+    /**
+     * Nano：用 logo 里那个「R」当单色通知图标。
+     *
+     * 用户要求「就用它里面那个 R 就行了」：从 1254px 的应用 logo（紫渐层底 + 白色粗体 R）里把那个 R
+     * 整块描摹成 24 网格字形（见 NotificationIconOverrides 的 TRACED_GLYPHS），
+     * 中间那道斜切口原样保留、不补成完整字母；与 Nano 自身怎么更新、通知自带图标怎么变化无关。
+     */
+    const val NANO_PACKAGE = "com.nanocloud"
+
     val TRACED_PACKAGES: Set<String> =
         setOf(
             JD_PACKAGE,
@@ -109,6 +118,7 @@ internal object NotificationIconPackages {
             CHINA_TELECOM_PACKAGE,
             PINDUODUO_PACKAGE,
             IDLEFISH_PACKAGE,
+            NANO_PACKAGE,
         )
 
     /** 所有登记了手绘 / 描摹 / 软件更新字形 override 的包名。 */

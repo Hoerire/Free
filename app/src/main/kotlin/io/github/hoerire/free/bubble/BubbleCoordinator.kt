@@ -1013,6 +1013,13 @@ internal class BubbleCoordinator(
 
     private fun enqueueSuggestion(suggestion: ImmediateSuggestionController.Suggestion) {
         if (!settings.suggestionsActive) return
+        // 应用范围同时管控气泡通知与即时建议：名单外的来源不出建议。
+        // 这里用 inScope 而不是 accepts——后者会被气泡通知总闸短路。
+        val sourcePackage = suggestion.sourcePackage.ifBlank { "android" }
+        if (!settings.inScope(sourcePackage, 0)) {
+            log("BUBBLE_SUGGESTION_SKIP_SCOPE_" + suggestion.id, null)
+            return
+        }
         // 建议不受「应用范围」里的免打扰约束（那不是通知，游戏里也照常弹）：
         // 只在屏幕熄灭或锁屏时不弹，见 BubbleEnvironmentGate.suggestionBlockedReason。
         environment.suggestionBlockedReason()?.let { reason ->

@@ -22,16 +22,11 @@ import io.github.hoerire.free.apps.SelectableEntry
 import io.github.hoerire.free.bubble.CloneApp
 import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.config.ModuleSettingsSnapshot
-import io.github.hoerire.free.config.StatusTickerIconMode
 import io.github.hoerire.free.framework.FrameworkConnectionState
-import io.github.hoerire.free.platform.coloros.ColorOsPlatform
-import io.github.hoerire.free.platform.coloros.ColorOsSupportPolicy
 import io.github.hoerire.free.ui.component.ArrowPreference
-import io.github.hoerire.free.ui.component.ListChoicePreference
 import io.github.hoerire.free.ui.component.PreferenceIcon
 import io.github.hoerire.free.ui.component.SectionTitle
 import io.github.hoerire.free.ui.component.SettingsGroup
-import io.github.hoerire.free.ui.component.SupportNoticeRow
 import io.github.hoerire.free.ui.component.SwitchPreference
 import io.github.hoerire.free.ui.shell.LocalFreeTabBarVisibility
 import io.github.hoerire.free.ui.theme.FreeTokens
@@ -99,16 +94,11 @@ internal fun NotificationsScreen(
     }
     val goBack: () -> Unit = { if (page == NotificationsPage.Overview) onBack() else popOne() }
     val masterEditable = state.settingsEditable && state.settings.enabled
-    val bubbleEditable = masterEditable && state.settings.bubbleEnabled
-    // 外观、停留时长、内容卡是气泡与即时建议**共用**的设置：
-    // 关掉「气泡通知」但还开着即时建议时，这些项必须仍可改，否则建议只能用默认外观。
+    // 外观、停留时长、内容卡是气泡通知与即时建议**共用**的设置：
+    // 任何一个还在用，这些项就要可改，否则另一个只能用默认外观。
     val sharedEditable =
-        masterEditable && (state.settings.bubbleEnabled || state.settings.suggestionsEnabled)
-    // 滚动通知的单色图标样式仅 ColorOS 17+ 可用；通知本身与滚动功能在 15/16/17 均可用。
-    val monoIconSupported =
-        ColorOsSupportPolicy.monoIconSupported(ColorOsPlatform.support)
-    val tickerIconEditable =
-        masterEditable && state.settings.statusScrollEnabled && monoIconSupported
+        masterEditable && (state.settings.bubbleActive || state.settings.suggestionsEnabled)
+
 
     var pickerOpen by remember { mutableStateOf(false) }
     var pickerQuery by remember { mutableStateOf("") }
@@ -207,21 +197,11 @@ internal fun NotificationsScreen(
                             )
                         }
                     }
-                    // 气泡通知：气泡开关与「接管横幅」都只作用于白名单应用，所以排在应用范围之前。
+                    // 气泡通知：总闸是「接管横幅」，只作用于白名单应用，所以排在应用范围之前。
+                    // 来电通知、即时建议、应用范围都是独立功能，不随这个总闸置灰。
                     item(key = "bubble") {
                         SettingsSection(title = stringResource(R.string.bubble_feature_title)) {
-                            SwitchPreference(
-                                checked = state.settings.bubbleEnabled,
-                                onCheckedChange = { value ->
-                                    onBubbleSettingsChange { it.copy(bubbleEnabled = value) }
-                                },
-                                title = stringResource(R.string.bubble_enabled_title),
-                                summary = stringResource(R.string.bubble_enabled_summary),
-                                enabled = masterEditable,
-                                startAction = {
-                                    PreferenceIcon(FreeIcons.Notifications, masterEditable)
-                                },
-                            )
+                            // 「接管横幅」即气泡通知的总闸：开启后才接管通知并以气泡呈现。
                             SwitchPreference(
                                 checked = state.settings.bubblePreviewSuppressBanner,
                                 onCheckedChange = { value ->
@@ -231,48 +211,10 @@ internal fun NotificationsScreen(
                                 },
                                 title = stringResource(R.string.bubble_suppress_banner_title),
                                 summary = stringResource(R.string.bubble_suppress_banner_summary),
-                                enabled = bubbleEditable,
-                                startAction = { PreferenceIcon(FreeIcons.Banner, bubbleEditable) },
+                                enabled = masterEditable,
+                                startAction = { PreferenceIcon(FreeIcons.Banner, masterEditable) },
                             )
-                            ArrowPreference(
-                                title = stringResource(R.string.bubble_group_apps),
-                                summary =
-                                    stringResource(
-                                        R.string.bubble_apps_summary,
-                                        state.settings.bubbleWhitelist.size,
-                                        state.settings.bubbleCloneWhitelist.size,
-                                    ),
-                                onClick = { navigateTo(NotificationsPage.BubbleApps) },
-                                enabled = bubbleEditable,
-                                startAction = { PreferenceIcon(FreeIcons.Widgets, bubbleEditable) },
-                            )
-                            ArrowPreference(
-                                title = stringResource(R.string.bubble_group_appearance),
-                                summary =
-                                    stringResource(
-                                        R.string.bubble_appearance_summary,
-                                        state.settings.bubbleSizePercent,
-                                        state.settings.bubbleIconPercent,
-                                    ),
-                                onClick = { navigateTo(NotificationsPage.BubbleAppearance) },
-                                enabled = sharedEditable,
-                                startAction = { PreferenceIcon(FreeIcons.Layers, sharedEditable) },
-                            )
-                            ArrowPreference(
-                                title = stringResource(R.string.bubble_group_timing),
-                                summary = timingSummary(state.settings),
-                                onClick = { navigateTo(NotificationsPage.BubbleTiming) },
-                                enabled = sharedEditable,
-                                startAction = {
-                                    PreferenceIcon(FreeIcons.Timer, sharedEditable)
-                                },
-                            )
-                        }
-                    }
-                    // 来电与即时建议：都靠气泡窗口呈现，所以并成一片。
-                    // 两者都不看「气泡通知」开关与白名单，只看模块总开关与自己的开关。
-                    item(key = "takeover") {
-                        SettingsSection(title = stringResource(R.string.notifications_group_takeover)) {
+                            // 来电通知：靠气泡窗口呈现，不看「应用范围」，放在即时建议之前。
                             SwitchPreference(
                                 checked = state.settings.takeoverFullscreen,
                                 onCheckedChange = { value ->
@@ -298,53 +240,45 @@ internal fun NotificationsScreen(
                                         },
                                     ),
                                 onClick = { navigateTo(NotificationsPage.BubbleSuggestions) },
-                                // 即时建议是独立功能：气泡通知关掉时仍要能进这个页面改配置。
+                                // 即时建议是独立功能：「接管横幅」关掉时仍要能进这个页面改配置。
                                 enabled = masterEditable,
                                 startAction = {
                                     PreferenceIcon(FreeIcons.Lightbulb, masterEditable)
                                 },
                             )
-                        }
-                    }
-                    // 图标样式：只影响滚动通知的取图，跟上面几条滑条不是一类，单独成片。
-                    // 单色复用「单色通知」的取图，不看那个开关。
-                    item(key = "ticker_icon") {
-                        SettingsSection(title = stringResource(R.string.notifications_group_icon_style)) {
-                            if (!monoIconSupported) {
-                                SupportNoticeRow(
-                                    title = stringResource(R.string.version_unsupported_title),
-                                    summary = stringResource(R.string.version_unsupported_summary),
-                                )
-                            }
-                            ListChoicePreference(
-                                title = stringResource(R.string.bubble_status_scroll_icon_title),
-                                icon = {
-                                    PreferenceIcon(FreeIcons.Image, tickerIconEditable)
-                                },
-                                selected = state.settings.statusTickerIconMode,
-                                values = StatusTickerIconMode.entries,
-                                valueText = {
+                            ArrowPreference(
+                                title = stringResource(R.string.bubble_group_apps),
+                                summary =
                                     stringResource(
-                                        when (it) {
-                                            StatusTickerIconMode.FollowSystem ->
-                                                R.string.bubble_status_scroll_icon_system
-                                            StatusTickerIconMode.Monochrome ->
-                                                R.string.bubble_status_scroll_icon_mono
-                                        },
-                                    )
+                                        R.string.bubble_apps_summary,
+                                        state.settings.bubbleWhitelist.size,
+                                        state.settings.bubbleCloneWhitelist.size,
+                                    ),
+                                onClick = { navigateTo(NotificationsPage.BubbleApps) },
+                                // 应用范围同时管控气泡通知与即时建议，与「接管横幅」开的关无关。
+                                enabled = masterEditable,
+                                startAction = { PreferenceIcon(FreeIcons.Widgets, masterEditable) },
+                            )
+                            ArrowPreference(
+                                title = stringResource(R.string.bubble_group_appearance),
+                                summary =
+                                    stringResource(
+                                        R.string.bubble_appearance_summary,
+                                        state.settings.bubbleSizePercent,
+                                        state.settings.bubbleIconPercent,
+                                    ),
+                                onClick = { navigateTo(NotificationsPage.BubbleAppearance) },
+                                enabled = sharedEditable,
+                                startAction = { PreferenceIcon(FreeIcons.Layers, sharedEditable) },
+                            )
+                            ArrowPreference(
+                                title = stringResource(R.string.bubble_group_timing),
+                                summary = timingSummary(state.settings),
+                                onClick = { navigateTo(NotificationsPage.BubbleTiming) },
+                                enabled = sharedEditable,
+                                startAction = {
+                                    PreferenceIcon(FreeIcons.Timer, sharedEditable)
                                 },
-                                onSelected = { value ->
-                                    onBubbleSettingsChange {
-                                        it.copy(statusTickerIconMode = value)
-                                    }
-                                },
-                                enabled = tickerIconEditable,
-                                description =
-                                    if (monoIconSupported) {
-                                        stringResource(R.string.bubble_status_scroll_icon_summary)
-                                    } else {
-                                        stringResource(R.string.version_unsupported_row_summary)
-                                    },
                             )
                         }
                     }

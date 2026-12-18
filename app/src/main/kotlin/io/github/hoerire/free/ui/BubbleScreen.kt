@@ -58,7 +58,8 @@ internal fun BubbleAppsPage(
     onSettingsChange: (transform: BubbleSettingsTransform) -> Unit,
 ) {
     val settings = state.settings
-    val bubbleEditable = state.settingsEditable && settings.enabled && settings.bubbleEnabled
+    // 「应用范围」不跟「气泡通知」开关绑定：气泡关掉时仍可维护名单（即时建议等也读这份配置）。
+    val bubbleEditable = state.settingsEditable && settings.enabled
     val appByPackage = remember(apps) { apps.associateBy(SelectableEntry::pkg) }
     val cloneByKey = remember(clones) { clones.associateBy(CloneApp::key) }
     val cloneIndexByKey =
@@ -215,7 +216,7 @@ internal fun BubbleAppearancePage(
     val settings = state.settings
     val bubbleEditable =
         state.settingsEditable && settings.enabled &&
-            (settings.bubbleEnabled || settings.suggestionsEnabled)
+            (settings.bubbleActive || settings.suggestionsEnabled)
     SettingsPage(title = stringResource(R.string.bubble_group_appearance), onBack = onBack) {
         item(key = "appearance") {
             SettingsGroup(modifier = Modifier.fillMaxWidth()) {
@@ -307,7 +308,7 @@ internal fun BubbleTimingPage(
     val settings = state.settings
     val bubbleEditable =
         state.settingsEditable && settings.enabled &&
-            (settings.bubbleEnabled || settings.suggestionsEnabled)
+            (settings.bubbleActive || settings.suggestionsEnabled)
     // 停留时长在「只通知」模式下同样生效：该模式到点必定消失，时长是唯一的收场手段。
     val timeoutEditable =
         bubbleEditable && (settings.bubbleAutoDismiss || settings.bubbleNoticeOnly)
@@ -436,7 +437,7 @@ internal fun BubblePreviewPage(
     val settings = state.settings
     val bubbleEditable =
         state.settingsEditable && settings.enabled &&
-            (settings.bubbleEnabled || settings.suggestionsEnabled)
+            (settings.bubbleActive || settings.suggestionsEnabled)
     SettingsPage(title = stringResource(R.string.bubble_group_preview), onBack = onBack) {
         item(key = "preview") {
             SettingsGroup(modifier = Modifier.fillMaxWidth()) {
@@ -568,6 +569,7 @@ internal fun BubbleSuggestionsPage(
                     enabled = suggestionEditable && settings.suggestionsEnabled,
                     startAction = { PreferenceIcon(FreeIcons.Description, suggestionEditable) },
                 )
+
             }
         }
     }

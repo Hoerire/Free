@@ -200,10 +200,10 @@ internal class StatusTickerController(
     private fun effectiveIconMode(config: BubbleSettings): StatusTickerIconMode {
         val effective =
             ColorOsSupportPolicy.effectiveTickerIconMode(
-                config.statusTickerIconMode,
+                config.notificationIconStyle,
                 ColorOsPlatform.support,
             )
-        if (effective != config.statusTickerIconMode &&
+        if (effective != config.notificationIconStyle &&
             monoIconSkipLogged.compareAndSet(false, true)
         ) {
             logger("STATUS_TICKER_ICON_MONO_SKIPPED_UNSUPPORTED_ROM", null)

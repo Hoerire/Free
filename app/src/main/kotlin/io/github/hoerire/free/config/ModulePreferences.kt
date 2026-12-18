@@ -124,8 +124,7 @@ internal object ModulePreferences {
     /**
      * 通知图标（状态栏小图标）：跟随系统 / 单色图标。
      *
-     * 与滚动通知的 `status_ticker_icon_mode_v1` **取值相同但设置独立**：
-     * 两处的渲染共用一套代码，配置各存各的。
+     * 滚动通知左侧的图标也跟随这一项——滚动通知自己不再有独立的图标样式设置。
      */
     const val KEY_NOTIFICATION_ICON_STYLE = "notification_icon_style_v1"
 
@@ -448,6 +447,15 @@ internal object ModulePreferences {
     // 勾选互不牵连；匹配只看键，不做任何别名/目录推断。
 
     const val KEY_BUBBLE_ENABLED = "bubble_enabled_v1"
+
+    /**
+     * 「启用气泡」与「接管横幅」合并为一项后的一次性迁移标记。
+     *
+     * 合并前两个开关是「与」关系（总闸 × 接管横幅）；合并后只留接管横幅当总闸。
+     * 未迁移时读到的值按旧口径「与」一次，迁移后再只看接管横幅——否则原本关着气泡的
+     * 用户升级后会被「接管横幅默认开」带成自动开启。
+     */
+    const val KEY_BUBBLE_SWITCH_MERGED = "bubble_switch_merged_v1"
     const val KEY_BUBBLE_WHITELIST = "bubble_whitelist_v1"
     const val KEY_BUBBLE_CLONE_WHITELIST = "bubble_clone_whitelist_v1"
     const val KEY_BUBBLE_SIZE_PERCENT = "bubble_size_percent_v1"
@@ -493,7 +501,7 @@ internal object ModulePreferences {
      *
      * 单色走的是「系统相关 → 单色通知」同一套取图，但**不受它的开关影响**。
      */
-    const val KEY_STATUS_TICKER_ICON_MODE = "status_ticker_icon_mode_v1"
+
     /**
      * 状态栏**短消息**的停留时长（秒）。
      *
@@ -595,7 +603,7 @@ internal object ModulePreferences {
     const val DEFAULT_STATUS_SCROLL_ENABLED = false
     const val DEFAULT_STATUS_SCROLL_ROUNDS = 1
     /** 默认跟随系统：不改变现有观感。 */
-    val DEFAULT_STATUS_TICKER_ICON_MODE = StatusTickerIconMode.FollowSystem
+
     const val DEFAULT_SUGGESTIONS_ENABLED = false
     const val DEFAULT_SUGGESTION_FLASHLIGHT = true
     const val DEFAULT_SUGGESTION_MUSIC = true

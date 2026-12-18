@@ -152,7 +152,12 @@ internal data class ModuleSettingsSnapshot(
     val radialRadiusPercent: Int = ModulePreferences.DEFAULT_RADIAL_RADIUS_PERCENT,
 
     // ---- 气泡通知 ----------------------------------------------------------
-    /** 气泡通知总开关；与模块总开关取与，见 [bubbleActive]。 */
+    /**
+     * 旧版的「启用气泡」开关，**已并入 [bubblePreviewSuppressBanner]**。
+     *
+     * 现在只用于兼容旧数据：迁移那一次读出来与「接管横幅」取与（见 readFrom），
+     * 之后写盘只保留原值、不再参与 [bubbleActive] 判定。
+     */
     val bubbleEnabled: Boolean = ModulePreferences.DEFAULT_BUBBLE_ENABLED,
     /** 主应用白名单键（包名）。 */
     val bubbleWhitelist: List<String> = emptyList(),
@@ -165,7 +170,12 @@ internal data class ModuleSettingsSnapshot(
     val bubbleDimOnTimeout: Boolean = ModulePreferences.DEFAULT_BUBBLE_DIM_ON_TIMEOUT,
     /** 内容浮层：点气泡后展开的预览卡。 */
     val bubblePreviewEnabled: Boolean = ModulePreferences.DEFAULT_BUBBLE_PREVIEW_ENABLED,
-    /** 命中气泡白名单时，接管系统横幅（不再弹横幅，只留气泡）。 */
+    /**
+     * **气泡通知的总开关**：命中白名单时接管系统横幅，不再弹横幅、只留气泡。
+     *
+     * 原来它只管「要不要接管横幅」，与「启用气泡」取与才是总闸；两个开关合并后由它单独决定，
+     * 见 [bubbleActive]。
+     */
     val bubblePreviewSuppressBanner: Boolean =
         ModulePreferences.DEFAULT_BUBBLE_PREVIEW_SUPPRESS_BANNER,
     /** 贴边浮层：气泡贴边时补弹内容卡（未贴边时内容卡仍照常自动展开）。 */
@@ -195,11 +205,6 @@ internal data class ModuleSettingsSnapshot(
      * 互相独立：关掉滚动时这份名单原样保留。
      */
     val statusScrollExcluded: List<String> = emptyList(),
-    /**
-     * 滚动通知左侧图标：跟随系统 / 单色图标（复用「单色通知」的取图，但不看它的开关）。
-     */
-    val statusTickerIconMode: StatusTickerIconMode =
-        ModulePreferences.DEFAULT_STATUS_TICKER_ICON_MODE,
     /** 状态栏短消息停留时长（秒）：长通知滚完即收，不看这个值。 */
     val statusTickerDwellSeconds: Int = ModulePreferences.DEFAULT_STATUS_TICKER_DWELL_SECONDS,
     /** 免打扰：当前应用 / 游戏 / 锁屏与息屏三种场景各自独立。 */
@@ -363,8 +368,8 @@ internal data class ModuleSettingsSnapshot(
     val edgeDragFullScreenActive: Boolean
         get() = zoomInteractionActive && edgeDragFullScreen
 
-    /** 气泡通知是否生效：模块总开关 ×「气泡通知」。 */
-    val bubbleActive: Boolean get() = enabled && bubbleEnabled
+    /** 气泡通知是否生效：模块总开关 ×「接管横幅」（后者已合并为气泡通知的总闸）。 */
+    val bubbleActive: Boolean get() = enabled && bubblePreviewSuppressBanner
 
     /** 接管全屏：只跟模块总开关走，不依赖气泡总闸（气泡仅作为呈现方式）。 */
     val takeoverFullscreenActive: Boolean get() = enabled && takeoverFullscreen
@@ -530,7 +535,10 @@ internal data class ModuleSettingsSnapshot(
                 ModulePreferences.KEY_RADIAL_RADIUS_PERCENT,
                 ModulePreferences.coerceRadialRadiusPercent(radialRadiusPercent),
             )
+            // 合并「启用气泡」与「接管横幅」后：本键原样保留（旧数据兼容），
+            // 气泡是否启用只看「接管横幅」；标记写入一次即完成迁移。
             .putBoolean(ModulePreferences.KEY_BUBBLE_ENABLED, bubbleEnabled)
+            .putBoolean(ModulePreferences.KEY_BUBBLE_SWITCH_MERGED, true)
             .putString(
                 ModulePreferences.KEY_BUBBLE_WHITELIST,
                 ModulePreferences.encodeBubbleKeys(bubbleWhitelist),
@@ -595,10 +603,6 @@ internal data class ModuleSettingsSnapshot(
             .putString(
                 ModulePreferences.KEY_STATUS_SCROLL_EXCLUDED,
                 ModulePreferences.encodeBubbleKeys(statusScrollExcluded),
-            )
-            .putInt(
-                ModulePreferences.KEY_STATUS_TICKER_ICON_MODE,
-                statusTickerIconMode.storedValue,
             )
             .putInt(
                 ModulePreferences.KEY_STATUS_TICKER_DWELL_SECONDS,
@@ -1061,10 +1065,11 @@ internal data class ModuleSettingsSnapshot(
                         ModulePreferences.DEFAULT_RADIAL_RADIUS_PERCENT,
                     ),
                 ),
-                bubbleEnabled = preferences.getBoolean(
-                    ModulePreferences.KEY_BUBBLE_ENABLED,
-                    ModulePreferences.DEFAULT_BUBBLE_ENABLED,
-                ),
+                bubbleEnabled =
+                    preferences.getBoolean(
+                        ModulePreferences.KEY_BUBBLE_ENABLED,
+                        ModulePreferences.DEFAULT_BUBBLE_ENABLED,
+                    ),
                 bubbleWhitelist = ModulePreferences.decodeBubbleKeys(
                     preferences.getString(ModulePreferences.KEY_BUBBLE_WHITELIST, null),
                 ),
@@ -1103,10 +1108,19 @@ internal data class ModuleSettingsSnapshot(
                     ModulePreferences.KEY_BUBBLE_PREVIEW_ENABLED,
                     ModulePreferences.DEFAULT_BUBBLE_PREVIEW_ENABLED,
                 ),
-                bubblePreviewSuppressBanner = preferences.getBoolean(
-                    ModulePreferences.KEY_BUBBLE_PREVIEW_SUPPRESS_BANNER,
-                    ModulePreferences.DEFAULT_BUBBLE_PREVIEW_SUPPRESS_BANNER,
-                ),
+                // 接管横幅现在就是气泡通知的总闸；未迁移的旧数据按旧口径与一次。
+                bubblePreviewSuppressBanner =
+                    preferences.getBoolean(
+                        ModulePreferences.KEY_BUBBLE_PREVIEW_SUPPRESS_BANNER,
+                        ModulePreferences.DEFAULT_BUBBLE_PREVIEW_SUPPRESS_BANNER,
+                    ) &&
+                        (
+                            preferences.getBoolean(ModulePreferences.KEY_BUBBLE_SWITCH_MERGED, false) ||
+                                preferences.getBoolean(
+                                    ModulePreferences.KEY_BUBBLE_ENABLED,
+                                    ModulePreferences.DEFAULT_BUBBLE_ENABLED,
+                                )
+                        ),
                 bubblePreviewEdgeOnly = preferences.getBoolean(
                     ModulePreferences.KEY_BUBBLE_PREVIEW_EDGE_ONLY,
                     ModulePreferences.DEFAULT_BUBBLE_PREVIEW_EDGE_ONLY,
@@ -1148,13 +1162,6 @@ internal data class ModuleSettingsSnapshot(
                 statusScrollExcluded = ModulePreferences.decodeBubbleKeys(
                     preferences.getString(ModulePreferences.KEY_STATUS_SCROLL_EXCLUDED, null),
                 ),
-                statusTickerIconMode =
-                    StatusTickerIconMode.fromStoredValue(
-                        preferences.getInt(
-                            ModulePreferences.KEY_STATUS_TICKER_ICON_MODE,
-                            ModulePreferences.DEFAULT_STATUS_TICKER_ICON_MODE.storedValue,
-                        ),
-                    ),
                 statusTickerDwellSeconds = ModulePreferences.coerceStatusTickerDwellSeconds(
                     preferences.getInt(
                         ModulePreferences.KEY_STATUS_TICKER_DWELL_SECONDS,

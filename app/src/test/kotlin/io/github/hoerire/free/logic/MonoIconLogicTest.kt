@@ -498,15 +498,17 @@ class MonoIconLogicTest {
                 "com.xunmeng.pinduoduo",
                 // 闲鱼（「闲鱼」两个字的字形）
                 "com.taobao.idlefish",
+                // Nano（logo 里那个斜切口的「R」）
+                "com.nanocloud",
             )
-        assertEquals(30, handDrawn.size)
+        assertEquals(31, handDrawn.size)
         assertEquals(handDrawn, MonoIconLogic.HAND_DRAWN_PACKAGES)
         val gamePackages = MonoIconLogic.PROVIDED_LOGO_RESOURCES.keys
         assertEquals(10, gamePackages.size)
         val expected = special + gamePackages + handDrawn
-        assertEquals(44, expected.size)
+        assertEquals(45, expected.size)
         assertEquals(expected, MonoIconLogic.ADAPTED_PACKAGES)
-        assertEquals(44, MonoIconLogic.ADAPTED_PACKAGES.size)
+        assertEquals(45, MonoIconLogic.ADAPTED_PACKAGES.size)
         // 三张子表互不重叠
         assertTrue((special intersect gamePackages).isEmpty())
         assertTrue((special intersect handDrawn).isEmpty())
