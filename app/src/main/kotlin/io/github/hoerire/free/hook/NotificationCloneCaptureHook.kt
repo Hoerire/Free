@@ -18,16 +18,16 @@ import io.github.libxposed.api.XposedModule
  *
  * 要解决的问题：分身通知的 `contentIntent` 由分身实例签发，SystemUI 拿到的只是一个
  * 不透明的 `PendingIntent`；直接 `send()` 会按 `PendingIntentRecord.key.userId` 落到主用户，
- * 拿不到会话参数。唯一可靠的路径是读出记录里的原始 Intent，
- * 在目标用户上下文里重建 PendingIntent 再发送——那需要把 Intent 送到 SystemUI。
+ * 无法取得会话参数。唯一可靠路径是读出记录中的原始 Intent，
+ * 在目标用户上下文重建 PendingIntent 后再发送；这需要把 Intent 送到 SystemUI。
  *
- * 捕获点选在**通知入库**（`NotificationRecord` 构造），而不是发送时：
- * 发送时捕获意味着必须先把原始 `contentIntent` 发出去（落到主应用），再靠「压掉那次启动」
- * 纠正，代价是一次错误的启动。入库时捕获则完全不改变任何启动行为，点气泡时直接发正确的那个。
+ * 捕获点选在**通知入库**（`NotificationRecord` 构造），而非发送时：
+ * 发送时捕获必须先发出原始 `contentIntent`（落到主应用），再通过「压掉那次启动」
+ * 纠正，代价是一次错误启动。入库时捕获完全不改变启动行为，点击气泡时直接发送正确的那一个。
  *
- * 死锁约束（踩过一次死锁）：本钩子处在 NotificationManagerService
- * 的持锁路径上，函数内**只做对象字段读取**，不调用任何跨进程方法；`Parcel.marshall` 与
- * `Settings.Global` 写入全部丢到主线程下一轮执行，那时锁已释放。
+ * 死锁约束（曾出现一次死锁）：本钩子处于 NotificationManagerService
+ * 的持锁路径上，函数内**仅读取对象字段**，不调用任何跨进程方法；`Parcel.marshall` 与
+ * `Settings.Global` 写入全部延迟到主线程下一轮执行，此时锁已释放。
  */
 internal class NotificationCloneCaptureHook(
     private val module: XposedModule,
@@ -43,8 +43,8 @@ internal class NotificationCloneCaptureHook(
                     ModuleLog.warn("CLONE_DEEPLINK_CLASS_MISSING", null)
                     return
                 }
-        // 构造函数签名随版本变过（渠道参数增删过几次），只按「有没有 SBN 参数」筛，
-        // 不写死参数表；拿到 SBN 就等于拿到了通知 key 与 contentIntent。
+        // 构造函数签名随版本变更（渠道参数增删数次），仅按「是否含 SBN 参数」筛选，
+        // 不硬编码参数表；取得 SBN 即取得通知 key 与 contentIntent。
         val targets =
             record.declaredConstructors.filter { constructor ->
                 constructor.parameterTypes.any { StatusBarNotification::class.java.isAssignableFrom(it) }
@@ -79,8 +79,8 @@ internal class NotificationCloneCaptureHook(
         if (userId <= 0) return
         val packageName = sbn.packageName ?: return
         if (!configuration.snapshot.acceptsBubble(packageName, userId)) {
-            // 只有「气泡应用范围」里的分身才需要这条通道：其余分身通知按原样放行，
-            // 不写设置也就不占用设置项。诊断模式下留一行，便于确认是闸门还是钩子没上。
+            // 仅「气泡应用范围」内的分身需要该通道：其余分身通知按原样放行，
+            // 不写设置也不占用设置项。诊断模式下保留一行日志，便于确认是闸门拦截还是钩子未安装。
             ModuleLog.debug(TAG) { "CLONE_DEEPLINK_SKIP_GATE_" + packageName + "_u" + userId }
             return
         }
@@ -90,7 +90,7 @@ internal class NotificationCloneCaptureHook(
             return
         }
         // 系统进程里这个 PendingIntent 的 mTarget 就是本进程的 PendingIntentRecord（本地 binder
-        // 反序列化回来还是同一个对象），因此可以纯反射读字段；若是跨进程代理则字段读不到，放弃。
+        // 反序列化回来还是同一个对象），因此可以纯反射读字段；若是跨进程代理则字段读不到，则放弃。
         val record = OemReflection.readField(contentIntent, "mTarget")
         if (record == null) {
             ModuleLog.info("CLONE_DEEPLINK_NO_RECORD")

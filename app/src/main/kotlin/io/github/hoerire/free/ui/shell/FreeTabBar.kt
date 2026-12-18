@@ -271,7 +271,7 @@ private fun DrawScope.drawTabIndicator(
         cornerRadius = CornerRadius(corner),
     )
 
-    // 3. 顶部玻璃高光：只覆盖上半部分并渐隐到全透明，浅色下略强、深色下收着。
+    // 顶部玻璃高光：只覆盖上半部分并渐隐到全透明，浅色下略强、深色下减弱。
     val sheenInset = 1.dp.toPx()
     val innerWidth = width - sheenInset * 2f
     val innerHeight = height - sheenInset * 2f
@@ -352,7 +352,7 @@ internal fun FreeTabBar(
     val currentOnScrubEnd by rememberUpdatedState(onScrubEnd)
     // 指针手势闭包会长期存活，读取最新的选中标签，避免用首次组合时的旧值判断是否真的换了标签。
     val currentSelected by rememberUpdatedState(selected)
-    // 系统触感：CLOCK_TICK 走 View.performHapticFeedback，与项目其它悬浮控件保持一致，
+    // 系统触感：CLOCK_TICK 经 View.performHapticFeedback 触发，与项目其它悬浮控件保持一致，
     // 遵循系统「触感反馈」开关，不需要额外权限。只在选中标签真正变化时触发一次。
     val view = LocalView.current
     val hapticTick: () -> Unit = { view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
@@ -470,7 +470,7 @@ internal fun FreeTabBar(
                             dragEnergy = energyAt(startOffset.x, activeIndex)
                             currentOnScrubStart()
                             currentOnScrubTarget(activeIndex)
-                            // 起手就落在别的标签区域时也算一次真实切标签；落在当前标签上不震。
+                            // 起手落在其它标签区域时同样计为一次真实切标签；落在当前标签上不触发触感。
                             if (activeIndex != currentSelected.ordinal) hapticTick()
                             // 连续页面进度每帧上报，手指移动多少页面就走多少，不再按区域整页跳。
                             currentOnScrubProgress(progressAt(startOffset.x))
@@ -557,7 +557,7 @@ internal fun FreeTabBar(
         Row(modifier = Modifier.fillMaxSize()) {
             FreeTab.entries.forEach { tab ->
                 val active = tab == selected
-                // 未选中用黑色而不是灰：灰色在悬浮底栏上发脏；选中才变蓝。
+                // 未选中使用黑色而非灰色：灰色在悬浮底栏上显得浑浊；选中时变为蓝色。
                 val tint =
                     if (active) {
                         FreeUI.colors.primary

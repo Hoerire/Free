@@ -8,8 +8,8 @@ import io.github.hoerire.free.logic.StatusScrollFilter
 /**
  * 气泡的只读配置：从整份设置快照切出来。
  *
- * 视觉层不认识偏好键、不认识快照；协调器只读这里的派生值。这样换设置通道时，
- * 唯一要改的就是 [from]。
+ * 视觉层不直接接触偏好键与快照；协调器只读这里的派生值。
+ * 更换设置通道时，唯一需要修改之处是 [from]。
  */
 internal data class BubbleSettings(
     val active: Boolean,
@@ -31,7 +31,7 @@ internal data class BubbleSettings(
      * 只通知：气泡从出现起就不接收触摸。
      *
      * 生效时到点一律按 [dismissOnTimeout] 处理（见 BubbleCoordinator.timeoutFor）——
-     * 一颗点不掉、拖不走的贴边气泡等于永久残留。
+     * 无法关闭、无法拖动的贴边气泡会永久残留。
      */
     val noticeOnly: Boolean = ModulePreferences.DEFAULT_BUBBLE_NOTICE_ONLY,
     val continuousMotion: Boolean,
@@ -74,6 +74,14 @@ internal data class BubbleSettings(
 ) {
     val previewActive: Boolean get() = active && previewEnabled
 
+    /**
+     * 某一类气泡的内容卡闸门。
+     *
+     * 即时建议属独立功能，不受气泡通知状态约束；但其内容卡仍受「内容浮层」开关控制。
+     */
+    fun previewActiveFor(isSuggestion: Boolean): Boolean =
+        if (isSuggestion) previewEnabled else previewActive
+
     /** 某类即时建议是否开启；type 取自 [ImmediateSuggestionController.TYPE_FLASHLIGHT] 等常量。 */
     fun isSuggestionEnabled(type: String): Boolean {
         if (!suggestionsActive) return false
@@ -95,10 +103,11 @@ internal data class BubbleSettings(
         active && inScope(packageName, userId)
 
     /**
-     * 「应用范围」判定：不看气泡通知总闸。
+     * 「应用范围」判定：只看名单，不看气泡总闸。
      *
-     * 这份名单同时管控气泡通知与即时建议——两个功能独立开关，但共用同一份应用范围；
-     * 因此即时建议不能走 [accepts]（那里会被气泡总闸短路）。
+     * 这份名单只决定「哪些应用的通知以气泡呈现」，即时建议不受它约束——
+     * 建议不是某个应用的通知，来源常是系统本身，按名单过滤会误伤。
+     * 因此 [inScope] 只被 [accepts] 使用。
      */
     fun inScope(packageName: String, userId: Int): Boolean {
         val key = BubbleKey.key(packageName, userId)
@@ -170,7 +179,9 @@ internal data class BubbleSettings(
                 skipForeground = snapshot.bubbleSkipForeground,
                 skipGame = snapshot.bubbleSkipGame,
                 skipLocked = snapshot.bubbleSkipLocked,
-                takeoverFullscreen = snapshot.takeoverFullscreen,
+                // 取有效值：模块总开关关闭时应与 FullScreenNotificationHook 的判断一致，
+    // 否则会出现「全屏页不再拦截、气泡却仍在」的不一致。
+    takeoverFullscreen = snapshot.takeoverFullscreenActive,
                 suggestionsActive = snapshot.suggestionsActive,
                 suggestionFlashlight = snapshot.suggestionFlashlight,
                 suggestionMusic = snapshot.suggestionMusic,

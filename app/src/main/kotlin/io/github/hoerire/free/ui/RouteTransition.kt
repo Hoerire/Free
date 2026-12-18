@@ -8,10 +8,10 @@ import androidx.compose.runtime.setValue
 /**
  * 页面转场的统一参数。
  *
- * 所有页面（顶层路由与二级页）都读这一份：要调手感只改这里，不用逐个页面改。
+ * 所有页面（顶层路由与二级页）都读这一份：调整转场只需改这里，无需逐页修改。
  */
 internal object PageTransitionSpec {
-    /** 滑动转场时长（毫秒）。纯时间动画：被打断只是重起一次，不会把退出页挂在组合树上。 */
+    /** 滑动转场时长（毫秒）。纯时间动画：被打断仅重新开始，退出页不会留在组合树上。 */
     const val SLIDE_MS = 300
 
     /** 退场页与目标页的视差比例：目标页只退到屏幕外的 1/3 处。 */
@@ -32,7 +32,7 @@ internal class RouteTransitionState<T>(initial: T) {
     /** 正在退场的页；`null` 表示没有进行中的转场。 */
     var leaving by mutableStateOf<T?>(null)
 
-    /** true = 进入（新页从右侧盖上）；false = 返回（当前页整页向右滑走）。 */
+    /** true = 进入（新页从右侧盖入）；false = 返回（当前页整页向右滑出）。 */
     var forward by mutableStateOf(true)
         private set
 

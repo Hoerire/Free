@@ -26,10 +26,10 @@ import android.view.animation.PathInterpolator
 /**
  * 系统原生气泡展开样式。
  *
- * 对齐平台气泡栈的行为：主气泡后面折叠的那一叠会在**它自己的位置**展开成一行
- * （不够时折成两行），动效按 Material 的错峰节奏推进。玻璃壳体、图标、角标
- * 与「跳动」曲线全部取自当前气泡设置，展开后的每一颗和屏幕上的气泡一模一样。
- * 点某一颗打开对应通知/建议，点其它地方收回；一会儿不操作也会自动收回。
+ * 对齐平台气泡栈的行为：主气泡后折叠的那一叠在**其自身位置**展开成一行
+ * （不足时折成两行），动效按 Material 错峰节奏推进。玻璃壳体、图标、角标
+ * 与「跳动」曲线全部取自当前气泡设置，展开后的每个气泡与屏幕上的气泡一致。
+ * 点击某个条目打开对应通知/建议，点击其它位置收回；一段时间无操作也会自动收回。
  */
 @SuppressLint("ViewConstructor")
 internal class BubbleStackOverlay(
@@ -107,10 +107,10 @@ internal class BubbleStackOverlay(
     private var attached = false
     private var collapsing = false
     /**
-     * 某一颗已经被打开：直接把它从这一排里拿掉。
+     * 某个条目已被打开：直接从该排移除。
      *
-     * 被打开的那颗本来就该消失；留着变暗反而像没处理掉。剩下的几颗重新排位，
-     * 这一排继续留着，用户还能接着点下一颗。
+     * 被打开的条目理应消失；保留并变暗会被误认为未处理。其余条目重新排位，
+     * 该排继续保留，用户仍可继续点击下一个条目。
      */
     fun removeItem(index: Int) {
         if (index < 0 || index >= icons.size) return
@@ -145,12 +145,12 @@ internal class BubbleStackOverlay(
         animateTo(1f, ENTER_DURATION_MS)
         armIdleCollapse()
         updateInsetAvoidance()
-        // 展开时先摆好位置，站定之后再开始「跳动」。
+        // 展开时先固定位置，就位后再开始「跳动」。
         if (appearance.animate) handler.postDelayed(bounceRestartAction, ENTER_DURATION_MS)
         return true
     }
 
-    /** 把这一行收回气泡堆（被替换时也走这里）。 */
+    /** 将该行收回气泡堆（被替换时同样走此路径）。 */
     fun dismiss() {
         handler.removeCallbacks(idleCollapseAction)
         if (!attached || collapsing) return
@@ -289,7 +289,7 @@ internal class BubbleStackOverlay(
         canvas.restoreToCount(layer)
     }
 
-    /** 展开的那一颗的半径：跟随「气泡大小」设置。 */
+    /** 展开条目的半径：跟随「气泡大小」设置。 */
     private fun bubbleRadius(): Float =
         dp(BubbleGeometry.CORE_RADIUS_DP) * appearance.bubbleScale
 
@@ -299,9 +299,9 @@ internal class BubbleStackOverlay(
             appearance.iconScale
 
     /**
-     * 这一颗在「跳动」周期里的形变；没有开启常驻动效、或处于两次跳动之间时返回 null。
+     * 该条目在「跳动」周期内的形变；未开启常驻动效或处于两次跳动之间时返回 null。
      *
-     * 每颗错开一点相位，一排气泡才会像主气泡那样一颗接一颗地弹，而不是齐刷刷地跳。
+     * 各条目错开相位，一排气泡才像主气泡那样依次弹动，而非同时跳动。
      */
     private fun bounceFrame(index: Int): BubbleBounce.Frame? {
         if (!appearance.animate || bounceProgress < 0f) return null
@@ -322,10 +322,10 @@ internal class BubbleStackOverlay(
     }
 
     /**
-     * 应用角标：与主气泡（BubbleSurfaceView）同一套几何——
-     * 圆心正好落在玻璃圆的边缘上，一半露在外面。
+     * 应用角标：与主气泡（BubbleSurfaceView）使用同一套几何，
+     * 圆心落在玻璃圆边缘上，一半露在外面。
      *
-     * 展开的一排里每颗都画角标，用户才认得出哪一颗来自哪个应用。
+     * 展开条目的每个气泡都绘制角标，用户才能辨认条目来源应用。
      */
     private fun drawBadge(canvas: Canvas, badge: Drawable, x: Float, y: Float, radius: Float) {
         val size = dp(BubbleBadgeGeometry.appBadgeSizeDp(appearance.badgeScale)) *
@@ -394,10 +394,10 @@ internal class BubbleStackOverlay(
                 pressedIndex = -1
                 invalidate()
                 if (sameTarget) {
-                    // 与主气泡一致：点中一颗就给系统的点按反馈，强度与开关跟随系统触感设置。
+                    // 与主气泡一致：点中条目时触发系统点按反馈，强度与开关跟随系统触感设置。
                     performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                     clickListener(hit)
-                    // 选中的这一颗不带走整排：用户还能接着点下一颗（收起动画本身会掉帧）。
+                    // 选中条目不会收起整排：用户仍可继续点击下一条目（收起动画本身会掉帧）。
                     armIdleCollapse()
                     return true
                 }
@@ -426,20 +426,20 @@ internal class BubbleStackOverlay(
         return -1
     }
 
-    /** 错峰的条目进度：这一行从源气泡开始，一颗一颗地展开。 */
+    /** 错峰的条目进度：该行从源气泡开始逐个展开。 */
     private fun itemProgress(index: Int): Float {
         val delay = minOf(0.42f, 0.05f + index * 0.05f)
         val value = maxOf(0f, minOf(1f, (progress - delay) / (1f - delay)))
         return smooth(value)
     }
 
-    /** 相邻两颗的间距：与气泡等比缩放，放大气泡时不会挤在一起。 */
+    /** 相邻条目的间距：随气泡等比缩放，放大气泡时不会重叠。 */
     private fun gap(): Float = dp(GAP_DP) * appearance.bubbleScale
 
     /** 每一格的步长（气泡直径 + 间距）。 */
     private fun slotStep(): Float = bubbleRadius() * 2f + gap()
 
-    /** 一行能放几颗：与平台气泡行一致最多 5 颗，窄屏按宽度收。 */
+    /** 每行条目数：与平台气泡行一致最多 5 个，窄屏按宽度减少。 */
     private fun perRow(): Int {
         val fit = ((width - dp(20f)) / slotStep()).toInt()
         return maxOf(1, minOf(MAX_PER_ROW, fit))
@@ -452,8 +452,8 @@ internal class BubbleStackOverlay(
     }
 
     /**
-     * 原地展开的横向位置：整行以源气泡的横坐标居中；
-     * 气泡贴着屏幕边时整行平移，保证每一颗都完整留在屏幕内。
+     * 原地展开的横向位置：整行以源气泡横坐标居中；
+     * 气泡贴近屏幕边缘时整行平移，保证每个条目完整留在屏幕内。
      */
     private fun slotX(index: Int): Float {
         val per = perRow()
@@ -475,7 +475,7 @@ internal class BubbleStackOverlay(
     /**
      * 原地展开的纵向位置：整块以源气泡的纵坐标为中心上下居中，
      * 再整体夹进状态栏与导航栏（键盘弹起时是键盘）之间，
-     * 贴边的气泡才不会把这一排顶出屏幕。
+     * 贴边气泡才不会把该排挤出屏幕。
      */
     private fun slotY(index: Int): Float {
         val per = perRow()
@@ -537,7 +537,7 @@ internal class BubbleStackOverlay(
         private const val BOUNCE_DURATION_MS = 1_480L
         private const val BOUNCE_PAUSE_MS = 2_600L
 
-        /** 相邻两颗的相位差：一排气泡交替跳动，不是齐刷刷地弹。 */
+        /** 相邻条目的相位差：一排气泡交替跳动，而非同时弹动。 */
         private const val BOUNCE_STAGGER = 0.06f
 
         /** 这么久没有操作就把这一行收回气泡堆。 */

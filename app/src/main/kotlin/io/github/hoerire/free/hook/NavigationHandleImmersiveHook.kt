@@ -18,32 +18,32 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * ## 它解决什么
  *
- * ColorOS 自带的「隐藏手势指示条」是把整条导航栏连同它的 inset 一起撤掉，应用会因此
- * **重新布局、内容整体下沉**。这里不做那件事：inlay 与布局完全不动，
- * 只让那根横条**空闲时不绘制**，手指碰到屏幕底部时再出现。
+ * ColorOS 自带的「隐藏手势指示条」会将整条导航栏连同其 inset 一并移除，应用因此
+ * **重新布局、内容整体下沉**。此处不采用该做法：inlay 与布局完全不变，
+ * 仅让横条**空闲时不绘制**，手指触碰屏幕底部时再出现。
  *
- * 于是：应用的位置从头到尾不变，横条平时看不见，要用时立刻出来。
+ * 结果：应用位置始终不变，横条平时不可见，需要时立即出现。
  *
  * ## 实现
  *
- * 只碰 `OplusNavigationHandle`（ColorOS 手势导航那根横条的 View）的两个方法：
+ * 仅涉及 `OplusNavigationHandle`（ColorOS 手势导航横条的 View）的两个方法：
  *
- * - `onDraw(Canvas)`：空闲时不交给原方法，View 自身透明，等于没画。**不改可见性、
- *   不改布局参数、不碰 inset**，所以不会有任何重新测量或应用位移。
- * - `handleValidTouchEvent(MotionEvent)`：ColorOS 自己把底部手势区的触摸喂给这里
- *   （`SideGestureDetector` 内两条路径都调它），因此它就是"手指碰到底部"的准确信号。
- *   收到就显示并 `invalidate()`，抬手后延时 [HIDE_DELAY_MS] 再收回空闲态。
+ * - `onDraw(Canvas)`：空闲时不调用原方法，View 自身透明，等同未绘制。**不改可见性、
+ *   不改布局参数、不修改 inset**，因此不会触发重新测量或应用位移。
+ * - `handleValidTouchEvent(MotionEvent)`：ColorOS 将底部手势区的触摸送入此方法
+ *   （`SideGestureDetector` 内两条路径均调用它），因此它是"手指触及底部"的准确信号。
+ *   收到后立即显示并 `invalidate()`，抬手后延时 [HIDE_DELAY_MS] 再返回空闲态。
  *
  * ## 为什么不改 `setAlpha`
  *
- * `OplusNavigationHandle.setAlpha` 被厂商重写过、并且与长按/跟手动画共用同一条属性，
- * 从外部改它会被动画下一次采样覆盖。`onDraw` 不吃这套：它每帧都会被问一次，
- * 判定结果永远是最新的。
+ * `OplusNavigationHandle.setAlpha` 已被厂商重写，且与长按/跟手动画共用同一属性；
+ * 从外部修改会被动画下一次采样覆盖。`onDraw` 不受此限：每帧都会重新调用，
+ * 判定结果始终最新。
  *
  * ## 与官方开关的关系
  *
- * 官方「隐藏手势指示条」开着时，这条 View 通常根本不会创建或绘制，本钩子自然不生效，
- * 也就不会有"又隐藏一次"的副作用。三分键导航下没有这个 View，同样不生效。
+ * 官方「隐藏手势指示条」开启时，该 View 通常不会创建或绘制，本钩子自然不生效，
+ * 也不会产生"重复隐藏"的副作用。三分键导航下无此 View，同样不生效。
  */
 @SuppressLint("PrivateApi")
 internal class NavigationHandleImmersiveHook(
@@ -95,8 +95,8 @@ internal class NavigationHandleImmersiveHook(
     /**
      * 空闲时不绘制。
      *
-     * 返回 null 表示"这一次调用什么都不做"，对返回 void 的 `onDraw` 就是跳过一次绘制；
-     * 手上保留的脏区域由 [View.invalidate] 负责刷新，不会留下残影。
+     * 返回 null 表示本次调用不执行任何操作；对返回 void 的 `onDraw` 即跳过本次绘制。
+     * 遗留的脏区域由 [View.invalidate] 负责刷新，不会留下残影。
      */
     private fun hookDraw(draw: java.lang.reflect.Method) {
         module
@@ -122,8 +122,8 @@ internal class NavigationHandleImmersiveHook(
                 if (handle != null && configuration.snapshot.externalHandleEffective) {
                     reveal(handle)
                 }
-                // 触摸诊断：ColorOS 把底部手势区的触摸喂到这里，用它能确认
-                // 「第一次点按有没有走到底部手势链路、走的哪一条」。
+                // 触摸诊断：ColorOS 将底部手势区的触摸送入此处，可据此确认
+                // 「首次点按是否进入底部手势链路、走的是哪一条」。
                 if (io.github.hoerire.free.log.VerboseLog.enabled) {
                     val motion = hookCall.getArg(0) as? MotionEvent
                     if (motion != null) {
@@ -156,8 +156,8 @@ internal class NavigationHandleImmersiveHook(
         /**
          * 抬手后停留多久再收回空闲态（毫秒）。
          *
-         * 太短会在手指刚离开时闪一下；太长则上滑回桌面之后横条还挂在那儿。
-         * 1.2 秒与系统自己的操作提示节奏相当。
+         * 过短会在手指离开瞬间闪烁；过长则上滑回桌面后横条仍停留。
+         * 1.2 秒与系统自身操作提示节奏相当。
          */
         const val HIDE_DELAY_MS = 1200L
     }

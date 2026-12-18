@@ -152,12 +152,7 @@ internal data class ModuleSettingsSnapshot(
     val radialRadiusPercent: Int = ModulePreferences.DEFAULT_RADIAL_RADIUS_PERCENT,
 
     // ---- 气泡通知 ----------------------------------------------------------
-    /**
-     * 旧版的「启用气泡」开关，**已并入 [bubblePreviewSuppressBanner]**。
-     *
-     * 现在只用于兼容旧数据：迁移那一次读出来与「接管横幅」取与（见 readFrom），
-     * 之后写盘只保留原值、不再参与 [bubbleActive] 判定。
-     */
+    /** 旧版的「启用气泡」开关，界面已移除，仅保留字段兼容旧数据（不参与任何判定）。 */
     val bubbleEnabled: Boolean = ModulePreferences.DEFAULT_BUBBLE_ENABLED,
     /** 主应用白名单键（包名）。 */
     val bubbleWhitelist: List<String> = emptyList(),
@@ -170,12 +165,7 @@ internal data class ModuleSettingsSnapshot(
     val bubbleDimOnTimeout: Boolean = ModulePreferences.DEFAULT_BUBBLE_DIM_ON_TIMEOUT,
     /** 内容浮层：点气泡后展开的预览卡。 */
     val bubblePreviewEnabled: Boolean = ModulePreferences.DEFAULT_BUBBLE_PREVIEW_ENABLED,
-    /**
-     * **气泡通知的总开关**：命中白名单时接管系统横幅，不再弹横幅、只留气泡。
-     *
-     * 原来它只管「要不要接管横幅」，与「启用气泡」取与才是总闸；两个开关合并后由它单独决定，
-     * 见 [bubbleActive]。
-     */
+    /** 接管横幅：白名单应用不再弹系统横幅，改用气泡呈现。独立开关，不连带其它选项。 */
     val bubblePreviewSuppressBanner: Boolean =
         ModulePreferences.DEFAULT_BUBBLE_PREVIEW_SUPPRESS_BANNER,
     /** 贴边浮层：气泡贴边时补弹内容卡（未贴边时内容卡仍照常自动展开）。 */
@@ -227,7 +217,7 @@ internal data class ModuleSettingsSnapshot(
      * 快照版本号：每写一笔设置 +1，随快照一起落盘并广播。
      *
      * 接收方用它丢弃过期读数——hook 进程里的远程偏好句柄读不到刚写入的新值时，
-     * 兜底重读会拿到更旧的 revision，此时必须放弃覆盖，否则新快照被悄悄改回旧值。
+     * 兜底重读会取得更旧的 revision，此时必须放弃覆盖，否则新快照会被改回旧值。
      */
     val revision: Int = 0,
 ) {
@@ -245,7 +235,9 @@ internal data class ModuleSettingsSnapshot(
     /**
      * 小窗相关 hook 的总闸：模块总开关 ×「启用交互」。
      *
-     * 下面每个 xxxEffective 都是「总闸 && 该项开关」（**贴边浮标整组例外**，只跟模块总开关走），
+     * 下面每个布尔 xxxEffective 判定都是「总闸 && 该项开关」；数值型的
+     * [zoomMaxWindowCountEffective] 仅保留配置值，使用处须自行与总闸相与。
+     * **贴边浮标整组例外**，只跟模块总开关走。
      * hook 一律只读这些派生值：
      * 总闸关闭时整组能力都不介入系统，而不是只把界面变灰 —— 与其它同类模块
      * 同时装时，用户关掉这一项就等于把整条小窗链路让出去。
@@ -266,7 +258,7 @@ internal data class ModuleSettingsSnapshot(
     // 总闸关掉时，灰掉的不只是界面，行为也一起停。
     val hideZoomInRecentsEffective: Boolean get() = zoomInteractionActive && hideZoomInRecents
     // **贴边浮标整组（贴边挂机 / 贴边白条 / 自动贴边 / 贴边数量）不受「启用交互」总闸管理**：
-    // 它管的是窗口收成浮标之后怎么活、怎么画，与「改写小窗行为」是两件事；
+    // 它管的是窗口收成浮标之后的生命周期与绘制，与「改写小窗行为」互不相干；
     // 只跟模块总开关走，关掉「启用交互」时这些开关照旧生效。
     val floatKeepAliveEffective: Boolean get() = enabled && floatKeepAlive
     val floatHandleWhiteBarActive: Boolean
@@ -317,7 +309,7 @@ internal data class ModuleSettingsSnapshot(
      * 原生「更多」面板桥是否该装。
      *
      * 只看模块总开关：桥本身不打开面板，只在面板被打开时改写列表与工具入口。
-     * 按触发器装的话，「关底角 → 再开返回手势」必须重启侧边栏进程才拿得到原生面板。
+     * 若按触发器安装，「关底角 → 再开返回手势」必须重启侧边栏进程才能取得原生面板。
      */
     val morePanelBridgeActive: Boolean get() = enabled
 
@@ -361,6 +353,10 @@ internal data class ModuleSettingsSnapshot(
     /** 隐藏状态属于「系统相关」，只跟模块总开关走。 */
     val hideKeyguardStatusBarEffective: Boolean get() = enabled && hideKeyguardStatusBar
 
+    /** 隐藏图标属于「系统相关」，只跟模块总开关走；关闭时返回空列表（不隐藏、不补位）。 */
+    val hiddenStatusIconsEffective: List<String>
+        get() = if (enabled) hiddenStatusIcons else emptyList()
+
     /** 内容拖拽属于「系统相关」，只跟模块总开关走；名单为空即关。 */
     val dragUnlockActive: Boolean get() = enabled && dragUnlockPackages.isNotEmpty()
 
@@ -368,10 +364,16 @@ internal data class ModuleSettingsSnapshot(
     val edgeDragFullScreenActive: Boolean
         get() = zoomInteractionActive && edgeDragFullScreen
 
-    /** 气泡通知是否生效：模块总开关 ×「接管横幅」（后者已合并为气泡通知的总闸）。 */
+    /**
+     * 气泡通知是否生效：模块总开关 ×「接管横幅」。
+     *
+     * 白名单应用的通知以气泡呈现这件事本身，就是在「接管」系统横幅：
+     * 关掉接管时系统横幅照常弹出，气泡不再出现，避免同一通知出现两份提示。
+     * 该判定只影响行为，不影响界面可编辑性（配置项一律不因此置灰）。
+     */
     val bubbleActive: Boolean get() = enabled && bubblePreviewSuppressBanner
 
-    /** 接管全屏：只跟模块总开关走，不依赖气泡总闸（气泡仅作为呈现方式）。 */
+    /** 接管全屏：只跟模块总开关走，与气泡通知、即时建议互不连带（气泡仅作为呈现方式）。 */
     val takeoverFullscreenActive: Boolean get() = enabled && takeoverFullscreen
 
     /** 状态栏滚动：独立开关，不看气泡通知与「应用范围」名单；只跟模块总开关走。 */
@@ -397,10 +399,11 @@ internal data class ModuleSettingsSnapshot(
         }
     }
     /**
-     * 小窗数量：**不受「启用交互」总闸约束**。
+     * 小窗数量：数值型派生值，**只跟模块总开关走**，不在此处乘「启用交互」总闸。
      *
-     * 它描述的是系统自身的并发上限，关掉小窗改写不等于用户想把数量配置也一起作废；
-     * 真正决定是否改写数量的仍是 [zoomInteractionActive]（各 hook 自己判）。
+     * 配置值原样保留（总闸关闭时不清零），避免关一次总闸就丢失数量设置；
+     * 是否真正改写数量由使用处与 [zoomInteractionActive] 相与决定（与界面置灰口径一致，
+     * 总闸关闭时不生效）。
      */
     val zoomMaxWindowCountEffective: Int
         get() =
@@ -427,7 +430,7 @@ internal data class ModuleSettingsSnapshot(
     /**
      * 该目标是否属于任一组菜单固定项。
      *
-     * 启动前的准入校验必须按「两组都算」来判断：只看默认组的话，
+     * 启动前的准入校验必须按「两组都算」判断：只看默认组时，
      * 第二组里的工具/快捷方式会被判成不在固定项里而静默丢弃。
      */
     fun isPinned(target: PinnedTarget): Boolean =
@@ -535,10 +538,7 @@ internal data class ModuleSettingsSnapshot(
                 ModulePreferences.KEY_RADIAL_RADIUS_PERCENT,
                 ModulePreferences.coerceRadialRadiusPercent(radialRadiusPercent),
             )
-            // 合并「启用气泡」与「接管横幅」后：本键原样保留（旧数据兼容），
-            // 气泡是否启用只看「接管横幅」；标记写入一次即完成迁移。
             .putBoolean(ModulePreferences.KEY_BUBBLE_ENABLED, bubbleEnabled)
-            .putBoolean(ModulePreferences.KEY_BUBBLE_SWITCH_MERGED, true)
             .putString(
                 ModulePreferences.KEY_BUBBLE_WHITELIST,
                 ModulePreferences.encodeBubbleKeys(bubbleWhitelist),
@@ -1108,19 +1108,11 @@ internal data class ModuleSettingsSnapshot(
                     ModulePreferences.KEY_BUBBLE_PREVIEW_ENABLED,
                     ModulePreferences.DEFAULT_BUBBLE_PREVIEW_ENABLED,
                 ),
-                // 接管横幅现在就是气泡通知的总闸；未迁移的旧数据按旧口径与一次。
                 bubblePreviewSuppressBanner =
                     preferences.getBoolean(
                         ModulePreferences.KEY_BUBBLE_PREVIEW_SUPPRESS_BANNER,
                         ModulePreferences.DEFAULT_BUBBLE_PREVIEW_SUPPRESS_BANNER,
-                    ) &&
-                        (
-                            preferences.getBoolean(ModulePreferences.KEY_BUBBLE_SWITCH_MERGED, false) ||
-                                preferences.getBoolean(
-                                    ModulePreferences.KEY_BUBBLE_ENABLED,
-                                    ModulePreferences.DEFAULT_BUBBLE_ENABLED,
-                                )
-                        ),
+                    ),
                 bubblePreviewEdgeOnly = preferences.getBoolean(
                     ModulePreferences.KEY_BUBBLE_PREVIEW_EDGE_ONLY,
                     ModulePreferences.DEFAULT_BUBBLE_PREVIEW_EDGE_ONLY,

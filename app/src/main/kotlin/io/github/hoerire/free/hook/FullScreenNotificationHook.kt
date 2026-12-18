@@ -20,8 +20,8 @@ import java.util.concurrent.ConcurrentHashMap
  *   保持系统原样的全屏来电界面。
  * - 锁屏时：**一律放行**，保持系统原样（用户要能直接在锁屏上处理来电）。
  *
- * 为什么不改 AppOp：`USE_FULL_SCREEN_INTENT` 是常驻状态，做不到「只在解锁时限制」；
- * 而且应用发现权限被关后会自己拉起系统权限页（实测微信每次来电都跳那个页面）。
+ * 不改 AppOp 的原因：`USE_FULL_SCREEN_INTENT` 为常驻状态，无法做到「仅在解锁时限制」；
+ * 且应用发现权限被关闭后会自行拉起系统权限页（实测微信每次来电均跳转该页面）。
  *
  * 两个入口都挂：
  * 1. AOSP 管线 `LaunchFullScreenIntentProvider#launchFullScreenIntent(NotificationEntry)`；
@@ -122,7 +122,7 @@ internal class FullScreenNotificationHook(
     }
 
     /**
-     * 是否拦这一次全屏拉起。
+     * 是否拦截本次全屏拉起。
      *
      * 锁屏 → 放行；系统通话/闹钟/设置 → 放行；其余第三方应用 → 拦。
      */
@@ -131,7 +131,7 @@ internal class FullScreenNotificationHook(
         val snapshot = configuration.snapshot
         // 独立选项：只看模块总开关与「来电通知」，气泡/滚动开关都不影响。
         if (!snapshot.takeoverFullscreenActive) return false
-        // 锁屏时保持系统原样：来电要能直接在全屏界面上接。
+        // 锁屏时保持系统原样：来电须能直接在全屏界面接听。
         if (runCatching { keyguard?.isKeyguardLocked == true }.getOrDefault(false)) return false
         // 只接管第三方应用：系统来电与系统应用保持原样。
         val pkg = packageOf(entry) ?: return false

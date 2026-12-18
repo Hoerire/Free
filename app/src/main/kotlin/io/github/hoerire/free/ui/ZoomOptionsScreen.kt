@@ -21,12 +21,13 @@ import io.github.hoerire.free.ui.component.FreeIcons
  *
  * 排版遵循系统设置页的既有节奏：**分组标题在卡片外侧**，卡片内部只放原生偏好项。
  *
- * **本页所有功能都受「启用交互」总闸控制**（总闸那一行本身除外）：灰掉不是摆设，
- * 对应的 effective 判定也都在快照里与 zoomInteractionActive 相与。
+ * **本页所有功能都受「启用交互」总闸控制**（总闸那一行本身除外）：置灰与生效判定一致，
+ * 开关类对应的 effective 布尔判定在快照中与 zoomInteractionActive 相与；小窗数量为数值型
+ * 配置值（zoomMaxWindowCountEffective），使用处一律再与总闸相与，总闸关闭时不生效。
  *
- * 贴边浮标整组（贴边挂机 / 贴边白条 / 自动贴边 / 贴边数量）已整卡搬去「系统相关」，
- * 而且**不受本页「启用交互」总闸管理**（只跟模块总开关走）——它管的是收成浮标之后怎么活，
- * 与「改写小窗行为」是两件事。别把总闸再套回这一组。
+ * 贴边浮标整组（贴边挂机 / 贴边白条 / 自动贴边 / 贴边数量）已整体迁至「系统相关」，
+ * 而且**不受本页「启用交互」总闸管理**（只跟模块总开关走）——它管理收起为浮标后的生命周期，
+ * 与「改写小窗行为」是两件事；不要将总闸再套用到这一组。
  */
 
 /** 已开启的启动场景数量，用于二级入口的 summary。 */
@@ -57,7 +58,7 @@ internal fun ZoomOptionsScreen(
     onNavigateToGesture: () -> Unit,
 ) {
     val enabled = state.settingsEditable && state.settings.enabled
-    // 关掉「启用交互」时整页其余项一起灰掉：参数都还在，重新打开就能继续用。
+    // 关闭「启用交互」时整页其余项一并置灰：参数保留，重新开启后继续可用。
     val sub = enabled && state.settings.zoomInteractionEnabled
     SettingsPage(
         title = stringResource(R.string.zoom_limit_removed_title),
@@ -69,7 +70,7 @@ internal fun ZoomOptionsScreen(
         }
         item(key = "window") {
             SettingsGroup(modifier = Modifier.fillMaxWidth()) {
-                // 总闸放在最上面：与其它同类模块冲突时，关掉这一项即可整条让出小窗链路。
+                // 总闸置于最上方：与其它同类模块冲突时，关闭该项即可整体让出小窗链路。
                 SwitchPreference(
                     checked = state.settings.zoomInteractionEnabled,
                     onCheckedChange = onZoomInteractionEnabledChange,
@@ -134,6 +135,7 @@ internal fun ZoomOptionsScreen(
                     enabled = sub,
                     startAction = { PreferenceIcon(FreeIcons.SwipeRight, sub) },
                 )
+                // 小窗数量随总闸置灰；使用处同样与总闸相与，配置值保留但总闸关闭时不生效。
                 RemoteDpSliderPreference(
                     icon = FreeIcons.Layers,
                     confirmedValue = state.settings.zoomMaxWindowCount,
@@ -168,7 +170,7 @@ internal fun ZoomOptionsScreen(
                     description = stringResource(R.string.zoom_landscape_side_summary),
                 )
 
-                // 手势交互收成一行入口，具体开关在二级页里；summary 只列条目名。
+                // 手势交互收为一行入口，具体开关在二级页；summary 只列条目名。
                 ArrowPreference(
                     title = stringResource(R.string.zoom_group_gesture_title),
                     summary = stringResource(R.string.zoom_gesture_entry_summary),

@@ -8,10 +8,10 @@ import io.github.hoerire.free.framework.FrameworkConnectionState
 import io.github.hoerire.free.platform.coloros.ColorOsPlatform
 
 /**
- * 自动贴边：名单里的应用被「返回桌面」盖住时，自动收成贴边浮标。
+ * 自动贴边：名单内的应用被「返回桌面」遮挡时，自动收起为贴边浮标。
  *
- * 与「面板过滤」同一套列表骨架，键是普通包名（这里不区分分身：分身回桌面同样收）。
- * 没有独立开关——名单为空就是关闭。
+ * 与「面板过滤」同一套列表骨架，键为普通包名（此处不区分分身：分身回桌面同样收起）。
+ * 无独立开关——名单为空即关闭。
  */
 @Composable
 internal fun AutoDockScreen(

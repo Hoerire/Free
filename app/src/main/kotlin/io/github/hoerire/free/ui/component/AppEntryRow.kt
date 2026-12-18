@@ -33,7 +33,7 @@ internal fun AppEntryRow(
     onClick: (() -> Unit)? = null,
     enabled: Boolean = true,
     added: Boolean = false,
-    /** 已选中时的尾部标记：默认一个蓝色对勾；选中列表里要显示"移除"时传 false 并给 [trailing]。 */
+    /** 已选中时的尾部标记：默认一个蓝色对勾；选中列表需显示「移除」时传 false 并给 [trailing]。 */
     trailing: (@Composable () -> Unit)? = null,
 ) {
     BasicComponent(

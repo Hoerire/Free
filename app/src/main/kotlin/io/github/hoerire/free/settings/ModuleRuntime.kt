@@ -10,7 +10,7 @@ import io.github.libxposed.api.XposedModule
  * 它们再按需取用。取不到（应用进程）就跳过，不影响主流程。
  *
  * 这里**不做设置读写**：设置一律走 `ProcessConfiguration` 的远程偏好快照，
- * 免得同一个进程里出现两份配置。
+ * 避免同一进程内出现两份配置。
  */
 internal object ModuleRuntime {
     @Volatile

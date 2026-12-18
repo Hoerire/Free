@@ -58,7 +58,7 @@ internal data class BubbleDockState(
  * 气泡是否允许吸附屏幕边缘。
  *
  * 只通知模式（窗口不接收触摸）与即时建议（临时气泡，到点按自己的时间消失）不参与贴边；
- * 普通通知允许贴边。必须在每次气泡切换通知内容时重新应用，不能沿用上一颗的取值。
+ * 普通通知允许贴边。必须在每次气泡切换通知内容时重新应用，不得沿用上一条通知的取值。
  */
 internal object BubbleDockPolicy {
     fun dockingAllowed(noticeOnly: Boolean, isSuggestion: Boolean): Boolean =

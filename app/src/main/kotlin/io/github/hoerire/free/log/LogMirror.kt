@@ -101,7 +101,7 @@ internal object LogMirror {
         }
     }
 
-    /** 记录一行已经通过 ModuleLog 出口的日志。任何异常都在内部吞掉。 */
+    /** 记录一行已经通过 ModuleLog 出口的日志。任何异常均在内部捕获并丢弃。 */
     fun record(priority: Int, code: String, throwable: Throwable?) {
         // 诊断模式关闭时不镜像：连时间读取、格式化脱敏与队列操作都不做。
         if (!enabled || !LogPolicy.shouldStore(VerboseLog.enabled)) return

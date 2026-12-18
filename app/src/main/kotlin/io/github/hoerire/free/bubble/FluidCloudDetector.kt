@@ -102,8 +102,8 @@ internal object FluidCloudDetector {
                 rootWidth = rootWidth,
             )
         ) {
-            // 用实际可见区域（考虑祖先裁剪、平移/缩放/离屏）而不是裸 layout 宽高，
-            // 避免动画中/被裁掉/不可见的胶囊仍按逻辑尺寸参与相交判定。
+            // 采用实际可见区域（考虑祖先裁剪、平移/缩放/离屏），而非原始 layout 宽高；
+            // 避免动画中、被裁剪或不可见的胶囊仍按逻辑尺寸参与相交判定。
             val visible = Rect()
             if (view.getGlobalVisibleRect(visible) && !visible.isEmpty) {
                 own = visible

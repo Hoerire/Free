@@ -13,10 +13,10 @@ import io.github.hoerire.free.ui.component.PreferenceIcon
 import io.github.hoerire.free.ui.component.FreeIcons
 
 /**
- * 选中特效二级页。
+ * 选中特效页：选中放大滑杆、选中外顶滑杆，以及「流光特效」入口。
  *
- * 一级页只留一行入口：流光特效开关、选中外顶滑杆，更细的流光参数
- * （扫速 / 宽度 / 亮度 / 间隙 / 发光）再进三级页。
+ * 流光特效的总开关与六条参数滑杆（扫掠速度 / 弧宽 / 弧亮度 / 弧间隙 / 外发光强度 /
+ * 外发光半径）在下一级 [RadialShimmerScreen]。
  */
 @Composable
 internal fun RadialEffectScreen(
@@ -32,7 +32,7 @@ internal fun RadialEffectScreen(
     ) {
         item(key = "effectGroup") {
             SettingsGroup(modifier = Modifier.fillMaxWidth()) {
-                // 选中放大：默认 0（关闭），需要时自己调；只作用于选中的那一格。
+                // 选中放大：默认 0（关闭），需要时自行调整；只作用于选中的那一格。
                 RemoteDpSliderPreference(
                     icon = FreeIcons.ZoomIn,
                     confirmedValue = state.settings.radialShimmer.selectionScalePercent,
@@ -80,7 +80,7 @@ internal fun RadialEffectScreen(
                     },
                     showDpUnit = false,
                 )
-                // 流光特效（总开关 + 参数）收进二级页：启用前参数灰掉，避免"调了没效果"。
+                // 流光特效（总开关 + 参数）收进下一级页：启用前参数置灰，避免「调整后无效果」。
                 ArrowPreference(
                     title = stringResource(R.string.radial_shimmer_title),
                     summary = stringResource(R.string.radial_shimmer_summary),

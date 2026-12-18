@@ -29,10 +29,10 @@ import io.github.hoerire.free.ui.component.FreeIcons
 /**
  * 系统相关。
  *
- * 总览页**只有一张卡片**：一功能一行，参数一律进二级页，否则页面很快长到没人愿意翻。
+ * 总览页**只有一张卡片**：一功能一行，参数一律进二级页，否则页面长度会超出可浏览范围。
  * 状态图标二级页 `SystemEnhancePage.StatusIcons`：网速刷新从总览页搬来，总览只留一行入口。
  * （网络制式那组功能因「风格难统一」已整体移除，不再保留开关。）
- * 贴边浮标那一组（4.1.10 从「灵动小窗」搬来）同样收成一个入口，点进去是二级页
+ * 贴边浮标那一组（4.1.10 从「灵动小窗」迁入）同样收为一个入口，入口指向二级页
  * `SystemEnhancePage.FloatHandle`，**行序是用户定稿的**：自动贴边 → 贴边挂机 →
  * 贴边白条 → 透明程度 → 贴边数量（自动贴边在最上面）。
  * 这一组**不受小窗「启用交互」总闸管理**（只跟模块总开关走），所以用 `floatEnabled`，
@@ -69,7 +69,7 @@ internal fun SystemEnhanceScreen(
     onPanelDataSourceChange: (PanelDataSource) -> Unit,
     // 更多面板的桌面手势：桌面下快速上滑再折返下滑打开面板。
     onDesktopSwipePanelChange: (Boolean) -> Unit,
-    // 贴边浮标整组从「灵动小窗」搬到这里；它只跟模块总开关走，见下方 floatEnabled。
+    // 贴边浮标整组已从「灵动小窗」迁入本页；它只跟模块总开关走，见下方 floatEnabled。
     onFloatKeepAliveChange: (Boolean) -> Unit,
     onFloatHandleWhiteBarChange: (Boolean) -> Unit,
     onFloatHandleWhiteBarAlphaChange: (Int) -> Unit,
@@ -130,6 +130,11 @@ internal fun SystemEnhanceScreen(
     val enabled = state.settingsEditable && state.settings.enabled
     val monoIconEnabled =
         ColorOsSupportPolicy.monoIconControlsEnabled(enabled, colorOsSupport)
+    // 网速刷新、隐藏解锁、隐藏状态的 SystemUI hook 只在 ColorOS 17+ 安装，
+    // 页面按同一版本线置灰并提示版本不支持，避免低版本可开不生效。
+    val systemUiEnhance17Supported = colorOsSupport.isColorOs17OrNewer
+    val netSpeedRefreshEnabled = enabled && systemUiEnhance17Supported
+    val lockScreenHideEnabled = enabled && systemUiEnhance17Supported
     // 「手势相关」页不再单独设总开关，返回手势这一组直接跟模块总开关走。
     // 「返回手势」选「跟随系统」时，下方所有选项（方向提示、滑动距离、桌面支持）
     // 一起置灰，界面与行为同步停用；选任一接管方案后按各自开关恢复可用。
@@ -139,7 +144,7 @@ internal fun SystemEnhanceScreen(
     val swipeSub =
         predictiveBackEnabled && state.settings.predictiveBackMode != PredictiveBackMode.Disabled
     // 贴边浮标整组**不受小窗「启用交互」总闸管理**（只跟模块总开关走，与其它系统相关项一致）：
-    // 它管的是窗口收成浮标之后怎么活、怎么画，关掉「启用交互」不影响这组开关。
+    // 它管理的是窗口收起为浮标后的生命周期与绘制；关闭「启用交互」不影响这组开关。
     val floatEnabled = enabled
     // 贴边整组（自动贴边 / 贴边挂机 / 贴边数量 + 入口）只在 ColorOS 16+ 可用。
     val floatDockEnabled =
@@ -253,13 +258,21 @@ internal fun SystemEnhanceScreen(
                         SettingsGroup(modifier = Modifier.fillMaxWidth()) {
                             // 网速刷新（从总览页搬来）：每秒自己采样（只算物理网卡），
                             // 只改数值与刷新频率，不负责创建图标——原厂网速显示仍要用户自己打开。
+                            // 仅在 ColorOS 17+ 可用：其它版本提示版本不支持并置灰。
                             SwitchPreference(
                                 checked = state.settings.netSpeedRefresh,
                                 onCheckedChange = onNetSpeedRefreshChange,
                                 title = stringResource(R.string.net_speed_refresh_title),
-                                summary = stringResource(R.string.net_speed_refresh_summary),
-                                enabled = enabled,
-                                startAction = { PreferenceIcon(FreeIcons.Speed, enabled) },
+                                summary =
+                                    if (systemUiEnhance17Supported) {
+                                        stringResource(R.string.net_speed_refresh_summary)
+                                    } else {
+                                        stringResource(R.string.version_unsupported_row_summary)
+                                    },
+                                enabled = netSpeedRefreshEnabled,
+                                startAction = {
+                                    PreferenceIcon(FreeIcons.Speed, netSpeedRefreshEnabled)
+                                },
                             )
                             // 通知图标单色：颜色直接复用系统当前通知图标 tint，不自己判壁纸。
                             // 通知样式：跟随系统 / 单色图标 / 跟随主题。
@@ -334,23 +347,40 @@ internal fun SystemEnhanceScreen(
                                     },
                             )
                             // 锁定标识：锁屏页面顶部那个锁图标，上锁/解锁两种状态都不显示。
+                            // 仅 ColorOS 17+ 可用，其它版本提示版本不支持并置灰。
                             SwitchPreference(
                                 checked = state.settings.hideLockIcon,
                                 onCheckedChange = onHideLockIconChange,
                                 title = stringResource(R.string.hide_lock_icon_title),
-                                summary = stringResource(R.string.hide_lock_icon_summary),
-                                enabled = enabled,
-                                startAction = { PreferenceIcon(FreeIcons.Lock, enabled) },
+                                summary =
+                                    if (systemUiEnhance17Supported) {
+                                        stringResource(R.string.hide_lock_icon_summary)
+                                    } else {
+                                        stringResource(R.string.version_unsupported_row_summary)
+                                    },
+                                enabled = lockScreenHideEnabled,
+                                startAction = {
+                                    PreferenceIcon(FreeIcons.Lock, lockScreenHideEnabled)
+                                },
                             )
                             // 隐藏状态：锁屏页面下隐藏整条状态栏。
+                            // 仅 ColorOS 17+ 可用，其它版本提示版本不支持并置灰。
                             SwitchPreference(
                                 checked = state.settings.hideKeyguardStatusBar,
                                 onCheckedChange = onHideKeyguardStatusBarChange,
                                 title = stringResource(R.string.hide_keyguard_statusbar_title),
-                                summary = stringResource(R.string.hide_keyguard_statusbar_summary),
-                                enabled = enabled,
+                                summary =
+                                    if (systemUiEnhance17Supported) {
+                                        stringResource(R.string.hide_keyguard_statusbar_summary)
+                                    } else {
+                                        stringResource(R.string.version_unsupported_row_summary)
+                                    },
+                                enabled = lockScreenHideEnabled,
                                 startAction = {
-                                    PreferenceIcon(FreeIcons.VisibilityOff, enabled)
+                                    PreferenceIcon(
+                                        FreeIcons.VisibilityOff,
+                                        lockScreenHideEnabled,
+                                    )
                                 },
                             )
                         }
@@ -437,7 +467,7 @@ internal fun SystemEnhanceScreen(
                                     PreferenceIcon(FreeIcons.SwipeRight, floatDockEnabled)
                                 },
                             )
-                            // 贴边挂机：收成浮标后保持应用继续运行；ColorOS 15 置灰。
+                            // 贴边挂机：收起为浮标后保持应用继续运行；ColorOS 15 置灰。
                             SwitchPreference(
                                 checked = state.settings.floatKeepAlive,
                                 onCheckedChange = onFloatKeepAliveChange,
@@ -455,7 +485,7 @@ internal fun SystemEnhanceScreen(
                                     PreferenceIcon(FreeIcons.ElectricalServices, floatDockEnabled)
                                 },
                             )
-                            // 贴边白条：只换浮标收起态的外观，点开仍走系统逻辑。
+                            // 贴边白条：仅改变浮标收起态的外观，点开仍走系统逻辑。
                             // 仅 ColorOS 17+ 可用，其它情况提示版本不支持并置灰。
                             SwitchPreference(
                                 checked = state.settings.floatHandleWhiteBar,
@@ -644,7 +674,7 @@ private fun predictiveBackModeLabelRes(mode: PredictiveBackMode): Int =
         PredictiveBackMode.Disabled -> R.string.predictive_back_mode_off
     }
 
-/** 内容拖拽入口：报条数，没配就是「关」。 */
+/** 内容拖拽入口：显示条数；未配置时为「关」。 */
 @Composable
 private fun dragUnlockSummary(state: FrameworkConnectionState): String {
     val count = state.settings.dragUnlockPackages.size
@@ -656,7 +686,7 @@ private fun dragUnlockSummary(state: FrameworkConnectionState): String {
 }
 
 
-/** 自动贴边入口：报条数，没配就是「关」。 */
+/** 自动贴边入口：显示条数；未配置时为「关」。 */
 @Composable
 private fun autoDockSummary(state: FrameworkConnectionState): String {
     val count = state.settings.autoDockPackages.size

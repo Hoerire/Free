@@ -20,7 +20,7 @@ import io.github.hoerire.free.ui.component.PreferenceVectorIcon
  * 轻量打开 · 场景。
  *
  * 总闸与所有启动场景集中在这一页，主页面只留一个入口：
- * 每个场景的开关独立生效，总闸关闭时整页被挡住（`sub` 为假）。
+ * 每个场景的开关独立生效，总闸关闭时整页置灰（`sub` 为假）。
  */
 @Composable
 internal fun ZoomLaunchScenesScreen(

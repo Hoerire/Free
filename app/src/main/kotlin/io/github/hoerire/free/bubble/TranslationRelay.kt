@@ -54,7 +54,7 @@ internal class TranslationRelay(private val context: Context) {
             Log.w(TAG, "TRANSLATION_RELAY_NO_SERVICE", null)
             return
         }
-        // 服务是 START_STICKY 且进程里带"已初始化"静态标志：先让它自己退出，再启动，
+        // 服务为 START_STICKY，且进程内持有「已初始化」静态标志：先让其自行退出再启动，
         // 否则第二次点击不会重新显示。
         runCatching {
             context.sendBroadcast(Intent(ACTION_EXIT).setPackage(service.packageName))

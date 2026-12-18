@@ -15,6 +15,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.service.notification.StatusBarNotification
 import android.graphics.drawable.Drawable
 import android.text.TextPaint
 import io.github.hoerire.free.config.ModulePreferences
@@ -35,7 +36,7 @@ import io.github.hoerire.free.config.KnownPackages
 /** 滚动条左右两端渐隐的宽度（dp）：窄屏上按可视宽度的 1/2 再收。 */
 private const val STATUS_TICKER_EDGE_FADE_DP = 10f
 
-/** 渐隐 Shader 允许的缓存滞后（像素）：太小会每帧重建，太大能看出边缘跟手变慢。 */
+/** 渐隐 Shader 允许的缓存滞后（像素）：过小会每帧重建，过大则边缘跟手变慢可见。 */
 private const val FADE_SHADER_TOLERANCE_PX = 6f
 
 /** 旋转/宿主尺寸变化后，等布局动画落定再重开滚动条。 */
@@ -55,7 +56,7 @@ private const val ICON_RASTER_PX = 72
 /** 应用图标在滚动条里的圆角比例（相对图标边长，接近自适应图标的 22%）。 */
 private const val ICON_CORNER_RATIO = 0.22f
 
-/** 帧间隔超过这么久才记一条卡顿诊断：60/120Hz 的正常间隔不会刷屏。 */
+/** 帧间隔超过该值才记录一条卡顿诊断：60/120Hz 的正常间隔不会逐条输出。 */
 private const val STALL_LOG_MS = 80L
 
 /** 量字符宽度的分块大小：一次交给系统一整块，避免逐字调用。 */
@@ -75,7 +76,7 @@ private const val SCROLL_START_DELAY_MS = 170L
 /**
  * 融入状态栏的滚动通知组件（类似 lyricon 的状态栏歌词）。
  * 不创建独立浮层，而是直接以子视图插入状态栏通知区，并替换时钟位置：
- * 使用状态栏时钟本身的字体与颜色，随时钟随状态栏着色而联动变化。
+ * 使用状态栏时钟本身的字体与颜色，并随时钟随状态栏着色联动变化。
  */
 internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
     private val handler = Handler(Looper.getMainLooper())
@@ -116,13 +117,14 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
     private var hostRestart: Runnable? = null
     private var exclusivityRegistered = false
 
-    /** 保活计数：隔几拍完整重找一次时钟/图标，兜住被 SystemUI 换掉的实例。 */
+    /** 保活计数：每隔几拍完整重找一次时钟/图标，以覆盖被 SystemUI 换掉的实例。 */
     private var keepAliveTicks = 0
 
     private var pendingText: String? = null
     private var pendingIcon: Drawable? = null
     private var pendingIconMode: StatusTickerIconMode = StatusTickerIconMode.FollowSystem
     private var pendingIconPkg: String? = null
+    private var pendingIconNotification: StatusBarNotification? = null
 
     /** 短消息停留时长（毫秒）：长通知滚完即收，不看这个值。 */
     private var dwellMillis = STATUS_TICKER_DWELL_MS
@@ -133,6 +135,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
     /** 这条图标的样式：跟随系统 / 单色 / 跟随主题（后两者都走「单色通知」的取图）。 */
     private var tickerIconMode: StatusTickerIconMode = StatusTickerIconMode.FollowSystem
     private var tickerIconPkg: String? = null
+    private var tickerIconNotification: StatusBarNotification? = null
     /** 当前 [TickerView.icon] 位图用的上色；换色后必须重新出图（Int.MIN_VALUE = 未上色）。 */
     private var tickerIconTint = Int.MIN_VALUE
     /** 滚动期间被临时隐藏的邻居（时钟 / 通知图标组）及其原始状态。 */
@@ -144,7 +147,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         startOrContinueScroll()
         if (!scrollActive && hasText) {
             // 起滚前判过"要滚"，到这里又滚不了（可视宽度在淡入期间变了）：
-            // 补上短通知的停留与移除，否则这条会一直挂在状态栏上。
+                        // 补上短通知的停留与移除，否则该条会一直驻留状态栏。
             handler.removeCallbacks(removeAction)
             handler.postDelayed(removeAction, dwellMillis)
         }
@@ -270,8 +273,8 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
 
         private val iconPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
-        // 逐帧 onDraw 里不再新建 FontMetrics / RectF：它们会持续制造垃圾，
-        // 在 165Hz 滚动时长文本会偶尔触发一次 GC，看起来就是"卡一下"。
+        // 逐帧 onDraw 里不再新建 FontMetrics / RectF：它们会持续产生临时对象，
+        // 在 165Hz 滚动时长文本会偶尔触发一次 GC，视觉表现为短暂卡顿。
         private val iconDst = RectF()
         private var baselineY = Float.NaN
         private var baselineHeight = -1
@@ -290,7 +293,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         //
         // 宽度表按需扩展（懒测量）：起滚那一帧只量可视区需要的头几十个字，剩下的
         // 随滚动逐块补上。旧实现一次把整条量完（1027 字的通知约 33k px），
-        // 那一张表正好压在和挂载/隐藏邻居同一帧上，就是"刚开始滚时卡一下"。
+        // 该宽度表恰与挂载/隐藏邻居处于同一帧，即「刚开始滚时卡一下」的成因。
         private var widthIndex: FloatArray? = null
 
         /** [widthIndex] 里已经量过的字符数（有效下标是 0..widthIndexed）。 */
@@ -440,8 +443,8 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         /**
          * 准备切片槽位（不分配位图）：文本/字号/颜色/高度/字体一变就丢掉旧切片。
          *
-         * 真正的位图在 [tileAt] 里按需生成——超长文本一次铺满二十多张位图，
-         * 会在主线程上造成一次可见的停顿（滚着滚着顿一下）。
+                  * 真正的位图在 [tileAt] 里按需生成——整条文本一次铺满二十多张位图，
+         * 会在主线程上造成一次可见卡顿（滚动过程中出现停顿）。
          */
         private fun prepareTiles(): Boolean {
             // 长通知走懒测量 + 只画可视段（drawWideText）：整条预渲染成位图
@@ -511,7 +514,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
 
         override fun onDraw(canvas: Canvas) {
             // 面板展开的那一帧起就不再画：清理动作可能排到下一个主线程消息，
-            // 这里兜住「两帧之间滚动条压在面板/时钟上」的窗口。
+            // 这里覆盖「两帧之间滚动条覆盖在面板/时钟上」的窗口。
             if (panelSuspended || ShadePanelState.isExpanded) return
             val slot = iconSlot()
             icon?.let { bitmap ->
@@ -535,7 +538,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
                 height.toFloat(),
             )
             // 两端渐隐只加在文字本身：文字从右缘淡入、向左缘淡出，
-            // 到了边界不再被硬切一刀。
+            // 到边界时不再被硬切。
             val shader = edgeFadeShader()
             if (shader != null) paint.shader = shader
             if (tiled) {
@@ -578,9 +581,9 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
 
         /**
          * 位图切片放不下的超长文字（以及懒测量的长通知）：只把与视口相交的
-         * 那几十个字交给画布，每帧成本与文本总长无关。
+         * 都交给画布，每帧成本与文本总长无关。
          *
-         * 整条逐帧 drawText 会做整段字形排版——33k px 的通知就是这么「顿一下」的。
+         * 整条逐帧 drawText 会执行整段字形排版——33k px 的通知即由此出现「顿一下」。
          * 宽度表由 [ensureWidthsCovering] 按需补齐：起滚那帧只量可视区需要的部分。
          */
         private fun drawWideText(canvas: Canvas, textLeft: Int) {
@@ -596,7 +599,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             if (range.isEmpty()) return
             var start = range.first
             var end = range.last + 1
-            // 别从 emoji 这种代理对中间切：切开了画出来就是半个方块。
+            // 不得从 emoji 等代理对中间切分：切开后绘制为半个字形。
             if (start > 0 && Character.isLowSurrogate(text[start])) start--
             if (end < text.length && Character.isHighSurrogate(text[end - 1])) end++
             canvas.drawText(
@@ -629,7 +632,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
          * 不滚的短通知保持原样，左对齐地整条显示。
          *
          * 用 paint 的 shader 而不是 saveLayer + DST_IN：省掉每帧一层离屏。
-         * 逐帧滚动是状态栏里的常驻动画，那一层开销不值得。
+         * 逐帧滚动是状态栏内的常驻动画，额外离屏层的开销不可接受。
          * 渐隐宽度全部来自 [HorizontalTickerMotion] 的纯数值计算（有 JVM 单测）：
          * 左端随「已经滚出去多少」长出来，右端随「还剩多少伸出右界」收回去，
          * 所以进场第一帧左端不淡、滚到最后一段右端也不淡。
@@ -650,8 +653,8 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             val rightFade = if (fullWidth + offsetX > clipWidth) maxFade else 0f
             if (leftFade <= 0f && rightFade <= 0f) return null
             val color = paint.color
-            // 渐隐宽度是逐帧连续变化的，按像素级相等判断会导致每帧都重建 Shader。
-            // 允许几像素的滞后：视觉上看不出来，但能把重建次数降到原来的几分之一。
+                        // 渐隐宽度逐帧连续变化，按像素级相等判断会导致每帧重建 Shader。
+            // 视觉上不可见，但能把重建次数降到原来的几分之一。
             if (fadeShader != null && fadeShaderViewWidth == width &&
                 kotlin.math.abs(fadeShaderLeft - leftFade) < FADE_SHADER_TOLERANCE_PX &&
                 kotlin.math.abs(fadeShaderRight - rightFade) < FADE_SHADER_TOLERANCE_PX &&
@@ -744,12 +747,21 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             val icon = pendingIcon
             val mode = pendingIconMode
             val pkg = pendingIconPkg
+            val notification = pendingIconNotification
             hasPending = false
             pendingText = null
             pendingIcon = null
             pendingIconMode = StatusTickerIconMode.FollowSystem
             pendingIconPkg = null
-            show(text, icon, iconMode = mode, pkg = pkg, dwellSeconds = (dwellMillis / 1000L).toInt())
+            pendingIconNotification = null
+            show(
+                text,
+                icon,
+                iconMode = mode,
+                pkg = pkg,
+                dwellSeconds = (dwellMillis / 1000L).toInt(),
+                notification = notification,
+            )
         }
         registerExclusivityListener()
         // SystemUI 可能晚一帧才量完状态栏宿主：那时再布局一次，用上真实宿主边界。
@@ -890,8 +902,8 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
     /**
      * 宿主重排（打字、旋屏、SystemUI 重建、挖孔避让变化）后同步可视宽度。
      *
-     * 保活循环在滚动期间不再周期性 relayout（那会让逐帧位移一顿一顿），
-     * 几何变化就靠这里补算，滚动进度不丢。
+     * 保活循环在滚动期间不再周期性 relayout（否则逐帧位移会出现顿挫），
+     * 几何变化由此处补算，滚动进度不丢失。
      */
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         super.onLayout(changed, l, t, r, b)
@@ -951,7 +963,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
      *
      * 缓存引用可能指向 SystemUI 重建前的旧视图：旧视图已脱离或重新被点亮时，
      * 必须按当前树重新定位，否则会把旧时钟藏起来、新时钟照常显示
-     * （截屏里「时钟和滚动条叠在一起」就是这么来的）。
+     * （截屏中「时钟和滚动条叠在一起」即由此产生）。
      */
     private fun refreshClockBinding(parent: ViewGroup, verify: Boolean = false): TextView? {
         val cached = clockView
@@ -975,8 +987,8 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
      *
      * 旧实现把时钟 translationY 顶到屏幕外再淡出，回位要靠 160ms 属性动画；
      * 回位动画被 SystemUI 重建、属性动画取消或宿主重排打断时，translationY 会停在负值，
-     * 表现就是「时间卡在上面，下一次滚动才掉下来」。这里改成只改可见性：
-     * 布局位置不动、没有动画、恢复是同步的，不存在动画中途被打断的中间态。
+     * 表现为「时间停留在上方，直到下一次滚动才恢复」。这里改为只修改可见性：
+     * 布局位置不变、无动画、恢复是同步的，不存在动画中途被打断的中间状态。
      * 用 INVISIBLE 而不是 GONE：保留时钟/通知区占位，避免状态栏重排后滚动条锚点漂移。
      */
     private fun hideStatusBarPeers(parent: ViewGroup, verify: Boolean = false) {
@@ -1123,6 +1135,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         val icon = tickerIconDrawable
         val mode = tickerIconMode
         val pkg = tickerIconPkg
+        val notification = tickerIconNotification
         val callback = finishedAction
         finishedAction = null
         cancelPendingRestart()
@@ -1132,7 +1145,16 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             hostRestart = null
             if (!hasText && !ShadePanelState.isExpanded) {
                 runCatching {
-                    show(text, icon, rounds, speed, mode, pkg, (dwellMillis / 1000L).toInt())
+                    show(
+                        text,
+                        icon,
+                        rounds,
+                        speed,
+                        mode,
+                        pkg,
+                        (dwellMillis / 1000L).toInt(),
+                        notification,
+                    )
                 }
             }
         }
@@ -1204,7 +1226,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
 
     /** 从状态栏时钟复制字体与颜色；找不到时钟时退回到状态栏前景色。 */
     private fun copyClockStyle() {
-        // 每帧都会走这里：先用最便宜的属性比较挡掉绝大多数调用，
+        // 每帧都会走这里：先用开销最低的属性比较过滤绝大多数调用，
         // 避免逐帧去解析主题前景色。时钟样式真正变化时再走完整路径。
         val quickClock = clockView
         if (quickClock != null) {
@@ -1273,7 +1295,23 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         if (tickerIconMode == StatusTickerIconMode.FollowSystem) return
         val drawable = tickerIconDrawable ?: return
         if (tickerForeground() == tickerIconTint) return
-        ticker.icon = bitmapForIcon(drawable, tickerIconMode, tickerIconPkg)
+        ticker.icon =
+            bitmapForIcon(drawable, tickerIconMode, tickerIconPkg, tickerIconNotification)
+    }
+
+    /**
+     * 通知图标样式切换（跟随系统 ⇄ 单色）：立刻按新样式重出当前图标，排队项同步换模式。
+     * 颜色/字体没变时 preDraw 不会触发重绘，所以这里必须主动重算一次位图。
+     */
+    fun updateIconMode(mode: StatusTickerIconMode) {
+        pendingIconMode = mode
+        if (tickerIconMode == mode) return
+        tickerIconMode = mode
+        tickerIconTint = Int.MIN_VALUE
+        if (!hasText) return
+        val drawable = tickerIconDrawable ?: return
+        ticker.icon =
+            bitmapForIcon(drawable, mode, tickerIconPkg, tickerIconNotification)
     }
 
     fun show(
@@ -1287,8 +1325,10 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         pkg: String? = null,
         /** 短消息停留时长（秒）：只在不滚动时生效。 */
         dwellSeconds: Int = ModulePreferences.DEFAULT_STATUS_TICKER_DWELL_SECONDS,
+        /** 图标来源通知（StatusBarNotification）：单色渲染优先从它解析 smallIcon。 */
+        notification: StatusBarNotification? = null,
     ) {
-        // 面板展开时绝不启动：通知可能在面板里刚被阅读过，收起后更不该凭旧状态冒出来。
+        // 面板展开时绝不启动：通知可能在面板里刚被阅读过，收起后更不应依据旧状态重新出现。
         if (ShadePanelState.isExpanded) {
             ModuleLog.debug("BubbleNotify") { "STATUS_TICKER_SUPPRESSED_PANEL" }
             return
@@ -1302,6 +1342,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             pendingIcon = icon
             pendingIconMode = iconMode
             pendingIconPkg = pkg
+            pendingIconNotification = notification
             hasPending = true
             return
         }
@@ -1313,7 +1354,8 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         tickerIconDrawable = icon
         tickerIconMode = iconMode
         tickerIconPkg = pkg
-        ticker.icon = icon?.let { bitmapForIcon(it, iconMode, pkg) }
+        tickerIconNotification = notification
+        ticker.icon = icon?.let { bitmapForIcon(it, iconMode, pkg, notification) }
         dwellMillis =
             ModulePreferences.coerceStatusTickerDwellSeconds(dwellSeconds) * 1000L
         // 分辨率/密度/宿主尺寸可能在两条滚动之间变过：每次显示都按当前几何重排一次，
@@ -1369,7 +1411,12 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
      * 前景色（时钟/滚动条前景色）与布局仍由滚动通知自己决定。
      * 取图失败（例如 SystemUI 里没有实例）就退回原图，不让滚动条因为一个图标空掉。
      */
-    private fun bitmapForIcon(drawable: Drawable, mode: StatusTickerIconMode, pkg: String?): Bitmap {
+    private fun bitmapForIcon(
+        drawable: Drawable,
+        mode: StatusTickerIconMode,
+        pkg: String?,
+        notification: StatusBarNotification? = null,
+    ): Bitmap {
         if (mode != StatusTickerIconMode.FollowSystem &&
             io.github.hoerire.free.platform.coloros.ColorOsPlatform.isMonoIconSupported
         ) {
@@ -1384,6 +1431,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
                             pkg,
                             tint,
                             ICON_RASTER_PX,
+                            notification = notification,
                         )
                     }.getOrNull()
                 if (rendered != null) {
@@ -1420,8 +1468,8 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         val height = (intrinsicHeight * scale).toInt().coerceIn(1, size)
         val left = (size - width) / 2
         val top = (size - height) / 2
-        // 「跟随系统」拿到的是应用自己那张方形图标：状态栏里一个方角块太扎眼，
-        // 按自适应图标的圆角比例（约 22%）裁一下。单色剪影本身是透明的，裁了也不变。
+        // 「跟随系统」得到的是应用自身的方形图标：状态栏中的方角块过于突兀，
+        // 按自适应图标的圆角比例（约 22%）裁剪。单色剪影本身透明，裁剪后不变。
         val radius = minOf(width, height) * ICON_CORNER_RATIO
         val clip = Path()
         clip.addRoundRect(
@@ -1487,7 +1535,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
     /**
      * 面板（通知中心/控制中心）开始展开：立刻结束本轮滚动。
      *
-     * 不恢复时钟/图标：面板展开期间状态栏自己在处理它们，马上写回可见性会打架；
+     * 不恢复时钟/图标：面板展开期间状态栏自行处理它们，立即写回可见性会冲突；
      * 收起时由 [resumeAfterPanel] 统一还给宿主。
      */
     fun suspendForPanel() {
@@ -1532,6 +1580,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         ticker.text = ""
         ticker.icon = null
         tickerIconDrawable = null
+        tickerIconNotification = null
         tickerIconTint = Int.MIN_VALUE
         fullText = ""
         measuredTextWidth = 0f
@@ -1628,8 +1677,8 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
      * 等淡入动画（170ms）结束再起滚。
      *
      * 旧实现 show() 里直接起滚：第一帧同时要做"把滚动条挂进状态栏、藏掉时钟与
-     * 通知图标、按需测量文本、推进位移"四件事，于是刚开始滚的那一两帧会明显掉一下。
-     * 淡入期间文字本来就在原地渐显，晚 170ms 再走完全看不出来。
+     * 通知图标、按需测量文本、推进位移」四件事，因此刚开始滚动的一两帧会明显掉帧。
+     * 淡入期间文字本就在原地渐显，延迟 170ms 起滚不可察觉。
      */
     private fun scheduleScrollStart() {
         handler.removeCallbacks(scrollStartAction)
@@ -1802,7 +1851,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             ModuleLog.debug("BubbleNotify") { "STATUS_TICKER_SLOW_FRAME_" + elapsed }
         }
         // 卡顿后不追帧：按固定帧预算推进。真实间隔超过预算时宁可整体慢一点，
-        // 也不要在恢复的第一帧把积压的位移一次性推过去（那一跳比慢一帧更刺眼）。
+        // 也不要在恢复的第一帧一次性推进积压的位移（跳变比慢一帧更明显）。
         if (elapsed > STALL_LOG_MS) {
             ModuleLog.debug("BubbleNotify") {
                 "STATUS_TICKER_SCROLL_STALL_" + elapsed + "ms_drop" +
@@ -1861,9 +1910,9 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
      * 状态栏此刻真正在用的前景色（文字与单色图标共用这一条来源）。
      *
      * **不能只看 `uiMode`**：状态栏明暗由当前窗口/壁纸决定（深色应用、深色壁纸会把
-     * 时钟和图标刷成白色），跟系统夜间模式不一定同步。之前按 `uiMode` 取色，
-     * 就出现「文字是白的、滚动通知的图标还是黑的」。
-     * 顺序：时钟当前文字色 → 上次同步的样式色 → 状态栏图标色（SystemUI 下发同源）→ uiMode 猜。
+     * 时钟和图标刷成白色），与系统夜间模式不一定同步。此前按 `uiMode` 取色，
+     * 导致「文字为白色、滚动通知图标仍为黑色」。
+     * 顺序：时钟当前文字色 → 上次同步的样式色 → 状态栏图标色（SystemUI 下发同源）→ uiMode 推测。
      */
     private fun tickerForeground(): Int {
         val clock = clockView

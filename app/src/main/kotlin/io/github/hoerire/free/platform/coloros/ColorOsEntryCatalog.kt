@@ -50,7 +50,9 @@ internal class ColorOsEntryCatalog(
         refreshing = true
         worker.execute {
             val entries = try {
-                local.load() + cloneEntries()
+                (local.load() + cloneEntries())
+                    .map { entry -> entry.copy(pinned = canonicalTarget(entry.pinned)) }
+                    .distinctBy { it.pinned }
             } catch (caught: Throwable) {
                 log(Log.WARN, "ENTRY_CATALOG_LOCAL_FAILED", caught)
                 emptyList()
@@ -182,12 +184,36 @@ internal class ColorOsEntryCatalog(
                 log(Log.WARN, "ENTRY_LAUNCH_CLONE_BAD_ALIAS", null)
                 return@post
             }
-            debug("ENTRY_CLONE_BEGIN_" + alias + "_u" + target.userId)
             val packageName = alias.substring(0, separator)
-            val user = UserHandle.getUserHandleForUid(target.userId * USER_OFFSET)
-            startClone(target.userId, packageName, user, 0)
+            // 旧固定项可能只有别名里的 userId：解析不到目标用户时放弃，绝不回退主用户启动。
+            val userId = cloneUserId(target)
+            if (userId == 0) {
+                log(Log.WARN, "ENTRY_LAUNCH_CLONE_BAD_USER_" + alias, null)
+                return@post
+            }
+            debug("ENTRY_CLONE_BEGIN_" + alias + "_u" + userId)
+            val user = UserHandle.getUserHandleForUid(userId * USER_OFFSET)
+            startClone(userId, packageName, user, 0)
         }
     }
+
+    /** 分身 target 统一为 `pkg#userId` + userId；其他类别原样返回。 */
+    private fun canonicalTarget(target: PinnedTarget): PinnedTarget {
+        if (target !is PinnedTarget.Sidebar || target.kind != PinnedTarget.Kind.CloneApp) return target
+        val pkg = target.alias.substringBefore('#')
+        val userId = cloneUserId(target)
+        return if (pkg.isEmpty() || userId == 0) {
+            target
+        } else {
+            target.copy(alias = pkg + "#" + userId, userId = userId)
+        }
+    }
+
+    /** 分身用户 id：优先 target.userId，旧数据从 alias 末段（`pkg#userId` / `pkg#activity#userId`）解析。 */
+    private fun cloneUserId(target: PinnedTarget.Sidebar): Int =
+        target.userId.takeIf { it in 1..MAX_USER_ID }
+            ?: target.alias.substringAfterLast('#').toIntOrNull()?.takeIf { it in 1..MAX_USER_ID }
+            ?: 0
 
     private fun startClone(userId: Int, packageName: String, user: UserHandle, attempt: Int) {
         // 只给包名时，ColorOS 的 MultiApp 服务会把意图改写回 u0（日志里 START ... u=0），
@@ -277,6 +303,7 @@ internal class ColorOsEntryCatalog(
 
     private companion object {
         const val USER_OFFSET = 100_000
+        const val MAX_USER_ID = 21_474
 
         /** 时机重试：约 400ms 窗口，足够浮层消失。 */
         const val GUARD_ATTEMPTS = 14

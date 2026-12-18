@@ -24,22 +24,31 @@ internal object ZoomLaunchSpec {
 
     // ---- 通知点击场景的跨进程标记 ------------------------------------------
     //
-    // SystemUI 组装通知点击的启动参数时**就知道**这次是「通知横幅」还是「通知中心」，
-    // 但 system_server 这边读不到 SystemUI 写进 options 的键（实测 alwaysZoom/ex 都是 0），
-    // 于是只能按「两个开关任一开就接管」判定，表现为：关掉横幅、只留通知中心时，
-    // 点横幅仍然被改成小窗。
+    // SystemUI 组装通知点击启动参数时**已知**本次是「通知横幅」还是「通知中心」；
+    // 但 system_server 读不到 SystemUI 写入 options 的键（实测 alwaysZoom/ex 均为 0），
+    // 只能按「两个开关任一开启即接管」判定，表现为：关闭横幅、仅保留通知中心时，
+    // 点击横幅仍被改为小窗。
     //
-    // 这里用 Settings.Global 传一次临时标记：SystemUI 写，system_server 读，读后作废。
+    // 此处以 Settings.Global 传递一次性临时标记：SystemUI 写入，system_server 读取，读后清零。
 
     const val KEY_SCENE_AT = "free_notif_zoom_scene_at"
     const val KEY_SCENE_KIND = "free_notif_zoom_scene_kind"
     const val SCENE_HEADS_UP = 1
     const val SCENE_NOTICE = 2
 
-    /** 标记有效期：从点击到 system_server 判定通常 <200ms，留足余量。 */
+    /** 标记有效期：自点击到 system_server 判定通常 <200ms，此处留足余量。 */
     private const val SCENE_TTL_MS = 1_500L
 
-    /** SystemUI 侧：记录这次通知点击属于哪个场景。写失败不影响主流程。 */
+    /**
+     * 同一次启动的后续回调（execute/executeRequest 中的 preempt 与 inject）会在同线程
+     * 紧邻重复读取；标记已清零，只在此时长内回放刚消费的场景，避免第二次读到 0 误判。
+     */
+    private const val SCENE_REPLAY_MS = 300L
+
+    /** 本次启动刚消费的场景（场景值 + 消费时刻），仅所属线程短时有效。 */
+    private val consumedScene = ThreadLocal<Pair<Int, Long>?>()
+
+    /** SystemUI 侧：记录本次通知点击所属场景。写入失败不影响主流程。 */
     fun publishScene(resolver: android.content.ContentResolver?, scene: Int) {
         if (resolver == null) return
         runCatching {
@@ -52,19 +61,37 @@ internal object ZoomLaunchSpec {
         }
     }
 
-    /** system_server 侧：取出刚发布不久的场景标记；过期或没有返回 0（未知）。 */
+    /** system_server 侧：取出刚发布的场景标记并立即作废；过期、不存在或已作废时返回 0（未知）。 */
     fun consumeScene(resolver: android.content.ContentResolver?): Int {
         if (resolver == null) return 0
-        return runCatching {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val scene = runCatching {
             val at = android.provider.Settings.Global.getLong(resolver, KEY_SCENE_AT, 0L)
             if (at <= 0L) return@runCatching 0
-            val age = android.os.SystemClock.elapsedRealtime() - at
+            val age = now - at
             if (age < 0L || age > SCENE_TTL_MS) return@runCatching 0
-            android.provider.Settings.Global.getInt(resolver, KEY_SCENE_KIND, 0)
+            val kind = android.provider.Settings.Global.getInt(resolver, KEY_SCENE_KIND, 0)
+            // 读后立即作废：先清零时间戳（有效性依据），再清零场景值。
+            // 清零失败不阻断本次判定，由外层忽略。
+            runCatching {
+                android.provider.Settings.Global.putLong(resolver, KEY_SCENE_AT, 0L)
+                android.provider.Settings.Global.putInt(resolver, KEY_SCENE_KIND, 0)
+            }
+            if (kind == SCENE_HEADS_UP || kind == SCENE_NOTICE) kind else 0
         }.getOrDefault(0)
+        if (scene != 0) {
+            consumedScene.set(scene to now)
+            return scene
+        }
+        // 同一次启动的重复回调：只回放同线程刚消费的结果，超时即丢弃、按未知处理。
+        val replay = consumedScene.get() ?: return 0
+        val elapsed = now - replay.second
+        if (elapsed in 0L..SCENE_REPLAY_MS) return replay.first
+        consumedScene.remove()
+        return 0
     }
 
-    /** 判定原始 options 是否已携带系统写入的小窗参数；已存在时不重复写入。 */
+    /** 判定原始 options 是否已携带系统写入的小窗参数；已存在则不再写入。 */
     fun alreadyZoom(original: Bundle?): Boolean =
         original != null && original.getInt(KEY_WINDOW_MODE, 0) == WINDOW_MODE_ZOOM
 

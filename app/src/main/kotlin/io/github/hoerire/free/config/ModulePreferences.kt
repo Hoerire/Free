@@ -54,7 +54,7 @@ internal object ModulePreferences {
      *
      * 每写一笔设置就 +1，随快照一起写盘、一起广播。接收方据此丢弃「比自己手里的更旧」的读数：
      * hook 进程里的远程偏好句柄偶尔读不到刚写进去的新值（见 [SettingsBridge] 的说明），
-     * 兜底重读若不比对版本号，就会把广播刚推下来的新快照覆盖回旧值——表现为「开关改完过几秒又自己变回去」。
+     * 兜底重读若不比对版本号，会将广播刚推下来的新快照覆盖回旧值；表现为「开关改完过几秒又自己变回去」。
      */
     const val KEY_SETTINGS_REVISION = "settings_revision_v1"
     const val KEY_LEFT_CORNER_ENABLED = "corner_left_enabled"
@@ -270,8 +270,8 @@ internal object ModulePreferences {
      * 触发用的滑动距离（dp）：边缘内滑后上滑或下拉超过这个距离才执行动作。
      *
      * 默认 50dp：现在竖向距离只从「拉出来之后」开始算，50dp 就是 50dp，
-     * 手感比过去从手势起点累计时要直接；下限 16dp 保证还能和抖动分开，
-     * 上限 200dp 让手上留有余量而不至于要拉满半屏。
+     * 体验比过去从手势起点累计时更直接；下限 16dp 保证仍可与抖动区分，
+     * 上限 200dp 为操作留出余量，避免必须拉满半屏。
      */
     const val KEY_PREDICTIVE_BACK_SWIPE_DISTANCE_DP = "predictive_back_swipe_distance_dp_v1"
     const val DEFAULT_PREDICTIVE_BACK_SWIPE_DISTANCE_DP = 50
@@ -397,7 +397,7 @@ internal object ModulePreferences {
      * 关掉后整组小窗改写全部退出：启动改写、数量裁决、自动收窗、隐藏卡片、
      * 点窗外关闭、快速上滑转迷你、长按静音、解除限制。
      * **不含贴边浮标整组**（贴边挂机 / 贴边白条 / 自动贴边 / 贴边数量）：那一组是
-     * 「收成浮标之后怎么活」，只跟模块总开关走，关掉本项不影响它。
+     * 「收成浮标之后的行为」，只跟模块总开关走，关掉本项不影响它。
      * 与其它同类模块同时装时，用它一次性让出这条链路，不必逐项去关。
      */
     const val KEY_ZOOM_INTERACTION_ENABLED = "zoom_interaction_enabled_v1"
@@ -448,14 +448,7 @@ internal object ModulePreferences {
 
     const val KEY_BUBBLE_ENABLED = "bubble_enabled_v1"
 
-    /**
-     * 「启用气泡」与「接管横幅」合并为一项后的一次性迁移标记。
-     *
-     * 合并前两个开关是「与」关系（总闸 × 接管横幅）；合并后只留接管横幅当总闸。
-     * 未迁移时读到的值按旧口径「与」一次，迁移后再只看接管横幅——否则原本关着气泡的
-     * 用户升级后会被「接管横幅默认开」带成自动开启。
-     */
-    const val KEY_BUBBLE_SWITCH_MERGED = "bubble_switch_merged_v1"
+
     const val KEY_BUBBLE_WHITELIST = "bubble_whitelist_v1"
     const val KEY_BUBBLE_CLONE_WHITELIST = "bubble_clone_whitelist_v1"
     const val KEY_BUBBLE_SIZE_PERCENT = "bubble_size_percent_v1"
@@ -484,7 +477,7 @@ internal object ModulePreferences {
     const val KEY_BUBBLE_NOTICE_ONLY = "bubble_notice_only_v1"
     const val KEY_BUBBLE_MOTION_CONTINUOUS = "bubble_motion_continuous_v1"
 
-    /** 状态栏滚动开关：独立于气泡总闸，可以只滚不出气泡。 */
+    /** 状态栏滚动开关：独立于气泡通知与即时建议，可以只滚不出气泡。 */
     const val KEY_STATUS_SCROLL_ENABLED = "status_scroll_enabled_v1"
     const val KEY_STATUS_SCROLL_ROUNDS = "status_scroll_rounds_v1"
     /** 滚动速度（像素/秒）：恒定速度，不随文本长度变化。 */
@@ -496,11 +489,6 @@ internal object ModulePreferences {
      * 主应用是 `包名`，分身是 `包名#userId`——分身与主应用同包名，只能靠这一位区分。
      */
     const val KEY_STATUS_SCROLL_EXCLUDED = "status_scroll_excluded_v1"
-    /**
-     * 滚动通知左侧图标：跟随系统 / 单色图标。
-     *
-     * 单色走的是「系统相关 → 单色通知」同一套取图，但**不受它的开关影响**。
-     */
 
     /**
      * 状态栏**短消息**的停留时长（秒）。
@@ -544,7 +532,7 @@ internal object ModulePreferences {
      *
      * 写进 `Settings.Global`：1 = 正在连续变暗，0 = 已回到常亮。只做一件事——
      * 告诉 SystemUI 该弹「保持常亮」气泡了；SystemUI 侧按固定间隔轮询该标志，
-     * 并要求它连续保持一段时间才真的弹（视频播放时的瞬时抖动不算）。
+     * 并要求其连续保持一段时间才真正弹出（视频播放时的瞬时抖动不计入）。
      */
     const val KEY_PRE_SLEEP_ARMED = "free_pre_sleep_armed"
 

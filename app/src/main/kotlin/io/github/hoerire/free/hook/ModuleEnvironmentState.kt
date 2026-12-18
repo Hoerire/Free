@@ -21,8 +21,8 @@ import io.github.hoerire.free.config.ColorOsSystemSettings
 /**
  * 进程内共享的运行环境。
  *
- * 系统值只在启动与收到系统通知时各读一次，其余时间把变化推给订阅方；
- * 每次判定都现场取配置快照，不做二次缓存，保证开关一改立刻生效。
+ * 系统值仅在启动与收到系统通知时各读取一次，其余时间将变化推送给订阅方；
+ * 每次判定均现场获取配置快照，不做二次缓存，保证开关修改后立即生效。
  */
 internal class ModuleEnvironmentState(
     private val settings: ProcessConfiguration,
@@ -75,7 +75,7 @@ internal class ModuleEnvironmentState(
         override fun onReceive(source: Context?, intent: Intent?) {
             val action = intent?.action ?: return
             if (action == Intent.ACTION_SCREEN_OFF) {
-                // 熄屏即视为锁上，亮屏后重新问一次 KeyguardManager。
+                // 熄屏即视为锁定，亮屏后重新查询一次 KeyguardManager。
                 locked = true
                 lockStateStale = true
             } else if (action in KEYGUARD_ACTIONS) {
@@ -88,7 +88,7 @@ internal class ModuleEnvironmentState(
         }
     }
 
-    /** 所有者决定生命周期：挂在长期 Hook 上的与进程同寿，Service 里的必须在销毁时 close。 */
+    /** 所有者决定生命周期：挂于长期 Hook 的与进程同寿，Service 内的必须在销毁时 close。 */
     fun start(owner: Context) {
         requireMainThread()
         val host = owner.applicationContext ?: owner
@@ -99,7 +99,18 @@ internal class ModuleEnvironmentState(
             attach(host)
             running = true
         } catch (caught: RuntimeException) {
+            // 先按已登记项回滚，再清空宿主与运行态；否则 hostContext 残留会让后续 start 直接返回。
             detach()
+            hostContext = null
+            displayService = null
+            keyguardService = null
+            running = false
+            hasDisplay = false
+            vertical = false
+            gameModeOn = true
+            gestureNavOn = false
+            locked = true
+            lockStateStale = true
             throttledFailure("MODULE_ENVIRONMENT_MONITOR_FAILED", caught)
         }
         publish()
@@ -120,6 +131,12 @@ internal class ModuleEnvironmentState(
         keyguardService = null
     }
 
+    /**
+     * 模块是否处于可工作状态：模块总开关 × 环境监控就绪 × 显示可用 × 未被横屏/游戏模式暂停。
+     *
+     * 横屏与游戏模式暂停走共享环境闸门，作用于所有手势入口（底角菜单、桌面手势、
+     * 返回手势、桌面「更多」面板），不随「启用交互」关闭而解除。
+     */
     fun isModuleAllowed(): Boolean {
         val current = settings.snapshot
         if (!running || !hasDisplay || !settings.isAvailable || !current.enabled) return false
@@ -130,8 +147,8 @@ internal class ModuleEnvironmentState(
      * 是否处于游戏模式。
      *
      * 与菜单的「游戏模式暂停」开关无关：没有手势入口的能力（如解除拖拽限制）在游戏模式下
-     * 一律不施加，避免抢走游戏里的长按。横屏不算，横屏不屏蔽。
-     * 环境监控尚未就绪时按「非游戏模式」处理，宁可放行也不误伤。
+     * 不施加，避免抢走游戏内的长按。横屏不计入。
+     * 环境监控未就绪时按「非游戏模式」处理，宁可放行也不误伤。
      */
     val inGameMode: Boolean
         get() = running && hasDisplay && gameModeOn
@@ -139,9 +156,11 @@ internal class ModuleEnvironmentState(
     /**
      * 手势被拦截的具体原因，供诊断模式使用；返回 null 表示允许。
      *
-     * 与 [isGestureAllowed] 判定顺序一致，只是把布尔结果拆成可读原因：
-     * 可能取值：MODULE_OFF / ENV_UNAVAILABLE / NO_DISPLAY / GESTURE_NAV_OFF / KEYGUARD /
-     * 其余取值 PAUSED_LANDSCAPE / PAUSED_GAME_MODE。
+     * 与 [isGestureAllowed] 判定顺序一致，仅将布尔结果拆分为可读原因：
+     * 可能取值：MODULE_OFF / ENV_UNAVAILABLE / NO_DISPLAY / PAUSED_LANDSCAPE /
+     * PAUSED_GAME_MODE / GESTURE_NAV_OFF / KEYGUARD。
+     * 其中横屏/游戏模式暂停与 [isGestureAllowed] 共用同一闸门，作用于所有手势入口，
+     * 不随「启用交互」关闭而解除。
      */
     fun gestureBlockReason(refreshKeyguard: Boolean = false): String? {
         ensureKeyguardFresh(refreshKeyguard)
@@ -156,6 +175,12 @@ internal class ModuleEnvironmentState(
         return null
     }
 
+    /**
+     * 手势入口的统一环境闸门（底角菜单、桌面手势、返回手势、桌面「更多」面板共用）。
+     *
+     * 已含横屏/游戏模式暂停项（与 [isModuleAllowed] 同源，不受「启用交互」约束）；
+     * 键盘弹出暂停由调用方另行判断。
+     */
     fun isGestureAllowed(refreshKeyguard: Boolean = false): Boolean {
         ensureKeyguardFresh(refreshKeyguard)
         // 负一屏、最近任务等系统页面不响应呼出手势。
@@ -174,10 +199,10 @@ internal class ModuleEnvironmentState(
     /**
      * 上一个前台应用。
      *
-     * 用于区分「应用之间的结果回传」与「用户主动分享/跳转」：回传的目标通常是用户
-     * 刚离开的那个应用，而主动分享的目标是另一个应用。日志核对过 QQ 的分享入口
-     * （com.tencent.mm WXEntryActivity）与分享回调（B站 AuthActivity）都是空 action，
-     * 只靠 action 无法区分。
+     * 用于区分「应用之间的结果回传」与「用户主动分享/跳转」：回传目标通常是用户
+     * 刚离开的应用，主动分享目标则是另一个应用。日志核对确认 QQ 的分享入口
+     * （com.tencent.mm WXEntryActivity）与分享回调（B站 AuthActivity）action 均为空，
+     * 仅靠 action 无法区分。
      */
     fun previousForeground(): String? = lastPackage
 
@@ -289,7 +314,7 @@ internal class ModuleEnvironmentState(
     private fun readDisplay() {
         val bounds = Point()
         try {
-            // 读默认物理显示的真实尺寸：桌面或小窗自带的固定竖屏 Configuration 会把横屏藏起来。
+            // 读取默认物理显示的真实尺寸：桌面或小窗自带的固定竖屏 Configuration 会隐藏横屏状态。
             displayService?.getDisplay(Display.DEFAULT_DISPLAY)?.getRealSize(bounds)
             hasDisplay = bounds.x > 0 && bounds.y > 0
             vertical = hasDisplay && bounds.y > bounds.x
@@ -304,8 +329,8 @@ internal class ModuleEnvironmentState(
         val resolver = hostContext?.contentResolver ?: return
         try {
             gameModeOn = Settings.Global.getInt(resolver, GAME_MODE_SETTING, 0) == 1
-            // 手势导航(2)与三键导航(0)都算可用：三键模式下角区落在导航栏上方，
-            // 不会挡住返回/桌面/多任务键。
+            // 手势导航(2)与三键导航(0)均视为可用：三键模式下角区位于导航栏上方，
+            // 不会遮挡返回/桌面/多任务键。
             gestureNavOn = Settings.Secure.getInt(resolver, NAV_MODE_SETTING, -1).let { it == 2 || it == 0 }
         } catch (caught: RuntimeException) {
             gameModeOn = true

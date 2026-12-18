@@ -13,16 +13,16 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * 气泡窗口的触摸区裁成可见圆形。
  *
- * 气泡窗口按气泡缩放同步缩放 92dp 设计尺寸（可见核心半径 29dp），外侧留的是阴影、角标和动画余量。
- * WMS 默认按整个窗口矩形做命中测试：点气泡「附近」会被窗口吃掉，下层应用收不到；
- * 气泡靠近屏幕边缘时，靠边那一侧几乎完全点不穿。
+ * 气泡窗口随气泡缩放同步缩放 92dp 设计尺寸（可见核心半径 29dp），外侧保留阴影、角标与动画余量。
+ * WMS 默认按整个窗口矩形做命中测试：点击气泡「附近」会被窗口接收，下层应用收不到；
+ * 气泡靠近屏幕边缘时，贴边一侧几乎无法点穿。
  *
- * ColorOS 17 已经删掉了客户端可用的 touchableRegion 链路（WindowState 只认自己的
- * mTouchableInsets），所以直接在 WMS 的 WindowState#getTouchableRegion 里改输出区域：
- * 只处理标题以 [TITLE_PREFIX] 开头的窗口，其它窗口原样返回。
+ * ColorOS 17 已移除客户端可用的 touchableRegion 链路（WindowState 只认自身
+ * mTouchableInsets），因此直接在 WMS 的 WindowState#getTouchableRegion 中改写输出区域：
+ * 仅处理标题以 [TITLE_PREFIX] 开头的窗口，其它窗口原样返回。
  *
- * 标题里带气泡缩放（Bubble notification#0.85），据此换算核心半径；
- * 92dp 设计里核心半径 29dp，再加 8dp 点按余量。
+ * 标题中携带气泡缩放（Bubble notification#0.85），据此换算核心半径：
+ * 92dp 设计下核心半径 29dp，另加 8dp 点按余量。
  */
 internal class BubbleTouchRegionHook(
     private val module: XposedModule,

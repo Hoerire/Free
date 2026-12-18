@@ -336,7 +336,7 @@ internal object MonoIconLogic {
      * 保留其 alpha / 图案做统一单色 tint，不套用 PackageManager 应用图标。
      *
      * 已登记包名适配的包（[ADAPTED_PACKAGES]：QQ/豆包/番茄/美团/游戏/手绘/描摹/软件更新等）
-     * 即使预装在系统分区也仍走各自既有链路，避免系统包判定抢走既有适配。
+     * 即使预装在系统分区也仍走各自既有链路，避免系统包判定覆盖既有适配。
      *
      * @param isSystemPackage 调用方按 PackageManager 判定的系统包（FLAG_SYSTEM /
      *   FLAG_UPDATED_SYSTEM_APP 或系统 uid）；纯逻辑单测直接传入。

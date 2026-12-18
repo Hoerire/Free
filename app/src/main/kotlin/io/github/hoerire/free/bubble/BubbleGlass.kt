@@ -14,8 +14,8 @@ import android.graphics.SweepGradient
 /**
  * 玻璃气泡的壳体绘制。
  *
- * 主气泡（[BubbleSurfaceView]）与展开后的那一排（[BubbleStackOverlay]）共用这一份实现，
- * 展开列表里的每一颗才会跟着「气泡大小 / 深色模式」走，而不是另一种扁平圆形。
+ * 主气泡（[BubbleSurfaceView]）与展开后的堆叠行（[BubbleStackOverlay]）共用该实现，
+ * 展开列表中的每个气泡随「气泡大小 / 深色模式」变化，而非另一种扁平圆形。
  *
  * 所有几何都以 [BubbleGeometry.CORE_RADIUS_DP] 的设计半径为单位、画在以 (0,0) 为中心的
  * 坐标系里；调用方给出实际半径，内部整体等比缩放，因此任何尺寸下比例都与主气泡一致。
@@ -119,7 +119,7 @@ internal class BubbleGlass(context: Context) {
         canvas.restoreToCount(checkpoint)
     }
 
-    /** 左上边缘的高光弧；画在图标之后，气泡才读起来像玻璃。 */
+    /** 左上边缘的高光弧；画在图标之后，使气泡呈现玻璃质感。 */
     fun drawHighlight(canvas: Canvas, cx: Float, cy: Float, radius: Float) {
         if (radius <= 0f) return
         val checkpoint = canvas.save()

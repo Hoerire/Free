@@ -32,7 +32,7 @@ internal object CloneBadges {
         return drawn(size)
     }
 
-    /** 兜底：右下角一个实心圆 + 白色「分」字。 */
+    /** 兜底：右下角实心圆 + 白色「分」字。 */
     private fun drawn(size: Int): Bitmap {
         val bitmap = createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)

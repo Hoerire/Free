@@ -5,13 +5,13 @@ import java.util.concurrent.CopyOnWriteArrayList
 /**
  * 下拉面板（通知中心 / 控制中心）的展开状态广播。
  *
- * 由 [StatusIconHider] 在已有的三条通道上更新，状态栏滚动条订阅：
- * 1. ColorOS 的 Oplus fraction 回调（逐帧，负责「一下拉就暂停」）；
- * 2. 面板触摸兜底（手指刚过阈值就暂停）；
+ * 由 [StatusIconHider] 在已有三条通道上更新，状态栏滚动条订阅：
+ * 1. ColorOS 的 Oplus fraction 回调（逐帧，负责「下拉即暂停」）；
+ * 2. 面板触摸兜底（手指越过阈值即暂停）；
  * 3. PanelExpansionInteractor 的周期采样（负责「彻底收起后才允许恢复」）。
  *
- * 回调在主线程同步触发，订阅方只记录状态、不要在这里改视图树：
- * 面板动画可能正处在 layout/draw 过程中。
+ * 回调在主线程同步触发；订阅方只记录状态，不得在此修改视图树，
+ * 面板动画可能正处于 layout/draw 过程中。
  */
 internal object ShadePanelState {
     private val tracker = PanelExpansionTracker()
@@ -25,7 +25,7 @@ internal object ShadePanelState {
 
     fun addListener(listener: (Boolean) -> Unit) {
         listeners.add(listener)
-        // 订阅时补一次当前状态，避免安装时面板恰好是展开的。
+        // 订阅时补报一次当前状态，避免安装时面板恰好处于展开状态。
         runCatching { listener(tracker.expanded) }
     }
 

@@ -25,35 +25,35 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * ## 为什么不再去改 vendor 的 alpha / 可见性
  *
- * 之前两版都在 vendor 的状态上做文章（`updateThreeButtonVisibility(false)`、
- * 逐个把 `mControlView` / `mBottomHandleView` / 四个按钮的 alpha 归零），都没成：
+ * 此前两版实现均修改 vendor 状态（`updateThreeButtonVisibility(false)`、
+ * 逐个将 `mControlView` / `mBottomHandleView` / 四个按钮的 alpha 归零），均未成功：
  *
  * 1. `updateThreeButtonVisibility` 开头有 `if (mLastVisible == 请求值) return`，
- *    一旦 `mLastVisible` 已被写成 false，收尾那次调用直接 return，什么都没做。
- * 2. 真正画出来的是 alpha 那一套，而系统会**不停**地用
+ *    一旦 `mLastVisible` 已被写成 false，收尾那次调用直接返回，不执行任何操作。
+ * 2. 实际绘制由 alpha 决定，而系统会**持续**通过
  *    `animateControlView` / `animateToolBarMode` / `animateBottomHandleView`
- *    把 alpha 拉回 1（日志里 `requestVisible = true` 成串出现）。
- *    模块逐个字段去改，永远追不上一帧之后的重绘。
+ *    将 alpha 拉回 1（日志中 `requestVisible = true` 连续出现）。
+ *    逐字段修改始终追不上一帧之后的重绘。
  *
- * 现在改成**只管这一帧画不画**，vendor 状态一律不碰：
+ * 现改为**仅控制这一帧是否绘制**，不修改任何 vendor 状态：
  *
  * | 钩子 | 目标 | 作用 |
  * |---|---|---|
  * | `external_handle_draw` | `ViewGroup.dispatchDraw(Canvas)` | 命中 caption 且处于隐藏态时跳过绘制（整棵子树一帧都不画） |
  * | `external_handle_touch` | `FlexibleCaptionView.dispatchTouchEvent(MotionEvent)` | 触摸/拖动信号：落到小窗底部就显示，抬手立即收回 |
  *
- * 这与 [NavigationHandleImmersiveHook] 处理全面屏手势指示条是同一套思路——
- * 那边也是"空闲时 `onDraw` 不交给原方法"，同样不改 inset、不改可见性、不触发重排。
+ * 这与 [NavigationHandleImmersiveHook] 处理全面屏手势指示条思路相同：
+ * 那边同样是"空闲时 `onDraw` 不调用原方法"，同样不改 inset、不改可见性、不触发重排。
  *
- * ## 为什么"看不见"却"照样好使"
+ * ## "不可见"仍可交互的原因
  *
- * 只是不画。View 仍在布局里，命中判定问的是
+ * 仅是不绘制。View 仍在布局中，命中判定依据
  * `mFlexibleCaptionViewRegionMgr` 的几何区域（`isInHandleButtonRegion()` /
- * `getFlexibleTaskActionFlag()`），与绘制、可见性、alpha 都无关。
- * 所以点横条关窗、横条上滑转迷你窗、三点菜单照旧。
+ * `getFlexibleTaskActionFlag()`），与绘制、可见性、alpha 无关。
+ * 因此点击横条关窗、横条上滑转迷你窗、三点菜单均照常工作。
  *
- * **不要改成 `setVisibility(GONE)`、不要摘触摸区域、不要动 alpha**——
- * 前两者会废掉点击，后者会与 vendor 的动画互相覆盖（前两版就是这么失败的）。
+ * **不要改为 `setVisibility(GONE)`、不要移除触摸区域、不要修改 alpha**：
+ * 前两者会使点击失效，后者会与 vendor 动画互相覆盖（此前两版即因此失败）。
  */
 @SuppressLint("PrivateApi")
 internal class ExternalHandleHookInstaller(
@@ -66,15 +66,15 @@ internal class ExternalHandleHookInstaller(
     /** 当前是否处于「显示」状态：手指按住期间为 true，抬手即 false。 */
     @Volatile private var revealed = false
 
-    /** caption 的类型，用于在 `dispatchDraw` 里判断"这一帧画的是不是它"。 */
+    /** caption 的类型，用于在 `dispatchDraw` 中判断本帧绘制的是否为该类型。 */
     @Volatile private var captionType: Class<*>? = null
 
-    /** 最后一次被触摸的 caption。弱引用，不拖住已被销毁的窗口。 */
+    /** 最后一次被触摸的 caption。弱引用，不阻止已销毁窗口回收。 */
     private var lastCaption: WeakReference<View>? = null
 
     /**
-     * 兜底收回：正常路径靠 `ACTION_UP` / `ACTION_CANCEL` 立即收回，
-     * 这里只负责"抬手事件丢了"的情况（窗口在拖动中被销毁、事件被上层吞掉等）。
+     * 兜底收回：正常路径依赖 `ACTION_UP` / `ACTION_CANCEL` 立即收回，
+     * 此处仅处理"抬手事件丢失"的情况（窗口在拖动中被销毁、事件被上层拦截等）。
      */
     private val safetyHide =
         Runnable {
@@ -106,9 +106,9 @@ internal class ExternalHandleHookInstaller(
     /**
      * 绘制闸门：隐藏态下 caption 的整棵子树一帧都不画。
      *
-     * 挂 `ViewGroup.dispatchDraw(Canvas)` 这一个点就够——它覆盖了
+     * 仅挂 `ViewGroup.dispatchDraw(Canvas)` 一个点即可：它覆盖
      * `mThreeButtonFrame` / `mBottomFrame` / `mControlView` / `mBottomHandleView`
-     * 以及工具条模式下那四个按钮的全部绘制，不用逐个跟 vendor 的动画赛跑。
+     * 以及工具条模式下四个按钮的全部绘制，无需逐个追赶 vendor 动画。
      *
      * 代价控制：`gateActive` 是 volatile 布尔，关闭本功能或处于显示态时
      * 只有一次读 + 一次 `proceed()`，不做类型判断、不做反射。
@@ -146,8 +146,8 @@ internal class ExternalHandleHookInstaller(
      * 只观察、不消费事件——`chain.proceed()` 照常把事件交给原厂处理，
      * 所以点击关闭、拖拽缩放、底部上滑转迷你窗的行为完全不变。
      *
-     * 续时覆盖整次触摸：拖动时手指很快离开底部条带，只在"还在条带内"的事件上续时
-     * 会让横条在拖动中途消失。显示期内任何 DOWN/MOVE 都算数，抬手就收。
+     * 续时覆盖整次触摸：拖动时手指很快离开底部条带；仅在"仍在条带内"的事件上续时
+     * 会使横条在拖动中途消失。显示期内任何 DOWN/MOVE 均续时，抬手即收。
      */
     private fun hookTouch(captionClass: Class<*>) {
         val target =
@@ -189,7 +189,7 @@ internal class ExternalHandleHookInstaller(
         lastCaption = WeakReference(caption)
         if (!revealed) {
             revealed = true
-            // 从"不画"切到"画"，必须请求重绘，否则要等下一帧别的原因触发。
+            // 由"不绘制"切换到"绘制"必须请求重绘，否则需等待下一帧由其它原因触发。
             runCatching { caption.invalidate() }
             ModuleLog.debug("EXTERNAL_HANDLE_REVEALED") { "shown" }
         }
@@ -202,7 +202,7 @@ internal class ExternalHandleHookInstaller(
         handler.removeCallbacks(safetyHide)
         if (!revealed) return
         revealed = false
-        // 同理：从"画"切回"不画"，主动请求一帧把残影刷掉。
+        // 同理：由"绘制"切回"不绘制"时主动请求一帧清除残影。
         lastCaption?.get()?.let { caption -> runCatching { caption.invalidate() } }
         ModuleLog.debug("EXTERNAL_HANDLE_HIDDEN") { "released" }
     }
@@ -210,8 +210,8 @@ internal class ExternalHandleHookInstaller(
     /**
      * 触点是否落在小窗底部条带内。
      *
-     * 优先用 caption 自己的手柄区域判定（`isInHandleButtonRegion`，就是那根横条的可点范围）；
-     * 取不到时退回"底部四分之一"这条粗判据，保证触摸总能唤出。
+     * 优先使用 caption 自身的手柄区域判定（`isInHandleButtonRegion`，即横条的可点范围）；
+     * 取不到时退回"底部四分之一"这一粗略判据，保证触摸总能唤出。
      */
     private fun isInBottomBand(caption: View, event: MotionEvent): Boolean {
         if (event.actionMasked != MotionEvent.ACTION_DOWN &&
@@ -241,12 +241,12 @@ internal class ExternalHandleHookInstaller(
         /**
          * 兜底收回的超时（毫秒）。
          *
-         * 正常路径抬手即收，这个值只在"抬手事件丢了"时生效，
-         * 取一个明显长于一次拖拽的时长即可，不参与常规节奏。
+         * 正常路径抬手即收，该值仅在"抬手事件丢失"时生效；
+         * 取明显长于一次拖拽的时长即可，不参与常规时序。
          */
         const val SAFETY_HIDE_MS = 3000L
 
-        /** 兜底判据：触点落在小窗底部这一段内即视为"摸到底部"。 */
+        /** 兜底判据：触点落在小窗底部该范围内即视为"触及底部"。 */
         const val BOTTOM_BAND_RATIO = 0.75f
     }
 }

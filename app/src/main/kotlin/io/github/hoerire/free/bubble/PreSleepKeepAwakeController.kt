@@ -17,12 +17,12 @@ import android.view.WindowManager
 import io.github.hoerire.free.config.ModulePreferences
 
 /**
- * 常亮建议：屏幕进入「即将变暗」阶段时弹一颗气泡，点气泡把屏幕钉住。
+ * 常亮建议：屏幕进入「即将变暗」阶段时弹出一条气泡，点击气泡保持屏幕常亮。
  *
  * 半暗状态由 system_server 侧写入 [ModulePreferences.KEY_PRE_SLEEP_ARMED]（见
  * `hook/PreSleepDetectionHook`），这里按固定间隔轮询该标志：
  *
- * 1. 连续变暗且屏幕仍可交互 → 弹一颗「保持常亮」气泡（只提醒，不替用户点亮屏幕）；
+ * 1. 连续变暗且屏幕仍可交互 → 弹出一条「保持常亮」气泡（只提醒，不替用户点亮屏幕）；
  * 2. 点中 → 拿一把屏幕常亮锁 + 挂一个带 `FLAG_KEEP_SCREEN_ON` 的辅助窗口；
  * 3. 只有锁屏/灭屏才结束：这期间切应用、换界面都继续亮着。
  *
@@ -37,7 +37,7 @@ internal class PreSleepKeepAwakeController(
 
         fun foregroundPackage(): String?
 
-        /** 弹一颗建议气泡；用户点它时执行 [engage]。 */
+        /** 弹出一条建议气泡；用户点击时执行 [engage]。 */
         fun showKeepAwakeSuggestion(engage: () -> Unit)
 
         fun dismissSuggestion(id: String)
@@ -78,8 +78,8 @@ internal class PreSleepKeepAwakeController(
                 handler.post {
                     clearArmed()
                     release()
-                    // 灭屏算这一轮使用结束：下次点亮后再变暗重新给一次建议，
-                    // 否则进程跑久了这一项就永远沉默了。
+                    // 灭屏即本轮使用结束：下次点亮后再次变暗时重新给出建议，
+                    // 否则进程长时间运行后该项将不再提醒。
                     consumedThisProcess = false
                     lastSuggestionAt = 0L
                     armedSince = 0L
@@ -90,6 +90,10 @@ internal class PreSleepKeepAwakeController(
     /** 设置变化时调用：总开关或常亮建议关掉就立即停手，不留任何残留。 */
     fun setEnabled(enabled: Boolean) {
         if (enabled == polling) return
+        // 开关翻转即新的一轮：「变暗已确认」的起点一并复位到未记录，否则重新打开后会沿用
+        // 上一轮的起点，直接跳过 DIM_CONFIRM_MS 的连续确认，视频播放时的瞬时抖动会触发误弹。
+        // 与注入侧对齐：注入侧的 lastArmed 镜像在同样的翻转上作废成「未记录」。
+        armedSince = 0L
         if (enabled) {
             registerReceiver()
             clearArmed()
@@ -132,7 +136,7 @@ internal class PreSleepKeepAwakeController(
      *
      * 播放视频时系统会把用户活动汇总瞬时置成 DIMMED 再回到明亮，那种抖动只持续几十毫秒，
      * 等不到下一个轮询周期就会消失；真正开始变暗则会持续下去。这样既不会误判，
-     * 又能在屏幕刚一开始变暗时就把气泡放出来。
+     * 又能在屏幕刚开始变暗时即显示气泡。
      */
     private fun maybeSuggest() {
         val now = SystemClock.elapsedRealtime()
@@ -142,12 +146,12 @@ internal class PreSleepKeepAwakeController(
     }
 
     /**
-     * 进入变暗阶段：弹一颗「保持常亮」气泡等用户点。
+     * 进入变暗阶段：弹出一条「保持常亮」气泡等待用户点击。
      *
      * 只提醒，不替用户把屏幕点亮——用户不点就照常熄灭，这是他们自己的选择。
      * 气泡的停留时间跟随「气泡停留」设置（多久消失由用户决定），模块不再主动撤回。
      *
-     * 用户点过一次之后，这一轮亮屏周期内不再自动弹：这是「用过了」而不是「每次变暗都提醒」。
+     * 用户点击过一次之后，本轮亮屏周期内不再自动弹出：表示本轮已使用，而非每次变暗都提醒。
      * 灭屏（[screenOffReceiver]）即视为本轮结束，下次点亮后再变暗会重新提醒一次。
      */
     private fun onDimDetected() {
@@ -156,8 +160,8 @@ internal class PreSleepKeepAwakeController(
         if (now - lastSuggestionAt < SUGGESTION_COOLDOWN_MS) return
         lastSuggestionAt = now
         // 不要清 armed 标志：它由 system_server 侧按真实状态维护。
-        // 早先在这里清一次，下一次轮询就会看到"变暗信号消失"而把刚弹出的气泡撤掉，
-        // 表现为气泡闪一下就没了、根本轮不到用户点。
+        // 早先在这里清一次，下一次轮询会认为「变暗信号消失」而撤掉刚弹出的气泡，
+        // 表现为气泡瞬即消失、用户来不及点击。
         host.log("PRE_SLEEP_DIM_DETECTED", null)
         if (!host.isEnabled()) return
         runCatching { host.showKeepAwakeSuggestion { engage() } }
@@ -174,7 +178,7 @@ internal class PreSleepKeepAwakeController(
             pokeUserActivity()
             acquireKeepLock()
             attachKeepWindow()
-            // 气泡的使命已经完成：常亮由窗口/锁维持，气泡留着只会挡视线。
+            // 气泡职责已完成：常亮由窗口/锁维持，保留气泡只会遮挡视线。
             host.dismissSuggestion(ImmediateSuggestionController.TYPE_KEEP_AWAKE)
             host.log("PRE_SLEEP_KEEP_AWAKE_ENGAGED", null)
         }.onFailure {
@@ -187,7 +191,7 @@ internal class PreSleepKeepAwakeController(
      * 屏幕常亮最硬的一层：直接拿一把「屏幕常亮」锁。
      *
      * 窗口那条路要靠 WMS 把带 `FLAG_KEEP_SCREEN_ON` 的窗口选成 hold-screen 窗口，
-     * 一个 1×1 的辅助窗口并不总被算数（实测经常不生效）。锁是 PowerManagerService
+     * 一个 1×1 的辅助窗口并不总被识别（实测经常不生效）。锁是 PowerManagerService
      * 自己的语义：亮屏期间屏不会自己变暗/休眠；用户按电源键仍然正常灭屏，
      * 灭屏后由 [screenOffReceiver] 与 [poll] 立刻释放。
      */
@@ -273,7 +277,7 @@ internal class PreSleepKeepAwakeController(
         // 锁无条件回收：engage 中途失败时也可能已经拿到。
         releaseKeepLock()
         if (!wasAwake) {
-            // 没点在常亮上：灭屏时把可能还挂着的气泡一并收掉（未灭屏时由「气泡停留」自己走完）。
+            // 未点在常亮上：灭屏时将可能仍存在的气泡一并收回（未灭屏时由「气泡停留」自行结束）。
             host.dismissSuggestion(ImmediateSuggestionController.TYPE_KEEP_AWAKE)
             return
         }
@@ -343,8 +347,8 @@ internal class PreSleepKeepAwakeController(
         /**
          * 变暗要连续保持这么久才弹建议（毫秒）。
          *
-         * 视频播放期间系统会反复短暂进入 DIMMED（实测 0.04~0.6 秒一次，几秒里好几回），
-         * 那是播放器的常亮与系统超时在打架，不是"马上要息屏"；真正的变暗会一直持续到息屏。
+         * 视频播放期间系统会反复短暂进入 DIMMED（实测 0.04~0.6 秒一次，数秒内多次），
+         * 这是播放器常亮与系统超时相互冲突所致，并非「即将息屏」；真正的变暗会持续到息屏。
          */
         const val DIM_CONFIRM_MS = 250L
 
@@ -357,7 +361,7 @@ internal class PreSleepKeepAwakeController(
         /** 常亮诊断日志的间隔。 */
         const val ALIVE_PROBE_MS = 10_000L
 
-        /** 两次自动弹出之间的最小间隔：忽略掉的那一次之后，十分钟内不再打扰。 */
+        /** 两次自动弹出之间的最小间隔：被忽略的一次之后，十分钟内不再提醒。 */
         const val SUGGESTION_COOLDOWN_MS = 10 * 60_000L
 
         /** 触摸事件：PowerManager.USER_ACTIVITY_EVENT_TOUCH */

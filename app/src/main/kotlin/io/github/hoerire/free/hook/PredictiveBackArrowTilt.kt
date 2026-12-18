@@ -9,15 +9,15 @@ import io.github.hoerire.free.log.ModuleLog
 import kotlin.math.min
 
 /**
- * 返回手势箭头的方向提示：侧滑拉出后，手指往上/往下走，箭头绕自身旋转到 ±45°。
+ * 返回手势箭头的方向提示：侧滑拉出后手指向上/向下移动，箭头绕自身旋转至 ±45°。
  *
  * 原厂箭头只有「朝左」（或右边缘的右向）一个方向。模块的返回手势本身就用上滑/下拉
- * 作为动作入口，但画面上没有任何反馈。这里只改绘制，不改手势与判定：
- * [PredictiveBackSwipeHook] 在跟踪到足够的竖向位移时写入 [set]，SystemUI 的
- * `BackPanel#onDraw` 被拦下时按角度重绘（背景仍按原样，只旋转箭头路径）。
+ * 作为动作入口，但界面无任何反馈。此处仅修改绘制，不改手势与判定：
+ * [PredictiveBackSwipeHook] 在跟踪到足够竖向位移时写入 [set]，SystemUI 的
+ * `BackPanel#onDraw` 被拦截时按角度重绘（背景保持不变，仅旋转箭头路径）。
  *
- * 重绘必须和原实现逐行对齐：只复制绘制，不碰动画与状态字段；
- * 任一步取不到字段就整体放弃、退回原绘制，保证最坏情况只是没有倾斜。
+ * 重绘须与原实现逐行对齐：仅复制绘制，不修改动画与状态字段；
+ * 任一步取不到字段即整体放弃并退回原绘制，保证最坏情况仅是缺少倾斜。
  */
 internal object PredictiveBackArrowTilt {
 
@@ -25,17 +25,17 @@ internal object PredictiveBackArrowTilt {
     private const val VENDOR_VIEW =
         "com.oplus.systemui.navigationbar.gesture.sidegesture.view.SideGestureNavView"
 
-    /** 阴影跟随的剪切强度：1.0 表示 45°，取 0.55 免得整块形状被拉得太夸张。 */
+    /** 阴影跟随的剪切强度：1.0 对应 45°，取 0.55 以避免整块形状拉伸过度。 */
     private const val SHEAR_RATIO = 0.55f
 
-    /** 每帧向目标角度靠拢的比例：0.28 大约 6–8 帧走完，换向时看起来是连续的。 */
+    /** 每帧向目标角度靠拢的比例：0.28 约 6–8 帧完成，换向时视觉上连续。 */
     private const val EASE = 0.28f
 
     /** 目标角度：上滑取正值（箭头尖端向上），下拉取负值（尖端向下）；0 表示不接管。 */
     @Volatile
     private var targetDegrees = 0f
 
-    /** 当前绘制角度：每帧向目标缓动，避免换方向时突然跳过去。 */
+    /** 当前绘制角度：每帧向目标缓动，避免换向时突变。 */
     private var easedDegrees = 0f
     private val lock = Any()
 
@@ -138,7 +138,7 @@ internal object PredictiveBackArrowTilt {
             canvas.drawPath(arrowPath, arrowPaint)
             canvas.restore()
 
-            // 原实现在这里结一次延迟统计；漏掉只是少一条性能数据，不影响画面。
+            // 原实现在此结束一次延迟统计；省略仅少一条性能数据，不影响画面。
             if (OemReflection.readField(view, "trackingBackArrowLatency") == true) {
                 val tracker = OemReflection.readField(view, "latencyTracker")
                 if (tracker != null) {
@@ -149,7 +149,7 @@ internal object PredictiveBackArrowTilt {
                             .invoke(tracker, 15)
                     }
                 }
-                // 原实现画完就清标志；不清的话倾斜期间每帧都会重复上报一次。
+                // 原实现绘制完成后清除标志；不清除则倾斜期间每帧重复上报一次。
                 OemReflection.writeField(view, "trackingBackArrowLatency", false)
             }
             true
@@ -179,13 +179,13 @@ internal object PredictiveBackArrowTilt {
             val position = OemReflection.readField(view, "position") as? Int ?: return false
 
             canvas.save()
-            // 阴影跟随：按方向对整块预览做纵向剪切（不是旋转），但剪切必须以各自的
-            // 屏幕边缘为锚点，并且左右互为镜像：
+            // 阴影跟随：按方向对整块预览做纵向剪切（非旋转）；剪切须以各自的
+            // 屏幕边缘为锚点，且左右互为镜像：
             //   左缘（position=0，局部 x=0 即屏幕边缘）：y' = y + shear * x
             //   右缘（position=1，局部 x=width 即屏幕边缘）：y' = y + shear * (width - x)
-            // 旧写法两侧都用 y' = y + shear * x：右缘整块被平移 shear*width，且左右箭头的
-            // 斜切方向并不互为镜像，倾斜时两侧箭头看起来像两种不同外观。改成边缘锚定后，
-            // 左右画布变换互为关于视图中线的镜像，箭头只剩指向屏幕内的水平朝向差异。
+            // 旧写法两侧均使用 y' = y + shear * x：右缘整块被平移 shear*width，且左右箭头的
+            // 斜切方向不互为镜像，倾斜时两侧箭头外观不一致。改为边缘锚定后，
+            // 左右画布变换关于视图中线互为镜像，箭头仅保留指向屏幕内的水平朝向差异。
             val shear = (tilt / 45f) * SHEAR_RATIO
             if (shear != 0f) {
                 val lean = android.graphics.Matrix()
@@ -211,9 +211,9 @@ internal object PredictiveBackArrowTilt {
                 // 原厂位图（navbar_side_gesture_back，已从 SystemUI.apk 解码核对）本地朝左。
                 // SideGestureViewManager 字节码：navLeftView position=0 放在 x=0（左缘），
                 // navRightView position=1 放在 x=screenWidth-width（右缘）。原厂 LTR 下矩阵不旋转，
-                // 两侧都画朝左：右缘朝内（正常），左缘朝外（bug）。这里统一强制指向屏幕内：
+                // 两侧均绘制朝左：右缘朝内（正常），左缘朝外（缺陷）。此处统一强制指向屏幕内：
                 // 左缘（0）朝右，右缘（1）朝左。RTL 下矩阵 preRotate(180°) 把本地朝左映射成朝右，
-                // 所以用矩阵映射本地箭头向量 (-1,0) 判断当前屏幕朝向，而不是硬编码。
+                // 因此通过矩阵映射本地箭头向量 (-1,0) 判断当前屏幕朝向，而非硬编码。
                 val baseDirection = floatArrayOf(-1f, 0f)
                 matrix.mapVectors(baseDirection)
                 val basePointsRight = baseDirection[0] > 0f
@@ -229,8 +229,8 @@ internal object PredictiveBackArrowTilt {
                     }
                 }
                 // 先调用 scale 再 rotate：Canvas 预连接顺序等价于位图先旋转再水平镜像。
-                // 水平镜像只翻转 x 不改纵向，所以纵向倾斜符号取决于旋转前（基准）的朝向：
-                // 朝右的箭头需用 -tilt（顺时针会让上滑变向下），朝左的箭头直接用 tilt。
+                // 水平镜像仅翻转 x，不改变纵向；纵向倾斜符号取决于旋转前（基准）的朝向：
+                // 朝右的箭头须用 -tilt（顺时针会使上滑变为向下），朝左的箭头直接使用 tilt。
                 if (mirror) {
                     canvas.scale(-1f, 1f, bounds.centerX(), bounds.centerY())
                 }

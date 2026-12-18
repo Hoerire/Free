@@ -1,9 +1,7 @@
 package io.github.hoerire.free.hook
 
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.database.ContentObserver
 import android.net.Uri
@@ -16,7 +14,6 @@ import io.github.libxposed.api.XposedModule
 import io.github.hoerire.free.bubble.FileSaveWatcher
 import io.github.hoerire.free.config.KnownPackages
 import io.github.hoerire.free.config.ModulePreferences
-import io.github.hoerire.free.config.SettingsBridge
 import io.github.hoerire.free.log.ModuleLog
 import java.io.File
 import java.util.Locale
@@ -25,10 +22,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * 媒体存储进程里的私有目录文件保存监听。
  *
- * SystemUI 没有 Android/data 的读取权限，而 com.android.providers.media.module
- * 进程拥有 ext_data_rw 组，可以读取各 App 的私有下载目录；这里作为文件保存监听的
- * 唯一来源，覆盖各用户公共保存目录与私有下载目录，捕获到保存完成后通过广播把路径
- * 交给 SystemUI，后者只负责接收并渲染即时建议气泡。
+ * SystemUI 没有 Android/data 的读取权限；com.android.providers.media.module
+ * 进程属于 ext_data_rw 组，可读取各 App 的私有下载目录。此处作为文件保存监听的
+ * 唯一来源，覆盖各用户公共保存目录与私有下载目录；捕获保存完成后通过广播将路径
+ * 交给 SystemUI，后者仅负责接收并渲染即时建议气泡。
  *
  * 需要在 LSPosed 中额外给本模块勾选「媒体存储」作用域才会注入。
  */
@@ -134,11 +131,11 @@ internal class MediaProviderFileWatcherInstaller(
     }
 
     /**
-     * 媒体库事件兜底：任何被 MediaStore 索引到的新文件都会进来，与目录深度无关。
+     * 媒体库事件兜底：任何被 MediaStore 索引到的新文件均会进入此路径，与目录深度无关。
      *
-     * inotify 只能盯到有限层目录（百度网盘会把文件存进
-     * Download/BaiduNetdisk/我的资源/…/xxx.txt 这种五六层深的位置），这里用媒体库
-     * 补上那一类；两者共用同一套静默/稳定校验与气泡去重。
+     * inotify 只能监视有限层目录（百度网盘会将文件存入
+     * Download/BaiduNetdisk/我的资源/…/xxx.txt 这种五六层深的位置）；此处用媒体库
+     * 补充该类情况，两者共用同一套静默/稳定校验与气泡去重。
      */
     private fun installMediaStoreObserver(context: Context, watcher: FileSaveWatcher) {
         if (!MEDIA_OBSERVER_ENABLED) return
@@ -206,6 +203,32 @@ internal class MediaProviderFileWatcherInstaller(
     private fun installSettingsObserver(context: Context) {
         // 统一入口：幂等 + 校验发送方 UID + 注册后补读一次磁盘。
         SettingsPushRegistrar.install(context, configuration, "MEDIA_PROVIDER")
+        retrySettingsObserver(context, 0)
+    }
+
+    /**
+     * 设置接收器注册失败后的重试：与 system_server 那边同节奏（60 × 500ms）。
+     *
+     * 此前仅注册一次：进程早期 `registerReceiver` 抛异常后不再重试，
+     * 文件保存建议开关会停留在进程启动时的值，直至进程重启。
+     * 注册成功后立即停止；若本进程已由别处（如侧边栏作用域）注册，
+     * [SettingsPushRegistrar.isRegistered] 为真，此处不执行任何操作。
+     */
+    private fun retrySettingsObserver(context: Context, attempt: Int) {
+        if (SettingsPushRegistrar.isRegistered) return
+        if (attempt >= SETTINGS_PUSH_RETRY_TRIES) {
+            ModuleLog.warn("MEDIA_PROVIDER_SETTINGS_OBSERVER_FAILED", null)
+            return
+        }
+        handler.postDelayed(
+            {
+                if (!SettingsPushRegistrar.isRegistered) {
+                    SettingsPushRegistrar.install(context, configuration, "MEDIA_PROVIDER")
+                    retrySettingsObserver(context, attempt + 1)
+                }
+            },
+            SETTINGS_PUSH_RETRY_INTERVAL_MS,
+        )
     }
 
     private fun sendSuggestion(context: Context, file: File) {
@@ -231,9 +254,9 @@ internal class MediaProviderFileWatcherInstaller(
 
     /**
      * 每个系统用户（主用户 0、分身/多用户 998/999 等）分别监听：
-     * - 用户公共存储根目录（递归两层，不写死任何 App 目录，BaiduNetdisk、Browser、
-     *   MyFiles 这类新落点都能覆盖）；
-     * - 所有用户的 Android/data 下常见下载目录（动态扫描，不写死 App 包名）。
+     * - 用户公共存储根目录（递归两层，不硬编码任何 App 目录，BaiduNetdisk、Browser、
+     *   MyFiles 这类新落点均可覆盖）；
+     * - 所有用户的 Android/data 下常见下载目录（动态扫描，不硬编码 App 包名）。
      *
      * SystemUI 不再自行监听文件。
      */
@@ -275,8 +298,8 @@ internal class MediaProviderFileWatcherInstaller(
     /**
      * 扫描 Android/data/<pkg>/... 下名字像下载目录的子目录。
      *
-     * 只扫描非系统应用；跳过 cache/temp/log/ad/sdk 等自动资源目录，避免把
-     * App 后台资源下载当成用户手动保存。目录名匹配 download(s) / ThunderDownload /
+     * 仅扫描非系统应用；跳过 cache/temp/log/ad/sdk 等自动资源目录，避免将
+     * App 后台资源下载误判为用户手动保存。目录名匹配 download(s) / ThunderDownload /
      * QQfile_recv 等常见下载落点。
      */
     private fun discoverDownloadDirs(
@@ -333,6 +356,8 @@ internal class MediaProviderFileWatcherInstaller(
     private companion object {
         const val MAX_POLL_ATTEMPTS = 100
         const val POLL_INTERVAL_MS = 200L
+        const val SETTINGS_PUSH_RETRY_TRIES = 60
+        const val SETTINGS_PUSH_RETRY_INTERVAL_MS = 500L
         const val MEDIA_OBSERVER_ENABLED = true
         const val MEDIA_OBSERVER_DEBOUNCE_MS = 300L
         const val MEDIA_OBSERVER_WINDOW_S = 20L

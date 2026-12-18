@@ -15,7 +15,7 @@ import io.github.hoerire.free.config.KnownPackages
  *
  * ColorOS 17.5.4 起侧边栏 UI 服务换成了 AIDL（`IUiProcessHandler`），Messenger 握手在
  * 那之后不再可靠；这条兜底直接绑 `EDGE_PANEL_UI_SERVICE`，按交易码让侧边栏弹出原生面板。
- * 它只能"弹出"，拿不到内容句柄——要接管列表还是走 [ColorOsSidebarClient] 的主通道。
+ * 它只能「弹出」，无法取得内容句柄；需要接管列表仍走 [ColorOsSidebarClient] 主通道。
  */
 internal class NativeSidebarPanel(
     private val context: Context,

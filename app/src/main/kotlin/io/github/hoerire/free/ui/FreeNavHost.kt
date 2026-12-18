@@ -59,7 +59,7 @@ private object TabSwitchSpec {
     /** 相邻标签点击切换的基础时长（毫秒）。 */
     const val BASE_MS = 260
 
-    /** 每多跨一个标签增加的时长：跨多页时中间页也能看清，而不是一闪而过。 */
+    /** 每多跨一个标签增加的时长：跨多页时中间页保持可见，不会一闪而过。 */
     const val PER_PAGE_MS = 55
 
     /** 跨多页切换的时长上限，避免从首页点到系统页等太久。 */
@@ -70,7 +70,7 @@ private object TabSwitchSpec {
  * 把拖动进度（0..last 的连续小数页码）同步到 pager。
  *
  * 用 [PagerState.scrollToPage] 直接设置分数位置，而不是 animateScrollToPage：
- * 手指移动多少，页面就连续走多少，不会按区域一格一格重启整页缓动动画。
+ * 手指移动距离与页面位移一一对应，不会按区域逐个重启整页缓动动画。
  * 松手后再由 [launchPagerAnimation] 做唯一一次落定动画。
  */
 private suspend fun scrollPagerToProgress(pagerState: PagerState, position: Float) {
@@ -142,7 +142,7 @@ internal sealed interface AppRoute {
     object StatusScrollFilter : AppRoute { override val key = "status_scroll_filter" }
     object StatusScrollFilterPicker : AppRoute { override val key = "status_scroll_filter_picker" }
 
-    /** 自动贴边：名单里的应用回到桌面时自动收成贴边浮标。 */
+    /** 自动贴边：名单内的应用回到桌面时自动收起为贴边浮标。 */
     object AutoDock : AppRoute { override val key = "auto_dock" }
     object AutoDockPicker : AppRoute { override val key = "auto_dock_picker" }
 
@@ -194,8 +194,8 @@ internal sealed interface AppRoute {
  * `pointerInput` 输入阻断，条件是
  * `blockInputDuringTransition && !isSettled && targetScene != transition.targetState`，
  * 而 settled 由内部 `SeekableTransitionState` 的 animateTo 协程推动。从二级页返回时
- * 该协程没走到位，退出的那一页就永远留在组合树里，视觉上它已经透明（看起来停在设置页），
- * 但它的阻断层把后续所有点击都吞掉 —— 表现为「返回后界面卡住、只有输入事件、路由不变」。
+ * 该协程未走到位，退出的那一页就永远留在组合树里，视觉上已经透明（停留在设置页），
+ * 但它的阻断层会拦截后续所有点击——表现为「返回后界面卡住、仅有输入事件、路由不变」。
  * 因此按路由直接切页，转场交给 [PageStackHost] 用 graphicsLayer 实现：
  * 没有可拖动的转场状态机、没有残留组合、没有输入阻断，也不逐帧重排页面。
  */
@@ -333,7 +333,7 @@ internal fun FreeNavHost(
     // 切标签只换显示：任何一条栈都不动，也不清栈。
     val pagerState = rememberPagerState(initialPage = tabIndex) { FreeTab.entries.size }
     // 标签访问历史：只有用户主动切标签才入栈；返回是出栈。
-    // 若把“返回导致的切页”也入栈，就会在两个标签之间来回乒乓，永远回不到首页。
+    // 若把「返回导致的切页」也入栈，会在两个标签之间反复切换，无法回到首页。
     val tabHistory = remember { mutableStateListOf<Int>() }
     val pushTabHistory: (Int) -> Unit =
         remember(tabHistory) {
@@ -344,7 +344,7 @@ internal fun FreeNavHost(
         }
     // 底栏选中色用的序号，与逻辑标签 tabIndex 分开：
     // 手指在底栏上滑动时跟随「手指所在标签区域」立即变化，不用等 settledPage；
-    // 点击底栏 / 返回切页时和 tabIndex 一起提前指向目标页，保持“选中色即时生效”。
+    // 点击底栏 / 返回切页时和 tabIndex 一起提前指向目标页，保持「选中色即时生效」。
     var tabBarIndex by remember { mutableIntStateOf(tabIndex) }
     // 程序化翻页（点击 / 返回 / 底栏区域切换 / 松手落定）的目标页；-1 表示当前没有程序化翻页。
     // 程序化动画跨多页时会经过中间页，这段时间不能被 currentPage 带偏。
@@ -363,14 +363,14 @@ internal fun FreeNavHost(
         }
         snapshotFlow { pagerState.settledPage }.collect { page ->
             // 底栏拖动/落定期间由拖动逻辑统一提交一次历史与 tabIndex；
-            // 这里跳过，免得经过的中间页被记成多次切页。
+            // 这里跳过，避免将经过的中间页记为多次切页。
             if (scrubController.scrubActive) return@collect
             // 点击切页与返回已经在切换那一刻写过 tabIndex；这里只剩「手指滑页」这一种。
             if (page != tabIndex) {
                 pushTabHistory(tabIndex)
                 tabIndex = page
             }
-            // 落定后底栏选中态与当前页对齐（也兜住程序化动画被打断的情况）。
+            // 落定后底栏选中态与当前页对齐（同时覆盖程序化动画被打断的情况）。
             tabBarIndex = page
         }
     }
@@ -419,7 +419,7 @@ internal fun FreeNavHost(
             }
         }
     // 切标签：**先**把 tabIndex 写成目标页（底栏配色、页面状态立刻跟上），再让 pager 播动画。
-    // 之前只在 settledPage 回写，选中色要等整段翻页动画跑完才变，看起来像“更新很慢”。
+    // 之前只在 settledPage 回写，选中色需等整段翻页动画结束才变化，表现为「更新很慢」。
     // recordHistory=false 是返回键路径：那条路自己出栈，不该再记一笔。
     val switchTab: (FreeTab, Boolean) -> Unit =
         remember(pagerScope, pagerState, pushTabHistory, launchPagerAnimation) {
@@ -527,9 +527,6 @@ internal fun FreeNavHost(
         }
     }
 
-    // 控制页的这三个入口指向一级标签：点击等同切标签；压进标签栈会与标签根页重复。
-    val navigateToSystemEnhance: () -> Unit = remember(selectTab) { { selectTab(FreeTab.Enhance) } }
-    val navigateToNotifications: () -> Unit = remember(selectTab) { { selectTab(FreeTab.Notifications) } }
     // 「关于」是首页的二级页：压首页栈，返回即回首页。
     val navigateToAbout: () -> Unit = remember(pushRoute) { { pushRoute(AppRoute.About) } }
     // 「开源许可」压在关于页之上：返回回到关于，再返回回首页。
@@ -545,9 +542,6 @@ internal fun FreeNavHost(
     val navigateToBlacklist: () -> Unit = remember(pushRoute) { { pushRoute(AppRoute.Blacklist) } }
     val navigateToBlacklistPicker: () -> Unit =
         remember(pushRoute) { { pushRoute(AppRoute.BlacklistPicker) } }
-    // 手势是一级标签：从别处点进来等同切标签，压栈会与标签根页重复。
-    val navigateToRadialSettings: () -> Unit =
-        remember(selectTab) { { selectTab(FreeTab.Gesture) } }
     val navigateToRadialShimmer: () -> Unit =
         remember(pushRoute) { { pushRoute(AppRoute.RadialShimmer) } }
     val navigateToRadialSize: () -> Unit =
@@ -555,8 +549,6 @@ internal fun FreeNavHost(
     val navigateToRadialEffect: () -> Unit =
         remember(pushRoute) { { pushRoute(AppRoute.RadialEffect) } }
     val navigateToGesture: () -> Unit = remember(pushRoute) { { pushRoute(AppRoute.ZoomGesture) } }
-    // 小窗是一级标签：从首页点进来等同切标签，压栈会与标签根页重复。
-    val navigateToZoomOptions: () -> Unit = remember(selectTab) { { selectTab(FreeTab.Zoom) } }
     val navigateToZoomLaunchScenes: () -> Unit =
         remember(pushRoute) { { pushRoute(AppRoute.ZoomLaunchScenes) } }
     val navigateToZoomSceneExcluded: () -> Unit =
@@ -585,6 +577,13 @@ internal fun FreeNavHost(
     // 设置页可能以浮窗形式显示，此时生命周期不一定是 RESUMED：状态直接跟随组合收集，
     // 避免界面永远停在初始值。
     val state = stateFlow.collectAsState().value
+    // 诊断开关的独立门禁：仓库只在框架服务可用且必需作用域齐全时接受该开关的写入
+    // （见 diagnosticModeUnlock / canChangeSettings）；缺任一条件时置灰，避免点击被静默丢弃。
+    val verboseLogEditable =
+        state.systemSupported &&
+            state.serviceAvailable &&
+            state.missingScopes.isEmpty() &&
+            !state.isRequestingScope
     val apps = appsFlow.collectAsState().value
     val appsLoading = appsLoadingFlow.collectAsState().value
     val sidebarCatalog = sidebarCatalogFlow.collectAsState().value
@@ -609,13 +608,13 @@ internal fun FreeNavHost(
         switchTab(FreeTab.entries[target], false)
     }
 
-    // 滚动收起：列表往上滚时把悬浮底栏收起来，避免它盖住正在看的那一段内容；
+    // 滚动收起：列表向上滚动时收起悬浮底栏，避免遮挡当前阅读内容；
     // 往回滚或回到列表顶部时再出现。换标签、换页后一律恢复显示，
     // 新页面不继承上一页的滚动状态。
     val tabBarVisibility = remember { FreeTabBarVisibility() }
     LaunchedEffect(tab, route) { tabBarVisibility.show() }
 
-    // 底栏是浮层：内容铺满整屏从它下面穿过，页面自己留出底部空白避免最后一行被盖住。
+    // 底栏是浮层：内容铺满整屏并从其下方穿过，页面自行留出底部空白，避免最后一行被遮挡。
     CompositionLocalProvider(LocalFreeTabBarVisibility provides tabBarVisibility) {
         Box(modifier = Modifier.fillMaxSize()) {
             HorizontalPager(
@@ -625,7 +624,7 @@ internal fun FreeNavHost(
                 beyondViewportPageCount = 1,
             ) { page ->
                 val pageTab = FreeTab.entries[page]
-                // 每个标签各自处理“弹二级页”：条件与它自己的栈绑定，不会误判到别的标签。
+                // 每个标签各自处理「弹二级页」：条件与它自己的栈绑定，不会误判到别的标签。
                 val pageStack = stacks[page]
                 val pageTransition = transitions[page]
                 BackHandler(enabled = page == pagerState.currentPage && pageStack.size > 1) {
@@ -655,20 +654,8 @@ internal fun FreeNavHost(
                                 update = update,
                                 onDismissUpdate = onDismissUpdate,
                                 onModuleEnabledChange = onModuleEnabledChange,
-                                onCornerSidesChange = onCornerSidesChange,
-                                onCornerTriggerRangeChange = onCornerTriggerRangeChange,
-                                onRadialHitRangeChange = onRadialHitRangeChange,
-                                onOutsideTapCloseModeChange = onOutsideTapCloseModeChange,
-                                onHandleSwipeUpToMiniEnabledChange = onHandleSwipeUpToMiniEnabledChange,
-                                onPauseInLandscapeChange = onPauseInLandscapeChange,
-                                onPauseInGameModeChange = onPauseInGameModeChange,
                                 onRequestScopes = onRequestScopes,
-                                onNavigateToPinnedApps = navigateToPinnedApps,
-                                onNavigateToRadialSettings = navigateToRadialSettings,
                                 onNavigateToBlacklist = navigateToBlacklist,
-                                onNavigateToZoomOptions = navigateToZoomOptions,
-                                onNavigateToNotifications = navigateToNotifications,
-                                onNavigateToSystemEnhance = navigateToSystemEnhance,
                                 onNavigateToAbout = navigateToAbout,
                             )
                         AppRoute.About ->
@@ -676,6 +663,7 @@ internal fun FreeNavHost(
                                 update = update,
                                 verboseLogEnabled = state.settings.verboseLogEnabled,
                                 optionsEnabled = state.systemSupported,
+                                verboseLogEditable = verboseLogEditable,
                                 onBack = popBackStack,
                                 onVerboseLogChange = onVerboseLogChange,
                                 onCheckUpdate = onCheckUpdate,
@@ -739,7 +727,7 @@ internal fun FreeNavHost(
                                 onNavigateToPanelHidden = navigateToPanelHidden,
                                 onPanelDataSourceChange = onPanelDataSourceChange,
                                 onDesktopSwipePanelChange = onDesktopSwipePanelChange,
-                                // 贴边浮标整组已从「灵动小窗」搬进本页，回调与路由一并接过来。
+                                // 贴边浮标整组已从「灵动小窗」迁入本页，回调与路由一并接续。
                                 onFloatKeepAliveChange = onFloatKeepAliveChange,
                                 onFloatHandleWhiteBarChange = onFloatHandleWhiteBarChange,
                                 onFloatHandleWhiteBarAlphaChange = onFloatHandleWhiteBarAlphaChange,
@@ -918,6 +906,7 @@ internal fun FreeNavHost(
                                 sidebarCatalog = sidebarCatalog,
                                 clones = clones,
                                 onRefreshCatalog = onRefreshCatalog,
+                                onRefreshClones = onRefreshClones,
                                 onCancelCatalog = onCancelCatalog,
                                 onBack = popBackStack,
                                 onPinnedTargetsChange = onPinnedTargetsChange,

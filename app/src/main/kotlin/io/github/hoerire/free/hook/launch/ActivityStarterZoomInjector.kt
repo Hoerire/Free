@@ -310,11 +310,12 @@ internal class ActivityStarterZoomInjector(
         // 又会反过来取 WM 锁 —— 同一次点击里两边互等，即 12:16 的 system_server
         // pre-watchdog 死锁（各线程 Blocked 15s，system_server 被重启）。
         // 因此只做标记，真正的收起动作丢到主线程下一轮，锁已经全部释放。
-        handler.post { collapseShadeImmediately() }
         preempting.set(true)
         return try {
             val started = startZoomWindow(intent, target)
             if (started) {
+                // 仅在代发成功后收起面板：失败时原启动照常执行，面板保持原样。
+                handler.post { collapseShadeImmediately() }
                 ModuleLog.debug(TAG) { "ZOOM_PREEMPTED_" + target }
             }
             started
@@ -436,7 +437,11 @@ internal class ActivityStarterZoomInjector(
             val started = OplusZoomWindow.start(intent, zoomBundle(), userId(), targetPackage)
             if (!started) ZoomLaunchMoment.clear()
             started
-        }.getOrDefault(false)
+        }.getOrElse {
+            // 启动抛异常同样清除时间戳，避免随后无关布局被误判为新开窗口。
+            ZoomLaunchMoment.clear()
+            false
+        }
 
     private fun zoomBundle(): Bundle =
         ZoomLaunchSpec.bundle(null).apply {
@@ -614,13 +619,13 @@ internal class ActivityStarterZoomInjector(
             ZoomLaunchSpec.SCENE_NOTICE ->
                 settings.zoomLaunchNoticeEffective &&
                     !settings.isZoomSceneExcluded(ZoomScenario.Notice, target)
-            // 拿不到场景（SystemUI 钩子没装等）时退回旧口径：任一开即接管。
+            // 拿不到场景（SystemUI 钩子没装等）时退回旧口径：两条路径独立判定，
+            // 任一开关开启且未被其自身排除表命中即接管，互不连坐。
             else -> {
                 val notice = settings.zoomLaunchNoticeEffective
                 val headsUp = settings.zoomLaunchHeadsUpEffective
-                (notice || headsUp) &&
-                    !(notice && settings.isZoomSceneExcluded(ZoomScenario.Notice, target)) &&
-                    !(headsUp && settings.isZoomSceneExcluded(ZoomScenario.HeadsUp, target))
+                (notice && !settings.isZoomSceneExcluded(ZoomScenario.Notice, target)) ||
+                    (headsUp && !settings.isZoomSceneExcluded(ZoomScenario.HeadsUp, target))
             }
         }
 
@@ -660,13 +665,15 @@ internal class ActivityStarterZoomInjector(
      * 返回命中的场景标识；不满足条件时返回 null，启动交由系统处理。
      *
      * 判定按以下顺序进行，先命中先返回：
-     * 1. 来源标记（SystemUI 写入的通知标记、控制中心磁贴扩展）；
-     * 2. 排除列表与返回识别，两者直接放行；
-     * 3. 通知点击（发起方为 SystemUI 且携带 PendingIntent）；
-     * 4. 文件选择，不改写；
-     * 5. 应用跳转（双方均为第三方的跨包启动；ACTION_VIEW 的链接跳转即使携带 resultTo
+     * 1. 全局搜索与分享流程直接放行；
+     * 2. 总开关、锁屏与前台排除列表闸门；
+     * 3. 统一目标解析与目标 / 发起方排除闸门；
+     * 4. 控制中心（磁贴、快捷入口，统一按解析后的目标判场景排除与系统目标）；
+     * 5. 通知点击（发起方为 SystemUI 且携带 PendingIntent）；
+     * 6. 文件选择，不改写；
+     * 7. 应用跳转（双方均为第三方的跨包启动；ACTION_VIEW 的链接跳转即使携带 resultTo
      *    也由模块接管，其余携带 resultTo 的跨包启动仍让给官方）；
-     * 6. SystemUI 自身发起的其余启动，按磁贴 / 通知栏区分。
+     * 8. SystemUI 自身发起的其余启动，按通知栏 / 横幅区分。
      *
      * system_server 以 MAIN 启动的落点（系统通知、模块管理工具）不再单列场景：
      * 这部分改由系统按全屏处理，模块不参与改写。
@@ -674,7 +681,8 @@ internal class ActivityStarterZoomInjector(
      * 未命中任何分支的来源落到末尾的「无规则」出口，原样放行。
      *
      * 顺序不可随意调整：通知点击与文件选择都携带 resultTo，若排在其后会先被
-     * 应用跳转分支命中；控制中心的判定依赖发起方信息，必须晚于前两者。
+     * 应用跳转分支命中；控制中心分支必须先于通知判定（磁贴长按同样携带
+     * PendingIntent），且晚于目标解析与排除闸门，保证与 preempt 同口径。
      */
     private fun reasonFor(
         intent: Intent,
@@ -719,23 +727,13 @@ internal class ActivityStarterZoomInjector(
             ModuleLog.debug(TAG) { "ZOOM_SKIP_ZOOM_EXCLUDED" }
             return null
         }
-        if (isControlCenterLaunch(intent)) {
-            if (!configuration.snapshot.zoomLaunchControlCenterEffective) {
-                ModuleLog.debug(TAG) { "ZOOM_SKIP_CC_OFF" }
-                return null
-            }
-            // 这条入口在解析 target 之前返回，单独取一次目标包做场景排除。
-            val controlCenterTarget =
-                intent.component?.packageName ?: intent.getPackage() ?: resolveImplicitTarget(intent)
-            if (configuration.snapshot.isZoomSceneExcluded(
-                    ZoomScenario.ControlCenter,
-                    controlCenterTarget,
-                )
-            ) {
-                ModuleLog.debug(TAG) { "ZOOM_SKIP_CC_SCENE_tg" + controlCenterTarget }
-                return null
-            }
-            return "control_center"
+        // 分享流程（SEND / SEND_MULTIPLE / SENDTO / CHOOSER）一律不改写，与 preempt 同口径：
+        // 目标通常是应用的中转页（如 QQ 的 JumpActivity），分享流程依赖它的生命周期；
+        // 开成小窗后，退场时要么被系统收成贴边浮标，要么被收窗关掉，都会导致分享跳转失败。
+        // 与文件选择、授权页同一口径，统一在入口处放行。
+        if (intent.action in SHARE_FLOW_ACTIONS) {
+            ModuleLog.debug(TAG) { "ZOOM_SKIP_SHARE_FLOW_ac" + intent.action }
+            return null
         }
         // 通知点击经 PendingIntent 下发，发起方为 SystemUI。
         //
@@ -777,6 +775,28 @@ internal class ActivityStarterZoomInjector(
             ModuleLog.debug(TAG) { "ZOOM_SKIP_EXCLUDED_CALLER_" + callingPackage }
             return null
         }
+        // 控制中心（磁贴、快捷入口）：统一目标解析与排除闸门之后判定，与 preempt 同口径；
+        // 必须先于通知分支：磁贴长按等入口同样携带 PendingIntent，
+        // 若先按 pi 判，这次启动就会落到「通知中心」开关下，两个开关互相串。
+        if (isControlCenterLaunch(intent)) {
+            if (!configuration.snapshot.zoomLaunchControlCenterEffective) {
+                ModuleLog.debug(TAG) { "ZOOM_SKIP_CC_OFF" }
+                return null
+            }
+            if (target in SKIP_TARGETS_FOR_TILES) {
+                ModuleLog.debug(TAG) { "ZOOM_SKIP_CC_TARGET_tg" + target }
+                return null
+            }
+            if (configuration.snapshot.isZoomSceneExcluded(
+                    ZoomScenario.ControlCenter,
+                    target,
+                )
+            ) {
+                ModuleLog.debug(TAG) { "ZOOM_SKIP_CC_SCENE_tg" + target }
+                return null
+            }
+            return "control_center"
+        }
         // 应用锁放行：系统在 ActivityStarter 之前就拦掉了用户那次启动，解锁成功后由安全
         // 中心拿被拦截的原意图（MAIN + resultTo）把目标重新拉起。它不属于应用互跳，而是
         // 「用户点进来的那次启动」被守卫接手后继续执行，形态必须跟原入口一致——密码页本身
@@ -813,14 +833,6 @@ internal class ActivityStarterZoomInjector(
             return null
         }
 
-        // 分享类意图属于"流程界面"：目标通常是应用的中转页（如 QQ 的 JumpActivity），
-        // 分享流程依赖它的生命周期。把它开成小窗后，退场时要么被系统收成贴边浮标，
-        // 要么被收窗关掉，两条路都会让"点了分享跳不过去"。与文件选择、授权页同一口径，不改写。
-        if (intent.action == "android.intent.action.CHOOSER") {
-            ModuleLog.debug(TAG) { "ZOOM_SKIPPED_SHARE_CHOOSER" }
-            return null
-        }
-
         // SDK 回传页：应用之间的「结果回传 / 登录回调」拉起的是对方包里的 Entry/Auth
         // Activity，Intent **不带 action**（例如 QQ → B站 com.tencent.tauth.AuthActivity、
         // QQ → 微信 com.tencent.mm.plugin.base.stub.WXEntryActivity）。这类页面存活极短，
@@ -831,7 +843,7 @@ internal class ActivityStarterZoomInjector(
         // 无 action 的跨应用启动必然是「跳到对方某个具体页面」，不是用户主动打开另一个应用。
         //
         // 判据必须同时满足「目标是用户上一个所在的应用」：微信/QQ 的分享入口
-        // （WXEntryActivity 等）同样是空 action，只按 action 判会把主动分享也吞掉。
+        // （WXEntryActivity 等）同样为空 action；仅按 action 判断会将主动分享一并误判。
         if (callingPackage != null &&
             intent.action.isNullOrEmpty() &&
             target == environment?.previousForeground() &&
@@ -905,7 +917,7 @@ internal class ActivityStarterZoomInjector(
         // 排除通知点击：记录按包名保留，该应用从控制中心启动过一次后，
         // 点它的通知同样会命中，通知中心点击被算成控制中心启动、跟着另一个开关走。
         if (pendingIntent == null && fromControlCenter(target)) {
-            // 与控制中心磁贴同一个开关：用户视角它们都是「控制中心里打开应用」。
+            // 与控制中心磁贴共用同一开关：从用户视角二者均为「在控制中心打开应用」。
             if (!configuration.snapshot.zoomLaunchControlCenterEffective) {
                 ModuleLog.debug(TAG) { "ZOOM_SKIP_CC_APP_OFF_tg" + target }
                 return null

@@ -14,8 +14,8 @@ import java.util.Locale
  * 只在媒体存储进程（com.android.providers.media.module）里启动：该进程拥有 Android/data
  * 访问权限，由调用方传入各用户公共保存目录与私有下载目录（Download、Documents、
  * QQ/微信手动保存、QQ 文件接收目录等）；SystemUI 不再启动本监听，只接收广播渲染气泡。
- * 不递归整个根目录，也不碰 DCIM、Pictures 下的各类应用缓存目录；过滤隐藏文件、临时文件
- * 后缀和常见缓存子目录，并把短时间内的多文件写入合并成一颗气泡。
+ * 不递归整个根目录，也不监听 DCIM、Pictures 下的各类应用缓存目录；过滤隐藏文件、临时文件
+ * 后缀和常见缓存子目录，并把短时间内的多次文件写入合并为一条气泡。
  */
 internal class FileSaveWatcher(
     private val isEnabled: () -> Boolean,
@@ -117,9 +117,9 @@ internal class FileSaveWatcher(
             scheduleStartRetry()
             return
         }
-        // 现在监听的是整个存储根目录，FUSE 刚重启时「根目录在、子目录列不出来」，
-        // 那样只会挂上根目录一个 observer 就误判 READY，后续目录全漏。按能否列出
-        // 子项判定是否真的就绪。
+        // 当前监听整个存储根目录：FUSE 刚重启时可能出现「根目录存在、子目录无法列出」，
+        // 此时只会挂上根目录一个 observer 并误判 READY，后续目录全部遗漏。按能否列出
+        // 子项判定是否真正就绪。
         if (runCatching { root.listFiles() }.getOrNull().isNullOrEmpty()) {
             started = false
             ModuleLog.warn("FILE_SAVE_WATCHER_RETRY_" + (startRetryAttempts + 1), null)
@@ -206,10 +206,10 @@ internal class FileSaveWatcher(
         if (isIgnoredPath(child.absolutePath)) return
         if (event and (FileObserver.CLOSE_WRITE or FileObserver.MOVED_TO) != 0) {
             ModuleLog.info("FILE_SAVE_EVENT_" + event + "_" + child.name)
-            // 一次操作写入多个文件（例如批量导出）只弹最新一颗，避免连续刷屏。
+            // 一次操作写入多个文件（例如批量导出）时只弹最新一条，避免连续弹出。
             markPending(child)
         } else if (pendingFile?.absolutePath == child.absolutePath) {
-            // 文件还在继续写：重置静默计时，等写完后稳定下来再弹。
+            // 文件仍在写入：重置静默计时，待写入完成并稳定后再弹出。
             markPending(child)
         }
     }
@@ -219,7 +219,7 @@ internal class FileSaveWatcher(
         return name.lowercase(Locale.ROOT) !in IGNORED_DIR_NAMES
     }
 
-    /** 截图、录屏、相机照片、缩略图不算「保存文件」，不该弹气泡。 */
+    /** 截图、录屏、相机照片、缩略图不属于「保存文件」，不弹出气泡。 */
     private fun isIgnoredPath(path: String): Boolean {
         val lower = path.lowercase(Locale.ROOT)
         return IGNORED_PATHS.any { lower.contains(it) }

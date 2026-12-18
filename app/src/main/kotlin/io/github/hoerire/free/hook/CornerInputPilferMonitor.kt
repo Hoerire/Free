@@ -1,5 +1,6 @@
 package io.github.hoerire.free.hook
 
+import android.app.ActivityManager
 import android.content.Context
 import android.hardware.display.DisplayManager
 import android.os.HandlerThread
@@ -19,12 +20,12 @@ import io.github.hoerire.free.gesture.CornerTriggerRegion
 /**
  * 角区“抢流”监听者：用 InputMonitor 替代 SystemUI SPY 窗口方案。
  *
- * SPY 窗口方案在底角放两个 294×294 的可触摸窗口，靠 `pilferPointers` 抢流；
- * 这些窗口会盖住应用底部的按钮（语音、加号），而 `INPUT_FEATURE_SPY` 在 ColorOS 上
- * 也无法做到“只旁听不消费”，点按会被窗口吃掉。
+ * SPY 窗口方案在底角放置两个 294×294 的可触摸窗口，通过 `pilferPointers` 抢流；
+ * 这些窗口会覆盖应用底部按钮（语音、加号），且 `INPUT_FEATURE_SPY` 在 ColorOS 上
+ * 无法做到“只旁听不消费”，点按会被窗口接收。
  *
- * InputMonitor 不需要窗口：它收到所有触摸的副本、不消费事件，点击照常落到应用；
- * 只在位移超过 [PILFER_SLOP_DP]（确认是滑动）时调 `pilferPointers`，把流抢过来，
+ * InputMonitor 不需要窗口：接收所有触摸的副本且不消费事件，点击照常落到应用；
+ * 仅在位移超过 [PILFER_SLOP_DP]（确认为滑动）时调用 `pilferPointers` 夺取事件流，
  * 从而保留“滑动不穿透到下层应用”的能力。
  *
  * 需要 `android.permission.MONITOR_INPUT`（SystemUI 已授予）。
@@ -35,6 +36,9 @@ internal class CornerInputPilferMonitor(private val configuration: ProcessConfig
     }
 
     @Volatile private var settings = ModuleSettingsSnapshot(enabled = false)
+    private var gate: CornerGestureGate? = null
+    private var foregroundPackageCache: String? = null
+    private var foregroundPackageReadAt = 0L
     private var monitor: Any? = null
     private var pilferMethod: java.lang.reflect.Method? = null
     private var receiver: InputEventReceiver? = null
@@ -56,11 +60,18 @@ internal class CornerInputPilferMonitor(private val configuration: ProcessConfig
     fun start(context: Context) {
         appContext = context.applicationContext ?: context
         environmentState.start(context)
-        // 设置一变就换快照：关掉「启用交互」必须**立刻**停止抢流。
-        // 只在 environmentState 变化（锁屏/横竖屏/游戏模式）时刷新，会让开关失效：
-        // 哨兵仍拿着旧快照继续吞底角触摸。
+        // 设置变更即更换快照：关闭「启用交互」必须**立即**停止抢流。
+        // 若仅在 environmentState 变化（锁屏/横竖屏/游戏模式）时刷新，开关将失效：
+        // 哨兵仍持有旧快照并继续拦截底角触摸。
         settings = configuration.snapshot
         configuration.observe { next -> settings = next }
+        gate =
+            CornerGestureGate(
+                configuration = configuration,
+                environment = environmentState,
+                foregroundPackage = { foregroundPackage() },
+                keyboardVisible = { ImeWindowVisibility.isVisible(appContext) },
+            )
 
         val global =
             runCatching {
@@ -107,6 +118,25 @@ internal class CornerInputPilferMonitor(private val configuration: ProcessConfig
         ModuleLog.info("CORNER_MONITOR_STARTED")
     }
 
+    /** SystemUI 进程取当前前台包名（带短缓存，避免每次 DOWN 都过 binder）。 */
+    @Suppress("DEPRECATION")
+    private fun foregroundPackage(): String? {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (foregroundPackageReadAt != 0L && now - foregroundPackageReadAt < FOREGROUND_CACHE_MS) {
+            return foregroundPackageCache
+        }
+        foregroundPackageReadAt = now
+        foregroundPackageCache =
+            runCatching {
+                appContext?.getSystemService(ActivityManager::class.java)
+                    ?.getRunningTasks(1)
+                    ?.firstOrNull()
+                    ?.topActivity
+                    ?.packageName
+            }.getOrNull()
+        return foregroundPackageCache
+    }
+
     /** 诊断：这次 DOWN 为什么没被接管。限频，避免每次触摸刷一行。 */
     private fun skip(reason: String) {
         val now = android.os.SystemClock.uptimeMillis()
@@ -118,11 +148,11 @@ internal class CornerInputPilferMonitor(private val configuration: ProcessConfig
     /**
      * 当前显示的尺寸与密度。
      *
-     * 角区判定全部用 dp × density 换算，因此不能假定某一块屏幕的分辨率：
+     * 角区判定全部按 dp × density 换算，因此不能假定屏幕分辨率固定：
      *   - 优先取默认显示屏的真实尺寸（含状态栏/导航条）；
-     *   - 取不到退回本进程资源，再退回系统资源。
-     * `Resources.getSystem()` 是系统默认配置，与实际显示可能不一致（分辨率、密度都可能
-     * 是另一套），单独拿它算半径会把 DOWN 判成"不在角区"，表现为抢不到流、选格时漏到下层。
+     *   - 取不到时退回本进程资源，再退回系统资源。
+     * `Resources.getSystem()` 为系统默认配置，与实际显示可能不一致（分辨率、密度可能
+     * 不同）；单独用它计算半径会把 DOWN 判定为"不在角区"，表现为无法抢流、选格时漏到下层。
      */
     private fun displayMetrics(): DisplayMetrics {
         val fallback =
@@ -138,7 +168,7 @@ internal class CornerInputPilferMonitor(private val configuration: ProcessConfig
 
     private fun handle(event: MotionEvent) {
         if (!event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) return
-        // 每条手势只在 DOWN 取一次显示参数：别让 getRealMetrics 跟着每个 MOVE 走。
+        // 每条手势仅在 DOWN 时取一次显示参数，避免 getRealMetrics 随每个 MOVE 调用。
         val metrics =
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
                 displayMetrics().also { gestureMetrics = it }
@@ -151,7 +181,7 @@ internal class CornerInputPilferMonitor(private val configuration: ProcessConfig
                 tracking = false
                 pilfered = false
                 side = null
-                // 关掉「启用交互」等于整套路手势关掉：连抢流都不做，事件原样留给系统。
+                // 关闭「启用交互」等同关闭整套手势：不再抢流，事件原样留给系统。
                 if (!settings.cornerInteractionActive || event.pointerCount != 1) {
                     skip("inactive")
                     return
@@ -173,7 +203,7 @@ internal class CornerInputPilferMonitor(private val configuration: ProcessConfig
                         skip("region")
                         return
                     }
-                if (!environmentState.isGestureAllowed(refreshKeyguard = true)) {
+                if (gate?.isAllowed(settings) != true) {
                     skip("env")
                     return
                 }
@@ -190,7 +220,7 @@ internal class CornerInputPilferMonitor(private val configuration: ProcessConfig
             }
 
             MotionEvent.ACTION_MOVE -> {
-                // 手势进行中被关掉「启用交互」也要立刻停手，不能再抢一次。
+                // 手势进行中关闭「启用交互」亦须立即停止，不得再次抢流。
                 if (!settings.cornerInteractionActive) {
                     tracking = false
                     pilfered = false
@@ -199,7 +229,7 @@ internal class CornerInputPilferMonitor(private val configuration: ProcessConfig
                 if (!tracking || pilfered) return
                 val dx = event.rawX - downX
                 val dy = event.rawY - downY
-                // 纯垂直上滑是系统手势（回桌面 / 最近任务），不能抢：
+                // 纯垂直上滑属系统手势（回桌面 / 最近任务），不得抢流：
                 // 判据与 CornerGestureEngine 的 VERTICAL_UPWARD_RATIO 一致。
                 val activeSide = side
                 if (activeSide != null) {
@@ -210,9 +240,9 @@ internal class CornerInputPilferMonitor(private val configuration: ProcessConfig
                         ModuleLog.info("CORNER_PILFER_SKIP_VERTICAL")
                         return
                     }
-                    // 几乎纯水平的内向拖动（视频进度条、横向滑动的列表）不是角区手势，
-                    // 不能抢流；只让这一帧、不放弃整条手势，手指转成斜向时仍会正常抢。
-                    // 比例与 CornerGestureEngine.MIN_UPWARD_RATIO 共用，避免两处分叉造成穿透。
+                    // 几乎纯水平的内向拖动（视频进度条、横向滑动列表）不是角区手势，
+                    // 不得抢流；仅放行这一帧，不放弃整条手势，手指转为斜向时仍会正常抢流。
+                    // 该比例与 CornerGestureEngine.MIN_UPWARD_RATIO 共用，避免两处取值分叉造成穿透。
                     if (upward < inward * CornerGestureEngine.MIN_UPWARD_RATIO) {
                         skip("horizontal")
                         return
@@ -245,9 +275,9 @@ internal class CornerInputPilferMonitor(private val configuration: ProcessConfig
         /**
          * 位移到这个量就抢流。
          *
-         * 取 3dp 时仍有概率漏到下层应用：抢流要过一轮 InputDispatcher 才生效，
-         * 手指快的时候这几帧已经让应用越过自己的 touchSlop（约 8dp）开始滚动。
-         * 1.5dp 把这段窗口压掉一半；点按（几乎不位移）仍然放行。
+         * 取 3dp 时仍可能漏到下层应用：抢流需经一轮 InputDispatcher 才生效，
+         * 手指较快时这几帧内应用已越过自身 touchSlop（约 8dp）开始滚动。
+         * 1.5dp 将该窗口缩短一半；点按（位移极小）仍然放行。
          */
         const val PILFER_SLOP_DP = 1.5f
 
@@ -256,5 +286,8 @@ internal class CornerInputPilferMonitor(private val configuration: ProcessConfig
 
         /** DOWN 被跳过的诊断日志限频。 */
         const val SKIP_LOG_INTERVAL_MS = 2_000L
+
+        /** 前台包名缓存时长：黑名单判定只在 DOWN 时读取一次，不需要每帧过 binder。 */
+        const val FOREGROUND_CACHE_MS = 300L
     }
 }

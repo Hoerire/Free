@@ -25,7 +25,7 @@ internal class SystemServerHookInstaller(
         runCatching { MtPathLaunchRelay().install() }
             .onFailure { ModuleLog.warn("MT_PATH_RELAY_INSTALL_FAILED", it) }
         OutsideTapCloseHookInstaller(module, configuration, environment).install(classLoader)
-        // 长按静音的回收：任务被划掉/被杀/被系统清理时，把该应用的音量放回去。
+        // 长按静音的回收：任务被划掉/被杀/被系统清理时，恢复该应用的音量。
         WindowMuteHook(module).install(classLoader)
         floatKeepAlive.install(classLoader)
         // 横屏小窗位置：只改系统算出来的落点，不动尺寸与动画。
@@ -50,11 +50,11 @@ internal class SystemServerHookInstaller(
             environment,
         ).install(classLoader)
         UahInputSuppressor(module, configuration, environment).install(classLoader)
-        // 不再挖角（updateInvalidRegion）：挖角区在应用之间经常"漏"出手势，
-        // 表现为穿透到下层应用。角区触摸改由 SystemUI 的受信任 SPY 热区吞下。
+        // 挖角（updateInvalidRegion）已移除：挖角区在应用之间经常"漏"出手势，
+        // 表现为穿透到下层应用。角区触摸改由 SystemUI 的受信任 SPY 热区拦截。
 
         CenterZoomWindowHook(module, configuration).install(classLoader)
-        // 气泡窗口的方形命中区裁成可见圆形：否则气泡「附近」的点击被吃掉。
+        // 气泡窗口的方形命中区裁成可见圆形：否则气泡「附近」的点击会被窗口接收。
         runCatching { BubbleTouchRegionHook(module).install(classLoader) }
             .onFailure { ModuleLog.warn("SYSTEMUI_BUBBLE_TOUCH_REGION_FAILED", it) }
         // 系统相关：小窗拖到左右边缘变全屏（放开系统本来就有的侧边缩放与最大化判定）。
@@ -63,8 +63,8 @@ internal class SystemServerHookInstaller(
         FloatHandleWhiteBarHook(module, configuration).install(classLoader)
         // 内容拖拽：给名单里的应用补通用拖拽白名单（名单为空即关，只改「能不能拖」）。
         DragUnlockHookInstaller(module, configuration, environment).install(classLoader)
-        // 系统 Home 手势的指针监听器不认挖角，也不受抢流影响，单独在入口吞掉角区按下。
-        SystemGestureSuppressor(module, configuration).install(classLoader)
+        // 系统 Home 手势的指针监听器不识别挖角，也不受抢流影响，单独在其入口拦截角区按下。
+        SystemGestureSuppressor(module, configuration, environment).install(classLoader)
 
         // 剪贴板即时建议：实际写剪贴板的进程才能读到内容（Android 10+ 焦点限制）。
         ClipboardSuggestionHook(
@@ -75,7 +75,7 @@ internal class SystemServerHookInstaller(
             },
             logger = { priority, code, throwable -> ModuleLog.forward(priority, code, throwable) },
         ).install(classLoader)
-        // 常亮建议：屏幕进入半暗阶段时把状态写给 SystemUI（气泡由它弹）。
+        // 常亮建议：屏幕进入半暗阶段时向 SystemUI 写入状态（气泡由其弹出）。
         // 工具区统一启动：厂商自启动管理只放行带工具启动 token 的 Intent（并保留翻译 action 旧口径）。
         ToolStartupGateHook(module) { priority, code, throwable ->
             ModuleLog.forward(priority, code, throwable)
@@ -92,7 +92,7 @@ internal class SystemServerHookInstaller(
         autoDock.install(classLoader)
         installForegroundObserver(classLoader)
         try {
-            // 厂商初始化入口只能靠反射找；找不到就按系统原本的启动流程继续。
+            // 厂商初始化入口只能通过反射查找；找不到则按系统原有启动流程继续。
             @SuppressLint("PrivateApi")
             val flexibleTaskClass = classLoader.loadClass(FLEXIBLE_TASK_CONTROLLER_CLASS)
             val readyMethod = flexibleTaskClass.getDeclaredMethod("systemReady", Boolean::class.javaPrimitiveType)
@@ -135,38 +135,47 @@ internal class SystemServerHookInstaller(
     /**
      * system_server 自己的设置广播接收器。
      *
-     * 此前只有 [ColorOsFreeformCoordinator] 注册了一个，而它要等 flexible_task_controller 就绪才建，
-     * 那之前（以及该 hook 在部分系统上装不上时）本进程完全收不到推送，所有开关只能靠
-     * 各自的兜底重读——而兜底重读拿到的是旧值，等于「改了要重启系统框架才生效」。
+     * 此前仅 [ColorOsFreeformCoordinator] 注册了一个，且需等 flexible_task_controller 就绪才创建；
+     * 在此之前（以及该 hook 在部分系统上无法安装时）本进程完全收不到推送，各开关只能依赖
+     * 各自的兜底重读，而兜底重读得到的是旧值，等同于「修改后需重启系统框架才生效」。
      *
-     * system_server 早期没有现成 Context，`ActivityThread.getSystemContext()` 要到
-     * ActivityThread.systemMain 之后才有，因此这里轮询等待，拿到就注册一次。
+     * system_server 早期没有现成 Context，`ActivityThread.getSystemContext()` 须在
+     * ActivityThread.systemMain 之后可用；因此此处轮询等待，取得后注册一次。
+     * 首轮 30 秒内仍未就绪时不放弃：改为指数退避持续重试，避免开机较慢时开关同步
+     * 永久停留在启动快照。
      */
     private fun installSettingsObserver() {
         if (!settingsObserverStarted.compareAndSet(false, true)) return
         Thread {
             repeat(SETTINGS_RECEIVER_TRIES) { attempt ->
-                val context = OemReflection.systemContext()
-                if (context != null) {
-                    // 统一入口：幂等 + 校验发送方 UID + 注册成功后补读一次磁盘。
-                    SettingsPushRegistrar.install(context, configuration, "SYSTEM")
-                    // 环境闸门（前台包名、锁屏、游戏模式）原本要等 flexible 控制器就绪才启动，
-                    // 那之前 running=false、locked 恒真，所有小窗/手势场景即使开关打开也不生效。
-                    // 这里拿到 Context 就先把它跑起来（ModuleEnvironmentState 自己幂等）。
-                    runCatching {
-                        android.os.Handler(android.os.Looper.getMainLooper()).post {
-                            runCatching { environment.start(context) }
-                        }
-                    }
-                    if (SettingsPushRegistrar.isRegistered) return@Thread
-                }
-                if (attempt == SETTINGS_RECEIVER_TRIES - 1) {
-                    ModuleLog.warn("SYSTEM_SETTINGS_OBSERVER_FAILED", null)
-                    return@Thread
-                }
+                if (tryInstallSettingsObserver()) return@Thread
+                if (attempt == SETTINGS_RECEIVER_TRIES - 1) return@repeat
                 runCatching { Thread.sleep(SETTINGS_RECEIVER_INTERVAL_MS) }
             }
+            ModuleLog.warn("SYSTEM_SETTINGS_OBSERVER_FAILED", null)
+            var backoffMs = SETTINGS_RECEIVER_RETRY_MIN_INTERVAL_MS
+            while (true) {
+                runCatching { Thread.sleep(backoffMs) }
+                if (tryInstallSettingsObserver()) return@Thread
+                backoffMs = (backoffMs * 2).coerceAtMost(SETTINGS_RECEIVER_RETRY_MAX_INTERVAL_MS)
+            }
         }.apply { isDaemon = true }.start()
+    }
+
+    /** 尝试安装一次设置广播接收器，已注册返回 true。 */
+    private fun tryInstallSettingsObserver(): Boolean {
+        val context = OemReflection.systemContext() ?: return false
+        // 统一入口：幂等 + 校验发送方 UID + 注册成功后补读一次磁盘。
+        SettingsPushRegistrar.install(context, configuration, "SYSTEM")
+        // 环境闸门（前台包名、锁屏、游戏模式）原本须等 flexible 控制器就绪才启动；
+        // 此前 running=false、locked 恒真，所有小窗/手势场景即使开关开启也不生效。
+        // 此处取得 Context 后即启动（ModuleEnvironmentState 自身幂等）。
+        runCatching {
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                runCatching { environment.start(context) }
+            }
+        }
+        return SettingsPushRegistrar.isRegistered
     }
 
     private fun installForegroundObserver(classLoader: ClassLoader) {
@@ -211,9 +220,11 @@ internal class SystemServerHookInstaller(
     private companion object {
         const val ACTIVITY_TASK_MANAGER_CLASS = "com.android.server.wm.ActivityTaskManagerService"
 
-        /** 设置广播接收器：看着 ActivityThread 转起来，最多等 30 秒。 */
+        /** 设置广播接收器：首轮快速轮询最多等待 30 秒，超时后转为指数退避持续重试。 */
         const val SETTINGS_RECEIVER_TRIES = 60
         const val SETTINGS_RECEIVER_INTERVAL_MS = 500L
+        const val SETTINGS_RECEIVER_RETRY_MIN_INTERVAL_MS = 2_000L
+        const val SETTINGS_RECEIVER_RETRY_MAX_INTERVAL_MS = 15_000L
         const val FLEXIBLE_TASK_CONTROLLER_CLASS = OemClasses.FLEXIBLE_TASK_CONTROLLER
     }
 }

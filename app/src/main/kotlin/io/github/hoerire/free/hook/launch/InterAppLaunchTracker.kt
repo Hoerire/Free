@@ -6,11 +6,11 @@ import io.github.hoerire.free.log.ModuleLog
 /**
  * 跨应用跳转关系记录。
  *
- * 应用之间互相打开时，模块以自由浮窗呈现目标应用；用户在目标应用内完成操作后，
- * 通常由目标应用重新唤起发起方。这一次唤起的特征与主动跳转完全相同（跨包、携带
- * resultTo），若不加区分会把发起方也送入浮窗。
+ * 应用互相打开时，模块以自由浮窗呈现目标应用；用户在目标应用内完成操作后，
+ * 通常由目标应用重新唤起发起方。该次唤起的特征与主动跳转完全相同（跨包、携带
+ * resultTo），不加区分则发起方也会被送入浮窗。
  *
- * 这里只保留最近一次跳转的发起方与目标，用于识别原路返回；关闭浮窗交由系统提供的
+ * 此处仅保留最近一次跳转的发起方与目标，用于识别原路返回；关闭浮窗交由系统
  * 返回入口处理，模块不介入。
  */
 internal class InterAppLaunchTracker {
@@ -34,13 +34,13 @@ internal class InterAppLaunchTracker {
     /**
      * 当前启动是否为上一次跳转的原路返回。
      *
-     * 命中后即清除记录，避免后续同方向启动被反复当作返回。
+     * 命中后立即清除记录，防止后续同方向启动被重复判定为返回。
      * 超过 [PENDING_TTL_MS] 未出现返回则自动失效。
      */
     fun consumeIfReturning(callingPackage: String?, targetPackage: String): Boolean {
         val timestamp = SystemClock.uptimeMillis()
-        // 同一次启动会分别经过 execute 与 executeRequest 两次判定，
-        // 命中后在一段窗口内持续返回 true，避免第二次回调被当成新的跳转。
+        // 同一次启动分别经过 execute 与 executeRequest 两次判定；
+        // 命中后在该窗口内持续返回 true，避免第二次回调被当作新的跳转。
         if (timestamp < returnUntil &&
             callingPackage == returnTarget &&
             targetPackage == returnCaller

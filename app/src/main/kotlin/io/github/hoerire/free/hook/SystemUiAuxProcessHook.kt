@@ -18,13 +18,13 @@ import io.github.libxposed.api.XposedModule
 /**
  * SystemUI 辅助进程的兜底重启桥。
  *
- * 模块更新后 SystemUI / 桌面主进程可能仍运行旧版模块（没有 ScopeRestartHook）。
+ * 模块更新后，SystemUI / 桌面主进程可能仍运行旧版模块（无 ScopeRestartHook）。
  * 模块应用启动 SystemUI 导出的辅助 Activity（运行在 SystemUI 独立子进程）会拉起新进程，
  * LSPosed 在其中加载当前安装的新版模块；本 hook 在 onCreate 识别模块应用发来的辅助 Intent：
  * - SystemUI 模式：以同 UID 向 SystemUI 自带的 SysuiRestartReceiver 发广播，结束 SystemUI 主进程；
  * - 桌面模式：以同 UID 的 MANAGE_ACTIVITY_TASKS 权限调用 ActivityManager.stopPackageForUser
  *   直接停止桌面进程，由系统/SystemUI 绑定自动拉起新桌面进程并注入新版模块。
- * 只接受模块应用（Activity.getLaunchedFromPackage）触发；系统框架（system_server）完全不涉及。
+ * 仅接受模块应用（Activity.getLaunchedFromPackage）触发；不涉及系统框架（system_server）。
  */
 internal class SystemUiAuxProcessHook(
     private val module: XposedModule,
@@ -82,7 +82,7 @@ internal class SystemUiAuxProcessHook(
         }
         if (!targetPackage.isNullOrBlank()) {
             val restarted = restartLauncher(activity, targetPackage)
-            // 无论成功失败都结束辅助 Activity，避免把辅助页面露给用户。
+            // 无论成功与否均结束辅助 Activity，避免辅助页面暴露给用户。
             runCatching { activity.finish() }
             scheduleExit(if (restarted) LAUNCHER_HELPER_EXIT_MS else HELPER_FAIL_EXIT_MS)
             return

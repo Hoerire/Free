@@ -285,11 +285,11 @@ internal class NotificationPreviewView(
     private fun updateRestingPlacement() {
         val placement = resolvePlacement(lastBubbleBounds)
         visibility = if (placement == null) View.INVISIBLE else View.VISIBLE
-        // 没有落点时窗口仍挂着（等下一次锚点刷新），但透明窗口不能继续吃触摸：
-        // 否则气泡「附近」看起来点不动，实际是被这张看不见的卡片截走了。
+        // 没有落点时窗口仍挂着（等下一次锚点刷新），但透明窗口不能继续接收触摸：
+        // 否则点击气泡「附近」会失效，实际是被这张不可见的卡片拦截。
         applyTouchable(placement != null)
         if (placement == null) {
-            // 暂时没有可用落点时不要留下永不收回的隐形卡片。
+            // 无可用落点时不得留下永不收回的隐形卡片。
             scheduleDwell()
             return
         }
@@ -529,8 +529,8 @@ internal class NotificationPreviewView(
         if (width > dp(24f) && height > dp(20f)) {
             val inset = dp(1.05f).toFloat()
             val radius = Math.max(1f, currentCornerRadius - inset)
-            // 一条克制的玻璃边缘反光，替代过去彼此分离的
-            // 红/青描边与远处那层白色高光。
+            // 一条玻璃边缘反光，替代此前彼此分离的
+            // 红/青描边与远处的白色高光。
             canvas.drawRoundRect(
                 inset, inset, width - inset,
                 height - inset, radius, radius, glassEdgePaint,

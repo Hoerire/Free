@@ -21,7 +21,7 @@ import io.github.hoerire.free.platform.coloros.OplusZoomWindow
  * 分身的关键不是「用包名启动」，而是让这次启动带上 ColorOS 多应用的两个内部标记：
  * `oplus.intent.extra.cached_userId`（钉住实例）和 `OPLUS_FLAG_MULTI_APP_SKIP_CHOOSER`
  *（不要弹「选择打开的应用」）。只调 `LauncherApps.startMainActivity` 会正常打开，
- * 但系统仍会先弹分身选择器——用户点气泡时看到三个微信就是这个原因。
+ * 但系统仍会先弹出分身选择器——用户点击气泡时出现三个微信即由此产生。
  *
  * 顺序：先在该用户的上下文里显式 startActivity（带标记，保留通知深链），
  * 失败才退回 LauncherApps，最后才用 contentIntent 兜底。
@@ -307,7 +307,7 @@ internal class BubbleLauncher(
 
     /**
      * ColorOS 多应用提示：把这次启动钉在通知所属实例上，并跳过「选择打开的应用」。
-     * 两个标识都是 OPPO 内部字段，失败就算了。
+     * 两个标识都是 OPPO 内部字段，失败即忽略。
      */
     private fun applyMultiAppHint(intent: Intent, userId: Int) {
         runCatching { intent.putExtra(MULTI_APP_CACHED_USER_ID_EXTRA, userId) }

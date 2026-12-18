@@ -41,10 +41,10 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
     /**
      * 工具区统一启动抓取（侧边栏进程）。
      *
-     * 截住工具 handle() 发出的所有 Context 启动调用（Activity / 前台服务 / 普通服务），
-     * 把原始 Intent 交给 system_server 的 [ToolLaunchDispatcher] 统一补丁、代发；
-     * 不再按工具类名或 alias 维护白名单。AppPlatformUtils.m(Intent) 在侧边栏进程里
-     * 走的是 Epona/OplusActivityManager（不经过 ContextImpl），单独挂同一个转发。
+     * 拦截工具 handle() 发出的所有 Context 启动调用（Activity / 前台服务 / 普通服务），
+     * 将原始 Intent 交给 system_server 的 [ToolLaunchDispatcher] 统一打补丁并代发；
+     * 不再按工具类名或 alias 维护白名单。AppPlatformUtils.m(Intent) 在侧边栏进程内
+     * 走 Epona/OplusActivityManager（不经过 ContextImpl），单独挂载同一转发。
      *
      * 只处理包名为侧边栏的 Context、排除自引用和中继自身；无可用 Context 或发送失败时
      * 全部 proceed 原厂路径。模块关闭时完全不接管。
@@ -251,7 +251,7 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
         return resolved?.apply { isAccessible = true }
     }
 
-    /** 诊断用：把类的全部方法名列出来（截断到 700 字符），方便按新 ROM 补适配。 */
+    /** 诊断用：列出类的全部方法名（截断至 700 字符），便于针对新 ROM 补充适配。 */
     private fun panelMethodSummary(panelType: Class<*>): String =
         panelType.declaredMethods
             .joinToString(";") { m ->
@@ -306,8 +306,8 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
                     runCatching { loader.loadClass(panelClassName(descriptor)!!) }.getOrNull()
                 }
             // 状态回调候选只来自 PanelAutoMap 的结构解析（mainPanel.stateCandidates）。
-            // 新 ROM 可能把这个状态回调改名/改签名；解析不到就跳过这一条 hook 并告警，
-            // 不再按旧类名后缀扫描兜底。其余 hook（绑定、更多面板、启动等）照常装。
+            // 新 ROM 可能对该状态回调改名或改签名；解析不到即跳过此条 hook 并告警，
+            // 不再按旧类名后缀扫描兜底。其余 hook（绑定、更多面板、启动等）照常安装。
             val stateCandidates = panelMap?.mainPanel?.stateCandidates.orEmpty()
             val stateMethod =
                 if (panelType != null && stateType != null) {
@@ -330,11 +330,11 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
                     val boundService = hookCall.thisObject as? Service
                     rememberContext(boundService)
                     val boundIntent = hookCall.getArg(0) as? Intent
-                    // 第一次被本模块的 action 绑定时补齐设置通道：install() 时
-                    // ActivityThread.currentApplication() 常为 null，拿不到 Context。
-                    // 必须放在「启用交互」判断之前：侧边栏可能在模块关闭时启动，之后用户
-                    // 再打开模块时只能靠这条广播把快照更新过来；否则进程会一直停在关闭
-                    // 状态，原生面板通道不会接上，只能退回内建面板。
+                    // 首次被本模块 action 绑定时补齐设置通道：install() 时
+                    // ActivityThread.currentApplication() 常为 null，无法取得 Context。
+                    // 必须放在「启用交互」判断之前：侧边栏可能在模块关闭时启动，此后用户
+                    // 再启用模块时只能依靠该广播更新快照；否则进程会一直停留在关闭
+                    // 状态，原生面板通道无法接入，只能退回内建面板。
                     if (boundService != null &&
                         boundIntent?.action == ColorOsSidebarTarget.BIND_ACTION
                     ) {
@@ -343,14 +343,14 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
                     // 模块停用：侧边栏按原厂逻辑走，完全不接管面板与目录。
                     // 底角开关不再参与：返回手势（含桌面支持）打开的面板同样要这份原生桥。
                     if (!configuration.snapshot.morePanelBridgeActive) return@intercept proceeded
-                    // 只保留「更多」面板的原生桥。目录读取已经改成各进程自己直读侧边栏 APK，
-                    // 不再需要向侧边栏进程要数据，也没有任何跨进程目录通道。
+                    // 仅保留「更多」面板的原生桥。目录读取已改为各进程自行直读侧边栏 APK，
+                    // 不再向侧边栏进程请求数据，也不存在跨进程目录通道。
                     if (boundService != null && boundIntent?.action == ColorOsSidebarTarget.BIND_ACTION) {
                         if (endpoint == null) {
                             val peerUid = ColorOsSidebarTarget.supportedUid(boundService)
                             if (peerUid == Process.myUid()) {
-                                // 「更多」面板的列表改写（面板过滤、最近去重）要读模块设置；
-                                // 注入本进程同一份快照，改设置后广播会重读，不必重开面板。
+                                // 「更多」面板的列表改写（面板过滤、最近去重）需读取模块设置；
+                                // 注入本进程同一份快照，修改设置后广播会重读，无需重开面板。
                                 io.github.hoerire.free.platform.coloros.FavoriteGroupInjector
                                     .bindSettings { configuration.snapshot }
                                 endpoint = ColorOsAllAppsEndpoint(
@@ -358,8 +358,8 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
                                     loader,
                                     configuration,
                                     { visualTarget },
-                                    // 冷启动时视觉目标还在后台解析：让 PREPARE 在期限内等待，
-                                    // 不要立刻判失败退回自绘面板；解析确定失败后才快速回退。
+                                    // 冷启动时视觉目标仍在后台解析：让 PREPARE 在期限内等待，
+                                    // 不要立即判定失败并退回自绘面板；解析确定失败后才快速回退。
                                     { !visualTargetSettled && visualTarget == null },
                                     ::log,
                                     auto,
@@ -476,8 +476,8 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
     /**
      * 接收模块应用的设置变更广播。
      *
-     * 侧边栏进程的设置来自 LSPosed 远程偏好，模块重装后那份存储会变空、进程会一直停在
-     * 「总开关关闭」的旧快照上。这里收模块应用每次改设置都发的广播，载荷带整份快照，
+     * 侧边栏进程的设置来自 LSPosed 远程偏好；模块重装后该存储会变空，进程会一直停留在
+     * 「总开关关闭」的旧快照。此处接收模块应用每次修改设置时发出的广播，载荷含整份快照，
      * 直接覆盖内存快照即可。
      */
     private fun installSettingsSync(context: android.content.Context) {
@@ -539,8 +539,8 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
         }
         handler.postDelayed(deadline, 10_000L)
         worker.execute {
-            // 解析结果只通过主线程那次 post 落地：工作线程结束前不得抢 settled，
-            // 否则 post 的回调还没跑，finally 先把状态占掉，visualTarget 就永远是 null。
+            // 解析结果仅通过主线程的 post 落地：工作线程结束前不得抢占 settled；
+            // 否则 post 回调尚未执行，finally 先占用状态，visualTarget 将始终为 null。
             val resolved =
                 try {
                     ColorOsSidebarVisualTarget.resolve(

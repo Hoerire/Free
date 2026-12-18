@@ -56,7 +56,7 @@ internal class BubbleWindowHost(private val logger: (code: String, throwable: Th
         return shown
     }
 
-    /** 展开列表里被打开的那一颗：从这一排里拿掉，剩下的重新排位。 */
+    /** 展开列表中被打开的条目：从该排移除，其余重新排位。 */
     fun removeStackItem(index: Int) {
         stackSlot.current?.removeItem(index)
     }

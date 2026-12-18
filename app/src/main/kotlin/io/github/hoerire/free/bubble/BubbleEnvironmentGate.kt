@@ -3,7 +3,6 @@ package io.github.hoerire.free.bubble
 import android.app.ActivityManager
 import android.app.KeyguardManager
 import android.content.Context
-import android.content.pm.ApplicationInfo
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
@@ -13,8 +12,8 @@ import io.github.hoerire.free.config.ColorOsSystemSettings
  * 显示环境的统一判定：前台应用、锁屏、息屏、游戏模式。
  *
  * 气泡、状态栏滚动与即时建议共用同一份结论，避免各写一套。
- * 结论做短缓存：通知密集到达时不必每条都过一次 binder；游戏与锁屏变化不频繁，
- * 缓存时间取得比前台应用长一些。
+ * 结论做短缓存：通知密集到达时不必每条都过一次 binder。建议路径的锁屏判定例外，
+ * 必须实时（见 [isLockedNow]）：200ms 的缓存会丢弃刚解锁那一刻到达的建议。
  *
  * 「前台应用」是**包名 + 用户**：分身应用跑在另一个 Android 用户下，包名与主应用相同，
  * 只比包名会把「主应用在前台」误当成「分身也在前台」，于是分身通知被错误豁免。
@@ -35,18 +34,17 @@ internal class BubbleEnvironmentGate(context: Context) {
     private var locked: Boolean = false
 
     /**
-     * 即时建议的显示门槛：只看屏幕是否可用。
+     * 即时建议的抑制判定：仅「锁屏与息屏」「游戏」两项生效。
      *
-     * 建议不是通知，「应用范围」里那三项免打扰（当前应用 / 游戏 / 锁屏）只约束通知气泡，
-     * 不作用于建议——包括打游戏时建议照常弹。唯一保留的条件是屏幕熄灭或锁屏：
-     * 那时用户根本看不到，弹了也只是白跑一趟。
+     * 建议不是某个应用的通知（来源常为系统自身，如常亮、文件保存），
+     * 按包名比对前台会误拦，故不参与「当前应用」免打扰。
      */
-    fun suggestionBlockedReason(): String? =
-        when {
-            !isScreenInteractive() -> "SCREEN_OFF"
-            isLocked() -> "LOCKED"
-            else -> null
-        }
+    fun suggestionSuppressionReason(settings: BubbleSettings): String? {
+        // 锁屏取实时值：200ms 缓存会将刚解锁时到达的建议误判为锁屏状态并整条丢弃。
+        if (settings.skipLocked && (isLockedNow() || !isScreenInteractive())) return "LOCKED"
+        if (settings.skipGame && isGameMode()) return "GAME"
+        return null
+    }
 
     /** 该包此刻是否应当被抑制；返回原因码，null 表示可以显示。 */
     fun suppressionReason(packageName: String, userId: Int, settings: BubbleSettings): String? {
@@ -84,8 +82,11 @@ internal class BubbleEnvironmentGate(context: Context) {
         }.getOrDefault(ForegroundApp(null, 0))
 
     /**
-     * 游戏模式：ColorOS 在游戏空间/游戏模式下把 `debug_gamemode_value` 置 1；
-     * 读不到时退回「前台应用的 appCategory 是 game」。
+     * 游戏模式：只认系统开关——ColorOS 在游戏空间/游戏模式下把 `debug_gamemode_value` 置 1。
+     *
+     * 不按「前台应用的 appCategory 是 game」兜底：用户要的「游戏免打扰」指的是系统
+     * 游戏模式开关，前台恰好是个游戏应用并不代表开了游戏模式，按分类兜底会把这类
+     * 前台下的建议整批拦掉。
      */
     fun isGameMode(): Boolean {
         val now = SystemClock.elapsedRealtime()
@@ -103,31 +104,37 @@ internal class BubbleEnvironmentGate(context: Context) {
     private fun readGameMode(): Boolean =
         runCatching {
             Settings.Global.getInt(appContext.contentResolver, GAME_MODE_KEY, 0) == 1
-        }.getOrDefault(false) || isGameCategory(foregroundPackage())
+        }.getOrDefault(false)
 
     fun isLocked(): Boolean {
         val now = SystemClock.elapsedRealtime()
         if (now - lockedAt < LOCKED_TTL_MS) return locked
         lockedAt = now
-        locked = runCatching {
-            appContext.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
-        }.getOrDefault(false)
+        locked = readLocked()
         return locked
     }
+
+    /**
+     * 实时锁屏状态：跳过 [LOCKED_TTL_MS] 缓存，每次询问 KeyguardManager。
+     *
+     * 供建议路径使用：建议可能恰好落在解锁那一刻，缓存会把屏幕仍算作锁定，整条建议被
+     * 静默丢弃。读到的新值同时回写缓存，随后的 [isLocked] 不会读到旧值。
+     */
+    fun isLockedNow(): Boolean {
+        lockedAt = SystemClock.elapsedRealtime()
+        locked = readLocked()
+        return locked
+    }
+
+    private fun readLocked(): Boolean =
+        runCatching {
+            appContext.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+        }.getOrDefault(false)
 
     fun isScreenInteractive(): Boolean =
         runCatching {
             appContext.getSystemService(PowerManager::class.java)?.isInteractive ?: true
         }.getOrDefault(true)
-
-    private fun isGameCategory(packageName: String?): Boolean {
-        if (packageName.isNullOrEmpty()) return false
-        return runCatching {
-            val info =
-                appContext.packageManager.getApplicationInfo(packageName, 0)
-            info.category == ApplicationInfo.CATEGORY_GAME
-        }.getOrDefault(false)
-    }
 
     companion object {
         /**

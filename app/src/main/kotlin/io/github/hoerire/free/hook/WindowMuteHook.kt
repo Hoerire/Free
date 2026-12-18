@@ -6,12 +6,12 @@ import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 
 /**
- * 任务被移除时给长按静音投「窗口没了」事件。
+ * 任务被移除时向长按静音投递「窗口已消失」事件。
  *
- * 关小窗走的是 `FlexibleTaskController` 的退场入口（事件在
- * [OutsideTapCloseHookInstaller] 里投）；但划掉任务、应用被杀、被系统清理这些路径不走退场，
- * 任务直接从任务栈里消失。静音如果只靠退场事件回收，这些情况就会留成永久静音，
- * 所以在这里补一路：`Task.removeImmediately()`（`removeIfPossible()` 内部也走它）。
+ * 关闭小窗走 `FlexibleTaskController` 的退场入口（事件在
+ * [OutsideTapCloseHookInstaller] 中投递）；划掉任务、应用被杀、被系统清理等路径不走退场，
+ * 任务直接从任务栈消失。若静音只依赖退场事件回收，上述情况会遗留永久静音，
+ * 故在此补一路：`Task.removeImmediately()`（`removeIfPossible()` 内部亦调用它）。
  */
 internal class WindowMuteHook(private val module: XposedModule) {
 

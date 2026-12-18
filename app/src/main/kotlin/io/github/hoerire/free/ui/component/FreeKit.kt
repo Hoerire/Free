@@ -90,7 +90,7 @@ import kotlin.math.roundToInt
  * 分组容器：只管纵向排列，不画卡片底色。
  *
  * 卡片底色在浅色主题下与页面同色、在深色主题下又明显分层，两套观感不一致；
- * 干脆去掉底色，分组只靠间距与行距区分，页面左右留白仍由调用方给。
+ * 因此去掉底色：分组只靠间距与行距区分，页面左右留白仍由调用方提供。
  */
 @Composable
 internal fun FreeCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
@@ -204,7 +204,7 @@ internal fun FreeSwitch(
 ) {
     val colors = FreeUI.colors
     val haptics = LocalHapticFeedback.current
-    // 禁用但处于打开态时保留一点主色，让人看得出「本来是开着的」。
+    // 禁用但处于开启态时保留少量主色，以标识「原本处于开启态」。
     val trackColor =
         when {
             checked && enabled -> colors.primary
@@ -342,17 +342,17 @@ private fun FreeSliderBar(
     val max = valueRange.endInclusive
     var widthPx by remember { mutableFloatStateOf(1f) }
     val haptics = LocalHapticFeedback.current
-    // 拖动滑条时临时收起悬浮底栏：底部两条滑杆本身就贴着导航栏，不收起会被盖住。
+    // 拖动滑条时临时收起悬浮底栏：底部两条滑杆贴着导航栏，不收起会被遮挡。
     val tabBar = LocalFreeTabBarVisibility.current
     var tabBarWasHidden by remember { mutableStateOf(false) }
     var lastTick by remember { mutableIntStateOf(Int.MIN_VALUE) }
-    // 按「第几档 / 总档数」算比例：最小值也占一格，最大值正好铺满，不会出现空白尾巴。
+    // 按「第几档 / 总档数」计算比例：最小值也占一格，最大值正好铺满，不会留下未填充的余量。
     val fraction = if (max > min) ((value - min + 1f) / (max - min + 1f)).coerceIn(0f, 1f) else 0f
 
     fun valueAt(x: Float): Float =
         if (max > min) (min + (max - min) * (x / widthPx).coerceIn(0f, 1f)) else min
 
-    // 每跨过一个整数刻度给一次轻触感：连续拖动时手上有「一格一格」的反馈。
+    // 每跨过一个整数刻度触发一次轻触反馈：连续拖动时按格给出反馈。
     fun emit(raw: Float) {
         onValueChange(raw)
         val tick = raw.roundToInt()
@@ -399,7 +399,7 @@ private fun FreeSliderBar(
         // 纯轨道进度条：没有浮钮，填充就代表当前值，手指可以直接拖整条。
         val trackHeight = 18.dp.toPx()
         val trackRadius = trackHeight / 2f
-        // 一整条轨道，不拆分；填充长度按「第几档 / 总档数」算，拉满铺满、取最小值也有一格。
+        // 整条轨道不拆分；填充长度按「第几档 / 总档数」计算，满量程填满，取最小值时仍占一格。
         drawRoundRect(
             color = inactiveColor,
             topLeft = Offset(0f, centerY - trackHeight / 2f),
@@ -701,7 +701,7 @@ internal fun FreeBottomSheet(
                         .onSizeChanged { sheetHeightPx = it.height }
                         .offset { IntOffset(0, dragOffset.value.roundToInt()) }
                         .nestedScroll(nested)
-                        // 吃掉面板空白处的点击，避免穿透到下面的遮罩触发关闭。
+                        // 拦截面板空白处的点击，避免穿透到下层遮罩触发关闭。
                         .pointerInput(Unit) { detectTapGestures { } }
                         .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                         .background(colors.backgroundElevated)

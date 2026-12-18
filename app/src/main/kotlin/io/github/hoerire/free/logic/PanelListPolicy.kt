@@ -5,7 +5,7 @@ package io.github.hoerire.free.logic
  *
  * 抽成纯函数而不是散在 [io.github.hoerire.free.platform.coloros.FavoriteGroupInjector]
  * 里，是因为这里的判定只吃 alias / 包名这类字符串，可以在 JVM 单测里直接验证——
- * 面板本身的反射路径没法单测，能搬出来的判定就都搬出来。
+ * 面板本身的反射路径无法单测，可搬出的判定均搬出。
  *
  * **别名（alias）是主键**：面板里同一条目在两个分组里的别名一致，
  * 分身是 `包名#userId`，主应用是 `包名/Activity`，两者天然不同、不会互相误删。

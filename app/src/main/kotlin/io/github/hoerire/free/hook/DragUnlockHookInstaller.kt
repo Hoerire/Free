@@ -9,9 +9,9 @@ import io.github.hoerire.free.config.KnownPackages
 /**
  * 内容拖拽：解除内容传送门的长按拖拽准入限制。
  *
- * 由「系统相关 → 内容拖拽」的应用名单控制（**默认关闭**）：只有名单里的包会被改写，
- * 其余应用保持原厂规则。全局补白名单会随 provider 数放大 binder 载荷，部分机型/应用
- * 在 bind 阶段直接崩，因此改成按应用生效。
+ * 由「系统相关 → 内容拖拽」的应用名单控制（**默认关闭**）：仅名单内的包被改写，
+ * 其余应用保持原厂规则。全局补充白名单会随 provider 数放大 binder 载荷，部分机型/应用
+ * 在 bind 阶段直接崩溃，因此改为按应用生效。
  *
  * 反编译结论（oplus-services.jar / oplus-framework.jar）：
  *   应用进程 bind 时 OplusViewDragSystemServer#preBindApplication 向
@@ -25,14 +25,14 @@ import io.github.hoerire.free.config.KnownPackages
  *     窗口标题形如「包名/Activity」，包名必然命中，等于对所有页面生效；
  *   · ViewDragInfo 只填 viewName + type，其余字段为空时 isEntryNameMatch / isParentMatch /
  *     isExtraInfoMatch 都直接返回 true，不需要额外条件；
- *   · 原厂已登记的应用，把 web 控件追加进它每个 Activity 的控件列表：原厂是「命中第一条即返回」，
- *     只追加在末尾救不了「原厂写了这个 Activity、却没写 WebView」的页面（浏览器就是这种）；
- *   · 系统按 getSimpleName() 精确匹配，所以名单只能覆盖已知类名。名单**必须保持精简**：
- *     条目随 ApplicationInfo 进 binder，按 provider 数放大，堆长尾类名会让应用
- *     在发布 ContentProvider 时超 1MB 而 abort（见 CORE_VIEWS 注释）。
+ *   · 原厂已登记的应用：将 web 控件追加进其每个 Activity 的控件列表。原厂规则「命中第一条即返回」，
+ *     仅追加在末尾无法覆盖「原厂已为该 Activity 登记、但未写 WebView」的页面（浏览器即属此类）；
+ *   · 系统按 getSimpleName() 精确匹配，因此名单只能覆盖已知类名。名单**必须保持精简**：
+ *     条目随 ApplicationInfo 进入 binder，并按 provider 数放大；堆入长尾类名会使应用
+ *     在发布 ContentProvider 时超过 1MB 而 abort（见 CORE_VIEWS 注释）。
  *
- * 两道硬限制（都是应用进程内的判定，system_server 改不了）：
- *   · Compose / 自绘渲染的页面没有标准控件，按类名匹配不到，取不到内容；
+ * 两道硬限制（均为应用进程内判定，system_server 无法更改）：
+ *   · Compose / 自绘渲染的页面没有标准控件，按类名无法匹配，取不到内容；
  *   · 图片必须能从 ImageView 的 drawable 取到，取不到会被静默丢弃。
  *
  * 只改「能不能拖」，不参与「拖给谁」：投递目标仍由系统自己的规则决定。
@@ -73,7 +73,7 @@ internal class DragUnlockHookInstaller(
         if (installed == 0) {
             ModuleLog.warn("DRAG_UNLOCK_NO_METHOD")
         } else {
-            // hook 注入成功：纳入安装汇总（诊断模式开启时也会逐条记录），
+            // hook 注入成功：纳入安装汇总（诊断模式开启时亦逐条记录），
             // 不再直接写 LSPosed 日志。
             ModuleLog.install("DRAG_UNLOCK_INSTALLED_" + installed)
         }
@@ -91,12 +91,12 @@ internal class DragUnlockHookInstaller(
                 .intercept { hookCall ->
                     val proceeded = hookCall.proceed()
                     if (!configuration.snapshot.dragUnlockActive) return@intercept proceeded
-                    // 游戏模式下一律不补配置：游戏里的长按更值钱，横屏不算。
+                    // 游戏模式下不补充配置：游戏内的长按优先级更高；横屏不计入。
                     if (environment.inGameMode) return@intercept proceeded
                     val packageName = hookCall.getArg(0) as? String
                     if (!isRewritable(packageName)) return@intercept proceeded
-                    // 只给用户选中的应用补配置：全局补会随 provider 数放大 binder 载荷，
-                    // 部分机型/应用在 bind 阶段直接崩，逐个排查代价太高。
+                    // 仅为用户选中的应用补充配置：全局补充会随 provider 数放大 binder 载荷，
+                    // 部分机型/应用在 bind 阶段直接崩溃，逐个排查代价过高。
                     if (!isSelected(packageName)) return@intercept proceeded
                     runCatching { withGenericEntry(packageName as String, proceeded) }
                         .getOrElse { exception ->
@@ -115,8 +115,8 @@ internal class DragUnlockHookInstaller(
     /**
      * 原始 XML：只负责让应用侧的 init 不要提前 return。
      *
-     * 系统只有在拿到原始 XML 时才会初始化拖拽阴影的尺寸（OplusViewDragShadowBuilder.init），
-     * 否则阴影静态尺寸为 0。内容与补进去的通用条目保持一致，避免两套口径。
+     * 系统仅在取得原始 XML 时才初始化拖拽阴影尺寸（OplusViewDragShadowBuilder.init），
+     * 否则阴影静态尺寸为 0。内容与补充的通用条目保持一致，避免两套口径。
      */
     private fun hookRawXmlProvider(helper: Class<*>): Int {
         val method = OemReflection.findMethod(helper, "getPackageRawConfigXml", String::class.java) ?: return 0
@@ -153,8 +153,8 @@ internal class DragUnlockHookInstaller(
     /**
      * 在原有白名单末尾追加通用条目。
      *
-     * 应用侧 findViewDragList 命中第一条即返回，所以追加在末尾等于「原厂精确规则优先，
-     * 没覆盖到的页面才走通用规则」，不会影响已经按控件调优过的那些应用。
+     * 应用侧 findViewDragList 命中第一条即返回；追加在末尾等价于「原厂精确规则优先，
+     * 未覆盖的页面才走通用规则」，不影响已按控件调优的应用。
      */
     private fun withGenericEntry(packageName: String, original: Any?): Any? {
         val packageType = packageClass ?: return original
@@ -168,11 +168,11 @@ internal class DragUnlockHookInstaller(
                 runCatching { it.javaClass.getMethod("getWhiteList").invoke(it) as? List<*> }
                     .getOrNull()
             }
-        // 原厂已经把这个包登记得很全（大型应用常有 30 多个 Activity）时不再追加：
-        // 追加是「每个 Activity 补一份 web 控件 + 末尾再挂一份通用条目」，条目数按
-        // Activity 数线性膨胀，而 bind 载荷跟随 ApplicationInfo 一起下发。载荷达到 MB 级时
+        // 原厂已将该包登记得较为完整（大型应用常有 30 多个 Activity）时不再追加：
+        // 追加操作为「每个 Activity 补一份 web 控件 + 末尾再挂一份通用条目」，条目数随
+        // Activity 数线性膨胀，而 bind 载荷随 ApplicationInfo 一同下发。载荷达到 MB 级时
         // 应用会在 bindApplication 阶段反复被杀（error during bind）。
-        // 这类大包的原厂规则本身已够用，追加的收益远小于风险。
+        // 这类大包的原厂规则本身已足够，追加收益远小于风险。
         if (originalWhite != null && originalWhite.size > MAX_APPEND_ACTIVITIES) {
             if (VerboseLog.enabled) {
                 ModuleLog.debug(TAG) {
@@ -183,8 +183,8 @@ internal class DragUnlockHookInstaller(
         }
         val whiteList = ArrayList<Any?>()
         if (originalWhite != null) {
-            // 原厂条目光克隆再补 web 控件：findViewDragList 命中第一条就返回，
-            // 只靠末尾的通用条目救不了「原厂已登记但没写 WebView」的页面
+            // 原厂条目先行克隆再补 web 控件：findViewDragList 命中第一条即返回；
+            // 仅靠末尾通用条目无法覆盖「原厂已登记但未写 WebView」的页面
             // （浏览器为典型场景：文章页的 WebView 被原厂 Activity 规则挡住）。
             for (entry in originalWhite) whiteList.add(withWebViews(entry, activityType))
         }
@@ -240,10 +240,10 @@ internal class DragUnlockHookInstaller(
 
     private fun buildGenericActivity(packageName: String, activityType: Class<*>): Any {
         val activity = activityType.getDeclaredConstructor().newInstance()
-        // 用包名而不是空串：应用侧是 activityName 是否出现在窗口标题里（WindowManager 的标题
-        // 形如 "包名/Activity"），包名一定能命中，且非空字符串不会在解析/传参时退化成 null。
-        // 不能写空串：配置走 XML 重解析时，空属性会被解析成 null，
-        // findViewDragList 里 title.contains(null) 直接抛 NPE，应用在触摸时崩溃。
+        // 使用包名而非空串：应用侧判断 activityName 是否出现在窗口标题中（WindowManager 标题
+        // 形如 "包名/Activity"），包名必然命中，且非空字符串不会在解析/传参时退化为 null。
+        // 不可写空串：配置经 XML 重解析时空属性会被解析为 null，
+        // findViewDragList 中 title.contains(null) 直接抛 NPE，应用在触摸时崩溃。
         activityType.getMethod("setActivityName", String::class.java).invoke(activity, packageName)
         activityType.getMethod("setViewDragInfoList", List::class.java)
             .invoke(activity, ArrayList<Any?>(genericViews))
@@ -275,12 +275,12 @@ internal class DragUnlockHookInstaller(
     /**
      * 合成原始 XML：**只用来让应用侧的 init 跑起来**，不参与匹配。
      *
-     * preBindApplication 里有一道分界：原始 XML 长度 ≥ 0x2000 会被压成 gz 下发，
-     * 应用侧走「解压 + 重新解析」流程，用解析结果**覆盖**注入侧传入的配置对象；
-     * 小于 0x2000 则只当作字符串存着，配置对象是唯一的匹配依据。
+     * preBindApplication 中存在分界：原始 XML 长度 ≥ 0x2000 会被压缩为 gz 下发，
+     * 应用侧走「解压 + 重新解析」流程，并用解析结果**覆盖**注入侧传入的配置对象；
+     * 小于 0x2000 时仅作为字符串保存，配置对象是唯一匹配依据。
      *
-     * 所以这里刻意不把控件表写进 XML：写进去必然超过 8KB，等于把匹配交给解析器
-     * （属性缺失会被解析成 null，匹配必然失效）。保持短小，配置对象说了算。
+     * 因此此处刻意不将控件表写入 XML：写入必然超过 8KB，等于把匹配交给解析器
+     * （属性缺失会被解析为 null，匹配必然失效）。保持短小，以配置对象为准。
      */
     private fun buildGenericXml(packageName: String): String = buildString {
         append("<packageConfig><whiteList><package name=\"")
@@ -304,10 +304,10 @@ internal class DragUnlockHookInstaller(
         /**
          * 原厂 Activity 条目超过这个数就不再追加。
          *
-         * 注入侧的追加是「每个 Activity 补一份 web 控件表 + 末尾再挂一份通用条目」，
-         * 条目数随 Activity 数线性膨胀；这些条目随 ApplicationInfo 进 binder，
-         * 超过 1MB 时应用会绑定失败。原厂登记了
-         * 这么多 Activity 的包，本身覆盖已经很全，兜底收益远小于风险。
+         * 注入侧的追加为「每个 Activity 补一份 web 控件表 + 末尾再挂一份通用条目」，
+         * 条目数随 Activity 数线性膨胀；这些条目随 ApplicationInfo 进入 binder，
+         * 超过 1MB 时应用会绑定失败。登记了
+         * 如此多 Activity 的包，原厂覆盖已较完整，兜底收益远小于风险。
          */
         const val MAX_APPEND_ACTIVITIES = 8
 
@@ -329,11 +329,11 @@ internal class DragUnlockHookInstaller(
         /**
          * 核心控件表（类名 → 拖拽类型）。
          *
-         * **不要往这里堆长尾类名。** 这份表随 ApplicationInfo 进 binder，而应用发布
-         * ContentProvider 时每个 ProviderInfo 都带一份 ApplicationInfo —— 条目数会被
-         * 「provider 数」放大。284 条通用控件 × 多个 provider 就会超过 1MB 上限，
-         * 应用在 Application.onCreate 阶段直接 abort（梦幻西游 TransactionTooLargeException
-         * 就是这么来的）。只保留覆盖面最高的文本/图片/网页控件。
+         * **不要在此堆入长尾类名。** 该表随 ApplicationInfo 进入 binder，而应用发布
+         * ContentProvider 时每个 ProviderInfo 均携带一份 ApplicationInfo，条目数会被
+         * 「provider 数」放大。284 条通用控件 × 多个 provider 即超过 1MB 上限，
+         * 应用在 Application.onCreate 阶段直接 abort（梦幻西游的 TransactionTooLargeException
+         * 即由此产生）。仅保留覆盖面最高的文本/图片/网页控件。
          */
         val CORE_VIEWS = listOf(
             "TextView" to "text",
@@ -351,8 +351,8 @@ internal class DragUnlockHookInstaller(
         /**
          * 追加到原厂 Activity 条目里的网页控件。
          *
-         * 只补网页这一类：浏览器文章页缺的就是它。条目数会乘以 Activity 数，
-         * 所以这里同样保持个位数。
+         * 仅补充网页一类：浏览器文章页缺少的正是它。条目数会乘以 Activity 数，
+         * 因此同样保持个位数。
          */
         val APPEND_VIEWS = listOf(
             "WebView" to "web",

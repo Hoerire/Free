@@ -17,7 +17,7 @@ internal object NotificationIconPackages {
             "com.google.android.apps.messaging",
         )
 
-    /** 一加社区（老版本包名是 com.oneplus.community，一并兜住）。 */
+    /** 一加社区（老版本包名为 com.oneplus.community，一并涵盖）。 */
     val ONEPLUS_COMMUNITY_PACKAGES: Set<String> =
         setOf(
             "com.oneplus.member",
@@ -85,7 +85,7 @@ internal object NotificationIconPackages {
     /**
      * 拼多多：按包名写死手绘/描摹字形。
      *
-     * 用户要求「不管拼多多怎么更新、图标怎么变化都用这个」：新版本启动图/应用图标/
+     * 用户要求「无论拼多多如何更新、图标如何变化均使用该字形」：新版本启动图/应用图标/
      * 通知内容图标再怎么换，单色通知图标始终渲染这张描摹好的「拼多多」字样，
      * 不会再被应用图标更新或通知自带图标覆盖。
      */

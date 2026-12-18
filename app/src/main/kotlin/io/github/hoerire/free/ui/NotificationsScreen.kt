@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -33,11 +32,10 @@ import io.github.hoerire.free.ui.theme.FreeTokens
 import io.github.hoerire.free.ui.component.FreeIcons
 
 /**
- * 灵动通知：按域切成四片卡片——滚动通知 / 气泡通知 / 来电通知 / 状态图标，
- * 每片自带标题，直接在本页展开，不再经过中间入口。
+ * 灵动通知：按域分为「滚动通知」与「气泡通知」两组，直接在本页展开，不再经过中间入口。
  *
- * 气泡的细分设置（应用 / 外观 / 停留；内容浮层收在「气泡停留」内）仍是本页的二级页；
- * 本页常驻组合，所以 BackHandler 必须同时判 [active]（本路由是顶层）。
+ * 气泡的细分设置（应用范围 / 外观 / 停留 / 通知模式 / 内容浮层 / 即时建议）为本页二级页；
+ * 本页常驻组合，故 BackHandler 必须同时判 [active]（本路由是顶层）。
  */
 private enum class NotificationsPage {
     Overview,
@@ -94,10 +92,9 @@ internal fun NotificationsScreen(
     }
     val goBack: () -> Unit = { if (page == NotificationsPage.Overview) onBack() else popOne() }
     val masterEditable = state.settingsEditable && state.settings.enabled
-    // 外观、停留时长、内容卡是气泡通知与即时建议**共用**的设置：
-    // 任何一个还在用，这些项就要可改，否则另一个只能用默认外观。
-    val sharedEditable =
-        masterEditable && (state.settings.bubbleActive || state.settings.suggestionsEnabled)
+    // 外观、停留时长、内容卡由气泡通知与即时建议共用；模块开启即可能被使用，
+    // 因此在模块总开关之外没有附加条件。
+    val sharedEditable = masterEditable
 
 
     var pickerOpen by remember { mutableStateOf(false) }
@@ -136,7 +133,7 @@ internal fun NotificationsScreen(
                                     PreferenceIcon(FreeIcons.Notifications, masterEditable)
                                 },
                             )
-                            // 停留时长：只对不滚动的短通知生效，长通知滚完就收。
+                            // 停留时长：只对不滚动的短通知生效；长通知滚动结束后即消失。
                             RemoteDpSliderPreference(
                                 icon = FreeIcons.Timer,
                                 confirmedValue = state.settings.statusTickerDwellSeconds,
@@ -197,11 +194,12 @@ internal fun NotificationsScreen(
                             )
                         }
                     }
-                    // 气泡通知：总闸是「接管横幅」，只作用于白名单应用，所以排在应用范围之前。
-                    // 来电通知、即时建议、应用范围都是独立功能，不随这个总闸置灰。
+                    // 气泡通知：整组只跟模块总开关走。
+                    // 「接管横幅」是气泡通知的总闸：只约束应用范围白名单内的通知，
+                    // 与来电通知、即时建议独立，互不连带。
                     item(key = "bubble") {
                         SettingsSection(title = stringResource(R.string.bubble_feature_title)) {
-                            // 「接管横幅」即气泡通知的总闸：开启后才接管通知并以气泡呈现。
+                            // 接管横幅：气泡通知总闸；开启时白名单应用不再弹出系统横幅，改用气泡呈现。
                             SwitchPreference(
                                 checked = state.settings.bubblePreviewSuppressBanner,
                                 onCheckedChange = { value ->
@@ -240,7 +238,7 @@ internal fun NotificationsScreen(
                                         },
                                     ),
                                 onClick = { navigateTo(NotificationsPage.BubbleSuggestions) },
-                                // 即时建议是独立功能：「接管横幅」关掉时仍要能进这个页面改配置。
+                                // 即时建议是独立功能，不受「接管横幅」这一气泡通知总闸约束。
                                 enabled = masterEditable,
                                 startAction = {
                                     PreferenceIcon(FreeIcons.Lightbulb, masterEditable)
@@ -255,7 +253,7 @@ internal fun NotificationsScreen(
                                         state.settings.bubbleCloneWhitelist.size,
                                     ),
                                 onClick = { navigateTo(NotificationsPage.BubbleApps) },
-                                // 应用范围同时管控气泡通知与即时建议，与「接管横幅」开的关无关。
+                                // 应用范围只决定哪些应用的通知以气泡呈现（受「接管横幅」总闸约束），不约束来电通知与即时建议。
                                 enabled = masterEditable,
                                 startAction = { PreferenceIcon(FreeIcons.Widgets, masterEditable) },
                             )
@@ -278,6 +276,30 @@ internal fun NotificationsScreen(
                                 enabled = sharedEditable,
                                 startAction = {
                                     PreferenceIcon(FreeIcons.Timer, sharedEditable)
+                                },
+                            )
+                            // 通知模式：气泡不接收触摸，点按与拖动直接穿透到下层应用。
+                            SwitchPreference(
+                                checked = state.settings.bubbleNoticeOnly,
+                                onCheckedChange = { value ->
+                                    onBubbleSettingsChange {
+                                        it.copy(bubbleNoticeOnly = value)
+                                    }
+                                },
+                                title = stringResource(R.string.bubble_notice_only_title),
+                                summary = stringResource(R.string.bubble_notice_only_summary),
+                                enabled = sharedEditable,
+                                startAction = {
+                                    PreferenceIcon(FreeIcons.Notifications, sharedEditable)
+                                },
+                            )
+                            ArrowPreference(
+                                title = stringResource(R.string.bubble_group_preview),
+                                summary = previewSummary(state.settings),
+                                onClick = { navigateTo(NotificationsPage.BubblePreview) },
+                                enabled = sharedEditable,
+                                startAction = {
+                                    PreferenceIcon(FreeIcons.ContentCopy, sharedEditable)
                                 },
                             )
                         }
@@ -303,7 +325,6 @@ internal fun NotificationsScreen(
                 BubbleTimingPage(
                     state = state,
                     onBack = goBack,
-                    onNavigateToPreview = { navigateTo(NotificationsPage.BubblePreview) },
                     onSettingsChange = onBubbleSettingsChange,
                 )
             NotificationsPage.BubblePreview ->
@@ -361,7 +382,7 @@ internal fun NotificationsScreen(
 /**
  * 一片分组 = 小标题 + 一张卡片，整体作为列表的一条。
  *
- * 标题和卡片绑在同一条里，滚动时不会出现标题还在上一屏、卡片已滑到下一屏的错位；
+ * 标题与卡片绑定在同一条目内，滚动时不会出现标题留在上一屏、卡片已滑到下一屏的错位；
  * 片内的行距交给自研卡片，片与片之间与普通卡片一样由列表骨架的 itemGap 拉开。
  */
 @Composable
@@ -396,7 +417,7 @@ private fun timingSummary(settings: ModuleSettingsSnapshot): String =
         stringResource(R.string.bubble_timing_summary_off)
     }
 
-/** 过滤列表入口：报条数，没配就把作用一句话说清。 */
+/** 过滤列表入口：显示已配置条数；未配置时用一句话说明作用。 */
 @Composable
 private fun statusScrollFilterSummary(state: FrameworkConnectionState): String {
     val count = state.settings.statusScrollExcluded.size

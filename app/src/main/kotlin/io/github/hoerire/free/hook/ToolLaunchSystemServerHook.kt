@@ -87,7 +87,7 @@ internal class ToolLaunchSystemServerHook(
     /**
      * 小窗入口（BreenoAssistant / 清理 / 便签）不走 Context：直接调平台
      * OplusZoomWindowManager.startZoomWindow(Intent, Bundle, userId, pkg)。
-     * 给 Intent 盖同一个 token/来源补丁，避免它在 AMS 里被厂商自启动管理拦掉；
+     * 为 Intent 附加同一个 token/来源补丁，避免其在 AMS 中被厂商自启动管理拦截；
      * 取不到类或方法时只是少一层保护，工具失败后仍会回退到 AppPlatformUtils 的统一通道。
      */
     private fun hookZoomManager(classLoader: ClassLoader) {

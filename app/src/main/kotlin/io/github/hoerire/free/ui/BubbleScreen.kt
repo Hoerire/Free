@@ -32,7 +32,6 @@ import io.github.hoerire.free.framework.FrameworkConnectionState
 import io.github.hoerire.free.ui.component.AppEntryIconShape
 import io.github.hoerire.free.ui.component.AppEntryRemoveButton
 import io.github.hoerire.free.ui.component.AppEntryRow
-import io.github.hoerire.free.ui.component.ArrowPreference
 import io.github.hoerire.free.ui.component.BasicComponent
 import io.github.hoerire.free.ui.component.FreeBottomSheet
 import io.github.hoerire.free.ui.component.FreeTextField
@@ -44,7 +43,7 @@ import io.github.hoerire.free.ui.component.FreeIcon
 import io.github.hoerire.free.ui.component.FreeIcons
 import io.github.hoerire.free.ui.component.FreeText
 
-/** 气泡设置的写入口：页面只描述“下一个快照长什么样”。 */
+/** 气泡设置的写入口：页面只描述下一份快照。 */
 internal typealias BubbleSettingsTransform = (ModuleSettingsSnapshot) -> ModuleSettingsSnapshot
 
 @Composable
@@ -58,7 +57,7 @@ internal fun BubbleAppsPage(
     onSettingsChange: (transform: BubbleSettingsTransform) -> Unit,
 ) {
     val settings = state.settings
-    // 「应用范围」不跟「气泡通知」开关绑定：气泡关掉时仍可维护名单（即时建议等也读这份配置）。
+    // 「应用范围」不受「接管横幅」总闸约束：关掉接管横幅时仍可维护名单（名单只决定哪些应用的通知以气泡呈现，来电通知与即时建议独立）。
     val bubbleEditable = state.settingsEditable && settings.enabled
     val appByPackage = remember(apps) { apps.associateBy(SelectableEntry::pkg) }
     val cloneByKey = remember(clones) { clones.associateBy(CloneApp::key) }
@@ -74,8 +73,8 @@ internal fun BubbleAppsPage(
                 .toMap()
         }
     LaunchedEffect(Unit) { onRefreshClones() }
-    // 主应用与分身合成一组：数据仍分两个键，界面上按「主应用在前、分身在后」排，
-    // 分身行带角标区分。这样加应用只在页尾增长，不会把上面的开关顶走。
+    // 主应用与分身合成一组：数据仍分两个键，界面上按「主应用在前、分身在后」排列，
+    // 分身行带角标区分。新增应用只在页尾增长，不会挤走上方开关。
     val total = settings.bubbleWhitelist.size + settings.bubbleCloneWhitelist.size
     SettingsPage(title = stringResource(R.string.bubble_group_apps), onBack = onBack) {
         item(key = "skip_intro") {
@@ -143,7 +142,7 @@ internal fun BubbleAppsPage(
         }
         item(key = "apps") {
             SettingsGroup(modifier = Modifier.fillMaxWidth()) {
-                // 「添加应用」固定排在最上面：名单再长也不用滚到底部去找。
+                // 「添加应用」固定排在最上面：名单再长也不必滚到底部查找。
                 BasicComponent(
                     title = stringResource(R.string.bubble_add_app),
                     summary =
@@ -214,9 +213,8 @@ internal fun BubbleAppearancePage(
     onSettingsChange: (transform: BubbleSettingsTransform) -> Unit,
 ) {
     val settings = state.settings
-    val bubbleEditable =
-        state.settingsEditable && settings.enabled &&
-            (settings.bubbleActive || settings.suggestionsEnabled)
+    // 可编辑性只跟模块总开关：「接管横幅」只是气泡通知的总闸（只约束白名单通知，来电通知与即时建议独立），关掉不是让这些设置失效。
+    val bubbleEditable = state.settingsEditable && settings.enabled
     SettingsPage(title = stringResource(R.string.bubble_group_appearance), onBack = onBack) {
         item(key = "appearance") {
             SettingsGroup(modifier = Modifier.fillMaxWidth()) {
@@ -302,14 +300,12 @@ internal fun BubbleAppearancePage(
 internal fun BubbleTimingPage(
     state: FrameworkConnectionState,
     onBack: () -> Unit,
-    onNavigateToPreview: () -> Unit,
     onSettingsChange: (transform: BubbleSettingsTransform) -> Unit,
 ) {
     val settings = state.settings
-    val bubbleEditable =
-        state.settingsEditable && settings.enabled &&
-            (settings.bubbleActive || settings.suggestionsEnabled)
-    // 停留时长在「只通知」模式下同样生效：该模式到点必定消失，时长是唯一的收场手段。
+    // 可编辑性只跟模块总开关：「接管横幅」只是气泡通知的总闸（只约束白名单通知，来电通知与即时建议独立），关掉不是让这些设置失效。
+    val bubbleEditable = state.settingsEditable && settings.enabled
+    // 停留时长在「只通知」模式下同样生效：该模式到点必定消失，时长是唯一的消失时机控制项。
     val timeoutEditable =
         bubbleEditable && (settings.bubbleAutoDismiss || settings.bubbleNoticeOnly)
     // 变暗留置与贴边收起只在「到点自动收起」且未开启只通知时可配。
@@ -355,7 +351,7 @@ internal fun BubbleTimingPage(
                         onSettingsChange {
                             it.copy(
                                 bubbleDimOnTimeout = value,
-                                // 两种到点行为互斥：开了变暗就不再直接消失。
+                                // 两种到点行为互斥：启用变暗后不再直接消失。
                                 bubbleDismissOnTimeout =
                                     if (value) false else it.bubbleDismissOnTimeout,
                             )
@@ -382,36 +378,14 @@ internal fun BubbleTimingPage(
                     enabled = endOfStayEditable,
                     startAction = { PreferenceIcon(FreeIcons.Block, bubbleEditable) },
                 )
-                // 只通知：气泡不接收触摸，点按与拖动直接穿透到下层应用。
-                // 与上面三项各自独立——开启后到点一律直接消失，另两种到点处理不再参与。
-                SwitchPreference(
-                    checked = settings.bubbleNoticeOnly,
-                    onCheckedChange = { value ->
-                        onSettingsChange { it.copy(bubbleNoticeOnly = value) }
-                    },
-                    title = stringResource(R.string.bubble_notice_only_title),
-                    summary = stringResource(R.string.bubble_notice_only_summary),
-                    enabled = bubbleEditable,
-                    startAction = { PreferenceIcon(FreeIcons.Notifications, bubbleEditable) },
-                )
-                // 内容浮层：从气泡通知总览移入「气泡停留」二级页，保持独立三级页与原有设置键。
-                ArrowPreference(
-                    title = stringResource(R.string.bubble_group_preview),
-                    summary = previewSummary(settings),
-                    onClick = onNavigateToPreview,
-                    enabled = bubbleEditable,
-                    startAction = {
-                        PreferenceIcon(FreeIcons.ContentCopy, bubbleEditable)
-                    },
-                )
             }
         }
     }
 }
 
-/** 内容浮层入口：报「贴边与否 + 停留方式」。 */
+/** 内容浮层入口：报「贴边与否 + 停留方式」。入口在通知总览，所以对同包可见。 */
 @Composable
-private fun previewSummary(settings: ModuleSettingsSnapshot): String {
+internal fun previewSummary(settings: ModuleSettingsSnapshot): String {
     if (!settings.bubblePreviewEnabled) return stringResource(R.string.bubble_preview_summary_off)
     val edge =
         stringResource(
@@ -435,9 +409,8 @@ internal fun BubblePreviewPage(
     onSettingsChange: (transform: BubbleSettingsTransform) -> Unit,
 ) {
     val settings = state.settings
-    val bubbleEditable =
-        state.settingsEditable && settings.enabled &&
-            (settings.bubbleActive || settings.suggestionsEnabled)
+    // 可编辑性只跟模块总开关：「接管横幅」只是气泡通知的总闸（只约束白名单通知，来电通知与即时建议独立），关掉不是让这些设置失效。
+    val bubbleEditable = state.settingsEditable && settings.enabled
     SettingsPage(title = stringResource(R.string.bubble_group_preview), onBack = onBack) {
         item(key = "preview") {
             SettingsGroup(modifier = Modifier.fillMaxWidth()) {
@@ -494,7 +467,7 @@ internal fun BubbleSuggestionsPage(
     onSettingsChange: (transform: BubbleSettingsTransform) -> Unit,
 ) {
     val settings = state.settings
-    // 即时建议与气泡通知独立：关掉「气泡通知」后仍可在这里改建议的配置。
+    // 即时建议与气泡通知独立：关掉「接管横幅」（气泡通知总闸）后仍可在此处修改建议配置。
     val suggestionEditable = state.settingsEditable && settings.enabled
     SettingsPage(title = stringResource(R.string.bubble_group_suggestions), onBack = onBack) {
         item(key = "suggestions") {
@@ -754,7 +727,7 @@ internal fun BubblePickerSheet(
                         )
                     }
                 } else if (query.isBlank()) {
-                    // 分身是异步扫出来的；没有就直接说明，避免看起来「加了却没出现」。
+                    // 分身条目由异步扫描得到；未扫到时直接说明，避免呈现为「已添加但未出现」。
                     item(key = "clone-empty") {
                         BasicComponent(
                             title = stringResource(R.string.bubble_clones_none_detected),

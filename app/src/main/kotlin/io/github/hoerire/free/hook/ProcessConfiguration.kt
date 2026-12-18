@@ -9,7 +9,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 /**
  * Hook 进程内持有的只读配置快照。
  *
- * 读取时任何类型损坏都算致命：该进程整体失败关闭，宁可不生效也不要按半份配置乱改行为。
+ * 读取时任何类型损坏均视为致命：该进程整体失败关闭；宁可不生效，也不按不完整的配置改变行为。
  */
 internal class ProcessConfiguration {
     @Volatile
@@ -30,8 +30,8 @@ internal class ProcessConfiguration {
     /**
      * 记住配置来源并读一次快照。
      *
-     * 这里不注册跨进程的 OnSharedPreferenceChangeListener：它在 hook 进程里并不可靠，
-     * 设置变化的实时同步改由模块应用广播 → 接收方 forceReload + override 完成。
+     * 此处不注册跨进程 OnSharedPreferenceChangeListener：其在 hook 进程中不可靠；
+     * 设置变更的实时同步改由模块应用广播 → 接收方 forceReload + override 完成。
      */
     fun start(remotePreferences: SharedPreferences) {
         source = remotePreferences
@@ -50,7 +50,7 @@ internal class ProcessConfiguration {
     /**
      * 强制重读一次磁盘配置。
      *
-     * 两个调用点：设置广播的接收方（实时同步），以及拦截路径上"开关看起来还是旧值"时的兜底。
+     * 两个调用点：设置广播接收方（实时同步），以及拦截路径上「开关仍为旧值」时的兜底。
      */
     fun forceReload() {
         val current = source ?: return
@@ -62,9 +62,9 @@ internal class ProcessConfiguration {
     /** 接收设置广播里推下来的快照（调用方已校验 UID），省得等目标进程自己重读。 */
     fun override(next: ModuleSettingsSnapshot) {
         isAvailable = true
-        VerboseLog.update(next.verboseLogEnabled)
-        // 广播按理只会推最新快照，但多进程并发写入时旧广播可能后到；先按版本号挡一道。
-        if (next.revision < snapshot.revision) {
+        // 广播按设计只推最新快照，但多进程并发写入时旧广播可能后到；与 reload 共用同一过期判定，
+        // 保护窗口外接受版本号回退（模块数据被清空/重装后 revision 归零视为重置）。
+        if (isStaleRevision(next.revision, snapshot.revision)) {
             ModuleLog.debug(ModuleLog.TAG) {
                 "MODULE_STATE_STALE_PUSH_IGNORED_in" + next.revision +
                     "_mem" + snapshot.revision
@@ -72,6 +72,7 @@ internal class ProcessConfiguration {
             return
         }
         if (next == snapshot) return
+        VerboseLog.update(next.verboseLogEnabled)
         snapshot = next
         lastPushAt = android.os.SystemClock.uptimeMillis()
         notifyWatchers(next)
@@ -80,12 +81,10 @@ internal class ProcessConfiguration {
     private fun reload(preferences: SharedPreferences, initial: Boolean) {
         val previous = snapshot
         val next = read(preferences)
-        // 过期读数直接丢弃：兜底重读用的远程偏好句柄在 hook 进程里可能读不到刚写入的新值，
-        // 这时读回来的 revision 比内存里已被广播推高的更小。照单全收会把新快照覆盖回旧值，
-        // 表现为「开关关掉几秒后自己又打开」。进程启动那次（initial）不设限：磁盘即权威。
-        if (!initial && next.revision < previous.revision &&
-            android.os.SystemClock.uptimeMillis() - lastPushAt < STALE_READ_GUARD_MS
-        ) {
+        // 过期读数直接丢弃：兜底重读所用的远程偏好句柄在 hook 进程中可能读不到刚写入的新值，
+        // 此时读回的 revision 小于内存中已被广播提升的值。全部采纳会将新快照覆盖回旧值，
+        // 表现为「开关关闭数秒后自行打开」。进程启动那次（initial）不设限：磁盘即权威。
+        if (!initial && isStaleRevision(next.revision, previous.revision)) {
             ModuleLog.debug(ModuleLog.TAG) {
                 "MODULE_STATE_STALE_IGNORED_disk" + next.revision + "_mem" + previous.revision
             }
@@ -94,8 +93,8 @@ internal class ProcessConfiguration {
         VerboseLog.update(next.verboseLogEnabled)
         snapshot = next
         val changed = next != previous
-        // 只有启动那次留痕：之后每次变更都会进本方法，用 INFO 打会把日志刷屏。
-        // 启动时仅在「没启用」这种需要人看的情况下留一行；正常启用由安装汇总那行证明。
+        // 仅启动那次留痕：此后每次变更都会进入本方法，以 INFO 记录会刷屏。
+        // 启动时仅在「未启用」等需要人看的情况下留一行；正常启用由安装汇总那行体现。
         if (initial) {
             if (!next.enabled || !isAvailable) ModuleLog.warn("MODULE_STATE_DISABLED")
         } else if (changed) {
@@ -122,10 +121,19 @@ internal class ProcessConfiguration {
         watchers.forEach { watcher -> watcher(next) }
     }
 
+    /**
+     * 低版本是否按过期读数丢弃：仅在最近一次采纳推送后的保护窗口内拒绝回退；
+     * 窗口过期后接受回退，避免模块数据被清空/重装（revision 归零）后进程永久锁在旧值。
+     */
+    private fun isStaleRevision(nextRevision: Int, currentRevision: Int): Boolean =
+        nextRevision < currentRevision &&
+            lastPushAt > 0L &&
+            android.os.SystemClock.uptimeMillis() - lastPushAt < STALE_READ_GUARD_MS
+
     private companion object {
         /**
-         * 过期读数保护窗口：兜底重读的周期最长 15 秒，窗口取两分钟足够覆盖，
-         * 又不会在极端情况（例如模块数据被清空、版本号从 0 重来）下把进程永久锁死。
+         * 过期读数保护窗口：兜底重读周期最长 15 秒，两分钟窗口足以覆盖；
+         * 同时避免在极端情况（如模块数据被清空、版本号从 0 重新开始）下永久锁死进程。
          */
         const val STALE_READ_GUARD_MS = 120_000L
 

@@ -7,7 +7,7 @@ import android.os.Build
 /**
  * 通知内容卡（[NotificationPreviewView]）的背景色。
  *
- * 原实现是一整份 Material 3 调色板，卡片只用到了 `surfaceContainerHigh` 一档；
+ * 原实现是一整份 Material 3 调色板，卡片只用到 `surfaceContainerHigh` 一档；
  * 这里只保留这一档，色值与取色顺序保持原样：优先系统 Monet 动态色，
  * 取不到（低版本或取色失败）时回退到青绿色静态色。
  */
@@ -31,9 +31,9 @@ internal object MaterialPalette {
     private fun systemColor(context: Context, id: Int): Int =
         runCatching { context.getColor(id) }.getOrDefault(0)
 
-    /** 浅色：system_neutral2_100 的静态替身。 */
+    /** 浅色：system_neutral2_100 的静态回退值。 */
     private const val LIGHT_SURFACE_CONTAINER_HIGH = 0xFFE1E7E6.toInt()
 
-    /** 深色：system_neutral2_700 的静态替身。 */
+    /** 深色：system_neutral2_700 的静态回退值。 */
     private const val DARK_SURFACE_CONTAINER_HIGH = 0xFF202625.toInt()
 }

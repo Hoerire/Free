@@ -68,7 +68,7 @@ internal class SidebarCatalogCache(context: android.content.Context) {
             temp.writeBytes(bytes)
             temp.renameTo(file)
         } catch (_: RuntimeException) {
-            // 缓存只是兜底：写失败不影响正常读取。
+            // 缓存仅作兜底：写失败不影响正常读取。
         }
     }
 

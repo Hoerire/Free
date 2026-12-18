@@ -14,29 +14,29 @@ import io.github.libxposed.api.XposedModule
  * 「自动贴边」：名单里的应用**全屏**时只要**回到后台**，就自动收成贴边浮标继续运行。
  *
  * 入口是前台观察钩子（`ActivityTaskManagerService#setLastResumedActivityUncheckLocked`）：
- * 名单里的应用不再是前台、新前台是另一个真实界面（桌面、最近任务、别的应用都算）
- * 就接管，不再要求终点必须是桌面。
+ * 名单内的应用不再是前台、且新前台为另一个真实界面（桌面、最近任务、其它应用均计入）
+ * 时接管，不再要求终点必须是桌面。
  *
  * 流程性的临时界面（权限弹窗、分享面板、文件选择、应用锁、锁屏）不算回到后台，
- * 见 [AutoDockPolicy]。这里因此自己记「上一个真实前台」：临时界面不覆盖它，
- * 临时界面结束后回到原应用什么都不发生，去了别处则在那一刻判定。
+ * 见 [AutoDockPolicy]。因此此处自行记录「上一个真实前台」：临时界面不覆盖它；
+ * 临时界面结束后回到原应用则不发生动作，若切换到别处则在那一刻判定。
  *
- * 小窗 / 分屏 / 画中画盖上来是同一种「不算真实前台」：目标应用仍全屏在底下，
- * 看得见、并没有回到后台。这类前台同样不覆盖真实前台；等它被拉成全屏的那一刻
- * （转场结束、焦点任务已是全屏）再由 [promoteFlexibleForeground] 补判一次。
+ * 小窗 / 分屏 / 画中画覆盖上来属于同一类「不算真实前台」：目标应用仍全屏在其下，
+ * 可见且未回到后台。这类前台同样不覆盖真实前台；待其被拉成全屏时
+ * （转场结束、焦点任务已是全屏），由 [promoteFlexibleForeground] 补判一次。
  *
- * **收窗必须等切换转场结束**：新前台 resume 发生在转场刚开始的时候（回桌面实测
- * 约 900ms）。如果这一刻就 addFloatHandle + exitFlexibleTask，应用会在转场动画
- * 还没播完时缩成浮标，观感很突兀。所以这里只记 pending，由
- * `WindowOrganizerController#finishTransition` 在转场真正结束后再执行；
- * 转场钩子缺失或迟迟不来时，用超时兜底，保证功能不会整个失效。
+ * **收窗必须等待切换转场结束**：新前台 resume 发生在转场刚开始时（回桌面实测
+ * 约 900ms）。若此刻即 addFloatHandle + exitFlexibleTask，应用会在转场动画
+ * 播完前缩成浮标，观感突兀。因此此处仅记录 pending，由
+ * `WindowOrganizerController#finishTransition` 在转场实际结束后执行；
+ * 转场钩子缺失或迟迟未触发时以超时兜底，保证功能不会整体失效。
  *
- * pending 按包名排队：连续切换时几个名单应用可以先后回到后台，各自都要收，
- * 不能让后一次触发把前一次冲掉。目标在收窗前又回到前台则取消它那一条。
+ * pending 按包名排队：连续切换时多个名单应用可先后回到后台，各自均需收窗；
+ * 后一次触发不得覆盖前一次。目标在收窗前又回到前台则取消对应条目。
  *
- * 更早的入口（`startHomeActivity` / `ActivityStarter` 里的 HOME intent）试过：那一刻
- * 焦点任务表已经是 `?|f0v0z0`，找不到要收的任务，日志 `AUTO_DOCK_HOME_NO_FOCUS_*`。
- * 该入口已删除，不要再加回来。
+ * 更早的入口（`startHomeActivity` / `ActivityStarter` 中的 HOME intent）已验证不可行：那一刻
+ * 焦点任务表已是 `?|f0v0z0`，找不到需收窗的任务，日志为 `AUTO_DOCK_HOME_NO_FOCUS_*`。
+ * 该入口已删除，不得重新加入。
  */
 internal class AutoDockHook(
     private val module: XposedModule,
@@ -46,14 +46,14 @@ internal class AutoDockHook(
 
     @Volatile private var executor: ColorOsAutoDock? = null
 
-    /** 最近一次前台包名（含临时界面）：收窗前确认目标确实已经不在前台。 */
+    /** 最近一次前台包名（含临时界面）：收窗前确认目标确实已不在前台。 */
     @Volatile private var currentForeground: String? = null
 
     /**
      * 最近一次前台所在的任务号。
      *
-     * 分身与主应用共用包名，只有任务号能区分「主应用 ↔ 分身」这次切换；
-     * 收窗前的「目标是否又回到前台」也要靠它判断，不然会误取消 pending。
+     * 分身与主应用共用包名，仅任务号可区分「主应用 ↔ 分身」切换；
+     * 收窗前判断「目标是否又回到前台」同样依赖它，否则会误取消 pending。
      */
     @Volatile private var currentForegroundTaskId: Int = 0
 
@@ -63,16 +63,16 @@ internal class AutoDockHook(
     /**
      * 上一个真实前台所在的任务号。
      *
-     * 主应用与分身共用同一个包名，只按包名找任务会收到「先找到的那一个」；
-     * 记下前台那一刻的任务号，收窗时就能精确命中真正退回后台的那个实例。
+     * 主应用与分身共用包名，仅按包名查找任务只能命中「先找到的那一个」；
+     * 记录前台时刻的任务号后，收窗时可精确命中真正退回后台的实例。
      */
     @Volatile private var lastRealForegroundTaskId: Int = 0
 
     /**
      * 自从上一次真实前台以来，是否见过小窗 / 分屏 / 画中画前台。
      *
-     * 这类前台不算真实前台（底下的全屏应用还看得见），但它被拉成全屏时没有前台切换
-     * 事件可等，只能靠 onTransitionFinished 补判，见 [promoteFlexibleForeground]。
+     * 这类前台不算真实前台（其下的全屏应用仍可见），但被拉成全屏时无前台切换
+     * 事件可等待，只能由 onTransitionFinished 补判，见 [promoteFlexibleForeground]。
      */
     @Volatile private var flexibleForegroundSeen = false
 
@@ -100,8 +100,8 @@ internal class AutoDockHook(
 
     /**
      * 观察窗口转场结束：`WindowOrganizerController#finishTransition` 是 Shell 播完
-     * 切换动画后回调 system_server 的入口。这里只做一次判断 + post，
-     * 不跨进程、不碰锁内逻辑。
+     * 切换动画后回调 system_server 的入口。此处仅执行一次判断并 post，
+     * 不跨进程，不涉及锁内逻辑。
      */
     fun install(classLoader: ClassLoader) {
         // 自动贴边只在 ColorOS 16+ 可用：ColorOS 15 实测不可用，旧名单配置也不接线。
@@ -152,8 +152,8 @@ internal class AutoDockHook(
         currentForeground = newForeground
         currentForegroundTaskId = newTaskId
         if (AutoDockPolicy.isTransientForeground(newForeground)) return
-        // 小窗 / 分屏 / 画中画盖上来不算真实前台：底下那个全屏应用还看得见，
-        // 没有回到后台。这类前台不覆盖 lastRealForeground，等它被拉成全屏时补判。
+        // 小窗 / 分屏 / 画中画覆盖不算真实前台：其下的全屏应用仍可见，
+        // 未回到后台。这类前台不覆盖 lastRealForeground，待其被拉成全屏时补判。
         if (isAutoDockActive() && isFlexibleForeground(record)) {
             flexibleForegroundSeen = true
             return
@@ -189,27 +189,27 @@ internal class AutoDockHook(
         ) {
             return
         }
-        // 刚被用户关掉的小窗也会让别的应用/桌面成为前台：那是关窗，不是回到后台，
-        // 否则会在关窗后重新挂一个浮标（残留浮标）。
+        // 用户刚关闭的小窗同样会使其它应用/桌面成为前台；该情况属于关窗而非回到后台，
+        // 否则会在关窗后重新挂载浮标（残留浮标）。
         if (TaskCloseGuard.closingPackage(previous)) {
             ModuleLog.info("AUTO_DOCK_SKIP_RECENT_CLOSE_" + previous)
             return
         }
-        // 切换刚发生的这一刻，目标任务还是原来的方向；再晚一步系统就可能把显示转回去了。
-        // 先记下方向，收窗时用它补 appOrientation（否则横屏游戏点开浮标会变成竖屏小窗）。
+        // 切换发生的一刻目标任务仍为原方向；稍晚系统就可能将显示转回。
+        // 因此先记录方向，收窗时用其补 appOrientation（否则横屏游戏点开浮标会变为竖屏小窗）。
         runCatching { executor?.rememberOrientation(previous) }
             .onFailure { ModuleLog.warn("AUTO_DOCK_ORIENT_RECORD_FAILED", it) }
 
         synchronized(pendingLock) {
             pending[previous] = Pending(SystemClock.uptimeMillis(), ++generationCounter, previousTaskId)
         }
-        // 转场里目标应用会先被暂停/停止；浮标要等转场结束才建，先挂上标记让保活守卫兜住。
+        // 转场中目标应用会先被暂停/停止；浮标须等转场结束才创建，先挂标记交由保活守卫拦截。
         PendingAutoDock.arm(previous)
         scheduleTimeout()
         ModuleLog.info("AUTO_DOCK_WAIT_TRANSITION_" + switchLabel)
     }
 
-    /** 转场真正结束：先补判「小窗转全屏」，再把已经不在前台的 pending 收掉。 */
+    /** 转场实际结束：先补判「小窗转全屏」，再处理已不在前台的 pending。 */
     private fun onTransitionFinished() {
         promoteFlexibleForeground()
         val ready =
@@ -232,10 +232,10 @@ internal class AutoDockHook(
     /**
      * 小窗转全屏补判。
      *
-     * 全屏应用 A 被小窗 B 盖住时，B 成为前台但 A 并没有回到后台（A 仍全屏在底下），
-     * 收窗入口因此跳过；用户随后把 B 拉成全屏时焦点一直在 B 上，没有前台切换事件可等。
-     * 只能在这里补一次判断：转场结束时焦点任务已是全屏、且不是记录里的真实前台，
-     * 说明 A 此刻才真正被盖住，对它走一次收窗。
+     * 全屏应用 A 被小窗 B 覆盖时，B 成为前台但 A 并未回到后台（A 仍全屏在其下），
+     * 收窗入口因此跳过；此后用户将 B 拉成全屏时焦点始终在 B 上，无前台切换事件可等。
+     * 只能在此补一次判断：转场结束时焦点任务已是全屏且不是记录中的真实前台，
+     * 说明 A 此刻才真正被覆盖，对其执行一次收窗。
      */
     private fun promoteFlexibleForeground() {
         if (!ColorOsPlatform.isAutoDockSupported) return
@@ -265,7 +265,7 @@ internal class AutoDockHook(
         ) {
             return
         }
-        // 用户刚关掉的那颗小窗让焦点落回全屏应用：那是关窗，不是回到后台。
+        // 用户刚关闭的小窗使焦点落回全屏应用：该情况属于关窗，而非回到后台。
         if (TaskCloseGuard.closingPackage(previous)) {
             ModuleLog.info("AUTO_DOCK_SKIP_RECENT_CLOSE_" + previous)
             return
@@ -285,8 +285,8 @@ internal class AutoDockHook(
     /**
      * 前后台是不是**同一个任务实例**。
      *
-     * 分身与主应用共用包名，只看包名会把「主应用 ↔ 分身」当成没切换——
-     * 两个微信互相覆盖时自动贴边就失效了。任务号取不到时退回按包名比较。
+     * 分身与主应用共用包名，仅按包名判断会将「主应用 ↔ 分身」视为未切换，
+     * 两个微信互相覆盖时自动贴边即失效。任务号取不到时退回按包名比较。
      */
     private fun isSameInstance(
         previousPackage: String?,
@@ -325,8 +325,8 @@ internal class AutoDockHook(
     }
 
     /**
-     * 兜底：某些机型/场景下 finishTransition 没有回调（或钩子没装上）。
-     * 等得足够久后目标仍在后台才收，避免把「转场还没结束」误当成结束。
+     * 兜底：某些机型/场景下 finishTransition 无回调（或钩子未安装）。
+     * 等待足够久后目标仍在后台才收窗，避免将「转场尚未结束」误判为结束。
      */
     private fun onTransitionTimeout() {
         val now = SystemClock.uptimeMillis()
@@ -367,35 +367,39 @@ internal class AutoDockHook(
     }
 
     private fun executeDockAndClear(packageName: String, entry: Pending) {
+        var docked = false
         try {
-            executeDock(packageName, entry.taskId)
+            docked = executeDock(packageName, entry.taskId)
         } finally {
-            if (configuration.snapshot.floatKeepAliveEffective) {
-                // 收窗后浮标列表可能还没跟上，保活守卫先靠标记多兜一会儿；
-                // 浮标确认后走浮标列表判定，标记过期自然失效。
+            if (docked && configuration.snapshot.floatKeepAliveEffective) {
+                // 收窗后浮标列表可能尚未更新，保活守卫先依靠标记多拦截一段时间；
+                // 浮标确认后转为按浮标列表判定，标记过期自然失效。
                 PendingAutoDock.arm(packageName, POST_DOCK_KEEP_MS)
             } else {
+                // 被跳过或执行失败时未真正收窗，不得续期，否则保活会误拦未收窗的后台应用。
                 PendingAutoDock.clear(packageName)
             }
         }
     }
 
-    private fun executeDock(packageName: String, taskId: Int) {
-        if (!ColorOsPlatform.isAutoDockSupported) return
+    /** 执行收窗，返回是否真正发起（版本不支持 / 开关或名单变化 / 执行器未就绪均为 false）。 */
+    private fun executeDock(packageName: String, taskId: Int): Boolean {
+        if (!ColorOsPlatform.isAutoDockSupported) return false
         val snapshot = configuration.snapshot
-        if (!snapshot.enabled || packageName !in snapshot.autoDockPackages) return
+        if (!snapshot.enabled || packageName !in snapshot.autoDockPackages) return false
         val ready = executor
         if (ready == null) {
             if (notReady.compareAndSet(false, true)) ModuleLog.warn("AUTO_DOCK_NOT_READY", null)
-            return
+            return false
         }
-        runCatching { ready.dockInBackground(packageName, taskId) }
+        return runCatching { ready.dockInBackground(packageName, taskId) }
             .onFailure { ModuleLog.warn("AUTO_DOCK_THROWN", it as? RuntimeException) }
+            .isSuccess
     }
 
     private fun cancelPending(packageName: String, taskId: Int, reason: String) {
-        // 回到前台就清保活标记：收窗后延长的标记若不清，保活守卫会把已回前台的
-        // 应用仍当浮标，拒绝抬可见性，回来就是黑屏。
+        // 回到前台即清除保活标记：收窗后延长的标记若不清除，保活守卫会把已回到前台的
+        // 应用仍视为浮标，拒绝提升可见性，返回即为黑屏。
         PendingAutoDock.clear(packageName)
         val cancelled =
             synchronized(pendingLock) {

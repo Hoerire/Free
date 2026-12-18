@@ -7,7 +7,7 @@ import android.graphics.Path
 import android.graphics.drawable.Drawable
 import java.util.WeakHashMap
 
-/** 通过一层轻微凸起的玻璃透镜绘制通知图标。 */
+/** 通过玻璃透镜（轻微凸起）绘制通知图标。 */
 internal object BubbleIconRenderer {
     private const val MESH = 8
     private val PAINT = Paint(
@@ -58,8 +58,8 @@ internal object BubbleIconRenderer {
         val sizes = CACHE.getOrPut(drawable) { HashMap() }
         val cached = sizes[size]
         if (cached != null && !cached.isRecycled) return cached
-        // 原样绘制通知里的图标：通知中心显示什么形状，气泡就显示什么形状。
-        // 应用图标本身是圆角方形（没有头像时），不要额外放大或改形。
+        // 原样绘制通知中的图标：形状与通知中心显示一致。
+        // 无头像时所用应用图标本身为圆角方形；不额外放大，也不改形。
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         drawable.setBounds(0, 0, size, size)

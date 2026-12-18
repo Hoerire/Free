@@ -21,9 +21,9 @@ import io.github.hoerire.free.hook.OemReflection
  *  - 键 android:activity.mZoomLaunchFlags = 5
  *  - 键 androidx.activity.LaunchScenario = 1
  *
- * 同时必须删掉 Bundle 里所有 remote + animation/transition 键。这些键让 SystemUI
- * 把本次启动的转场交给横幅那一层做，删掉后横幅不再参与转场，窗口直接起在自由窗层，
- * 因此不会被横幅压住 —— 这是「点开不被横幅盖住」的关键。
+ * 同时必须删除 Bundle 中所有 remote + animation/transition 键。这些键使 SystemUI
+ * 将本次启动的转场交给横幅层处理；删除后横幅不再参与转场，窗口直接在自由窗层创建，
+ * 因此不会被横幅遮挡。这是「点开后不被横幅覆盖」的关键。
  */
 internal class NotifBundleHook(
     private val module: XposedModule,
@@ -62,14 +62,14 @@ internal class NotifBundleHook(
 
     private fun rewriteBundle(starter: Any?, args: List<Any?>) {
         val settings = configuration.snapshot
-        // 通知点击改小窗属于小窗链路：总闸关掉时保持系统原有启动方式。
+        // 通知点击改小窗属于小窗链路：总开关关闭时保持系统原有启动方式。
         if (!settings.zoomInteractionActive) return
         // 锁屏状态下不接管，通知点击保持系统默认的全屏 + 解锁流程。
         //
         // 与 system_server 侧抢占路径（ActivityStarterZoomInjector 的 when 第一支
-        // isDeviceUnlocked == false → 不接管）是同一口径：锁屏上开小窗必须先解锁才能看到
-        // 内容，实际表现是「小窗浮在全屏之上」。这条路径此前只查开关与名单，漏了锁屏判定，
-        // 于是锁屏下拉通知中心点通知会开成小窗。
+        // isDeviceUnlocked == false → 不接管）口径一致：锁屏下开小窗必须先解锁才能看到
+        // 内容，实际表现为「小窗浮在全屏之上」。该路径此前只检查开关与名单，遗漏锁屏判定，
+        // 导致锁屏下拉通知中心点击通知会开成小窗。
         if (isKeyguardLocked()) {
             ModuleLog.info("NOTIF_BUNDLE_SKIP_KEYGUARD")
             return
@@ -90,20 +90,20 @@ internal class NotifBundleHook(
         }
         val pkg = packageOf(entry)
         if (pkg != null && pkg in SKIP_PACKAGES) return
-        // 黑名单（暂停增强）与排除列表（禁用浮窗）都保持系统原有启动方式。
-        // 通知路径此前只查黑名单，导致「排除列表」里的应用从通知/横幅点开仍被改成小窗。
+        // 黑名单（暂停增强）与排除列表（禁用浮窗）均保持系统原有启动方式。
+        // 此前通知路径仅检查黑名单，导致「排除列表」中的应用从通知/横幅点开仍被改为小窗。
         if (pkg != null && (settings.isBlacklisted(pkg) || settings.isZoomLaunchExcluded(pkg))) {
             ModuleLog.debug(TAG) { "NOTIF_BUNDLE_SKIPPED_EXCLUDED " + pkg }
             return
         }
 
-        // 横幅与通知面板共用这一个启动组装入口，各自只受自己的开关约束：
-        // 只判「通知横幅」会让关掉「通知中心」后仍从这里以小窗启动。
+        // 横幅与通知面板共用此启动组装入口，各自仅受自身开关约束；
+        // 仅判断「通知横幅」会导致关闭「通知中心」后仍从此入口以小窗启动。
         val key = keyOf(entry)
         val headsUp = isHeadsUp(key)
-        // 把这个事实同步给 system_server：它读不到我们写进 options 的键（实测 alwaysZoom 恒 0），
-        // 只能按「两个开关任一开就接管」判定，于是「关掉横幅、只留通知中心」时点横幅也会被改成小窗。
-        // 必须在下面的 allowed 判断**之前**发布：开关关掉时本函数会直接 return。
+        // 将该事实同步给 system_server：它读不到写入 options 的键（实测 alwaysZoom 恒为 0），
+        // 只能按「两个开关任一开启即接管」判定，因此「关闭横幅、仅保留通知中心」时点击横幅也会被改为小窗。
+        // 必须在下方 allowed 判断**之前**发布：开关关闭时本函数会直接返回。
         io.github.hoerire.free.hook.launch.ZoomLaunchSpec.publishScene(
             context.contentResolver,
             if (headsUp) {
@@ -125,8 +125,8 @@ internal class NotifBundleHook(
             return
         }
 
-        // remote 转场按全屏目标计算动画尺寸，与小窗启动同时存在时会先铺满整屏再缩回小窗。
-        // 这里一律剥离，改为模块自己收起通知面板，使窗口直接以最终尺寸出现。
+        // remote 转场按全屏目标计算动画尺寸；与小窗启动同时存在时会先铺满整屏再缩回小窗。
+        // 此处一律剥离，改由模块自行收起通知面板，使窗口直接以最终尺寸出现。
         val dismissed = headsUp && dismissHeadsUp(key)
         val dropped = dropRemoteTransition(bundle)
 
@@ -135,7 +135,7 @@ internal class NotifBundleHook(
         bundle.putInt(KEY_LAUNCH_SCENARIO, 1)
         bundle.putInt(KEY_WINDOWING_MODE, VALUE_FREEFORM)
 
-        // 剥离转场后系统要等新窗口获得焦点才收起面板，应用先起来而面板仍展开。
+        // 剥离转场后系统须等新窗口获得焦点才收起面板，导致应用先启动而面板仍展开。
         // 横幅场景面板本未展开，无需收起。
         val collapsed = if (headsUp) false else collapseShadeForActivityStart(starter)
 
@@ -149,8 +149,8 @@ internal class NotifBundleHook(
     /**
      * 当前是否处于锁屏（含息屏后的锁屏界面）。
      *
-     * 直接查 KeyguardManager：通知点击是用户操作触发的，此刻读到的就是实时值，
-     * 不需要像环境状态那样靠广播维持缓存。查不到时按「未锁屏」处理，宁可放行也不误判。
+     * 直接查询 KeyguardManager：通知点击由用户操作触发，此刻读到的是实时值，
+     * 无需像环境状态那样依靠广播维持缓存。查不到时按「未锁屏」处理，宁可放行也不误判。
      */
     private fun isKeyguardLocked(): Boolean =
         runCatching {
@@ -159,8 +159,8 @@ internal class NotifBundleHook(
         }.getOrDefault(false)
 
     /**
-     * HeadsUpManagerImpl 的实例只在构造时拿得到，这里挂构造函数保存引用。
-     * 有了它才能在启动前把横幅移除（isHeadsUpEntry → removeNotification）。
+     * HeadsUpManagerImpl 实例仅在构造时可得；此处挂构造函数保存引用。
+     * 持有该实例才能在启动前移除横幅（isHeadsUpEntry → removeNotification）。
      */
     private fun hookHeadsUpManager(classLoader: ClassLoader) {
         val target =

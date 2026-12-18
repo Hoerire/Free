@@ -13,13 +13,13 @@ import io.github.libxposed.api.XposedModule
  * system_server 侧的「即将休眠」检测，供常亮建议使用。
  *
  * `PowerManagerService` 每次重算用户活动汇总时会给出屏幕所处的阶段：
- * 仅 DIMMED 位（2）或汇总为 0，表示屏幕正在变暗、马上要睡。这里把结论写进
- * [ModulePreferences.KEY_PRE_SLEEP_ARMED]，SystemUI 侧轮询该标志后弹一颗「保持常亮」气泡。
+ * 仅 DIMMED 位（2）或汇总为 0，表示屏幕正在变暗、即将休眠。此处将结论写入
+ * [ModulePreferences.KEY_PRE_SLEEP_ARMED]；SystemUI 侧轮询该标志后弹出「保持常亮」气泡。
  *
  * 两条约束：
- * 1. 钩子运行在 PowerManagerService 持锁的路径上，函数内不做 binder 调用，
- *    一律把写入丢到主线程；
- * 2. 只在取值变化时写一次 `Settings.Global`，避免用户每动一下手指就写一次设置。
+ * 1. 钩子运行于 PowerManagerService 的持锁路径，函数内不执行 binder 调用，
+ *    写入一律交主线程；
+ * 2. 仅在取值变化时写入一次 `Settings.Global`，避免用户每次触摸都写入设置。
  */
 internal class PreSleepDetectionHook(
     private val module: XposedModule,
@@ -28,8 +28,13 @@ internal class PreSleepDetectionHook(
 ) {
     private val handler = Handler(Looper.getMainLooper())
 
+    /** 已落盘值的进程内镜像；[ARMED_UNRECORDED] 表示镜像不可信，下一次判定必须重新写一次。 */
     @Volatile
-    private var lastArmed = Int.MIN_VALUE
+    private var lastArmed = ARMED_UNRECORDED
+
+    /** 上一次判定时「常亮建议」是否处于开启状态：翻转时 [lastArmed] 必须作废，见 [detect]。 */
+    @Volatile
+    private var lastWatching = false
 
     fun install(classLoader: ClassLoader) {
         val powerClass =
@@ -68,7 +73,14 @@ internal class PreSleepDetectionHook(
 
     private fun detect(service: Any?) {
         val snapshot = configuration.snapshot
-        if (!snapshot.suggestionsActive || !snapshot.suggestionKeepAwake) return
+        val watching = snapshot.suggestionsActive && snapshot.suggestionKeepAwake
+        // 开关状态翻转时作废镜像（置为「未记录」）：展示端 setEnabled 与灭屏均会将
+        // KEY_PRE_SLEEP_ARMED 置 0，注入侧收不到该次写入。若镜像保持旧值，
+        // 重新开启后的首次变暗会因 armed == lastArmed 提前返回，本轮状态不再落盘。
+        // 关闭期间仅作废镜像、不写 Settings；置 0 仍由展示端单向负责。
+        if (!watching || !lastWatching) lastArmed = ARMED_UNRECORDED
+        lastWatching = watching
+        if (!watching) return
         val armed = if (isDimOrSleepImminent(service)) 1 else 0
         if (armed == lastArmed) return
         probe(service, armed)
@@ -78,9 +90,9 @@ internal class PreSleepDetectionHook(
     /**
      * 诊断：把判定所看到的原始信号打出来。
      *
-     * 走 DEBUG 通道（不受 `info` 的按 code 去重影响），只在取值翻转时输出，
-     * 每次翻转一行。播放视频时屏幕本来就不该睡（应用自己举着 `FLAG_KEEP_SCREEN_ON`），
-     * 若那时仍然判定为「即将休眠」，这一行会显示到底是哪个字段算错的。
+     * 走 DEBUG 通道（不受 `info` 的按 code 去重影响），仅在取值翻转时输出，
+     * 每次翻转一行。播放视频时屏幕本不应休眠（应用持有 `FLAG_KEEP_SCREEN_ON`）；
+     * 若此时仍判定为「即将休眠」，该行将显示具体出错的字段。
      */
     private fun probe(service: Any?, armed: Int) {
         runCatching {
@@ -108,10 +120,10 @@ internal class PreSleepDetectionHook(
      * 屏幕是否正处在「变暗 / 即将息屏」。
      *
      * 两个来源都要看：
-     * - Android 16 起把用户活动汇总挪进了 `PowerGroup`（PSM 上只有 `mPowerGroups`），
-     *   老版本才直接在 `PowerManagerService` 上放 `mUserActivitySummary`；
+     * - Android 16 起将用户活动汇总移入 `PowerGroup`（PSM 上仅有 `mPowerGroups`），
+     *   旧版本才在 `PowerManagerService` 上直接持有 `mUserActivitySummary`；
      * - 汇总值：BRIGHT=1，DIMMED=2，0 表示没有可继续的屏幕状态（即将息屏）。
-     *   还要看该组的 wakefulness 是 AWAKE，否则息屏后汇总同样是 0，会误判。
+     *   还须确认该组的 wakefulness 为 AWAKE，否则息屏后汇总同为 0，会误判。
      */
     private fun isDimOrSleepImminent(service: Any?): Boolean {
         (OemReflection.readField(service, "mUserActivitySummary") as? Int)?.let { summary ->
@@ -169,6 +181,9 @@ internal class PreSleepDetectionHook(
     private fun systemContext(): Context? = OemReflection.systemContext()
 
     private companion object {
+        /** 「未记录」：与 0/1 都不同，保证开关翻转后的第一次判定一定写入。 */
+        const val ARMED_UNRECORDED = Int.MIN_VALUE
+
         /** 用户活动汇总里的 DIMMED 位。 */
         const val DIMMED_BIT = 2
 

@@ -44,15 +44,13 @@ internal class UpdateChecker(context: Context) {
     val state: StateFlow<UpdateState> = mutableState.asStateFlow()
 
     /**
-     * 应用启动时调用：每次都联网确认，缓存只在请求失败时兜底。
-     *
-     * 六小时缓存只约束「同一次运行内的重复调用」，启动不受它影响——否则刚发布的
-     * 版本要等缓存过期才会被看到。
+     * 应用启动时调用：六小时内的缓存直接复用，避免启动与界面重建反复联网；
+     * 缓存缺失或过期才联网确认，请求失败时以旧缓存兜底。
      */
-    fun checkOnLaunch() = check(force = false, useCache = false)
+    fun checkOnLaunch() = check(force = false, useCache = true)
 
     /** 手动检查：忽略缓存与「暂不更新」的记录。 */
-    fun check(force: Boolean) = check(force = force, useCache = false)
+    fun check(force: Boolean) = check(force = force, useCache = !force)
 
     private fun check(force: Boolean, useCache: Boolean) {
         if (!running.compareAndSet(false, true)) return

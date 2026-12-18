@@ -113,7 +113,7 @@ internal class ColorOsFreeformCoordinator(
     private val appCatalog =
         ColorOsAppCatalog(context, catalogExecutor, logger) { snapshot ->
             handler.post {
-                // 后台任务结束时配置可能又变了，旧结果不能盖掉新外观。
+                // 后台任务结束时配置可能已变化，旧结果不得覆盖新外观。
                 if (!snapshot.matches(lastSettings)) return@post
                 catalogSnapshot = snapshot
                 // 浮层只认识「一组」条目：按它当前所在的那一侧取对应分组再刷新图标。
@@ -273,7 +273,7 @@ internal class ColorOsFreeformCoordinator(
                 val packageName =
                     intent.getStringExtra(ModulePreferences.EXTRA_PANEL_SWITCH_ZOOM_PACKAGE)
                         ?: return
-                // 分身与主应用包名相同：连用户一起校验，别把另一个实例切成小窗。
+                // 分身与主应用包名相同：必须连用户一起校验，不得将另一个实例切成小窗。
                 val userId =
                     intent.getIntExtra(ModulePreferences.EXTRA_PANEL_SWITCH_ZOOM_USER, 0)
                 handler.post {
@@ -441,10 +441,10 @@ internal class ColorOsFreeformCoordinator(
     /**
      * 预热浮层：把 Compose 的一次性成本（类加载、Skia、字体、首次组合与布局）挪到开机后的空闲时段。
      *
-     * 首次呼出时现创建的话，首帧要几百毫秒才出来，表现为一张冻住的图：不能选、不能滑，
-     * 只能等抬手后点空白关掉。
-     * 这里拿一个 1×1、几乎全透明、不可触摸的窗口把整条链路走一遍，400ms 后移除。
-     * 只是优化，任何一步失败都吞掉，不影响真手势。
+     * 首次呼出时现场创建，首帧需数百毫秒才出现，表现为一张冻结的画面：无法选择、无法滑动，
+     * 只能等抬手后点空白关闭。
+     * 这里用一个 1×1、几乎全透明、不可触摸的窗口走完整条链路，400ms 后移除。
+     * 仅属优化：任何一步失败均丢弃，不影响真实手势。
      */
     private fun prewarmOverlay() {
         var view: CornerRadialOverlayView? = null
@@ -548,7 +548,7 @@ internal class ColorOsFreeformCoordinator(
         overlay?.setHideMore(settings.radialHideMore)
         // monitor 的消费者不止底角菜单：桌面手势、桌面返回手势（都在 system_server 输入通道里判定）
         // 与迷你窗长按静音也挂在同一条流上。任一需要就保持注册；底角关掉时
-        // **不能**顺手拆掉，否则桌面手势/桌面返回手势永远收不到事件（它们只在这条回调里）。
+         // **不得**一并拆除，否则桌面手势/桌面返回手势永远收不到事件（它们只在这条回调里）。
         //
         // 这里不看环境：环境判定本来就分两层（isInCornerZone 与 handlePointerEvent 都会拒），
         // 若按环境决定是否注销，改设置时一旦环境判定暂时为 false，
@@ -1152,7 +1152,7 @@ internal class ColorOsFreeformCoordinator(
                 pilferConfig = null
                 val settings = lastSettings
                 // 只有底角菜单会抢流。底角关掉而 monitor 仍在（为桌面返回手势/长按静音保留）时，
-                // 绝不能因为角落热区还在就抢走应用的指针流——菜单不会弹出，这一流就白丢了。
+                // 绝不能因为角落热区仍在就抢占应用的指针流：菜单不会弹出，该指针流随即丢弃。
                 if (!settings.cornerInteractionActive || !environment.isGestureAllowed()) {
                     false
                 } else {
@@ -1182,7 +1182,7 @@ internal class ColorOsFreeformCoordinator(
                 // 抢流时机压到"第一个 MOVE"：
                 // 页面横向滚动是按手指位移累加的，只要应用多收到一帧 MOVE 就会滚一段，
                 // 接管后回弹即用户可见的横移。等 touchSlop（8dp≈28px）才抢，
-                // 这 28px 已经足够桌面翻小半页。所以这里只用一个极小的位移阈值挡手抖，
+                // 这 28px 已经足够桌面翻小半页。所以这里只用一个极小的位移阈值抑制手指抖动，
                 // 方向判定照旧：偏上（回桌面/迷你窗）让给系统，其余立刻抢。
                 if (pilferEngine.phase == GesturePhase.Armed) {
                     val downX = pilferDownX
@@ -1201,7 +1201,7 @@ internal class ColorOsFreeformCoordinator(
                     // 另一头：几乎纯水平的内向拖动也不是角区手势。
                     // 视频进度条、横向滑动的列表就在触发范围内，拖动时 upward≈0 而 inward 很大；
                     // 只挡"过于垂直"不足以排除它们，拖进度条的第一帧（6px）就会被抢流，
-                    // 表现为进度条拖不动、视频没法快进后退。
+                    // 表现为进度条无法拖动、视频无法快进或后退。
                     // 同样只让这一帧、不 cancel：手指后续转成斜向时仍会正常抢流。
                     // 比例必须与 CornerGestureEngine.MIN_UPWARD_RATIO 一致，
                     // 否则会出现「菜单激活但流没被抢」的穿透。
@@ -1245,7 +1245,7 @@ internal class ColorOsFreeformCoordinator(
     }
 
     private fun handlePointerEvent(event: MotionEvent) {
-        // 会话间隙保护：抢流后如果流被系统掐断（没有 UP/CANCEL），pilferSessionActive 会一直
+        // 会话间隙保护：抢流后如果流被系统截断（没有 UP/CANCEL），pilferSessionActive 会一直
         // 停在 true，之后每一次新的按下都被当成"重复 DOWN"走 rebase，菜单再也激活不了。
         //
         // 只在**新的按下**时判定：手指按住不动挑选图标时，两次 MOVE 之间超过这个间隔很正常，
@@ -1552,7 +1552,7 @@ internal class ColorOsFreeformCoordinator(
         // 否则第一帧会是"整屏突然糊掉"。
         val initialBlurPx = if (blurTargetPx > 0) 0 else NO_OVERLAY_BLUR
         // 层级按"此刻输入法是否真的可见"决定。键盘刚收起（或本来没起）时不能用输入法层：
-        // 那一层会跟着输入法的退场一起被隐藏/动画，浮层画出来了却看不见，
+        // 该层会随输入法退场一起被隐藏/动画，浮层已绘制却不可见，
         // 表现就是"从应用返回桌面后立刻呼出，菜单一下子全展开、没有展开动画"。
         overlayWindowType = overlayTypeForCurrentIme()
         trace("SYSTEM_OVERLAY_LAYER_" + overlayWindowType)
@@ -1642,7 +1642,7 @@ internal class ColorOsFreeformCoordinator(
             // 正在展示的是真手势菜单就不打扰它：预览只在没有浮层时接管。
             if (!existing.isPreviewMode()) return
             if (existing.isPreviewDismissing()) {
-                // 刚松手又立刻继续拖：换一份新的，不让淡出中的窗口吞掉这次拖动。
+                // 刚松手又立刻继续拖：改为新建一份，避免淡出中的窗口丢弃这次拖动。
                 removeOverlay()
             } else {
                 existing.updatePreviewHitRadius(hitRangePx)
@@ -2092,7 +2092,7 @@ internal class ColorOsFreeformCoordinator(
      * 「更多」面板是系统的独立窗口，模块这层必须彻底退到它后面：
      * - 主窗口在面板模式下不画遮罩（见 [CornerRadialOverlayView] 的 backdropOnlyState），
      *   否则会把面板整体压暗；
-     * - 摘掉 [CornerTouchRegionView]：它覆盖屏幕下半部分且可触摸，留着会吞掉
+     * - 摘掉 [CornerTouchRegionView]：它覆盖屏幕下半部分且可触摸，保留会丢弃
      *   面板与工具的点击（现象：面板无法点击）。
      */
     private fun applyBackdropPassThrough(view: CornerRadialOverlayView) {
@@ -2129,8 +2129,8 @@ internal class ColorOsFreeformCoordinator(
     /**
      * 启动后的模糊淡出时长。
      *
-     * 固定 200ms（不跟满收回动画：小窗已经起来，不该长期蒙着糊），但不超过收回时长——
-     * 用户把收回调到 100ms 时，窗口早没了，模糊没有理由拖得更长。
+     * 固定 200ms（不跟随完整收回动画：小窗已启动，不应长期保持模糊），但不超过收回时长：
+     * 用户把收回调到 100ms 时窗口早已移除，模糊无须拖得更长。
      */
     private fun overlayCommitBlurFadeMillis(): Long =
         minOf(COMMIT_BLUR_FADE_MILLIS, overlayRetractDurationMillis())
@@ -2191,9 +2191,9 @@ internal class ColorOsFreeformCoordinator(
         activeEnvironmentApproved = false
         gestureEngine.cancel()
         // 浮层关闭即本次手势收场：把抢流会话一起清掉。
-        // 不清的话，下一次按下会被当成「抢流后系统重发的 DOWN」，用上一次手势残留的
-        // 抢流信息瞬间激活一份浮层；而新流可能同样没有 UP（在底角被系统掐断），
-        // 这份浮层就只能等 5 秒超时，表现为「呼出后卡住 5 秒」。
+        // 不清空时，下一次按下会被当作「抢流后系统重发的 DOWN」，用上一次手势残留的
+        // 抢流信息立即激活一份浮层；而新流可能同样没有 UP（在底角被系统截断），
+        // 该浮层只能等 5 秒超时，表现为「呼出后卡住 5 秒」。
         pilferSessionActive = false
         pilferActivateSide = null
         lastPointerEventAt = 0
@@ -2336,7 +2336,7 @@ internal class ColorOsFreeformCoordinator(
             MotionEvent.ACTION_UP -> {
                 val selected = view.updateGesture(x, y)
                 if (selected == null) {
-                    // 点在菜单之外：即点空白关闭。没有这一支的话，
+                    // 点在菜单之外：即点空白关闭。缺少这一分支时，
                     // 主窗口又不可触摸，菜单会一直挂在屏幕上无法关闭。
                     trace("SYSTEM_OVERLAY_TOUCH_BLANK_CLOSE")
                     cancelActiveGesture()
@@ -2371,7 +2371,7 @@ internal class ColorOsFreeformCoordinator(
         ).apply {
             gravity = Gravity.FILL
             // 主动申请高刷：菜单展开/收起、选中与流光都是逐帧动画，
-            // 不声明的话 WMS 会按内容省电策略压到 120 甚至 60。
+            // 不声明时 WMS 会按内容省电策略压低到 120 甚至 60。
             preferredRefreshRate = PREFERRED_REFRESH_RATE
             layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
@@ -2386,7 +2386,7 @@ internal class ColorOsFreeformCoordinator(
      *
      * 触摸由另建的 [CornerTouchRegionView] 接住——它覆盖整屏（底部手势条除外），
      * 所以菜单打开期间点击/滑动不会落到下层应用；菜单之外按下即关闭。
-     * 主窗口自身带 FLAG_NOT_TOUCHABLE，因此不会把系统的窗口内触摸判据全部吃掉。
+     * 主窗口自身带 FLAG_NOT_TOUCHABLE，因此不消耗系统的窗口内触摸判据。
      */
     private fun createOverlayParams(
         type: Int = overlayWindowType,
@@ -2500,7 +2500,7 @@ internal class ColorOsFreeformCoordinator(
         // 一块看不见的板子盖在菜单区域上。
         detachTouchRegion()
         overlay = null
-        // 窗口即将移除：模糊渐变和它引用的参数一并收掉，避免下一帧还去改一个已经没了的窗口。
+        // 窗口即将移除：模糊渐变与其引用的参数一并回收，避免下一帧仍修改已移除的窗口。
         overlayBlurAnimator?.cancel()
         overlayBlurAnimator = null
         overlayBlurRadiusPx = 0
@@ -2672,8 +2672,8 @@ internal class ColorOsFreeformCoordinator(
      * 该包此刻在屏幕上的状态，供 FanLaunchPolicy 判断。
      *
      * 三种已有窗口都不该再新建小窗：
-     *   - 可见（全屏或小窗）   → 前置即可，等于什么都不做
-     *   - 不可见但属于浮动场景（迷你窗 / 贴边挂起） → 前置即可让它恢复成正常小窗
+     *   - 可见（全屏或小窗）   → 前置即可，等同不作处理
+     *   - 不可见但属于浮动场景（迷你窗 / 贴边挂起） → 前置即可恢复为正常小窗
      * 只有"后台的普通全屏任务"才走正常的小窗启动。
      */
 
@@ -2943,6 +2943,8 @@ internal class ColorOsFreeformCoordinator(
      */
     private fun zoomToggleBlockReason(): String? {
         if (!lastSettings.enabled) return "MODULE_OFF"
+        // 「启用交互」总闸关闭后不再改写小窗行为，形态切换一并放弃。
+        if (!lastSettings.zoomInteractionActive) return "ZOOM_INTERACTION_OFF"
         val tasks = tasksOfFocusedDisplay() ?: return "NO_TASKS"
         val focused =
             tasks.firstOrNull { isTaskFocused(it) && isTaskVisible(it) } ?: return "NO_FOCUSED_TASK"
@@ -2982,6 +2984,11 @@ internal class ColorOsFreeformCoordinator(
     private fun toggleFocusedWindowForm(attempt: Int = 0) {
         if (!lastSettings.enabled) {
             debug("SYSTEM_PREDICTIVE_BACK_NOOP_MODULE_OFF")
+            return
+        }
+        // 「启用交互」总闸关闭后不再改写小窗行为，返回手势同样放弃切换。
+        if (!lastSettings.zoomInteractionActive) {
+            debug("SYSTEM_PREDICTIVE_BACK_NOOP_ZOOM_INTERACTION_OFF")
             return
         }
         val tasks = tasksOfFocusedDisplay()
@@ -3312,7 +3319,7 @@ internal class ColorOsFreeformCoordinator(
             .minByOrNull { taskIdOf(it) } ?: return false
         val switched = switchTaskToMini(target)
         if (switched) {
-            BubbleDemotionGuard.arm()
+            BubbleDemotionGuard.arm(taskIdOf(target), excludedPackage)
             logger(Log.INFO, "SYSTEM_BUBBLE_DEMOTE_MINI", null)
         }
         return switched
@@ -3322,7 +3329,7 @@ internal class ColorOsFreeformCoordinator(
      * 在系统全局锁内调用 `FlexibleTaskController#switchState(task, state, reason)`。
      *
      * 系统自己是从 `FlexibleTaskCaptionView` 的点击回调里、持锁状态下调这个方法；
-     * 不持锁直接调会撞上窗口状态机，表现为切换被丢弃或状态错乱。
+     * 不持锁直接调用会与窗口状态机冲突，表现为切换被丢弃或状态错乱。
      */
     private fun switchTaskState(task: Any, state: Int, reason: String): Boolean =
         try {
@@ -3580,7 +3587,7 @@ internal class ColorOsFreeformCoordinator(
          * 输入法对话框层的窗口类型：压在其它窗口与键盘之上。
          *
          * 只在输入法真的可见时使用（见 [overlayTypeForCurrentIme]）：键盘退场期间这一层
-         * 会跟着一起被隐藏，浮层会出现"画出来了但看不见"的空窗期。
+         * 会随之隐藏，浮层出现「已绘制但不可见」的空窗期。
          *
          * 呼出时"画面向屏幕内滑一下又滑回去"是窗口自身的进入动画，不是 IME 区域变化，
          * 由 [createOverlayParams] 里的 windowAnimations = 0 关闭，与这个类型无关。

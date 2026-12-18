@@ -7,7 +7,7 @@ import io.github.hoerire.free.apps.SelectableEntry
 import io.github.hoerire.free.framework.FrameworkConnectionState
 
 /**
- * 内容拖拽：给名单里的应用补通用拖拽白名单，任意页面都能长按拖起文字/图片。
+ * 内容拖拽：为名单内应用补充通用拖拽白名单，任意页面均可长按拖起文字/图片。
  *
  * 与「自动贴边」共用列表骨架，键为普通包名，名单为空即关闭。
  * 不对全部应用注入：配置随 ApplicationInfo 经 Binder 传递，部分应用可能在 bind 阶段崩溃。

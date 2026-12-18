@@ -2,8 +2,10 @@ package io.github.hoerire.free.platform.coloros
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.graphics.Rect
 import android.os.Handler
+import android.os.UserHandle
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import io.github.hoerire.free.hook.OemReflection
@@ -42,7 +44,7 @@ internal class ColorOsWindowGestures(
     private var downY = 0f
     private var fired = false
 
-    /** 静音时按下的窗口：任务号用来匹配「这个窗口没了」的事件。 */
+    /** 静音时按下的窗口：任务号用于匹配「窗口已关闭」事件。 */
     private class MutedWindow(val pkg: String, val taskId: Int)
 
     /** 被本功能静音的 uid → 静音时按下的那个窗口。 */
@@ -53,12 +55,14 @@ internal class ColorOsWindowGestures(
     }
 
     /**
-     * 窗口没了：退场到后台（`exitFlexibleTaskWindowInnerLocked` 非浮动策略）或任务被移除。
+     * 窗口关闭：退场到后台（`exitFlexibleTaskWindowInnerLocked` 非浮动策略）或任务被移除。
      *
-     * 收成贴边浮标不算「没了」，那条路径不会发事件，静音继续保持。
-     * 事件来自系统的退场/移除路径（可能正持着窗口锁），恢复动作扔回主线程做。
+     * 收成贴边浮标不算「已关闭」：该路径不发事件，静音保持。
+     * 事件来自系统的退场/移除路径（可能正持着窗口锁），恢复动作交由主线程执行。
      */
     private fun onWindowClosed(taskId: Int) {
+        val pressed = pressedTask
+        if (pressed != null && taskIdOf(pressed) == taskId) cancel()
         if (muted.isEmpty()) return
         handler.post { restoreForClosedTask(taskId) }
     }
@@ -78,8 +82,14 @@ internal class ColorOsWindowGestures(
         Runnable {
             if (!armed) return@Runnable
             armed = false
-            fired = true
             val task = pressedTask ?: return@Runnable
+            // 长按期间开关可能被关掉：触发前复查，关闭后不得再静音。
+            if (!configuration.snapshot.longPressMuteEffective) return@Runnable
+            if (!taskStillPresent(task)) {
+                ModuleLog.info("MINI_LONG_PRESS_STALE_TASK")
+                return@Runnable
+            }
+            fired = true
             runCatching { toggleMute(task) }
                 .onFailure { ModuleLog.warn("WINDOW_MUTE_FAILED", it) }
         }
@@ -135,6 +145,80 @@ internal class ColorOsWindowGestures(
         return -1
     }
 
+    /** 任务所属用户；取不到返回 -1，调用方退回旧的主用户解析。 */
+    private fun userIdOf(task: Any): Int {
+        runCatching { task.javaClass.getField("userId").getInt(task) }
+            .getOrNull()
+            ?.let { return it }
+        (OemReflection.readField(task, "mUserId") as? Int)?.let { return it }
+        for (name in ACTIVITY_ACCESSORS) {
+            val record =
+                runCatching { OemReflection.requireMethod(task.javaClass, name, 0).invoke(task) }
+                    .getOrNull()
+                    ?: continue
+            (OemReflection.readField(record, "mUserId") as? Int)?.let { return it }
+            val info =
+                OemReflection.readField(record, "info")
+                    ?: OemReflection.readField(record, "mActivityInfo")
+            val appInfo = info?.let { OemReflection.readField(it, "applicationInfo") }
+            val uid = appInfo?.let { OemReflection.readField(it, "uid") as? Int } ?: continue
+            return uid / PER_USER_RANGE
+        }
+        return -1
+    }
+
+    /**
+     * 解析任务所属用户的 uid。
+     *
+     * system_server 的 Context 默认落在用户 0，分身迷你窗必须按任务 userId 查询；
+     * 取不到 userId 时退回旧的主用户查询。
+     */
+    private fun uidOf(task: Any, pkg: String): Int? {
+        val userId = userIdOf(task)
+        if (userId <= 0) {
+            return runCatching { context.packageManager.getApplicationInfo(pkg, 0).uid }.getOrNull()
+        }
+        val pm = context.packageManager
+        OemReflection.findMethod(
+            pm.javaClass,
+            "getApplicationInfoAsUser",
+            String::class.java,
+            Int::class.javaPrimitiveType!!,
+            Int::class.javaPrimitiveType!!,
+        )?.let { method ->
+            val info =
+                runCatching { method.invoke(pm, pkg, 0, userId) as? ApplicationInfo }.getOrNull()
+            if (info != null) return info.uid
+        }
+        OemReflection.findMethod(
+            pm.javaClass,
+            "getApplicationInfoAsUser",
+            String::class.java,
+            Int::class.javaPrimitiveType!!,
+            UserHandle::class.java,
+        )?.let { method ->
+            val user = UserHandle.getUserHandleForUid(userId * PER_USER_RANGE)
+            val info =
+                runCatching { method.invoke(pm, pkg, 0, user) as? ApplicationInfo }.getOrNull()
+            if (info != null) return info.uid
+        }
+        return runCatching {
+            val user = UserHandle.getUserHandleForUid(userId * PER_USER_RANGE)
+            OemReflection.contextAsUser(context, user)
+                ?.packageManager
+                ?.getApplicationInfo(pkg, 0)
+                ?.uid
+        }.getOrNull()
+    }
+
+    /** 触发前确认按下的任务仍是顶层浮动任务（已关闭或被替换则不再操作）。 */
+    private fun taskStillPresent(task: Any): Boolean {
+        val taskId = taskIdOf(task)
+        if (taskId <= 0) return false
+        val top = OemReflection.call(controller, "getTopZoomTask") ?: return false
+        return top === task || taskIdOf(top) == taskId
+    }
+
     /**
      * 按下位置所在的迷你窗任务；普通小窗、贴边悬挂、没有浮动窗口都返回 null。
      *
@@ -186,9 +270,7 @@ internal class ColorOsWindowGestures(
     fun toggleMute(task: Any?) {
         val target = task ?: return
         val pkg = OemReflection.call(target, "getBasePackageName") as? String ?: return
-        val uid =
-            runCatching { context.packageManager.getApplicationInfo(pkg, 0).uid }.getOrNull()
-                ?: return
+        val uid = uidOf(target, pkg) ?: return
         val previous = muted.remove(uid)
         if (previous != null) {
             if (setVolumeForUid(RESTORE_VOLUME, uid, pkg)) {
@@ -202,7 +284,7 @@ internal class ColorOsWindowGestures(
         }
         val taskId = taskIdOf(target)
         if (taskId <= 0) {
-            // 拿不到任务号就跟不了「这个窗口没了」的事件：宁可不静音，也不要把应用永久静音。
+            // 取不到任务号即无法跟踪「窗口已关闭」事件：宁可不静音，也不将应用永久静音。
             ModuleLog.warn("MINI_LONG_PRESS_NO_TASK_ID_" + pkg)
             return
         }
@@ -214,8 +296,9 @@ internal class ColorOsWindowGestures(
         ModuleLog.info("MINI_LONG_PRESS_mute_" + pkg)
     }
 
-    /** 把已经静音的应用全部恢复回去：关闭功能、模块停用时调用。 */
+    /** 把已经静音的应用全部恢复回去，并取消挂起的长按：关闭功能、模块停用时调用。 */
     fun releaseAll() {
+        cancel()
         if (muted.isEmpty()) return
         for ((uid, entry) in muted) {
             if (setVolumeForUid(RESTORE_VOLUME, uid, entry.pkg)) muted.remove(uid)
@@ -271,5 +354,12 @@ internal class ColorOsWindowGestures(
         /** 静音态与恢复态的音量（per-uid 增益，1f = 正常）。 */
         const val MUTED_VOLUME = 0f
         const val RESTORE_VOLUME = 1f
+
+        /** 每个用户占用的 uid 区间（UserHandle.PER_USER_RANGE）。 */
+        const val PER_USER_RANGE = 100_000
+
+        /** 从 Task 上取顶层 ActivityRecord 的入口，按可靠性排序。 */
+        val ACTIVITY_ACCESSORS =
+            listOf("getTopActivity", "getRootActivity", "topRunningActivity", "getTopNonFinishingActivity")
     }
 }

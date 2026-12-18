@@ -18,7 +18,7 @@ internal object LogExportProtocol {
     const val EXTRA_PRIORITIES = "log_priorities"
     const val EXTRA_TEXTS = "log_texts"
 
-    /** 单条广播最多携带的日志行数：控制 Binder 载荷，避免一次性塞满广播队列。 */
+    /** 单条广播最多携带的日志行数：控制 Binder 载荷，避免单次占满广播队列。 */
     const val MAX_BATCH_LINES = 24
 
     /** 单行日志最大字符数；超长截断，防止异常对象把日志文件迅速撑满。 */
@@ -28,18 +28,34 @@ internal object LogExportProtocol {
     const val MAX_BATCH_CHARS = 8 * 1024
 
     /**
-     * 允许转发日志的进程包名：模块作用域内的系统、桌面、侧边栏与自由浮窗设置进程。
-     * 接收端据此校验广播发送者身份（share identity），防止任意应用伪造日志。
+     * 静态兜底的允许转发日志进程包名：模块已知作用域（系统、各桌面包、侧边栏与自由浮窗设置）。
+     * 接收端结合框架探测到的已授权作用域校验广播发送者身份（share identity），
+     * 防止任意应用伪造日志；用户后加进 LSPosed 作用域的任意应用由动态作用域覆盖。
      */
     val TRUSTED_SENDER_PACKAGES = setOf(
         KnownPackages.ANDROID,
         KnownPackages.SYSTEM_UI,
         KnownPackages.LAUNCHER,
+        KnownPackages.LAUNCHER3,
+        KnownPackages.OPLUS_LAUNCHER,
+        KnownPackages.OPLUS_OHOME,
         KnownPackages.SIDEBAR,
         KnownPackages.ZOOM_SETTINGS,
         KnownPackages.MEDIA_PROVIDER,
         KnownPackages.MEDIA_PROVIDER_LEGACY,
     )
+
+    /** 合并静态兜底与框架已授权作用域包名；伪作用域条目不是真实包名，直接忽略。 */
+    fun trustedSenderPackages(scopePackages: Set<String>): Set<String> {
+        if (scopePackages.isEmpty()) return TRUSTED_SENDER_PACKAGES
+        val dynamic =
+            scopePackages.filterTo(linkedSetOf()) { pkg ->
+                pkg.isNotBlank() &&
+                    pkg != KnownPackages.SYSTEM &&
+                    pkg != KnownPackages.SYSTEM_SERVER
+            }
+        return if (dynamic.isEmpty()) TRUSTED_SENDER_PACKAGES else TRUSTED_SENDER_PACKAGES + dynamic
+    }
 
     fun sanitizeProcess(name: String?): String {
         val raw = name?.trim().orEmpty().ifEmpty { "unknown" }

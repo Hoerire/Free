@@ -18,9 +18,9 @@ import java.io.File
 /**
  * system_server 侧代发 MT 路径跳转。
  *
- * SystemUI 直接发 file:// Intent 会被 StrictMode 的 FileUriExposedException 拦截，
- * 而 MT 只有收到 file:// 才会跳转并高亮选中目标文件；system_server 进程不启用
- * 该应用级限制，由它代发可以让 MT 定位并选中文件，失败时退回目录 tree URI。
+ * SystemUI 直接发送 file:// Intent 会被 StrictMode 的 FileUriExposedException 拦截；
+ * MT 仅在收到 file:// 时才跳转并高亮选中目标文件。system_server 进程不启用
+ * 该应用级限制，由其代发可使 MT 定位并选中文件；失败时退回目录 tree URI。
  */
 internal class MtPathLaunchRelay {
     private val handler = Handler(Looper.getMainLooper())
@@ -105,7 +105,7 @@ internal class MtPathLaunchRelay {
         }
     }
 
-    /** system_server 自己 startActivity(file://) 同样会被 StrictMode 拦下，交给 [FileUriLaunch] 绕开。 */
+    /** system_server 自身 startActivity(file://) 同样会被 StrictMode 拦截，交由 [FileUriLaunch] 绕开。 */
     private fun tryStartFileUri(context: Context, intent: Intent, label: String): Boolean =
         try {
             FileUriLaunch.start(context, intent)

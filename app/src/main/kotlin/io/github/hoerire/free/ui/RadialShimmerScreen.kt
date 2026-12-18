@@ -15,10 +15,11 @@ import io.github.hoerire.free.ui.component.FreeIcons
 import io.github.hoerire.free.ui.component.FreeIconSpec
 
 /**
- * 流光特效页：总开关 + 六条参数滑杆。
+ * 流光特效页：「启用特效」开关 + 六条参数滑杆。
  *
- * 总开关放最上面；没有启用时下面的参数整组置灰，避免"调了半天没效果"。
- * 默认关闭（见 ModulePreferences.DEFAULT_RADIAL_SHIMMER_ENABLED）。
+ * 上方「启用特效」开关控制整组参数是否生效，开关本身始终可点击；未启用时下方六条
+ * 参数滑杆（扫掠速度、弧宽、弧亮度、弧间隙、外发光强度、外发光半径）整组置灰，
+ * 避免「调整后无效果」。默认关闭（见 ModulePreferences.DEFAULT_RADIAL_SHIMMER_ENABLED）。
  */
 @Composable
 internal fun RadialShimmerScreen(
@@ -41,7 +42,7 @@ internal fun RadialShimmerScreen(
                     onCheckedChange = onRadialShimmerEnabledChange,
                     title = stringResource(R.string.radial_shimmer_enabled_title),
                     summary = stringResource(R.string.radial_shimmer_enabled_summary),
-                    // 总开关本身永远可点：参数是否可用由它决定，它自己被禁用就再也打不开了。
+                    // 总开关本身始终可点击：参数可用性由其决定；该项若被禁用，将无法重新开启。
                     enabled = enabled,
                     startAction = { PreferenceIcon(FreeIcons.AutoAwesome, enabled && shimmerEnabled) },
                 )

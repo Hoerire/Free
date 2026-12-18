@@ -96,7 +96,7 @@ private val VERDICT_ENTRIES = arrayOf(
     "setLastFlexibleTaskToExit",
 )
 
-/** 当前配置快照的来源；安装时注入，运行时就不必持有安装器。 */
+/** 当前配置快照的来源；安装时注入，运行时无需持有安装器。 */
 @Volatile
 private var captionSettingsSource: (() -> ModuleSettingsSnapshot?)? = null
 
@@ -334,7 +334,7 @@ internal class OutsideTapCloseHookInstaller(
     /**
      * 执行一次关闭。
      *
-     * 一次窗外点击会连着投递多个 pointer 事件，逐个关闭会表现为屏幕连闪几下，
+     * 一次窗外点击会连续投递多个 pointer 事件；逐个关闭会表现为屏幕连续闪烁，
      * 所以用一个短窗口把同一串事件压成一次。
      */
     private fun fireOutsideClose(runtime: OutsideTapRuntime, listener: Any, task: Any) {
@@ -395,14 +395,20 @@ internal class OutsideTapCloseHookInstaller(
             .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
             .setId("free.system.replace_to_close")
             .intercept { hookCall ->
-                if (!configuration.snapshot.enabled) return@intercept hookCall.proceed()
-                // 气泡启动前刚把旧窗口退成迷你窗：这次超限裁决是旧计数算出来的，放行。
-                if (BubbleDemotionGuard.consume()) {
+                val settings = configuration.snapshot
+                if (!settings.enabled) return@intercept hookCall.proceed()
+                val strategy = hookCall.args.getOrNull(0)
+                val floatExit = strategy != null && floatStrategyClass.isInstance(strategy)
+                // 气泡启动前刚把旧窗口退成迷你窗：只放行系统数量裁决针对本次相关窗口的
+                // 浮动退场，且总闸须生效；用户关窗（ToBack）与其它窗口的退场照常执行。
+                if (floatExit && settings.zoomInteractionActive &&
+                    BubbleDemotionGuard.windowActive() &&
+                    calledFromSystemVerdict() &&
+                    BubbleDemotionGuard.consumeFor(taskIdOfStrategy(strategy), packageOfStrategy(strategy))
+                ) {
                     ModuleLog.debug { "ZOOM_BUBBLE_EXIT_SKIPPED" }
                     return@intercept null
                 }
-                val strategy = hookCall.args.getOrNull(0)
-                val floatExit = strategy != null && floatStrategyClass.isInstance(strategy)
                 // 标题栏 ×、系统自己的关闭入口也走这里。用户明确关窗时必须先挂「正在关窗」，
                 // 否则贴边挂机会挡下这轮的隐藏动作：任务回后台了，窗口却还留在屏幕上。
                 if (strategy != null && backStrategyClass.isInstance(strategy)) {
@@ -532,7 +538,7 @@ internal class OutsideTapCloseHookInstaller(
                 // 只服务「自动收窗」：不关窗时保持系统原生的驱逐顺序。
                 if (configuration.snapshot.autoCloseWindowEffective) {
                     val tasks = hookCall.args.getOrNull(listArgument) as? MutableList<Any?>
-                    // 排序失败绝不能影响系统自己的驱逐流程，所以整段吞掉异常。
+                    // 排序失败不得影响系统自身的驱逐流程，因此整段捕获异常。
                     if (tasks != null) runCatching { reorderForEviction(tasks) }
                 }
                 hookCall.proceed()
@@ -828,12 +834,12 @@ private class OutsideTapRuntime(
     /**
      * 「底部关闭」：处理 FlexibleCaptionView 的触摸分发。
      *
-     * 只认按在底部横条上、没有明显位移、时长够短的那一下；上滑（变迷你窗）与长按
-     * 都要放行，否则会把系统自己的手势吞掉。
+     * 仅识别按在底部横条上、无明显位移、时长较短的那一次；上滑（变迷你窗）与长按
+     * 均须放行，否则会拦截系统自身的手势。
      */
     fun handleCaptionTouch(caption: Any, event: MotionEvent) {
         val settings = settingsForCaption() ?: return
-        if (settings.outsideTapCloseMode != OutsideTapCloseMode.BottomTap) {
+        if (activeMode(settings) != OutsideTapCloseMode.BottomTap) {
             stripTask = null
             return
         }
@@ -922,7 +928,9 @@ private class OutsideTapRuntime(
      * 缺了 2、3 两步直接调 WMS，窗口状态会和系统记的不一致，反复关闭会拖垮 system_server。
      */
     fun closeZoomWindow(controller: Any, task: Any, caption: Any?) {
-        if (!environmentActive()) return
+        // 关闭可能经主线程异步执行：按当前快照复核总闸与环境，任一关闭则放弃。
+        val settings = settingsForCaption() ?: return
+        if (activeMode(settings) == OutsideTapCloseMode.Disabled) return
         if (topZoomTask(controller) !== task) return
         if (!isOrdinaryZoom(controller, task)) return
         val timestamp = SystemClock.uptimeMillis()
@@ -994,7 +1002,7 @@ private class OutsideTapRuntime(
     }
 
     /**
-     * 复核：从浮标还原、刚转过方向的任务偶尔会让这次退出被系统吞掉，
+     * 复核：从浮标还原、刚转过方向的任务，偶尔会使本次退出被系统丢弃，
      * 窗口停在原地（表现为「点了横条没反应」）。等退场动画走完再看一眼，
      * 还是同一个顶层小窗就退回 View 层点一次关闭按钮。
      */
@@ -1066,7 +1074,7 @@ private class OutsideTapRuntime(
     /**
      * 系统全局指针事件的入口。
      *
-     * 返回非 null 表示「这一下是窗外点击，要关闭这个任务」；调用方会先放行原始事件，
+     * 返回非 null 表示「本次为窗外点击，需关闭该任务」；调用方会先放行原始事件，
      * 再对返回值执行关闭。手势状态按监听器实例分开保存。
      */
     fun handleBeforePointer(

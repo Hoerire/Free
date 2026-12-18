@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Process
+import io.github.hoerire.free.FreeApplication
 
 /**
  * 模块日志接收器：各 Hook 进程把 [ModuleLog] 日志经显式广播发到这里，
@@ -70,6 +71,17 @@ class LogIngestReceiver : BroadcastReceiver() {
         val packages =
             runCatching { context.packageManager.getPackagesForUid(senderUid) }.getOrNull()
                 ?: return false
-        return packages.any { it in LogExportProtocol.TRUSTED_SENDER_PACKAGES }
+        val trusted = LogExportProtocol.trustedSenderPackages(scopePackages(context))
+        return packages.any { it in trusted }
+    }
+
+    /** 框架探测到的已授权作用域包名（含当前已加载模块的运行作用域）；未绑定为空，由静态兜底覆盖已知作用域。 */
+    private fun scopePackages(context: Context): Set<String> {
+        val app = context.applicationContext as? FreeApplication ?: return emptySet()
+        return runCatching {
+                val state = app.frameworkConnectionRepository.state.value
+                state.moduleScopes + state.runningScopePackages
+            }
+            .getOrDefault(emptySet())
     }
 }

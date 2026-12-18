@@ -38,7 +38,7 @@ internal class SidebarLocalTools(private val context: Context) {
         // 应用进程启动即预热一次自动解析：目录页没打开时也要能在 logcat 里看到
         // SIDEBAR_AUTOMAP_OK / FAILED。解析结果按进程缓存，后续 load() 直接复用。
         // 作用域进程（有 ModuleRuntime.module）由 SidebarHookInstaller 带 APK 路径解析，
-        // 这里不抢先，避免用不到位的 Context 先失败并被进程级 failed 缓存锁死。
+        // 这里不抢先，避免用不到位的 Context 先失败并被进程级 failed 缓存锁定。
         if (!io.github.hoerire.free.settings.HookRuntimeFlag.active) {
             Thread(
                 Runnable { runCatching { SidebarAutoMap.resolve(context) } },
@@ -180,7 +180,7 @@ internal class SidebarLocalTools(private val context: Context) {
             Log.w(TAG, "SIDEBAR_LOCAL_ENTRY_BEANS_FAILED", unwrap(caught))
             emptyList()
         }
-        // 兜底路径单独包一层：它失败时不要再抛出去盖掉上面 entryBeans 的失败原因。
+        // 兜底路径单独包一层：该路径失败时不得再抛出，以免覆盖 entryBeans 的失败原因。
         val toolsOnly =
             if (beans.isEmpty()) {
                 runCatching { toolsOnly(packageContext, loader) }
@@ -365,7 +365,7 @@ internal class SidebarLocalTools(private val context: Context) {
                 reportOnce("SKIP_PROXY_" + cls.simpleName, "SIDEBAR_LOCAL_SKIP_PROXY_" + cls.simpleName)
                 continue
             }
-            // 代理的 Context 字段空的话补上侧边栏包的 Context（按类型找，不写死字段名）。
+            // 代理的 Context 字段为空时补上侧边栏包的 Context（按类型查找，不写死字段名）。
             runCatching {
                 val ctxField = findFieldOfType(cls, Context::class.java)
                 if (ctxField != null && ctxField.get(proxy) == null) ctxField.set(proxy, packageContext)
@@ -485,7 +485,7 @@ internal class SidebarLocalTools(private val context: Context) {
         io.github.hoerire.free.log.ModuleLog.warn(code, null)
     }
 
-    /** 兜底：只读工具表（助手目录初始化失败时至少工具还在）。 */
+    /** 兜底：只读工具表（助手目录初始化失败时仍保留工具）。 */
     private fun toolsOnly(packageContext: Context, loader: ClassLoader): List<Any> {
         val auto = autoMap() ?: return emptyList()
         val toolName = auto.toolHelperClass?.let { panelClassName(it) } ?: return emptyList()
@@ -536,6 +536,14 @@ internal class SidebarLocalTools(private val context: Context) {
         val packageName = (fieldValue(bean, pkgField) as? String).orEmpty()
         val label =
             (fieldValue(bean, labelField) as? String)?.takeIf { it.isNotBlank() } ?: alias
+        // 分身统一成 App 侧约定：alias=pkg#entryUserId、userId=entryUserId，
+        // 与气泡分身目录产出同一 target，避免重复且不再按 ownerUserId=0 误启动主用户。
+        val pinned =
+            if (kind == PinnedTarget.Kind.CloneApp) {
+                PinnedTarget.Sidebar(kind, packageName + "#" + entryUserId, entryUserId)
+            } else {
+                PinnedTarget.Sidebar(kind, alias, ownerUserId)
+            }
         val cloneInfo = if (kind == PinnedTarget.Kind.CloneApp) cloneActivity(packageName, entryUserId) else null
         val iconRes = (fieldValue(bean, iconField) as? Int) ?: 0
         val icon = when (kind) {
@@ -544,7 +552,7 @@ internal class SidebarLocalTools(private val context: Context) {
             else -> shortcutIcon(loader, alias) ?: appIcon(packageContext, packageName).toIconBitmap()
         }
         return SelectableEntry(
-            pinned = PinnedTarget.Sidebar(kind, alias, ownerUserId),
+            pinned = pinned,
             title = label.take(160),
             pkg = packageName.take(256),
             glyph = icon,
@@ -612,7 +620,7 @@ internal class SidebarLocalTools(private val context: Context) {
         ) {
             return withCode to withCode.classLoader
         }
-        // 兜底：自己开 APK。父加载器用 boot，避免 OEM 的 kotlin/androidx 被本模块同名类遮蔽。
+        // 兜底：自行打开 APK。父加载器用 boot，避免 OEM 的 kotlin/androidx 被本模块同名类遮蔽。
         val plain = runCatching {
             context.createPackageContext(SIDEBAR_PACKAGE, 0)
         }.getOrNull() ?: run {

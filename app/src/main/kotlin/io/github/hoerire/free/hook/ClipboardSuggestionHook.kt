@@ -15,9 +15,9 @@ import io.github.hoerire.free.config.KnownPackages
 /**
  * system_server 侧的剪贴板分类。
  *
- * Android 10+ 的剪贴板读取被焦点限制，SystemUI 里直接监听 ClipboardManager 拿不到内容；
- * 因此在实际写剪贴板的进程里 hook `ClipboardService.setPrimaryClip`，把分类结果
- * 定向广播给 SystemUI 的气泡子系统。只传分类后的短文本，不传整段剪贴板。
+ * Android 10+ 的剪贴板读取受焦点限制，在 SystemUI 中直接监听 ClipboardManager 无法取得内容；
+ * 因此在实际写入剪贴板的进程中 hook `ClipboardService.setPrimaryClip`，将分类结果
+ * 定向广播给 SystemUI 的气泡子系统。仅传分类后的短文本，不传整段剪贴板。
  */
 internal class ClipboardSuggestionHook(
     private val module: XposedModule,
@@ -36,9 +36,9 @@ internal class ClipboardSuggestionHook(
             logger(Log.INFO, "CLIPBOARD_SUGGESTION_CLASS_MISSING", null)
             return
         }
-        // 写入剪贴板的方法不一定声明在服务类本体上：ColorOS 把 AIDL 实现挪进了
-        // `ClipboardService$ClipboardImpl`，本体只剩 Internal 系列。把嵌套类一并纳入候选，
-        // 再按「第一个参数是 ClipData + 名字是写入语义」挑方法。
+        // 写入剪贴板的方法不一定声明在服务类本体上：ColorOS 将 AIDL 实现移入
+        // `ClipboardService$ClipboardImpl`，本体仅剩 Internal 系列。因此将嵌套类一并纳入候选，
+        // 再按「第一个参数为 ClipData + 名称为写入语义」筛选方法。
         val allClasses =
             (listOf(outer) + outer.declaredClasses.filterNot { it.name.contains("$$") })
                 .distinct()
@@ -70,7 +70,7 @@ internal class ClipboardSuggestionHook(
             if (count > 0) "CLIPBOARD_SUGGESTION_HOOKS_$count" else "CLIPBOARD_SUGGESTION_HOOKS_NONE",
             null,
         )
-        // 一个都没挂上时把候选签名打出来，避免只能靠猜：类名 + 方法名 + 参数类型足够定位版本差异。
+        // 全部未挂载时输出候选签名，避免仅凭推测：类名 + 方法名 + 参数类型足以定位版本差异。
         if (count == 0) {
             allClasses.flatMap { it.declaredMethods.toList() }
                 .take(MAX_DIAGNOSTIC_METHODS)
@@ -86,7 +86,7 @@ internal class ClipboardSuggestionHook(
         }
     }
 
-    /** 第一个参数是剪贴板、且名字像「写入」的方法。 */
+    /** 第一个参数为剪贴板、且名称为「写入」语义的方法。 */
     private fun isClipboardWrite(method: java.lang.reflect.Method, requireNameHint: Boolean): Boolean {
         val parameters = method.parameterTypes
         if (parameters.isEmpty()) return false
@@ -100,8 +100,8 @@ internal class ClipboardSuggestionHook(
     }
 
     /**
-     * 服务的 Context：方法可能声明在嵌套类上，此时 Context 在外部类里，
-     * 顺着 `this$0` 往外找；`ClipboardService` 本身不带 `mContext`，
+     * 服务自身的 Context：方法可能声明在嵌套类上，此时 Context 位于外部类，
+     * 需沿 `this$0` 向外查找；`ClipboardService` 本身不带 `mContext`，
      * 最后退回 `ActivityThread` 的系统上下文。
      */
     private fun contextOf(service: Any?): Context? {
@@ -127,7 +127,7 @@ internal class ClipboardSuggestionHook(
     private fun onClipboardChanged(clip: ClipData, service: Any?) {
         if (!enabled()) return
         if (clip.itemCount == 0) return
-        // 密码管理器等会标记敏感剪贴板；这类内容连搜索建议也不该出现。
+        // 密码管理器等会标记敏感剪贴板；此类内容不应出现在搜索建议中。
         if (clip.description?.extras
                 ?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false) == true
         ) {
@@ -136,7 +136,7 @@ internal class ClipboardSuggestionHook(
         // 复制文件 / 图片时 ClipData 里是 URI，不是可执行文本，直接忽略。
         if (ClipboardClassifier.isUriClip(clip)) return
         val context = contextOf(service) ?: return
-        // 多个条目的复制（多段选中）也要全部参与分类，否则会漏掉后面的链接。
+        // 多条目复制（多段选中）同样须全部参与分类，否则会遗漏后续链接。
         val text = ClipboardClassifier.textOf(clip, context)
         if (text.isEmpty()) return
         if (ClipboardClassifier.isFileOrUriPayload(text)) return
@@ -176,9 +176,9 @@ internal class ClipboardSuggestionHook(
         /**
          * 写入剪贴板的服务类名候选。
          *
-         * AOSP 一直是 `com.android.server.clipboard.ClipboardService`；ColorOS 把 AIDL 实现
-         * 挪进了它的内部类 `ClipboardService$ClipboardImpl`，本体会被自动展开成候选，
-         * 所以这里只列服务本体及其厂商变体。
+         * AOSP 始终为 `com.android.server.clipboard.ClipboardService`；ColorOS 将 AIDL 实现
+         * 移入其内部类 `ClipboardService$ClipboardImpl`，本体会被自动展开为候选，
+         * 因此此处仅列出服务本体及其厂商变体。
          */
         val SERVICE_CLASSES =
             listOf(

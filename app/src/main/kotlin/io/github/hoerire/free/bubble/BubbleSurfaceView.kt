@@ -92,7 +92,7 @@ internal class BubbleSurfaceView(
     private var shownError: Throwable? = null
     private var viewSize = 0
 
-    /** 整颗气泡的缩放（60–140%）；所有几何都在设计空间绘制后统一缩放。 */
+    /** 气泡整体缩放（60–140%）；所有几何都在设计空间绘制后统一缩放。 */
     private var bubbleScale = 0f
 
     /** 未缩放的 92dp 设计窗口；绘制始终在这个坐标系里进行。 */
@@ -120,17 +120,17 @@ internal class BubbleSurfaceView(
     private var dimOnTimeout = false
     private var dismissOnTimeout = false
     /**
-     * 只通知：整颗气泡不接收触摸。
+     * 只通知：整个气泡不接收触摸。
      *
-     * 做法是把窗口标成 FLAG_NOT_TOUCHABLE —— 命中测试在 WMS 侧就把这一块跳过，
-     * 点按与拖动会落到下层应用，气泡本体一次 onTouchEvent 都收不到。
-     * 因此不能靠拦触摸事件来“忽略点击”，那样下层应用仍拿不到这次手势。
+     * 做法是把窗口标成 FLAG_NOT_TOUCHABLE —— 命中测试在 WMS 侧跳过该窗口，
+     * 点按与拖动落到下层应用，气泡本体收不到任何 onTouchEvent。
+     * 因此不能通过拦截触摸事件实现「忽略点击」，那样下层应用仍拿不到该手势。
      */
     private var noticeOnly = false
     private var landingSuppressed = false
     private var landscape = false
     private var pointerDown = false
-    /** 本次拖动开始的时刻：抬手时用来区分「随手一甩」与「认真拖动」。 */
+    /** 本次拖动开始的时刻：抬手时用于区分「快速甩动」与「正常拖动」。 */
     private var dragStartedAt = 0L
 
     /** 拖动期间的速度采样：只用来判断「快速下甩收起」，不参与位置计算。 */
@@ -298,7 +298,7 @@ internal class BubbleSurfaceView(
         animator.start()
     }
 
-    /** 内容卡被吸收时的一点点回缩反馈。 */
+    /** 内容卡被吸收时的轻微回缩反馈。 */
     fun playPreviewAbsorb() {
         if (!attached || dismissing || bursting) return
         animate().cancel()
@@ -324,7 +324,7 @@ internal class BubbleSurfaceView(
     /**
      * 设置实时变化时同步外观：大小、图标大小与装饰动效。
      *
-     * 这三项原先只在 [init] 里取一次，改完滑条要等下一颗气泡才生效。
+     * 这三项原先只在 [init] 里取一次，修改滑条后要等下一气泡才生效。
      * 大小变化必须连窗口一起改：绘制坐标系是固定的 designSize，缩放只体现在窗口边长上。
      */
     fun applyAppearance(bubblePercent: Int, iconPercent: Int, continuousMotion: Boolean) {
@@ -350,7 +350,7 @@ internal class BubbleSurfaceView(
         bubbleScale = nextScale
         viewSize = BubbleGeometry.windowSizePx(designSize, bubbleScale)
         val delta = (viewSize - previousSize) / 2
-        // 以中心为锚缩放：位置不动会让气泡看起来往右下角长。
+        // 以中心为锚缩放：位置不动会使气泡视觉上向右下角扩张。
         params.x += delta
         params.y += delta
         params.width = viewSize
@@ -450,7 +450,7 @@ internal class BubbleSurfaceView(
             if (!attached || dismissing) return@postDelayed
             try {
                 resolvePosition(visual)
-                // 贴边是物理边缘的选择，方向切换时带给当前这颗气泡；
+                                // 贴边是物理边缘的选择，方向切换时带给当前气泡；
                 // 但不要在 SystemUI 的配置回调里写远端偏好——
                 // 部分 ROM 上这会直接重启 SystemUI。
                 if (previousDock != 0) {
@@ -634,7 +634,7 @@ internal class BubbleSurfaceView(
             applyNoticeOnlyFlag()
         }
         if (noticeOnly && dockedEdge != 0) {
-            // 贴边气泡不计时，而只通知模式下既点不动也拖不走：先弹回浮动位置再计时。
+            // 贴边气泡不计时，而只通知模式下既无法点击也无法拖动：先弹回浮动位置再计时。
             popOut()
         }
         mainHandler.removeCallbacks(timeoutAction)
@@ -783,7 +783,7 @@ internal class BubbleSurfaceView(
                     distanceY < -dp(EXPAND_SWIPE_DP) &&
                     Math.abs(distanceY) > Math.abs(distanceX) * 1.15f
                 ) {
-                    // 长按后上滑：展开排队的气泡，而不是拖动这一颗。
+                    // 长按后上滑：展开排队的气泡，而不是拖动该条目。
                     // 其它方向仍按拖动处理。
                     longPressHandled = false
                     pointerDown = false
@@ -796,8 +796,8 @@ internal class BubbleSurfaceView(
                 if (!dragging && distanceX * distanceX + distanceY * distanceY >
                     touchSlop * touchSlop
                 ) {
-                    // 移动超过触摸阈值就直接开始拖动：气泡挡住内容时随手就能挪开，
-                    // 不再要求先长按。长按仍然是「展开排队」的入口（见 ACTION_UP）。
+                    // 移动超过触摸阈值即开始拖动：气泡遮挡内容时可立即移动，
+                    // 不再要求先长按。长按仍是「展开排队」的入口（见 ACTION_UP）。
                     mainHandler.removeCallbacks(longPressAction)
                     beginDrag()
                 }
@@ -1053,8 +1053,8 @@ internal class BubbleSurfaceView(
      * 原地呼吸：持续播放动效的替代实现。
      *
      * 不再改变窗口位置或 translationY，只做 ±2% 的整体缩放，并驱动
-     * landingFrameProgress 让背后小气泡/残影保持律动；这样既「持续」，又不会
-     * 出现从上方掉落/上下位移的观感。
+     * landingFrameProgress 使背后小气泡/残影保持律动；既保持「持续」动效，
+     * 又不会出现自上方掉落或上下位移的观感。
      */
     private fun startBreathingAnimation() {
         if (!mainAnimationContinuous || !attached || dockedEdge != 0 || dismissing ||
@@ -1108,7 +1108,7 @@ internal class BubbleSurfaceView(
             landingFrameProgress = progress
             invalidate()
             // 特效（背后小气泡/残影/呼吸）仍然按进度绘制，但不再做上下位移与形变。
-            // 这样既保留持续动效，又去掉了「从上往下掉」的观感。
+            // 这样既保留持续动效，又消除「自上向下掉落」的观感。
             if (!LANDING_BOUNCE_ENABLED) {
                 applyRestFrame()
             } else if (progress < 0.45f) {
@@ -1217,8 +1217,8 @@ internal class BubbleSurfaceView(
             )
         when (steps.firstOrNull()) {
             BubbleTimeoutStep.Dismiss -> {
-                // 到点直接消失：不贴边、不变暗。只通知模式下必定走这里——
-                // 一颗点不动、拖不走的贴边气泡会永久残留，而用户没有任何手段收掉它。
+                // 到点直接消失：不贴边、不变暗。只通知模式下必定走此路径——
+                // 无法点击、无法拖动的贴边气泡会永久残留，且用户没有任何手段收回它。
                 dismiss("timeout")
                 return
             }
@@ -1309,8 +1309,8 @@ internal class BubbleSurfaceView(
                 elapsed <= FLICK_MAX_MS &&
                     Math.abs(distanceY) > dp(FLICK_MIN_DP) &&
                     vertical
-            // 快速下甩：手很快但距离不够 80dp 的情况，以前会当成普通拖动弹回去。
-            // 这里补一条速度判据（仍要求明显向下、且有一定行程），甩一下就收。
+            // 快速拖动：速度快但距离不足 80dp 的情况此前会按普通拖动弹回。
+            // 此处补充速度判据（仍要求明显向下且有一定行程），快速甩动即收起。
             val quickDown =
                 distanceY > dp(QUICK_DISMISS_MIN_DP) &&
                     Math.abs(distanceY) > Math.abs(distanceX) * QUICK_DISMISS_VERTICAL_RATIO &&
@@ -1335,8 +1335,8 @@ internal class BubbleSurfaceView(
         val releaseEdge =
             BubbleGeometry.releaseDockEdge(centerX, screenWidth, snapDistance)
         // 关掉吸附（即时建议的「建议不贴边」）时，靠边松手也要留在浮动位置：
-        // 直接走下面那段收尾（夹到可见范围 + 记落点），不能交给 animateToDock——
-        // 它会在内部提前返回，位置既没夹紧、也没通知协调器。
+                // 直接走下面那段收尾（夹到可见范围 + 记落点），不能交给 animateToDock——
+        // 它会在内部提前返回，位置既未夹紧，也未通知协调器。
         if (releaseEdge != null && dockingAllowed) {
             animateToDock(releaseEdge)
         } else {
@@ -1461,7 +1461,7 @@ internal class BubbleSurfaceView(
     }
 
     /**
-     * 从贴边状态弹回浮动位置。新消息到达时调用：贴边只是上一颗的临时收起状态，
+     * 从贴边状态弹回浮动位置。新消息到达时调用：贴边只是上一条气泡的临时收起状态，
      * 不应该让下一条消息继续半隐藏在边上。
      */
     fun popOut() {
@@ -1757,7 +1757,7 @@ internal class BubbleSurfaceView(
         /** 快速下甩收起：最短下滑行程与最低纵向速度（dp/秒），两者同时满足才收起。 */
         private const val QUICK_DISMISS_MIN_DP = 40f
         private const val QUICK_DISMISS_MIN_VELOCITY = 450f
-        /** 下甩方向的宽容量：比刻意的上甩/横甩更宽松一点，避免斜着甩不生效。 */
+        /** 下甩方向的宽容量：相比刻意的上甩/横甩更宽松，避免斜向甩动不生效。 */
         private const val QUICK_DISMISS_VERTICAL_RATIO = 1.15f
     }
 }

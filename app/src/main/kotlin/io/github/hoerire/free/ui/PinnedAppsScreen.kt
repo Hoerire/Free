@@ -73,15 +73,20 @@ internal fun PinnedAppsScreen(
     sidebarCatalog: SidebarCatalogState,
     clones: List<CloneApp>,
     onRefreshCatalog: () -> Unit,
+    onRefreshClones: () -> Unit,
     onCancelCatalog: () -> Unit,
     onBack: () -> Unit,
     onPinnedTargetsChange: (RadialGroup, List<PinnedTarget>) -> Unit,
     onSecondaryGroupSideChange: (RadialGroupSide) -> Unit,
 ) {
     val refreshCatalog by rememberUpdatedState(onRefreshCatalog)
+    val refreshClones by rememberUpdatedState(onRefreshClones)
     val cancelCatalog by rememberUpdatedState(onCancelCatalog)
     LifecycleResumeEffect(state.canChangeSettings) {
-        if (state.canChangeSettings) refreshCatalog()
+        if (state.canChangeSettings) {
+            refreshCatalog()
+            refreshClones()
+        }
         onPauseOrDispose { cancelCatalog() }
     }
     // 应用列表现在包含全部已安装应用（排除列表要按包名选到没有图标的组件），
@@ -111,6 +116,9 @@ internal fun PinnedAppsScreen(
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     var rowHeightPx by remember { mutableFloatStateOf(0f) }
     val title = stringResource(R.string.radial_apps_screen_title)
+    // 二级页门禁跟随父页「底角手势」：模块总闸或「启用交互」关闭时整页置灰。
+    val enabled =
+        state.settingsEditable && state.settings.enabled && state.settings.radialInteractionEnabled
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val side = maxOf(ScreenHorizontalMargin, (maxWidth - ScreenContentMaxWidth) / 2)
         val pinned = state.settings.pinsFor(group)
@@ -146,7 +154,7 @@ internal fun PinnedAppsScreen(
                 SettingsGroup(modifier = Modifier.fillMaxWidth()) {
                     ListChoicePreference(
                         title = stringResource(R.string.radial_apps_group_title),
-                        icon = { PreferenceIcon(FreeIcons.Widgets, state.settingsEditable) },
+                        icon = { PreferenceIcon(FreeIcons.Widgets, enabled) },
                         selected = group,
                         values = RadialGroup.entries,
                         valueText = { radialGroupLabel(it) },
@@ -157,30 +165,30 @@ internal fun PinnedAppsScreen(
                                 localOrder = null
                             }
                         },
-                        enabled = state.settingsEditable,
+                        enabled = enabled,
                     )
                     if (group == RadialGroup.Alternate) {
                         // 只有第二组需要「生效位置」：默认不启用，选了哪一侧就只替换那一侧。
                         ListChoicePreference(
                             title = stringResource(R.string.radial_secondary_side_title),
-                            icon = { PreferenceIcon(FreeIcons.SwipeRight, state.settingsEditable) },
+                            icon = { PreferenceIcon(FreeIcons.SwipeRight, enabled) },
                             selected = state.settings.secondaryGroupSide,
                             values = RadialGroupSide.entries,
                             valueText = { radialGroupSideLabel(it) },
                             onSelected = onSecondaryGroupSideChange,
-                            enabled = state.settingsEditable,
+                            enabled = enabled,
                             // 右侧值区已经显示当前状态，标题下不再重复一行。
                             showSummary = false,
                         )
                     }
                     BasicComponent(
                         title = stringResource(R.string.select_apps_action),
-                        startAction = { PreferenceIcon(FreeIcons.Add, state.settingsEditable) },
+                        startAction = { PreferenceIcon(FreeIcons.Add, enabled) },
                         onClick = {
                             pickerQuery = ""
                             pickerOpen = true
                         },
-                        enabled = state.settingsEditable,
+                        enabled = enabled,
                     )
                 }
             }
@@ -209,8 +217,8 @@ internal fun PinnedAppsScreen(
                                 app = appByComponent[component],
                                 catalogLoading = sidebarCatalog.status == SidebarCatalogStatus.Loading,
                                 index = index,
-                                enabled = state.settingsEditable,
-                                draggable = state.settingsEditable && displayed.size > 1,
+                                enabled = enabled,
+                                draggable = enabled && displayed.size > 1,
                                 dragging = draggingComponent == component,
                                 dragOffsetY = dragOffsetY,
                                 rowHeightPx = rowHeightPx,
@@ -291,7 +299,7 @@ internal fun PinnedAppsScreen(
                 }
             }
         val groups = remember(candidates, addedSet) {
-            // 已选中的排在本组最前：弹层一打开就能看到自己选了哪些，不用往下翻。
+            // 已选中的排在本组最前：弹层打开即可见已选条目，无需向下翻找。
             fun List<SelectableEntry>.selectedFirst(): List<SelectableEntry> =
                 sortedBy { it.pinned !in addedSet }
             listOf(
@@ -350,9 +358,12 @@ internal fun PinnedAppsScreen(
                         BasicComponent(
                             title = stringResource(if (sidebarCatalog.status == SidebarCatalogStatus.Loading) R.string.sidebar_catalog_loading else R.string.sidebar_catalog_unavailable),
                             summary = stringResource(if (sidebarCatalog.status == SidebarCatalogStatus.Loading) R.string.sidebar_catalog_loading_summary else R.string.sidebar_catalog_retry_summary),
-                            onClick = onRefreshCatalog,
-                            // 读取中也允许点：卡住时这是唯一的自救入口，点了就重新发起一轮。
-                            enabled = state.settingsEditable,
+                            onClick = {
+                                onRefreshCatalog()
+                                onRefreshClones()
+                            },
+                            // 读取中仍可点击：卡住时这是唯一的恢复入口，每次点击重新发起一轮。
+                            enabled = enabled,
                         )
                     }
                 }
@@ -383,7 +394,7 @@ internal fun PinnedAppsScreen(
                         }
                         items(entries, key = { PinnedTargetCodec.encode(it.pinned) }) { app ->
                             val added = app.pinned in addedSet
-                            // 同一个应用/工具只能属于一组：另一组已有的条目在这里直接拦住。
+                            // 同一个应用/工具只能属于一组：另一组已有的条目在此处直接拦截。
                             val conflict = !added && app.pinned in otherSet
                             AppEntryRow(
                                 title = app.title,
@@ -410,7 +421,7 @@ internal fun PinnedAppsScreen(
                                     onPinnedTargetsChange(group, updated)
                                 },
                                 enabled =
-                                    state.settingsEditable &&
+                                    enabled &&
                                         !conflict &&
                                         (added || displayed.size < ModulePreferences.MAX_PINNED_APPS) &&
                                         (added || app.pinned is PinnedTarget.App || sidebarCatalog.status == SidebarCatalogStatus.Ready),

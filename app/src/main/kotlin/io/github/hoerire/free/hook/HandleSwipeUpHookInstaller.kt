@@ -18,8 +18,8 @@ import kotlin.math.abs
  * 把普通小窗上滑的「关闭」改成原生「变迷你」。
  *
  * 原厂手势分工：上滑关闭小窗（模式 0）、下拉伸全屏（模式 1）、角部快速滑动变迷你（模式 4）。
- * 这里把上滑接到原生就有的 4 上：只在确认目标进程、设置开关、前台策略、窗口状态都满足时
- * 才改，其余模式一律原样返回；反射失败一律降级为「不改」——功能不生效只是少一个特性，
+ * 此处将上滑映射到原生已有的 4：仅在目标进程、设置开关、前台策略、窗口状态均满足时
+ * 才改写，其余模式原样返回；反射失败一律降级为「不改」——功能不生效只少一个特性，
  * 改错模式会直接影响系统手势。
  */
 @SuppressLint("PrivateApi")
@@ -96,8 +96,8 @@ internal class HandleSwipeUpHookInstaller(
      * 放宽「角部快速上滑」的距离/速度门槛。
      *
      * 原厂对模式 4 要求位移 ≥100dp、速度 ≥0.3×窗高；从「上滑全屏」改写过来的手势
-     * 往往只有原厂全屏门槛那点位移，于是被这道闸打回 -1。这里只对本次改写产生的 4
-     * 生效：按窗高比例放宽门槛，未命中就原样交回原厂判定。
+     * 往往只达原厂全屏门槛的位移，因而被该判定退回 -1。此处仅对本次改写产生的 4
+     * 生效：按窗高比例放宽门槛，未命中则原样交回原厂判定。
      */
     private fun relaxCornerQuickSwip(chain: XposedInterface.Chain): Any? {
         val ours = relaxedGate.get() == true
@@ -115,7 +115,7 @@ internal class HandleSwipeUpHookInstaller(
         return if (pass) MINI_WINDOW_MODE else chain.proceed()
     }
 
-    /** 拿不到窗口状态时按「不是普通小窗」处理：宁可不动，也不改错窗口的模式。 */
+    /** 取不到窗口状态时按「非普通小窗」处理：宁可不变更，也不改错窗口的模式。 */
     private fun probeOrdinaryTask(target: SwipeTarget, scaleManager: Any?): Boolean {
         if (scaleManager == null) return false
         return try {
@@ -159,7 +159,7 @@ internal class HandleSwipeUpHookInstaller(
                 val gestureModeMethod = scaleService
                     .getDeclaredMethod("getGestureMode", *gestureParams)
                     .apply { isAccessible = true }
-                // 模式 4 的下一步在调用者里还要过一道距离/速度闸，只有它自己认得那组阈值。
+                // 模式 4 的后续步骤在调用者中还需通过距离/速度判定，只有调用者自身识别该组阈值。
                 val quickSwipMethod = scaleService
                     .getDeclaredMethod(
                         "startGestureCornerQuickSwip",
@@ -218,7 +218,7 @@ private fun Class<*>.hiddenMethod(name: String, parameters: Array<Class<*>>): Me
         }?.apply { isAccessible = true }
         ?: throw NoSuchMethodException(name)
 
-/** 反射调用透传业务异常，别把它包成 InvocationTargetException 丢弃原因。 */
+/** 反射调用透传业务异常，避免包装为 InvocationTargetException 而丢失原因。 */
 private fun Method.callUnwrapped(instance: Any?, vararg arguments: Any?): Any? =
     try {
         invoke(instance, *arguments)

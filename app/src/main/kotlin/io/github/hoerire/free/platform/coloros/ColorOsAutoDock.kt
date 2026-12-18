@@ -168,7 +168,7 @@ internal class ColorOsAutoDock(
 
     /**
      * 转成小窗并盯住形态。每 40ms 轮一次，转换入口按 [INVOKE_AT] 的节奏重试：
-     * 切换转场期间系统会拒掉或吞掉这次转换，只调一次就会漏。
+     * 切换转场期间系统会拒绝或丢弃这次转换，仅调用一次会遗漏。
      */
     private fun convert(
         task: Any,
@@ -316,7 +316,7 @@ internal class ColorOsAutoDock(
      *
      * 原厂收浮标的链路（ExitFlexibleTaskToFloatStrategy）在收窗动画结束时还会调用
      * exitFlexibleTask(task, …, 16, sourceFrom)，把任务迁进浮标态、隐藏窗口并移回后台。
-     * 只调 FloatHandleController#addFloatHandle 的话只是多了一个图标，任务本身仍是全屏态，
+     * 仅调用 FloatHandleController#addFloatHandle 只会多出一个图标，任务本身仍为全屏态，
      * 缺少任务状态迁移会使恢复后的窗口尺寸和关闭行为异常，因此必须保持以下顺序：
      *
      * 1. 先 addFloatHandle：exitFlexibleTask 里有一句「不在浮标列表就
@@ -415,9 +415,9 @@ internal class ColorOsAutoDock(
             .getOrDefault(false)
         if (!moved) {
             // 迁移失败分两种：
-            // - 任务还可见：撤掉浮标，回退旧的两步链路，别留下「窗也在、浮标也在」；
+            // - 任务仍可见：撤掉浮标，回退旧的两步链路，避免「窗口与浮标同时存在」；
             // - 任务已经不可见：说明迁移只做了一半（surface 已隐藏），这时浮标是用户回到
-            //   这个应用的唯一入口，撤掉就等于把应用弄丢。保留浮标并返回成功。
+            //   该应用的唯一入口，撤掉后应用将无法再次进入。保留浮标并返回成功。
             if (isTaskVisible(task)) {
                 runCatching {
                     OemReflection.findMethodByArity(handle.javaClass, "removeFloatHandle", 4)

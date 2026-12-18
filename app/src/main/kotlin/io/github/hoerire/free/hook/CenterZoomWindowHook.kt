@@ -11,15 +11,15 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * 最近一次走系统 zoom 入口（startZoomWindow）的启动时刻。
  *
- * 复用小窗任务时，系统不一定会再调 calcLaunchBounds，而是走 getDefaultLaunchBounds /
- * layoutLaunchBounds 直接给出默认落点（靠右）。这里记一个很短的时间窗，布局路径只在
- * 「刚打开的新窗」这段时间内把靠右的默认落点改成居中；用户之后拖动窗口再触发布局
- * （缩放、旋屏重排）不会被动拉回中间。
+ * 复用小窗任务时，系统不一定会再次调用 calcLaunchBounds，而走 getDefaultLaunchBounds /
+ * layoutLaunchBounds 直接给出默认落点（靠右）。此处记录一个很短的时间窗，布局路径仅在
+ * 「刚打开的新窗」时段将靠右的默认落点改为居中；用户此后拖动窗口再触发布局
+ * （缩放、旋屏重排）不会被拉回中间。
  */
 internal object ZoomLaunchMoment {
     /**
-     * 只覆盖「启动 → 窗口落点」这一小段。窗口打开后用户马上拖动也会触发布局，
-     * 时间窗太长会把刚拖到的位置又拉回中间；1.5 秒足够覆盖开窗动画。
+     * 仅覆盖「启动 → 窗口落点」这一小段。窗口打开后用户立即拖动也会触发布局；
+     * 时间窗过长会把刚拖到的位置拉回中间。1.5 秒足以覆盖开窗动画。
      */
     private const val RECENT_WINDOW_MS = 1500L
 
@@ -47,16 +47,16 @@ internal object ZoomLaunchMoment {
  * 反编译结论（oplus-services.jar → com.android.server.wm.OplusFlexibleTaskLayoutPolicy）：
  *   - `offsetSingleFlexibleBounds`：只有 `screenType == 1 && isPortScreen` 才走
  *     `left = centerX - visibleWidth/2`；其它机型/屏幕类型走 `left = screenWidth - margin - visibleWidth`，
- *     也就是**靠右**，不是居中。不同机型 screenType 不同，这就是「有的机型居中、有的靠右」的来源。
+ *     即**靠右**而非居中。不同机型 screenType 不同，此为「部分机型居中、部分靠右」的来源。
  *   - `getDefaultLaunchBounds`：无 flag 时同样默认靠右。
- *   - `avoidOverlappingAreas`：已有小窗时再把 rect 推开（old hook 负责还原）。
+ *   - `avoidOverlappingAreas`：已有小窗时再推开 rect（由旧 hook 负责还原）。
  *
  * 因此分两层：
  *   1. 新窗落点：在 calcLaunchBounds 之后按系统居中公式改写水平位置
  *      （竖屏、未明确要求靠边时）；
- *   2. 避让：保留原来的「避让后还原」逻辑。
- * 两层都只改 Rect，不碰尺寸、动画与视图；layoutLaunchBounds（缩放/显示变化重排）
- * 不接管，避免把用户拖过的位置又拉回中间。
+ *   2. 避让：保留原有的「避让后还原」逻辑。
+ * 两层均仅修改 Rect，不涉及尺寸、动画与视图；layoutLaunchBounds（缩放/显示变化重排）
+ * 不接管，避免将用户拖过的位置拉回中间。
  */
 internal class CenterZoomWindowHook(
     private val module: XposedModule,
@@ -80,8 +80,8 @@ internal class CenterZoomWindowHook(
         // layoutLaunchBounds* 也会给出默认（靠右）落点，这里一并接管。
         val layout = installLayoutHooks(target)
         ModuleLog.info("ZOOM_CENTER_INSTALLED_avoid" + avoid + "_calc" + calc + "_layout" + layout)
-        // 安装数量是 info，诊断模式关闭时会被安装汇总吞掉；缺方法必须留一条 WARN，
-        // 否则用户只看到「居中失效」而日志里什么都没有。
+        // 安装数量为 info 级，诊断模式关闭时由安装汇总合并、不单独输出；缺少方法必须留一条 WARN，
+        // 否则用户只看到「居中失效」而日志无任何记录。
         if (avoid == 0) ModuleLog.warn("ZOOM_CENTER_NO_AVOID_METHOD")
         if (calc == 0) ModuleLog.warn("ZOOM_CENTER_NO_CALC_METHOD")
         if (layout == 0) ModuleLog.warn("ZOOM_CENTER_NO_LAYOUT_METHOD")
@@ -90,8 +90,8 @@ internal class CenterZoomWindowHook(
     /**
      * 复用已有任务 / 新建窗口的「布局落点」出口。
      *
-     * 只在 [ZoomLaunchMoment] 的短时间窗内接管：这段时间代表「用户刚刚从通知/图标打开」，
-     * 窗口还没被移动过；超过时间窗（用户拖动后缩放、旋屏重排）一律不动，避免把用户
+     * 仅在 [ZoomLaunchMoment] 的短时间窗内接管：该时段代表「用户刚从通知/图标打开」，
+     * 窗口尚未被移动；超出时间窗（用户拖动后缩放、旋屏重排）一律不变更，避免将用户
      * 摆好的位置拉回中间。
      */
     private fun installLayoutHooks(target: Class<*>): Int {
@@ -155,7 +155,7 @@ internal class CenterZoomWindowHook(
         }
         val context = screenContext(policy) ?: return
         if (!context.portrait) return
-        // 找不到缩放就放弃：按 1 倍算会把窗口错误地挪到屏幕左侧。
+        // 找不到缩放即放弃：按 1 倍计算会将窗口错误地移到屏幕左侧。
         val scale = taskScale(args) ?: run {
             logLayoutSkipOnce("ZOOM_CENTER_LAYOUT_SKIP_NOSCALE_" + methodName)
             return
@@ -179,7 +179,7 @@ internal class CenterZoomWindowHook(
         )
     }
 
-    /** 渲染前的窗口缩放：布局宽度 × 它才是屏幕上看得见的宽高；参数里找不到就返回 null。 */
+    /** 渲染前的窗口缩放：布局宽度 × 该值才是屏幕上可见宽高；参数中找不到时返回 null。 */
     private fun taskScale(args: List<Any?>?): Float? {
         args.orEmpty().forEach { arg ->
             if (arg == null) return@forEach
@@ -209,8 +209,8 @@ internal class CenterZoomWindowHook(
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .setId("free.center." + installed)
                     .intercept { hookCall ->
-                        // 只在"同时只允许一个悬浮小窗"时接管摆放：
-                        // 允许多窗口时堆叠会让后面的窗口完全看不见，那种情况交回系统原生排序。
+                        // 仅在"同时只允许一个悬浮小窗"时接管摆放：
+                        // 允许多窗口时堆叠会使后续窗口完全不可见，该情况交回系统原生排序。
                         if (!centerEnabled()) return@intercept hookCall.proceed()
                         val rect = hookCall.getArg(rectIndex) as? Rect
                         if (rect == null || rect.width() <= 0 || rect.height() <= 0) {
@@ -239,8 +239,8 @@ internal class CenterZoomWindowHook(
     /**
      * 新窗落点：`calcLaunchBounds(Rect, ArrayList, boolean, FlexibleTaskInfo, int)`。
      *
-     * 这是启动/迷你转默认等所有"新落点"的公共出口。只改它、不改
-     * `layoutLaunchBounds`（缩放/显示变化重排），避免把用户拖过的位置又拉回中间。
+     * 这是启动/迷你转默认等所有"新落点"的公共出口。仅修改此处，不修改
+     * `layoutLaunchBounds`（缩放/显示变化重排），避免将用户拖过的位置拉回中间。
      */
     private fun installCalcLaunchHook(target: Class<*>): Int {
         var installed = 0
@@ -298,8 +298,8 @@ internal class CenterZoomWindowHook(
     ) {
         if (!centerEnabled()) return
         if (ZoomCenterGeometry.isSideFlag(flag)) {
-            // 明确要求靠边（13/14/22/31）时不接管。这条早退以前完全静默，
-            // 「通知点击后不居中」排查时看不到任何痕迹，这里补一条诊断模式。
+            // 明确要求靠边（13/14/22/31）时不接管。该提前返回此前完全静默，
+            // 「通知点击后不居中」排查时无任何痕迹；此处补充诊断模式记录。
             if (VerboseLog.enabled) {
                 ModuleLog.debug(TAG) { "ZOOM_CENTER_SKIP_SIDE_flag" + flag }
             }
@@ -314,7 +314,7 @@ internal class CenterZoomWindowHook(
         val oldLeft = rect.left
         rect.left = left
         rect.right = right
-        // 前几条留 INFO，方便非诊断模式用户反馈「有没有生效」；之后降为 debug。
+        // 前几条以 INFO 记录，便于非诊断模式用户反馈「是否生效」；之后降为 debug。
         val index = applied.incrementAndGet()
         if (index <= APPLIED_INFO_LIMIT) {
             ModuleLog.info(
@@ -360,10 +360,10 @@ internal class CenterZoomWindowHook(
         /**
          * 复用小窗任务时的落点出口。
          *
-         * 除了与 LandscapeZoomSideHook 同一组的三个布局方法，还包含最终把 Rect 交给
-         * 任务/控制器的 `setLaunchBounds`（两个重载）：21:13 的日志里第三次点击
-         * 既没有 calcLaunchBounds 也没有布局日志，最终 bounds 却是系统默认的 168，
-         * 说明落点是在最后这一步才定下来的。
+         * 除与 LandscapeZoomSideHook 同一组的三个布局方法外，还包含最终将 Rect 交给
+         * 任务/控制器的 `setLaunchBounds`（两个重载）：21:13 的日志中第三次点击
+         * 既无 calcLaunchBounds 也无布局日志，最终 bounds 却为系统默认的 168，
+         * 说明落点直至最后一步才确定。
          */
         val LAYOUT_METHODS =
             setOf(

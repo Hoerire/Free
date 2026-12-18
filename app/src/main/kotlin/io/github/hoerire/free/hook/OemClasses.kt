@@ -3,11 +3,11 @@ package io.github.hoerire.free.hook
 /**
  * 厂商（ColorOS/OPlus）系统类的全限定名。
  *
- * 这些字符串分散在多个 Hook 时改名或换机型容易漏改一处；
- * 统一放这里之后，所有引用点只依赖这一个常量。
+ * 这些字符串原先散落在多个 Hook 中，改名或换机型时容易漏改；
+ * 集中到此常量后，所有引用点只依赖一处。
  */
 internal object OemClasses {
-    /** 偏好树基类：`onCreatePreferences` 在 super 调用里完成整棵树。 */
+    /** 偏好树基类：`onCreatePreferences` 在 super 调用中构建整棵树。 */
     const val PREFERENCE_FRAGMENT_COMPAT = "androidx.preference.PreferenceFragmentCompat"
 
     /** 设置首页的 Fragment：覆盖了基类生命周期，插入点必须挂在这个类上。 */

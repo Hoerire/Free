@@ -7,7 +7,7 @@ package io.github.hoerire.free.logic
  * 一条键只排除它自己那一份——排除主应用不会连带排除同包名的分身，反之亦然。
  */
 internal object StatusScrollFilter {
-    /** [key] 在表里就不接管；表为空时一律放行。 */
+    /** [key] 在表内时不接管；表为空时一律放行。 */
     fun accepts(excluded: Collection<String>, key: String): Boolean =
         excluded.isEmpty() || key !in excluded
 }

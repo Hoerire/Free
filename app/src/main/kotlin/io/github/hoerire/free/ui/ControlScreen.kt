@@ -39,7 +39,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.hoerire.free.BuildConfig
 import io.github.hoerire.free.R
-import io.github.hoerire.free.config.OutsideTapCloseMode
 import io.github.hoerire.free.config.ScopeRestartProtocol
 import io.github.hoerire.free.framework.FrameworkConnectionIssue
 import io.github.hoerire.free.framework.FrameworkConnectionState
@@ -72,8 +71,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 /**
  * 首页分组标题与状态卡文案。
  *
- * 直接写在文件里：本次改动范围仅限本文件，不新增字符串资源；应用目前也只有中文资源。
- * 日后若要把这些文案抽到 strings.xml，集中在这里替换即可。
+ * 文案直接写在文件内：本次改动范围仅限本文件，不新增字符串资源；应用目前也只有中文资源。
+ * 日后若将这些文案抽取到 strings.xml，集中在此处替换即可。
  */
 
 private const val SCOPE_RESTART_ACK_WINDOW_MS = 1_000L
@@ -101,7 +100,7 @@ private suspend fun runScopeRestartFlow(
     requestIds: AtomicLong,
 ): ScopeRestartResult {
     while (acks.tryReceive().isSuccess) {
-        // 清掉上一轮残留回执。
+        // 清除上一轮残留回执。
     }
     val expected = packages.toSet()
     ModuleLog.debug("Free") {
@@ -135,8 +134,8 @@ private suspend fun runScopeRestartFlow(
             failed += ack.packageName
         }
     }
-    // SystemUI 未回执（更新后仍是旧版模块）时才走导出辅助 Activity 兜底，
-    // 避免新版 hook 已受理时再次触发 SystemUI 重启。
+    // SystemUI 未回执（更新后仍为旧版模块）时，才经导出辅助 Activity 兜底；
+    // 新版 hook 已受理时不再触发 SystemUI 重启。
     val systemUiHelperWanted = systemUiNeedsHelper && systemUi !in accepted
     val helperLaunched = systemUiHelperWanted && client.startSystemUiHelper()
     if (systemUiHelperWanted) {
@@ -218,11 +217,11 @@ private fun versionInfo(): VersionInfo =
  * 内核版本。
  *
  * 优先取系统属性 `os.version`（等价于 `uname -r`）：应用进程读 `/proc/version`
- * 在部分 SELinux 策略下会被拒，之前显示空就是走的这条兜底。
+ * 在部分 SELinux 策略下会被拒绝；此前显示为空即源于这条兜底路径。
  */
 private fun kernelVersion(): String {
     System.getProperty("os.version")?.takeIf { it.isNotBlank() }?.let { return it }
-    // 兜底也返回完整一行：内核串里带编译机与工具链信息，截断反而看不出区别。
+    // 兜底同样返回完整一行：内核串含编译机与工具链信息，截断后无法体现差异。
     return runCatching {
         java.io.File("/proc/version").readText().lineSequence().firstOrNull().orEmpty()
             .ifBlank { "-" }
@@ -233,7 +232,7 @@ private fun kernelVersion(): String {
  * ColorOS 版本号。
  *
  * `Build.VERSION.RELEASE` 给的是安卓版本（17），用户要看的是系统版本（V17.0.0），
- * 所以读厂商属性；reflection 被隐藏 API 策略挡住时退回 getprop，最后才退回安卓版本。
+ * 所以读厂商属性；reflection 被隐藏 API 策略拒绝时退回 getprop，最后才退回安卓版本。
  */
 private fun colorOsVersion(): String {
     // 与系统「关于手机 → 版本信息」显示的是同一个值（PLQ110_17.0.1.200(CN01) 这种）。
@@ -280,20 +279,8 @@ internal fun ControlScreen(
     update: UpdateState,
     onDismissUpdate: (String) -> Unit,
     onModuleEnabledChange: (Boolean) -> Unit,
-    onCornerSidesChange: (Boolean, Boolean) -> Unit,
-    onCornerTriggerRangeChange: (Int) -> Unit,
-    onRadialHitRangeChange: (Int) -> Unit,
-    onOutsideTapCloseModeChange: (OutsideTapCloseMode) -> Unit,
-    onHandleSwipeUpToMiniEnabledChange: (Boolean) -> Unit,
-    onPauseInLandscapeChange: (Boolean) -> Unit,
-    onPauseInGameModeChange: (Boolean) -> Unit,
     onRequestScopes: () -> Unit,
-    onNavigateToPinnedApps: () -> Unit,
-    onNavigateToRadialSettings: () -> Unit,
     onNavigateToBlacklist: () -> Unit,
-    onNavigateToZoomOptions: () -> Unit,
-    onNavigateToNotifications: () -> Unit,
-    onNavigateToSystemEnhance: () -> Unit,
     onNavigateToAbout: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -474,9 +461,9 @@ internal fun ControlScreen(
                 }
             },
         ) {
-            // 首页整页只有一张卡：模块状态、排除列表与版本信息并在一起，
-            // 不再拆成两张卡——两张卡之间那道间距在浅色主题下只会显得突兀。
-            // 连接状态在「框架服务」行里显示。
+            // 首页整页只有一张卡：模块状态、排除列表与版本信息合入同一张卡片；
+            // 不再拆成两张卡：两张卡之间的间距在浅色主题下显得突兀。
+            // 连接状态在「框架服务」行内显示。
             item(key = "home") {
                 val info = remember { versionInfo() }
                 val uriHandler = LocalUriHandler.current
@@ -558,7 +545,7 @@ private fun RuntimeSettings(
 ) {
     val presentation = frameworkPresentation(state)
     // 写入配置期间不切换文案：isUpdating 只用于禁用交互。
-    // 换个更短的文案会让该行行数变化，整页高度随之跳动。
+    // 改用更短的文案会改变该行行数，整页高度随之跳动。
     val moduleSummary =
         when {
             // 诊断模式一开就报这条，不等下次更新/重启；连接状态不该影响这段文案。
@@ -631,7 +618,7 @@ private fun RuntimeSettings(
  *
  * 名字里的 Dp 是历史原因：参数是「整数 + 区间 + 钳位函数」，单位由调用方决定——
  * 尺寸项用默认的 `dp` 文案，时长项传 [valueUnitRes]（如 `%1$d ms`），数量类传
- * `showDpUnit = false`。拖动只走 [onPreviewChange]，抬手才 [onCommit]。
+ * `showDpUnit = false`。拖动只经 [onPreviewChange]，抬手才触发 [onCommit]。
  */
 @Composable
 internal fun RemoteDpSliderPreference(

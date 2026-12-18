@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewParent
 import io.github.hoerire.free.log.ModuleLog
+import io.github.hoerire.free.log.VerboseLog
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Method
@@ -18,15 +19,15 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * 隐藏图标：绘制层。
  *
- * 逻辑只有一句话：**收起态不画选中的图标；下拉、面板展开、锁屏时完全不接管。**
- * （收起/展开的判定在 [StatusIconHider.drawReveal]，这里只查结果。）
+ * 逻辑仅一条：**收起态不绘制选中的图标；下拉、面板展开、锁屏时不接管。**
+ * （收起/展开的判定在 [StatusIconHider.drawReveal]，此处仅查询结果。）
  *
- * 为什么不在视图上 GONE：ColorOS 17 的无缝镜像复用原视图的 display list，
- * 原视图 GONE 不影响镜像层，所以改成绘制时不画。
+ * 不在视图上设 GONE 的原因：ColorOS 17 的无缝镜像复用原视图的 display list；
+ * 原视图 GONE 不影响镜像层，因此改为绘制时不画。
  *
- * 为什么状态翻转时要标脏：alpha=0 这一层是录进**父容器 display list** 的。
- * 下拉时我们虽然已经不接管，但面板会继续复用那份旧录制，表现为「下拉也不显示」（r39 实测）。
- * 因此只在收起 ↔ 展开的瞬间做一次 invalidate，让缓存按当前状态重录。
+ * 状态翻转时标脏的原因：alpha=0 这一层被录进**父容器 display list**。
+ * 下拉时虽已不接管，但面板会继续复用该旧录制，表现为「下拉也不显示」（r39 实测）。
+ * 因此仅在收起 ↔ 展开的瞬间执行一次 invalidate，使缓存按当前状态重录。
  *
  * 参考 ColorOS-Enhance（MIT, Copyright (c) 2026 Howard）的
  * `icons/StatusIconsModule.installSeamless` 中 drawChild + 镜像帧重录的写法，
@@ -95,7 +96,7 @@ internal class StatusIconVisibility(
                 val child = hookCall.args?.getOrNull(1) as? View
                 val key = child?.let { state.drawKeyOf(it) }
                 val drawParent = hookCall.thisObject as? ViewGroup
-                if (child != null && key != null && drawParent != null &&
+                if (VerboseLog.enabled && child != null && key != null && drawParent != null &&
                     drawParent.width > 0 &&
                     drawParent.javaClass.name.contains("StatusIconContainer") &&
                     visibleContainerDumped.put(drawParent, true) == null
@@ -104,7 +105,7 @@ internal class StatusIconVisibility(
                 }
                 val reveal = key?.let { state.drawReveal(it) } ?: 1f
                 if (key == null || reveal >= 0.999f) {
-                    // 需要藏的不是它：按「隐藏图标留下的空档」把邻居补位（随 reveal 收放）。
+                    // 需要隐藏的不是它：按「隐藏图标留下的空档」为相邻图标补位（随 reveal 收放）。
                     val parent = hookCall.thisObject as? ViewGroup
                     val dx = if (parent != null && child != null) offsetFor(parent, child) else 0f
                     if (dx == 0f) return@intercept hookCall.proceed()
@@ -135,8 +136,8 @@ internal class StatusIconVisibility(
     /**
      * 三个无缝镜像帧。
      *
-     * 镜像帧直接画源视图（getMView），绕过源视图父容器的 drawChild，所以视图级隐藏对它无效。
-     * 这里按**源视图子树**里唯一的已登记 slot 判断：收起态命中就整帧 alpha=0（下拉/锁屏时 gate=false，直接放行）。
+     * 镜像帧直接绘制源视图（getMView），绕过源视图父容器的 drawChild，因此视图级隐藏对其无效。
+     * 此处按**源视图子树**中唯一的已登记 slot 判断：收起态命中即整帧 alpha=0（下拉/锁屏时 gate=false，直接放行）。
      */
     private fun hookMirrorFrames(classLoader: ClassLoader) {
         for (name in MIRROR_FRAMES) {
@@ -231,9 +232,9 @@ internal class StatusIconVisibility(
     /**
      * 隐藏图标留下的空档补偿。
      *
-     * StatusIconContainer 用固定槽位布局，图标 GONE 后其它图标不会自动回填（实测收起后
-     * 网速与电池之间仍留着信号的空档）。这里按「被隐藏单元格的宽度」把右侧图标往右补，
-     * 视觉上把空档合上；展开时 gate=false，这里直接返回 0，不参与绘制。
+     * StatusIconContainer 采用固定槽位布局，图标 GONE 后其它图标不会自动回填（实测收起后
+     * 网速与电池之间仍留有信号空档）。此处按「被隐藏单元格的宽度」将右侧图标右移补位，
+     * 视觉上合上空档；展开时 gate=false，此处直接返回 0，不参与绘制。
      */
     private fun offsetFor(parent: ViewGroup, child: View): Float {
         // 新补位走容器 onLayout 的真实 translationX（镜像能吃到），这里不再重复平移。
@@ -248,8 +249,8 @@ internal class StatusIconVisibility(
         val factor = 1f - state.revealProgress()
         for (index in 0 until parent.childCount) {
             val candidate = parent.getChildAt(index)
-            // 只统计真正占着空间的图标：宿主自己收起的（GONE / 宽 0）槽位已经不占位，
-            // 再补一次就会重叠——这是「部分图标堆在一起」的来源。
+            // 仅统计实际占据空间的图标：宿主自行收起的槽位（GONE / 宽 0）已不占位，
+            // 再次补位会导致重叠，此为「部分图标堆叠」的来源。
             if (candidate.visibility == View.GONE || candidate.width <= 0) continue
             val key = state.drawKeyOf(candidate) ?: continue
             if (!state.selectedForHide(key)) continue
@@ -269,7 +270,7 @@ internal class StatusIconVisibility(
                 if (shift != 0f) map[candidate] = shift * factor
             }
         }
-        if (hidden.isNotEmpty() && offsetDumped.put(parent, true) == null) {
+        if (VerboseLog.enabled && hidden.isNotEmpty() && offsetDumped.put(parent, true) == null) {
             ModuleLog.info(
                 "HIDE_ICON_PARENT_" + parent.javaClass.simpleName + "_w" + parent.width +
                     "_l" + parent.left + "_n" + parent.childCount,
@@ -308,6 +309,7 @@ internal class StatusIconVisibility(
     }
 
     private fun dumpContainer(container: ViewGroup) {
+        if (!VerboseLog.enabled) return
         val chain = StringBuilder()
         var parent: ViewParent? = container.parent
         var depth = 0

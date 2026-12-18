@@ -51,6 +51,8 @@ internal fun AboutScreen(
     verboseLogEnabled: Boolean,
     /** 是否允许修改选项：非 ColorOS 时所有可改开关/操作置灰，只读查看与外部链接保持可用。 */
     optionsEnabled: Boolean,
+    /** 诊断开关是否可写：框架服务可用且必需作用域齐全时才允许切换，否则仓库会静默拒绝。 */
+    verboseLogEditable: Boolean,
     onBack: () -> Unit,
     onVerboseLogChange: (Boolean) -> Unit,
     onCheckUpdate: () -> Unit,
@@ -74,6 +76,7 @@ internal fun AboutScreen(
                     update = update,
                     verboseLogEnabled = verboseLogEnabled,
                     optionsEnabled = optionsEnabled,
+                    verboseLogEditable = verboseLogEditable,
                     onVerboseLogChange = onVerboseLogChange,
                     onCheckUpdate = onCheckUpdate,
                     onDismissUpdate = onDismissUpdate,
@@ -102,8 +105,10 @@ private fun updateSummary(update: UpdateState): String =
 internal fun AboutSettings(
     update: UpdateState,
     verboseLogEnabled: Boolean,
-    /** 是否允许修改选项：非 ColorOS 时隐藏图标 / 诊断模式 / 日志导出置灰。 */
+    /** 是否允许修改选项：非 ColorOS 时隐藏图标 / 日志导出置灰；诊断开关另受 [verboseLogEditable] 控制。 */
     optionsEnabled: Boolean,
+    /** 诊断开关是否可写：需框架服务可用且必需作用域齐全。 */
+    verboseLogEditable: Boolean,
     onVerboseLogChange: (Boolean) -> Unit,
     onCheckUpdate: () -> Unit,
     onDismissUpdate: (String) -> Unit,
@@ -114,7 +119,7 @@ internal fun AboutSettings(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val verboseEnabled = rememberUpdatedState(verboseLogEnabled)
-    // 导出走系统分享：日志先写入应用私有缓存，再经 FileProvider 以只读 URI 交给分享目标，
+    // 导出经由系统分享：日志先写入应用私有缓存，再经 FileProvider 以只读 URI 交给分享目标，
     // 不需要存储权限，也不需要 root；文件方式避免大日志经 Binder 传递 EXTRA_TEXT 时超限。
     val onExportLog: () -> Unit = {
         scope.launch {
@@ -272,9 +277,9 @@ internal fun AboutSettings(
         onCheckedChange = onVerboseLogChange,
         title = stringResource(R.string.verbose_log_title),
         summary = stringResource(R.string.verbose_log_summary),
-        enabled = optionsEnabled,
+        enabled = verboseLogEditable,
         startAction = {
-            PreferenceIcon(FreeIcons.Diagnostics, optionsEnabled)
+            PreferenceIcon(FreeIcons.Diagnostics, verboseLogEditable)
         },
     )
     BasicComponent(

@@ -105,8 +105,8 @@ internal fun UserAgreementScreen(
 
     val colors = FreeUI.colors
     val scrollState = rememberScrollState()
-    // 视口与正文的实际测量高度：据此自行算出最大滚动距离，避免正文尚未加载/测量时
-    // ScrollState.maxValue 仍为 0 被误判成「已经到底」。
+    // 视口高度始终等于滚动容器自身高度；正文高度必须取滚动容器内层内容节点，
+    // 否则会被外层视口约束成同高，导致 maxScrollPx 恒为 0、门禁失效。
     var viewportHeight by remember { mutableIntStateOf(0) }
     var contentHeight by remember { mutableIntStateOf(0) }
     val canAgree by
@@ -195,21 +195,28 @@ internal fun UserAgreementScreen(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .verticalScroll(scrollState)
-                                .onSizeChanged { contentHeight = it.height },
+                                .verticalScroll(scrollState),
                     ) {
-                        sections.forEach { section ->
-                            section.heading?.let { heading -> SectionTitle(text = heading) }
-                            SettingsGroup {
-                                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                                    section.paragraphs.forEachIndexed { index, paragraph ->
-                                        if (index > 0) Spacer(Modifier.height(10.dp))
-                                        AgreementParagraph(paragraph)
+                        // 内层节点不受滚动视口高度约束，测得的才是正文完整高度。
+                        Column(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .onSizeChanged { contentHeight = it.height },
+                        ) {
+                            sections.forEach { section ->
+                                section.heading?.let { heading -> SectionTitle(text = heading) }
+                                SettingsGroup {
+                                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                                        section.paragraphs.forEachIndexed { index, paragraph ->
+                                            if (index > 0) Spacer(Modifier.height(10.dp))
+                                            AgreementParagraph(paragraph)
+                                        }
                                     }
                                 }
                             }
+                            Spacer(Modifier.height(12.dp))
                         }
-                        Spacer(Modifier.height(12.dp))
                     }
                 }
             }

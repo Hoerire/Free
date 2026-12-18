@@ -1487,7 +1487,7 @@ internal class ColorOsAllAppsContent(
     /**
      * ColorOS 15 的 AllAppPanelView 是一层全屏覆盖容器：onMeasure 忽略父约束、按全屏尺寸
      * 测量自己，onLayout 再把内层 COUICardView 摆到按全屏算出的 (marginStart, marginTop)。
-     * 直接把它塞进模块卡片会按全屏坐标偏移/裁切。这里用全屏规格探测一次真实布局，
+     * 直接将其放入模块卡片会按全屏坐标偏移/裁切。这里用全屏规格探测一次真实布局，
      * 若内层卡片不是铺满容器（有偏移或尺寸更小），就返回它的矩形供窗口对齐；
      * ColorOS 17 这类直接铺满容器的内容视图返回 null，保持原路径。
      */

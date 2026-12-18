@@ -74,7 +74,7 @@ internal class ColorOsAllAppsEndpoint(
 
     private val catalogWatcher = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            // 安装/卸载会连着来好几条广播，压成一个延迟刷新，免得列表在眼前抖几次。
+            // 安装/卸载会连着来好几条广播，压成一个延迟刷新，避免列表反复抖动。
             main.removeCallbacks(relist)
             main.postDelayed(relist, 300L)
         }
@@ -250,7 +250,7 @@ internal class ColorOsAllAppsEndpoint(
             SidebarProtocol.BACKDROP_HIDDEN -> return releaseBackdrop(id, reply)
             SidebarProtocol.CANCEL -> if (abortMatching(id, reply)) return
         }
-        // binder 重试会让同一条消息重复到达：有结果就原样重放，别把会话再推进一步。
+        // binder 重试会使同一条消息重复到达：已有结果则原样重放，不得再推进会话。
         outcome?.takeIf { it.first == id }?.let { cached ->
             send(reply, id, cached.second)
             return

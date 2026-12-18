@@ -9,15 +9,15 @@ import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 
 /**
- * 横屏小窗位置：把系统算出来的落点固定到屏幕左侧或右侧。
+ * 横屏小窗位置：将系统计算出的落点固定到屏幕左侧或右侧。
  *
- * 落点由 OplusFlexibleTaskLayoutPolicy 算（calcLaunchBounds / layoutLaunchBounds /
- * layoutLaunchBoundsWhenDisplayChanged），这里只改算完之后那个 Rect 的横向位置，
- * 宽高、比例、动画一律不动。
+ * 落点由 OplusFlexibleTaskLayoutPolicy 计算（calcLaunchBounds / layoutLaunchBounds /
+ * layoutLaunchBoundsWhenDisplayChanged）；此处仅改写计算完成后 Rect 的横向位置，
+ * 宽高、比例、动画均不变。
  *
  * 屏幕范围取策略对象自己的 mScreenWidth / mScreenHeight / mWindowBounds：
- * 候选区列表经常是空的（没有别的窗口时系统直接走默认落点），靠它判横屏和边界不可靠。
- * 只在横屏（宽 > 高）接管；默认「跟随系统」时整段逻辑不执行。每条早退都留一行诊断。
+ * 候选区列表经常为空（无其它窗口时系统直接采用默认落点），据其判断横屏与边界不可靠。
+ * 仅在横屏（宽 > 高）接管；「跟随系统」时整段逻辑不执行。每条提前返回路径均留一行诊断。
  */
 internal class LandscapeZoomSideHook(
     private val module: XposedModule,
@@ -59,7 +59,7 @@ internal class LandscapeZoomSideHook(
         ModuleLog.info("ZOOM_SIDE_HOOK_INSTALLED_" + methods.size)
     }
 
-    /** 窗口的显示缩放：布局尺寸 × 它才是屏幕上看得见的宽高。取不到时按 1 处理。 */
+    /** 窗口显示缩放：布局尺寸 × 缩放值才是屏幕上可见宽高。取不到时按 1 处理。 */
     private fun taskScale(args: List<Any?>?): Float {
         args.orEmpty().forEach { arg ->
             if (arg == null) return@forEach
@@ -73,7 +73,7 @@ internal class LandscapeZoomSideHook(
         return 1f
     }
 
-    /** 把目标矩形摆到选定的那一侧；只在横屏、且屏幕参数可用时动手。 */
+    /** 将目标矩形移至选定一侧；仅在横屏且屏幕参数可用时执行。 */
     private fun apply(policy: Any?, args: List<Any?>?, methodName: String) {
         val snapshot = configuration.snapshot
         if (!snapshot.zoomLandscapeSideActive) {
@@ -104,10 +104,10 @@ internal class LandscapeZoomSideHook(
         val left = windowBounds?.left?.takeIf { it >= 0 && it < screenW } ?: 0
         val right =
             windowBounds?.right?.takeIf { it > left && it <= screenW } ?: screenW
-        // 离屏幕边缘留一点缝：物理边缘贴上去，圆角与阴影会被屏幕边裁掉。
+        // 与屏幕边缘保留间隙：紧贴物理边缘时，圆角与阴影会被屏幕边缘裁切。
         val margin = (SIDE_MARGIN_DP * density).toInt()
-        // Rect 是**布局尺寸**，窗口还会按 scale 缩小显示；右侧落点必须用可见宽度，
-        // 否则会按布局宽度把窗口推到内侧，看起来离屏幕边缘很远（实测差 500+px）。
+        // Rect 为**布局尺寸**，窗口还会按 scale 缩小显示；右侧落点必须使用可见宽度，
+        // 否则会按布局宽度将窗口推向内侧，距屏幕边缘过远（实测差 500+px）。
         val scale = taskScale(args)
         val visibleWidth = (target.width() * scale).toInt().coerceAtLeast(1)
         val x =
@@ -133,7 +133,7 @@ internal class LandscapeZoomSideHook(
     private companion object {
         const val LAYOUT_POLICY_CLASS = "com.android.server.wm.OplusFlexibleTaskLayoutPolicy"
 
-        /** 贴边时离物理屏幕边缘留的缝（dp）。 */
+        /** 贴边时与物理屏幕边缘的间隙（dp）。 */
         const val SIDE_MARGIN_DP = 36f
 
         val PLACEMENT_METHODS =

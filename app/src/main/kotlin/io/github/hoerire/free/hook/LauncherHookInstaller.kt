@@ -116,10 +116,10 @@ internal class LauncherHookInstaller(
      * 桌面支持开启时，撤掉桌面根视图发布的「全屏系统手势排除区」。
      *
      * ColorOS 桌面在正常主屏状态会调用 OplusLauncherRootView.setDisallowBackGesture
-     * 把整块根视图排除在系统手势之外，SystemUI 的侧滑检测据此拒绝整条边缘手势，
-     * 因此桌面上既没有系统预览也不会开始返回手势。这里只在模块的「桌面支持」生效时
-     * 把排除区清空，让 SystemUI 自己绘制原生侧滑预览；桌面返回动作仍由 system_server
-     * 输入监视器判定与执行，SystemUI 侧只负责预览与方向提示，不重复触发动作。
+     * 将整块根视图排除在系统手势之外；SystemUI 的侧滑检测据此拒绝整条边缘手势，
+     * 因此桌面上既无系统预览也不会开始返回手势。此处仅在模块「桌面支持」生效时
+     * 清空排除区，由 SystemUI 自行绘制原生侧滑预览；桌面返回动作仍由 system_server
+     * 输入监视器判定与执行，SystemUI 侧仅负责预览与方向提示，不重复触发动作。
      */
     private fun installDesktopBackGestureBridge(classLoader: ClassLoader) {
         val oplusRootClass =
@@ -193,9 +193,9 @@ internal class LauncherHookInstaller(
     /**
      * 按桌面根视图当前状态与模块开关设置排除区。
      *
-     * 桌面开启支持时清空排除区；关闭时按桌面自己维护的 mLastBackGestureState 与
-     * mSystemGestureSettings 还原原来的整屏/双边距排除区。桌面调用可能因为状态未变
-     * 提前返回，所以这里不能依赖它内部再次调用刷新方法。
+     * 桌面开启支持时清空排除区；关闭时按桌面自身维护的 mLastBackGestureState 与
+     * mSystemGestureSettings 还原原有的整屏/双边距排除区。桌面调用可能因状态未变
+     * 提前返回，因此此处不能依赖其内部再次调用刷新方法。
      */
     private fun applyLauncherBackExclusion(view: View) {
         if (desktopBackExclusionAllowed(view)) {
@@ -277,8 +277,8 @@ internal class LauncherHookInstaller(
     /**
      * 最近任务里隐藏小窗卡片。
      *
-     * 列表由桌面拼装，过滤点也在桌面进程内；这里只把「当前是小窗的任务」这一条判定
-     * 塞进桌面的过滤器：命中返回 true（不显示这张卡），其余原样交给桌面。
+     * 列表由桌面拼装，过滤点亦在桌面进程内；此处仅将「当前为小窗的任务」这一判定
+     * 接入桌面过滤器：命中返回 true（不显示该卡片），其余原样交给桌面。
      */
     private fun installRecentsCardFilter(apk: File, classLoader: ClassLoader) {
         try {
@@ -432,13 +432,13 @@ internal class LauncherHookInstaller(
         event: MotionEvent,
     ): CornerGestureConfig? {
         if (event.actionMasked != MotionEvent.ACTION_DOWN) return null
-        // 无条件挂上设置通道：只在「模块未启用」时注册广播接收器，会让桌面进程
-        // 开着模块时收不到后续设置推送 —— 关掉「启用交互」
-        // 它仍然拿着启动时的旧快照继续抢底角输入。方法内部有幂等保护，重复调用无代价。
+        // 无条件挂载设置通道：若仅在「模块未启用」时注册广播接收器，桌面进程
+        // 开启模块时将收不到后续设置推送；关闭「启用交互」后
+        // 仍持有启动时的旧快照继续抢占底角输入。方法内部具备幂等保护，重复调用无额外代价。
         installSettingsSync(owner)
         val settings = configuration.snapshot
         if (!settings.enabled) return null
-        // 「启用交互」关掉 = 整套底角手势关掉：桌面这边也不再接管上滑与菜单呼出。
+        // 「启用交互」关闭即整套底角手势关闭：桌面侧也不再接管上滑与菜单呼出。
         if (!settings.cornerInteractionActive || !configuration.isAvailable) return null
         if (!event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) return null
         val singleFinger = event.pointerCount == 1 && event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER
@@ -489,7 +489,7 @@ internal class LauncherHookInstaller(
             }
             configuration.observe {
                 mainHandler.post {
-                    // 环境不允许、或「启用交互」被关掉，都要立刻放弃已接管的那条流。
+                    // 环境不允许或「启用交互」已关闭时，须立即放弃已接管的事件流。
                     if (!environmentState.isGestureAllowed() ||
                         !configuration.snapshot.cornerInteractionActive
                     ) {
@@ -504,7 +504,7 @@ internal class LauncherHookInstaller(
     private fun cancelClaim() {
         gestureEngine.cancel()
         activeConfig = null
-        // 已拦下 DOWN 的旧流继续收尾，不能把缺少 DOWN 的 MOVE/UP 交回桌面。
+        // 已拦截 DOWN 的旧事件流继续收尾，不得将缺少 DOWN 的 MOVE/UP 交回桌面。
     }
 
     private fun forcePilferPointers(owner: Context): Boolean {
@@ -539,8 +539,8 @@ internal class LauncherHookInstaller(
     /**
      * 接收模块应用的设置变更广播并重读远程偏好。
      *
-     * 桌面进程只在底角按下时读设置，不重读会一直拿着开机那一刻的快照；
-     * 广播里带的整份快照由 SystemUI / 侧边栏等校验过身份的作用域进程消费。
+     * 桌面进程仅在底角按下时读取设置；不重读将一直持有开机时的快照。
+     * 广播中的整份快照由 SystemUI / 侧边栏等已校验身份的作用域进程消费。
      */
     /**
      * 设置同步：统一入口负责注册时机、幂等与发送方校验。
@@ -549,8 +549,8 @@ internal class LauncherHookInstaller(
      */
     private fun installSettingsSync(context: android.content.Context) {
         if (settingsSyncInstalled.compareAndSet(false, true)) {
-            // 「桌面支持」这类开关只影响排除区，桌面自己不会因此重新计算：
-            // 快照一变就按新的开关把最近那个根视图重算一遍，不必等下次回到桌面。
+            // 「桌面支持」等开关仅影响排除区，桌面自身不会因此重新计算：
+            // 快照变更后即按新开关重算最近的根视图，无需等待下次回到桌面。
             backGestureObserverBound.set(true)
             configuration.observe { _ ->
                 mainHandler.post {

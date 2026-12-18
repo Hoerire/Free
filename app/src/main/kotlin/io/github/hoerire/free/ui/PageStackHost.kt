@@ -21,7 +21,7 @@ import androidx.compose.ui.zIndex
  *
  * 动画只动两页：
  * - 推入：新页从右侧滑入，原来那页按 [PageTransitionSpec.PARALLAX_RATIO] 轻微左移；
- * - 返回：被弹出的页向右滑走，上级页原地不动。
+ * - 返回：被弹出的页向右滑出，上级页原地不动。
  */
 @Composable
 internal fun <T> PageStackHost(
@@ -48,7 +48,7 @@ internal fun <T> PageStackHost(
     Box(modifier = modifier.fillMaxSize()) {
         stack.forEachIndexed { index, page ->
             val top = index == stack.lastIndex
-            // 推入时，退场的就是栈里的上一页：就地让它轻微左移即可，不必单独再画一层。
+            // 推入时，退场的是栈内上一页：直接令其轻微左移即可，无需另行绘制一层。
             val leavingInPlace = state.leaving != null && page == state.leaving && !top
             Box(
                 modifier =

@@ -45,7 +45,7 @@ import io.github.hoerire.free.config.KnownPackages
  *
  * 1. 透明底的线稿/剪影（覆盖率 < 70%）→ 原样保留 alpha；
  * 2. 带底板的（ColorOS 会把应用图标画成圆角方块）→ 从包围盒四边向内区域生长，
- *    把底板、渐变、柔光阴影一起吃掉；图案边缘是硬跳变，生长停下来；
+ *    将底板、渐变、柔光阴影一并覆盖；图案边缘为硬跳变，生长即停止；
  * 3. 剩下的像素里，与底板调色板色差 ≤ 40 的视为"孔"（企鹅的肚子和眼睛、气泡高光），
  *    打透明——亮色页面（深色 tint）保持这套既有语义；暗色页面（亮色 tint）则反过来把
  *    被外轮廓包围的内部透明孔填实（只填不与画布边界连通的连通域），避免透出深色底变成
@@ -88,7 +88,7 @@ internal class NotificationIconMonoHook(
         /** 覆盖率低于它 → 图标本身是线稿/剪影，直接用 alpha。 */
         const val GLYPH_COVERAGE = MonoIconLogic.GLYPH_COVERAGE_PERCENT
 
-        /** 区域生长步进容差：吃掉渐变底板和柔光阴影。 */
+        /** 区域生长步进容差：覆盖渐变底板与柔光阴影。 */
         const val GROW_TOLERANCE = 20
 
         /** 区域生长可继续的最低 alpha。 */
@@ -138,7 +138,13 @@ internal class NotificationIconMonoHook(
     @Volatile
     private var aodEnabled = false
 
-    private class Replacement(val source: Drawable, val color: Int, val drawable: BitmapDrawable)
+    private class Replacement(
+        val source: Drawable,
+        val color: Int,
+        val drawable: BitmapDrawable,
+        /** 替换时视图是否属于锁屏/AOD：两个开关各自独立恢复，不能串味。 */
+        val keyguard: Boolean,
+    )
 
     private val replacements = WeakHashMap<ImageView, Replacement>()
     private val lastColors = WeakHashMap<ImageView, Int>()
@@ -285,8 +291,8 @@ internal class NotificationIconMonoHook(
                 .setId("free.systemui.mono_icon.color_filter")
                 .intercept { hookCall ->
                     val view = hookCall.thisObject as? ImageView
-                    if (enabled && view != null && isNotificationIcon(view) &&
-                        replacements[view] != null && !isKeyguardIcon(view)
+                    if (view != null && isMonoEnabledFor(view) && isNotificationIcon(view) &&
+                        replacements[view] != null
                     ) {
                         hookCall.proceed(arrayOf<Any?>(null))
                     } else {
@@ -304,8 +310,8 @@ internal class NotificationIconMonoHook(
                 .setId("free.systemui.mono_icon.tint")
                 .intercept { hookCall ->
                     val view = hookCall.thisObject as? ImageView
-                    if (enabled && view != null && isNotificationIcon(view) &&
-                        replacements[view] != null && !isKeyguardIcon(view)
+                    if (view != null && isMonoEnabledFor(view) && isNotificationIcon(view) &&
+                        replacements[view] != null
                     ) {
                         hookCall.proceed(arrayOf<Any?>(null))
                     } else {
@@ -361,7 +367,7 @@ internal class NotificationIconMonoHook(
      */
     private fun onImageChanged(view: ImageView) {
         val isBarIcon = isStatusBarIconView(view)
-        if (enabled) {
+        if (isMonoEnabledFor(view)) {
             if (isNotificationIcon(view)) {
                 candidateIcons.add(view)
                 if (Looper.myLooper() === mainLooper) onView(view) else mainHandler.post { onView(view) }
@@ -376,7 +382,7 @@ internal class NotificationIconMonoHook(
     /** 挂载后再判一次作用域并替换（只在主线程安全地触碰视图树）。 */
     private fun scheduleAfterAttach(view: ImageView) {
         view.post {
-            if (!enabled) {
+            if (!isMonoEnabledFor(view)) {
                 candidateIcons.add(view)
                 return@post
             }
@@ -422,7 +428,7 @@ internal class NotificationIconMonoHook(
                             boundNotifications[view] = sbn
                             candidateIcons.add(view)
                             view.post {
-                                if (enabled && isNotificationIcon(view)) onView(view)
+                                if (isMonoEnabledFor(view) && isNotificationIcon(view)) onView(view)
                             }
                         }
                         proceeded
@@ -686,7 +692,7 @@ internal class NotificationIconMonoHook(
                     val proceeded = hookCall.proceed()
                     val view = hookCall.thisObject as? ImageView
                     val color = hookCall.args.getOrNull(0) as? Int
-                    if (enabled && view != null && color != null && isKeyguardIcon(view)) {
+                    if (aodEnabled && view != null && color != null && isKeyguardIcon(view)) {
                         val run = Runnable { onDecorColor(view, color) }
                         if (Looper.myLooper() === mainLooper) run.run() else mainHandler.post(run)
                     }
@@ -709,7 +715,7 @@ internal class NotificationIconMonoHook(
                     val proceeded = hookCall.proceed()
                     val view = hookCall.thisObject as? ImageView
                     val color = hookCall.args.getOrNull(0) as? Int
-                    if (enabled && view != null && color != null && isKeyguardIcon(view)) {
+                    if (aodEnabled && view != null && color != null && isKeyguardIcon(view)) {
                         val run = Runnable { onDecorColor(view, color) }
                         if (Looper.myLooper() === mainLooper) run.run() else mainHandler.post(run)
                     }
@@ -718,10 +724,19 @@ internal class NotificationIconMonoHook(
         }.onFailure { ModuleLog.warn("MONO_ICON_STATIC_COLOR_HOOK_FAILED", it) }
     }
 
-    /** 息屏显示开关：只影响 AOD 图标行，下次息屏重建图标时生效。 */
+    /** 息屏显示开关：只影响锁屏/AOD 图标，与状态栏开关互不连带。 */
     private fun setAodEnabled(next: Boolean) {
         if (next == aodEnabled) return
         aodEnabled = next
+        val action =
+            Runnable {
+                if (aodEnabled) {
+                    refreshIcons()
+                } else {
+                    restoreReplacements(keyguard = true)
+                }
+            }
+        if (Looper.myLooper() === mainLooper) action.run() else mainHandler.post(action)
         ModuleLog.info(if (next) "MONO_ICON_AOD_ON" else "MONO_ICON_AOD_OFF")
     }
 
@@ -731,21 +746,35 @@ internal class NotificationIconMonoHook(
         val action =
             Runnable {
                 if (enabled) {
-                    val views = ArrayList<ImageView>(lastColors.size + candidateIcons.size)
-                    views.addAll(lastColors.keys)
-                    views.addAll(candidateIcons)
-                    for (view in views) onView(view)
+                    refreshIcons()
                 } else {
-                    for ((view, state) in ArrayList(replacements.entries)) {
-                        runCatching {
-                            if (view.drawable === state.drawable) view.setImageDrawable(state.source)
-                        }
-                    }
-                    replacements.clear()
+                    restoreReplacements(keyguard = false)
                     report("MONO_ICON_RESTORE")
                 }
             }
         if (Looper.myLooper() === mainLooper) action.run() else mainHandler.post(action)
+    }
+
+    /** 重新处理当前记住的全部图标：onView 会按各自开关（状态栏 / 锁屏）自行筛选。 */
+    private fun refreshIcons() {
+        val views = ArrayList<ImageView>(lastColors.size + candidateIcons.size)
+        views.addAll(lastColors.keys)
+        views.addAll(candidateIcons)
+        for (view in views) onView(view)
+    }
+
+    /** 只恢复指定开关名下的替换，保留另一项设置的已替换图标。 */
+    private fun restoreReplacements(keyguard: Boolean) {
+        val iterator = replacements.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            val state = entry.value
+            if (state.keyguard != keyguard) continue
+            runCatching {
+                if (entry.key.drawable === state.drawable) entry.key.setImageDrawable(state.source)
+            }
+            iterator.remove()
+        }
     }
 
     /**
@@ -1491,7 +1520,7 @@ internal class NotificationIconMonoHook(
     }
 
     private fun onView(view: ImageView) {
-        if (!enabled || !isNotificationIcon(view)) return
+        if (!isMonoEnabledFor(view) || !isNotificationIcon(view)) return
         val current = view.drawable ?: run {
             noteSkip(view, "no_drawable")
             return
@@ -1634,7 +1663,7 @@ internal class NotificationIconMonoHook(
     /**
      * 取出图案的 alpha 并上色。
      *
-     * 透明底 → 直接用 alpha；整块底板 → 从包围盒四边向内区域生长把底板吃掉，
+     * 透明底 → 直接使用 alpha；整块底板 → 从包围盒四边向内区域生长覆盖底板，
      * 再把与底板同色的"孔"打透明，最后清碎点。
      */
     private fun glyphMask(
@@ -1991,7 +2020,7 @@ internal class NotificationIconMonoHook(
 
     private fun replace(view: ImageView, source: Drawable, color: Int, bitmap: Bitmap) {
         val replacement = SizedBitmapDrawable(view.resources, bitmap, bitmap.width, bitmap.height)
-        replacements[view] = Replacement(source, color, replacement)
+        replacements[view] = Replacement(source, color, replacement, isKeyguardIcon(view))
         view.imageTintList = null
         view.colorFilter = null
         view.setImageDrawable(replacement)
@@ -2206,6 +2235,10 @@ internal class NotificationIconMonoHook(
             name.contains("KeyguardScene") ||
             name.lowercase().contains("aod")
     }
+
+    /** 视图所属的单色开关：锁屏/AOD 图标走 [aodEnabled]，其余走 [enabled]。 */
+    private fun isMonoEnabledFor(view: View): Boolean =
+        if (isKeyguardIcon(view)) aodEnabled else enabled
 
     /**
      * 当前图标该用的颜色。

@@ -52,8 +52,8 @@ internal class SettingsHookInstaller(
      * 在首页 Fragment 自己的生命周期里插入条目。
      *
      * 基类挂点收不到回调：`OplusTopLevelSettings` 覆盖了 `onCreate` / `onCreatePreferences`
-     * 且不调用基类实现。等到 `onResume` 才插入时列表已完成绑定与布局，后插入的条目
-     * 画得出内容却接不到自己的点击，命中会落到下一行。
+     * 且不调用基类实现。若等到 `onResume` 才插入，列表已完成绑定与布局；后插入的条目
+     * 可绘制内容却接不到自身点击，命中会落到下一行。
      */
     private fun hookConcreteHomeFragment(fragmentLoader: ClassLoader) {
         val type =
@@ -112,8 +112,8 @@ internal class SettingsHookInstaller(
             "onResume" to arrayOf<Class<*>>(),
         ).forEach { (name, parameters) ->
             val method = OemReflection.findMethod(type, name, *parameters)
-            // 厂商自定义实现：偏好树建完的时机不确定，每个生命周期点各挂一次；
-            // 找不到的方法打缺失点，避免「静默没挂上」排障困难。
+            // 厂商自定义实现：偏好树构建完成的时机不确定，每个生命周期点各挂一次；
+            // 找不到的方法记录缺失点，避免「静默未挂载」难以排查。
             if (method == null) {
                 emit("SETTINGS_PROBE_ZOOM_METHOD_MISSING_" + name)
                 return@forEach
@@ -218,11 +218,11 @@ internal class SettingsHookInstaller(
     }
 
     /**
-     * 「操作教程」入口改道：该条目点击后进入 OperationActivity（自由浮窗的操作引导页），
-     * hook 它的 onCreate，改道启动 Free 模块，原引导页不再显示。
+     * 「操作教程」入口改道：该条目点击后进入 OperationActivity（自由浮窗操作引导页）；
+     * hook 其 onCreate，改道启动 Free 模块，原引导页不再显示。
      *
-     * 页面主体是 COUI 自绘列表，偏好框架只是壳（混淆方法表里没有 addPreference 链路），
-     * 逐条目注入不可行；把「操作教程」作为模块入口是用户选定的方案。
+     * 页面主体为 COUI 自绘列表，偏好框架仅作外壳（混淆方法表中无 addPreference 链路），
+     * 逐条目注入不可行；将「操作教程」作为模块入口是用户选定的方案。
      */
     private fun hookOperationRedirect(fragmentLoader: ClassLoader) {
         val activityClass =
@@ -250,7 +250,7 @@ internal class SettingsHookInstaller(
                         activity.startActivity(intent)
                         activity.finish()
                     }.onFailure {
-                        // 启动失败时不吞掉原页面：放行原 onCreate，操作教程保持可用。
+                        // 启动失败时不拦截原页面：放行原 onCreate，操作教程保持可用。
                         emit("SETTINGS_OPERATION_REDIRECT_FAILED_" + it.javaClass.simpleName)
                         return@intercept hookCall.proceed()
                     }
@@ -301,7 +301,7 @@ internal class SettingsHookInstaller(
             clean(it.toString())
         } ?: "null"
 
-    /** 日志按行写，标题里的换行会打断字段解析；统一压成单行并截断。 */
+    /** 日志按行写入，标题中的换行会破坏字段解析；统一压为单行并截断。 */
     private fun clean(value: String): String {
         val single = value.replace('\n', ' ').replace('\r', ' ').trim()
         return if (single.length <= MAX_TITLE_LENGTH) single else single.take(MAX_TITLE_LENGTH)

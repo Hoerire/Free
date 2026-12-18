@@ -41,7 +41,8 @@ internal fun ZoomSceneExcludedScreen(
 ) {
     var scenario by remember { mutableStateOf(ZoomScenario.Notice) }
     var query by remember(scenario) { mutableStateOf("") }
-    val enabled = state.settingsEditable
+    // 二级页门禁跟随父页「轻量打开 · 场景」：模块总闸或小窗「启用交互」关闭时整页置灰。
+    val enabled = state.settingsEditable && state.settings.enabled && state.settings.zoomInteractionEnabled
     val excluded = state.settings.zoomSceneExcluded[scenario].orEmpty()
     val appEntries = remember(apps) { apps.filter { it.pinned is PinnedTarget.App } }
     val candidates =

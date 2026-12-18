@@ -143,7 +143,7 @@ internal object SidebarDexQuery {
 
     /**
      * 方向谓词：全部子调用都是无参布尔方法，条件分支只出现 if-nez/if-nez；
-     * 只有首个条件分支区分横竖屏（横屏 if-nez 继续，竖屏首个 if-eqz 跳走）。
+     * 仅首个条件分支区分横竖屏（横屏 if-nez 继续，竖屏首个 if-eqz 跳转）。
      * 不依赖 invoke-virtual/invoke-static 或中间的字段读取指令。
      */
     private fun orientationPredicate(predicates: List<MethodData>, branch: String, errorCode: String): MethodData =

@@ -25,24 +25,24 @@ import kotlin.math.abs
 /**
  * 「贴边白条」：把贴边浮标收起来时的图标外观换成一条白色胶囊竖条。
  *
- * **只改外观，不改交互**。这是和参考实现（rikumi/coloros-mod）最重要的差别：
- * 参考实现把容器宽度永久压到 4dp、隐藏图标列表并跳过展开动画，结果点浮标没有任何反应；
- * 多个浮标时还会退化成「逐个打开最后一个应用」。本模块的做法是：
+ * **仅改外观，不改交互**。这是与参考实现（rikumi/coloros-mod）最主要的差别：
+ * 参考实现将容器宽度永久压至 4dp、隐藏图标列表并跳过展开动画，导致点击浮标无任何响应；
+ * 多个浮标时还会退化为「逐个打开最后一个应用」。本模块做法如下：
  *
- * - 只有系统处于**半隐藏态（mode 4）**时才把容器换成白条（4dp 宽、距边 8dp）；
- *   出现后先保持不透明 [FADE_DELAY_MS]，再用 [FADE_DURATION_MS] 淡到「透明程度」设置
- *   （[ModuleSettingsSnapshot.floatHandleWhiteBarRestAlpha]，默认 50% 与官方半隐藏态一致）；
- * - 一进入展开流程（animateToNewMode(2)）立刻恢复原生容器宽度、背景与图标列表，
+ * - 仅在系统处于**半隐藏态（mode 4）**时将容器换成白条（4dp 宽、距边 8dp）；
+ *   出现后先保持不透明 [FADE_DELAY_MS]，再用 [FADE_DURATION_MS] 淡至「透明程度」设置
+ *   （[ModuleSettingsSnapshot.floatHandleWhiteBarRestAlpha]，默认 50%，与官方半隐藏态一致）；
+ * - 进入展开流程（animateToNewMode(2)）即恢复原生容器宽度、背景与图标列表，
  *   展开动画、findViewHolderByScreenLocation 的命中、单浮标直接打开、多浮标点图标打开
- *   全部沿用系统原有逻辑；
- * - 收起动画开始前再套回白条，动画本身仍由系统的 spring 执行，不给动画设 setResult(null)。
+ *   均沿用系统原有逻辑；
+ * - 收起动画开始前再套用白条；动画本身仍由系统 spring 执行，不为其设置 setResult(null)。
  *
  * 因此：
- * - 单个浮标：点白条 = 系统原生「打开这个应用」；
- * - 多个浮标：点白条 = 系统原生展开图标列表，再点图标打开对应应用；
+ * - 单个浮标：点击白条 = 系统原生「打开这个应用」；
+ * - 多个浮标：点击白条 = 系统原生展开图标列表，再点图标打开对应应用；
  * - 长按拖动沿边缘移动时不做宽度覆盖（交给系统的 free 态动画），松手后重新收成白条。
  *
- * 全部是私有实现，系统升级后按 [install] 里的逐项探测重新核对；缺任何一项只打诊断码。
+ * 全部依赖私有实现；系统升级后按 [install] 中的逐项探测重新核对，缺少任一项仅输出诊断码。
  */
 internal class FloatHandleWhiteBarHook(
     private val module: XposedModule,
@@ -65,9 +65,9 @@ internal class FloatHandleWhiteBarHook(
     /**
      * 浮标 View + 它所在线程的 Handler。
      *
-     * 浮标视图挂在 system_server 的 `android.ui` 线程上，而模块回调可能来自主线程/广播线程；
-     * 所有视图操作都必须 post 回**它自己的** Handler。用错线程会直接
-     * `CalledFromWrongThreadException` 崩掉 system_server（已实测）。
+     * 浮标视图位于 system_server 的 `android.ui` 线程，而模块回调可能来自主线程/广播线程；
+     * 所有视图操作必须 post 回**其自身的** Handler。线程错误会直接
+     * `CalledFromWrongThreadException` 导致 system_server 崩溃（已实测）。
      */
     private val tracked = CopyOnWriteArrayList<TrackedView>()
 
@@ -127,8 +127,8 @@ internal class FloatHandleWhiteBarHook(
     }
 
     /**
-     * 系统算出的收起点是「半隐藏」位置（贴着屏幕边缘）。白条要距边 8dp，
-     * 所以只在 mode 4 改写返回 Point 的 x；y 完全沿用系统，不自己算高度。
+     * 系统计算的收起点为「半隐藏」位置（紧贴屏幕边缘）。白条需距边 8dp，
+     * 因此仅在 mode 4 改写返回 Point 的 x；y 完全沿用系统，不自行计算高度。
      */
     private fun hookComputeCurrentPosition(type: Class<*>): Int {
         val method =
@@ -162,9 +162,9 @@ internal class FloatHandleWhiteBarHook(
     }
 
     /**
-     * 模式变化是「外观切换」的唯一收口：进入半隐藏态就换白条，进入展开态就恢复原生。
+     * 模式变化是「外观切换」的唯一入口：进入半隐藏态即换白条，进入展开态即恢复原生。
      *
-     * 宽度、背景、图标透明度都只在宽度/引用不同时写入，系统高频调用不会反复触发布局。
+     * 宽度、背景、图标透明度仅在宽度/引用不同时写入，系统高频调用不会反复触发布局。
      */
     private fun hookSetCurrentMode(type: Class<*>): Int {
         val method =
@@ -202,8 +202,8 @@ internal class FloatHandleWhiteBarHook(
     /**
      * 展开/收起动画开始前先把容器几何切到目标形态。
      *
-     * 必须在这里切，不能等动画结束再切：展开动画会用容器的宽度与图标列表的布局，
-     * 等结束才恢复的话，整个展开过程都被 4dp 容器裁掉，用户看到的就是「点了没反应」。
+     * 必须在此切换，不能等动画结束：展开动画使用容器宽度与图标列表布局；
+     * 若结束后才恢复，整个展开过程会被 4dp 容器裁切，表现为「点击无响应」。
      */
     private fun hookAnimateToNewMode(type: Class<*>): Int {
         val method = OemReflection.findMethodByArity(type, "animateToNewMode", 2) ?: run {
@@ -270,8 +270,8 @@ internal class FloatHandleWhiteBarHook(
     }
 
     /**
-     * 半隐藏态先按不透明收尾（原生是 50%）：白条要求「先亮 2 秒」，
-     * 真正的透明度由 [scheduleFade] 在空闲后统一淡过去，两边不抢 alpha。
+     * 半隐藏态先按不透明收尾（原生为 50%）：白条要求「先亮 2 秒」，
+     * 实际透明度由 [scheduleFade] 在空闲后统一淡化，两侧不争夺 alpha。
      */
     private fun hookComputeAlphaByMode(type: Class<*>): Int {
         val method =
@@ -300,9 +300,9 @@ internal class FloatHandleWhiteBarHook(
     /**
      * 长按拖动开始时把原生外观（宽度、背景、图标）先还回去。
      *
-     * 白条态下容器只有 4dp、图标 alpha=0；如果直接进入 free 态，拖动过程中会变成一条
-     * 变宽的白色圆角块、没有图标。这里只恢复外观，松手后由 setCurrentMode(4) 再收成白条。
-     * 该入口缺失时不影响点击/展开，只影响拖动观感，所以按可选处理。
+     * 白条态下容器仅 4dp、图标 alpha=0；若直接进入 free 态，拖动过程中会变为一条
+     * 变宽的白色圆角块且无图标。此处仅恢复外观，松手后由 setCurrentMode(4) 再收成白条。
+     * 该入口缺失不影响点击/展开，仅影响拖动观感，因此按可选处理。
      */
     private fun hookLongPressDrag(type: Class<*>): Int {
         val method = OemReflection.findMethodByArity(type, "handleLongPressToDragFreeState", 0)
@@ -320,8 +320,8 @@ internal class FloatHandleWhiteBarHook(
                     if (view != null && whiteBarActive()) {
                         remember(view)
                         restore(view, MODE_FREE, clear = false)
-                        // 空闲淡出后 transitionAlpha 是设定值（默认 0.5）；free 态的动画因为 from/to 都是 1
-                        // 不会自己纠正，这里手动拉回不透明，拖动时才不会一直是暗的。
+                        // 空闲淡出后 transitionAlpha 为设定值（默认 0.5）；free 态动画的 from/to 均为 1，
+                        // 不会自行修正。此处手动恢复不透明，拖动时才不会保持暗态。
                         containerOf(view)?.let { container ->
                             if (container.transitionAlpha != 1f) container.transitionAlpha = 1f
                         }
@@ -336,8 +336,8 @@ internal class FloatHandleWhiteBarHook(
     }
 
     /**
-     * 旋转 / 刷新入口 exeRefreshOption() 会在最后把容器背景写回系统颜色，
-     * 这一步排在 updateIconStyle 之后，所以必须在它之后补一次白条，否则转屏后白条变回色块。
+     * 旋转 / 刷新入口 exeRefreshOption() 会在末尾把容器背景写回系统颜色，
+     * 该步骤排在 updateIconStyle 之后；因此必须在其后补一次白条，否则转屏后白条恢复为色块。
      */
     private fun hookRefreshOption(type: Class<*>): Int {
         val method = OemReflection.findMethodByArity(type, "exeRefreshOption", 0) ?: run {
@@ -370,11 +370,11 @@ internal class FloatHandleWhiteBarHook(
      *
      * 原厂 `doScrollHandleView` 要求整段位移与竖直方向夹角 ≤ 约 20°
      * （SCROLL_MIN_ANGEL = 0.363）；白条只有 4dp 宽，手指自然上下滑时总带一点向内位移，
-     * 第一下 MOVE 就会被判成「往里拉」并把 mScrollState 置 0，整段手势作废——
-     * 日志里就是 right side over min angel。用户体感就是「必须先长按才能拖动」。
+     * 首个 MOVE 即被判为「向内拉」并将 mScrollState 置 0，整段手势作废，
+     * 日志为 right side over min angel。用户体感即「必须先长按才能拖动」。
      *
-     * 这里只在**主要竖向**（|dy| >= |dx|）时把 mScrollState 提前定为 1，
-     * 让原厂自己继续做位移与边界钳位；横向内拉仍按原厂行为不响应。
+     * 此处仅在**主要竖向**（|dy| >= |dx|）时将 mScrollState 提前置为 1，
+     * 由原厂继续执行位移与边界钳位；横向内拉仍按原厂行为不响应。
      */
     private fun hookScrollDrag(type: Class<*>): Int {
         val method = OemReflection.findMethodByArity(type, "doScrollHandleView", 4) ?: run {
@@ -440,8 +440,8 @@ internal class FloatHandleWhiteBarHook(
             if (container.transitionAlpha != ALPHA_OPAQUE) {
                 container.transitionAlpha = ALPHA_OPAQUE
             }
-            // 图标列表不 GONE：GONE 会改变布局与命中（参考实现点不动的原因之一）。
-            // alpha = 0 只是不画，列表自身的展开/堆叠状态照常推进，下一拍能直接展开。
+            // 图标列表不设为 GONE：GONE 会改变布局与命中（参考实现无法点击的原因之一）。
+            // alpha = 0 仅不绘制，列表自身的展开/堆叠状态照常推进，下一拍可直接展开。
             iconListOf(view)?.let { list -> if (list.alpha != 0f) list.alpha = 0f }
             scheduleFade(view)
             if (reposition && !isDragging(view)) {
@@ -461,7 +461,7 @@ internal class FloatHandleWhiteBarHook(
 
     /**
      * 恢复原生外观：容器宽度、背景色、图标可见性，以及半隐藏态的原生位置/透明度。
-     * 没改过的 View 直接跳过，保证设置一直关着时模块完全不碰浮标。
+     * 未修改过的 View 直接跳过，保证设置持续关闭时模块不修改浮标。
      */
     private fun restore(view: Any, mode: Int, clear: Boolean) {
         cancelFade(view)
@@ -514,16 +514,16 @@ internal class FloatHandleWhiteBarHook(
     /**
      * 白条空闲淡出：保持不透明 [FADE_DELAY_MS]，再用 [FADE_DURATION_MS] 淡到「透明程度」。
      *
-     * 只在 mode 4 且没有拖动时执行；期间只要重新收起/重新套白条就重新计时，
-     * 展开（mode 2）或关开关会由 [restore] / [cancelFade] 立即取消。
+     * 仅在 mode 4 且无拖动时执行；期间重新收起或重新套用白条即重新计时；
+     * 展开（mode 2）或关闭开关由 [restore] / [cancelFade] 立即取消。
      */
     private fun scheduleFade(view: Any) {
         cancelFade(view)
-        // 必须用视图自己的 Handler：浮标视图在 android.ui 线程，主线程碰它会崩 system_server。
+        // 必须使用视图自身的 Handler：浮标视图位于 android.ui 线程，主线程访问会导致 system_server 崩溃。
         val uiHandler = (view as? View)?.handler ?: return
         val runnable = Runnable {
-            // 这段在 system_server 的 android.ui 线程上裸跑，任何异常都会杀掉 system_server；
-            // 即使线程正确也兜一层，失败只打码、不升级成崩溃。
+            // 该段代码在 system_server 的 android.ui 线程上直接运行，任何异常都会终止 system_server；
+            // 即使线程正确也捕获一层，失败仅输出诊断码，不升级为崩溃。
             runCatching { fadeNow(view) }.onFailure {
                 if (fadeFailedLogged.compareAndSet(false, true)) {
                     ModuleLog.warn("FLOAT_WHITE_BAR_FADE_FAILED", it)

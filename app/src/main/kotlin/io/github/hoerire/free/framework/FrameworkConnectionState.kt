@@ -74,7 +74,7 @@ internal data class FrameworkConnectionState(
      * 控件可用性：与 [canChangeSettings] 的差别是忽略 [isUpdating]。
      *
      * 每笔写入都会短暂置起 isUpdating，若控件跟着变灰，整页开关会在同一帧内集体失效再恢复，
-     * 观感就是页面抖一下。写入本身在单线程队列里串行，不靠禁用交互来防重。
+     * 表现为页面抖动一次。写入本身在单线程队列里串行，不靠禁用交互来防重。
      */
     val settingsEditable: Boolean
         get() = writeAllowed && scopeReplySettled && scopesAllGranted

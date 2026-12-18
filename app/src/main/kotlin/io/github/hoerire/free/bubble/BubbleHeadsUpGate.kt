@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * 横幅裁决：命中气泡白名单时，重建一个 `shouldInterrupt=false` 的决策对象。
  *
- * 只做这一件事，不认识气泡、不认识窗口。判定顺序与原实现一致：
+ * 仅承担这一职责，不涉及气泡与窗口。判定顺序与原实现一致：
  * 屏幕/锁屏 → 前台应用 → 白名单 → 有内容 → 非分组摘要/常驻。
  */
 internal class BubbleHeadsUpGate(
@@ -109,23 +109,23 @@ internal class BubbleHeadsUpGate(
     fun shouldSuppress(entry: Any?): Boolean {
         return runCatching {
             val config = settings()
-            if (!config.active || !config.previewSuppressBanner) return false
             val sbn = sbnOf(entry) ?: return false
             val notification = sbn.notification ?: return false
-            val call = CallNotificationGuard.isCallNotification(notification)
-            // 接管全屏：被拦下的全屏通知由气泡接管，不受应用范围约束。
-            val takeover =
-                config.takeoverFullscreen &&
-                    call &&
+            // 通话只由「来电通知（接管全屏）」决定是否拦截：
+            // 不受气泡总闸、白名单与免打扰约束，也不受「接管横幅」开关影响。
+            if (CallNotificationGuard.isCallNotification(notification)) {
+                return config.takeoverFullscreen &&
                     CallNotificationGuard.shouldTakeOver(context, sbn.packageName)
-            // 没开接管全屏时，通话通知保留系统横幅（通话通知不进气泡）。
-            if (call && !config.takeoverFullscreen) return false
-            if (!call && isGroupSummaryOrOngoing(notification)) return false
+            }
+            // 非通话通知：气泡总闸与「接管横幅」开关都要打开。
+            if (!config.active) return false
+            if (!config.previewSuppressBanner) return false
+            if (isGroupSummaryOrOngoing(notification)) return false
             val identity = BubbleIdentity(sbn.packageName, sbn.userId, sbn.key)
-            if (!config.accepts(identity) && !takeover) return false
+            if (!config.accepts(identity)) return false
             // 锁屏时气泡在锁屏后面，保留系统横幅作为唯一可见入口。
             if (isDeviceLocked()) return false
-            // 免打扰场景下不出气泡，横幅必须继续走系统：否则这条通知会彻底没有提示。
+            // 免打扰场景下不显示气泡，横幅仍由系统发出；否则该通知没有任何提示。
             environment.suppressionReason(sbn.packageName, sbn.userId, config)?.let { return false }
             true
         }.getOrElse {
@@ -143,7 +143,7 @@ internal class BubbleHeadsUpGate(
         (notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0 ||
             (notification.flags and Notification.FLAG_ONGOING_EVENT) != 0
 
-    /** 重建一个不打断的决策对象；构造器签名随 SystemUI 版本变化，逐个试。 */
+    /** 重建一个不打断的决策对象；构造器签名随 SystemUI 版本变化，依次尝试。 */
     private fun suppress(provider: Any?, decision: Any?): Any? {
         if (decision == null) return null
         runCatching {

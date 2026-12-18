@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import io.github.hoerire.free.config.StatusIconOption
 import io.github.hoerire.free.log.ModuleLog
+import io.github.hoerire.free.log.VerboseLog
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import java.util.Collections
@@ -23,10 +24,10 @@ import io.github.hoerire.free.config.KnownPackages
  * 2. **独立视图**：实时网速是 `id/network_speed`，单独按 id 处理。
  *
  * 「下拉恢复」由 `ShadeExpansionStateManager.onPanelExpansionChanged` 的 fraction 驱动：
- * fraction > 0 就恢复被我们隐藏的视图，回到 0 再重新隐藏。
+ * fraction > 0 即恢复被隐藏的视图，回到 0 再重新隐藏。
  *
- * 只隐藏我们主动改过的视图，恢复时也按宿主自身的 visibleState 判断，
- * 避免把系统本来就不该显示的图标（例如没插耳机）被迫显示出来。
+ * 仅隐藏本模块主动修改过的视图；恢复时亦按宿主自身的 visibleState 判断，
+ * 避免强制显示系统本不应显示的图标（例如未插耳机）。
  */
 internal class StatusIconHider(
     private val module: XposedModule,
@@ -42,9 +43,9 @@ internal class StatusIconHider(
      * 面板是否「已经在下拉/展开」。
      *
      * ColorOS 17 的手势下拉不走 `ShadeExpansionStateManager.onPanelExpansionChanged`
-     * （r23 实测手势下拉时 fraction 一直是 0），改用 `PanelExpansionInteractor`：
-     * `isTracking()` 为 true 或 `isFullyCollapsed()` 为 false 就视为已下拉，
-     * 手指刚动一点就恢复显示，不需要完整展开。
+     * （r23 实测手势下拉时 fraction 始终为 0），改用 `PanelExpansionInteractor`：
+     * `isTracking()` 为 true 或 `isFullyCollapsed()` 为 false 即视为已下拉；
+     * 手指刚开始移动即恢复显示，无需完整展开。
      */
     @Volatile
     private var shadeOpen = false
@@ -56,7 +57,7 @@ internal class StatusIconHider(
     @Volatile
     private var controlsFraction = 0f
 
-    /** 是否已经收到过 Oplus 的下拉比例；没收到时用安全默认（显示）。 */
+    /** 是否已收到 Oplus 的下拉比例；未收到时采用安全默认（显示）。 */
     @Volatile
     private var hasFraction = false
 
@@ -71,19 +72,19 @@ internal class StatusIconHider(
 
     private val handler = Handler(Looper.getMainLooper())
 
-    /** 一次性视图树诊断：只在第一次 apply 后跑一遍，用来确认图标到底由谁画。 */
+    /** 一次性视图树诊断：仅在首次 apply 后执行一次，用于确认图标的实际绘制者。 */
     private val treeDumped = AtomicBoolean()
 
     /**
      * 绘制层用的预计算表：视图 → 选项 key。
      *
-     * [StatusIconVisibility] 在 drawChild / 镜像帧 dispatchDraw 里只查这张表，
-     * 不在绘制路径上做反射；表由这里 200ms 的扫描和 setVisibleState 回调填充。
+     * [StatusIconVisibility] 在 drawChild / 镜像帧 dispatchDraw 中仅查询该表，
+     * 不在绘制路径上执行反射；该表由此处的 200ms 扫描与 setVisibleState 回调填充。
      */
     private val drawKeys = Collections.synchronizedMap(WeakHashMap<View, String>())
 
 
-    /** 被我们主动隐藏的视图；只恢复这些，不碰宿主自己的隐藏逻辑。 */
+    /** 本模块主动隐藏的视图；仅恢复这些，不改动宿主自身的隐藏逻辑。 */
     private val hiddenViews = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
 
     /** 整条状态栏用 alpha 隐藏：保留触摸，避免下拉手势被一起藏没。 */
@@ -92,8 +93,8 @@ internal class StatusIconHider(
     /**
      * 时钟 / 电池这类独立视图用真实可见性隐藏。
      *
-     * 它们不在 StatusIconContainer 里，绘制层 alpha 不会让宿主重排，空档收不回去；
-     * 系统自己的「时间显示 / 电池样式：不显示」就是改可见性，跟着它做才能一起收回宽度。
+     * 它们不在 StatusIconContainer 中，绘制层 alpha 不会触发宿主重排，空档无法收回；
+     * 系统自身的「时间显示 / 电池样式：不显示」即修改可见性，采用同样做法才能一并收回宽度。
      * 绘制层登记保留：无缝镜像帧仍按 alpha 隐藏。
      */
     private val visibilityBackup = Collections.synchronizedMap(WeakHashMap<View, Int>())
@@ -112,8 +113,8 @@ internal class StatusIconHider(
     /**
      * 容器子视图签名（每个可见子视图的宽度）。
      *
-     * 宿主重排（VPN/信号图标增减、制式文字变宽）后，旧的补位基准会失效；
-     * 签名一变就先把补位还原、触发一次布局，下一拍按新宽度重算。
+     * 宿主重排（VPN/信号图标增减、制式文字变宽）后旧补位基准失效；
+     * 签名变化时先还原补位、触发一次布局，下一拍按新宽度重算。
      */
     private var lastGroupSignature = ""
 
@@ -158,8 +159,8 @@ internal class StatusIconHider(
 
     /**
      * 上下行箭头的可见性状态（snapshot state）。
-     * 在 VM getter 里读它：这个读发生在 Compose 组合里，会被记录成依赖；
-     * apply() 写值就能触发重组，箭头才会跟着收起/下拉变化，而不是停在组合那一刻。
+     * 在 VM getter 中读取：该读取发生在 Compose 组合内，会被记录为依赖；
+     * apply() 写值即可触发重组，箭头才会随收起/下拉变化，而非停留在组合时的状态。
      */
     @Volatile
     private var activityVisibleState: Any? = null
@@ -183,11 +184,15 @@ internal class StatusIconHider(
     fun install(classLoader: ClassLoader) {
         if (!installed.compareAndSet(false, true)) return
         configuration.observe { snapshot ->
-            val next = snapshot.hiddenStatusIcons.toSet()
+            val next = snapshot.hiddenStatusIconsEffective.toSet()
             val changed = next != hidden
             hidden = next
-            // 勾选/取消立刻生效：让绘制层把旧 display list 标脏，下一次绘制按新名单来。
-            if (changed) requestPresentationInvalidate()
+            // 勾选/取消/总开关变化立即生效：使绘制层将旧 display list 标脏，下一次绘制按新名单执行。
+            if (changed || !snapshot.enabled) requestPresentationInvalidate()
+            if (!snapshot.enabled) {
+                // 总开关关闭：在主线程清掉遗留的空档补位。
+                handler.post { runCatching { applyShifts() } }
+            }
             forceSweep = true
             postApply()
         }
@@ -216,9 +221,9 @@ internal class StatusIconHider(
         // Compose 图标包装：按它自己的 setVisibleState 登记，不依赖 sweep 扫到哪个窗口。
         runCatching { hookComposeWrapper(classLoader) }
             .onFailure { ModuleLog.warn("HIDE_ICON_WRAPPER_FAILED", it) }
-        // Compose 层 alpha 钩子不再使用：它的 graphicsLayer 在「取消隐藏」时不一定会重组，
-        // 容易把制式文字/箭头永久停在 alpha=0；现在改由 applyComposeAlpha 直接给
-        // 包装里的 ComposeView 设 View alpha（每 200ms 跟随 reveal，能可靠还原）。
+        // Compose 层 alpha 钩子已不再使用：其 graphicsLayer 在「取消隐藏」时不一定重组，
+        // 易使制式文字/箭头永久停在 alpha=0；现改由 applyComposeAlpha 直接为
+        // 包装内的 ComposeView 设置 View alpha（每 200ms 跟随 reveal，可可靠还原）。
         postApply(700L)
         postApply(2500L)
         postApply(6000L)
@@ -261,8 +266,8 @@ internal class StatusIconHider(
     /**
      * 捕获 `PanelExpansionInteractorImpl` 实例，用 `isTracking/isFullyCollapsed` 判断下拉。
      *
-     * 不 hook 构造器：拿它自己的 getter 兜住 `this` 更稳（实现类由 Dagger 创建，
-     * getter 在 UI 每次刷新时都会被调用）。
+     * 不 hook 构造器：通过其自身 getter 获取 `this` 更稳定（实现类由 Dagger 创建，
+     * getter 在 UI 每次刷新时均被调用）。
      */
     private fun hookPanelExpansion(classLoader: ClassLoader) {
         val type =
@@ -336,8 +341,8 @@ internal class StatusIconHider(
     /**
      * 0 = 完全隐藏（收起），1 = 完全显示（下拉/锁屏）。
      *
-     * 跟随下拉比例连续变化：收起时按比例淡出、下拉时按比例淡入，
-     * 不再一翻状态就整块突然消失/出现。
+     * 随下拉比例连续变化：收起时按比例淡出，下拉时按比例淡入，
+     * 不再因状态翻转而整块突变。
      */
     @Volatile
     private var reveal = 0f
@@ -365,9 +370,9 @@ internal class StatusIconHider(
     /**
      * 重新计算目标显现程度。
      *
-     * 顺序很重要：**面板交互对象最可信**，fraction 只作连续动画的补充。
-     * r51~r53 实测：Oplus 的 fraction 回调可能停在 0（重启/通知中心不回调），
-     * 一旦 hasFraction 为 true 就只信 fraction，会让图标「永久隐藏」、下拉也不恢复。
+     * 顺序至关重要：**面板交互对象最可信**，fraction 仅作连续动画补充。
+     * r51~r53 实测：Oplus 的 fraction 回调可能停在 0（重启/通知中心不回调）；
+     * 一旦 hasFraction 为 true 即仅信 fraction，会使图标「永久隐藏」、下拉也不恢复。
      */
     private fun refreshReveal() {
         keyguardLocked = isKeyguardLocked()
@@ -417,9 +422,9 @@ internal class StatusIconHider(
     /**
      * 立即让绘制层重录受影响的父容器（主线程）。
      *
-     * 除了已经套过 alpha 的容器，还要把**所有已登记图标的父容器**一起标脏：
-     * 时钟/电池这类设置变化后第一次登记的图标，父容器还没进过绘制层名单，
-     * 只通知已套 alpha 的容器会导致它们不实时生效（要等下一次自然重绘）。
+     * 除已套用 alpha 的容器外，还须将**所有已登记图标的父容器**一并标脏：
+     * 时钟/电池这类在设置变化后首次登记的图标，其父容器尚未进入绘制层名单；
+     * 仅通知已套 alpha 的容器会导致其不实时生效（需等下一次自然重绘）。
      */
     internal fun requestPresentationInvalidate() {
         val listener = presentationListener
@@ -440,7 +445,7 @@ internal class StatusIconHider(
 
     /**
      * 网络制式（5G/4G 文字）：单独勾「网络制式」时把 getNetworkTypeTextInfo 置空（组合期兜底）。
-     * 勾了「信号」就完全放行——整组隐藏由信号包装负责。
+     * 勾选「信号」时完全放行，整组隐藏由信号包装负责。
      */
     private fun hookNetworkType(classLoader: ClassLoader) {
         val type =
@@ -577,9 +582,9 @@ internal class StatusIconHider(
      * 合并（堆叠）布局的制式文字。
      *
      * hook `NetworkTypeText` / `TigoFiveGNetworkTypeText` 的 Modifier 参数（下标 3），
-     * 追加一个 graphicsLayer；alpha 读宿主侧 snapshot state，apply() 每 200ms 写一次
-     * drawReveal(NetworkType)。写 snapshot state 会触发读取它的图层重放，
-     * 不需要整棵 Compose 重组，也就不会出现「图层停住不恢复」。
+     * 追加一个 graphicsLayer；alpha 读取宿主侧 snapshot state，apply() 每 200ms 写入一次
+     * drawReveal(NetworkType)。写入 snapshot state 会触发读取它的图层重放，
+     * 无需整棵 Compose 重组，也不会出现「图层停住不恢复」。
      */
     private fun hookComposeNetworkText(classLoader: ClassLoader) {
         val modifierType =
@@ -695,7 +700,7 @@ internal class StatusIconHider(
 
     /**
      * 合并布局的上下行箭头：可见性由 VM 的 activity*Visible 布尔控制，
-     * 单独勾「网络指示」时让它们返回 false（宿主自己就不画箭头容器）。
+     * 单独勾选「网络指示」时使其返回 false（宿主自身不再绘制箭头容器）。
      */
     private fun hookStackedActivity(classLoader: ClassLoader) {
         // 布尔 snapshot state：在 getter 里读 → 组合期记录依赖；apply 写 → 触发重组。
@@ -710,11 +715,11 @@ internal class StatusIconHider(
             val type = runCatching { classLoader.loadClass(className) }.getOrNull() ?: continue
             for (methodName in ACTIVITY_VISIBLE_METHODS) {
                 val method = runCatching { type.getMethod(methodName) }.getOrNull() ?: continue
-                // 只接管返回布尔的方法。CellularIconViewModel 的同名 getter 返回
-                // kotlinx.coroutines.flow.Flow（已用反编译核对），把返回值强改成 false
+                // 仅接管返回布尔的方法。CellularIconViewModel 的同名 getter 返回
+                // kotlinx.coroutines.flow.Flow（已通过反编译核对），强行将返回值改为 false
                 // 会在 LSPosed 桥接层抛 ClassCastException（Return value's type ...
-                // does not match the hooked method），直接把 SystemUI 打死。
-                // 2026-12-06 的「重启框架后首次解锁二次锁屏」就是这条崩溃：SystemUI
+                // does not match the hooked method），直接导致 SystemUI 崩溃。
+                // 2026-12-06 的「重启框架后首次解锁二次锁屏」即由该崩溃引起：SystemUI
                 // 死亡 → KeyguardService 重启 → keyguard 重新显示。
                 if (!isBooleanReturn(method)) {
                     ModuleLog.info(
@@ -899,8 +904,8 @@ internal class StatusIconHider(
         if (!value.isFinite()) return
         val bounded = value.coerceIn(0f, 1f)
         val previous = if (source == SOURCE_CONTROLS) controlsFraction else notificationFraction
-        // 逐帧回调里重复值是常态（展开后每帧都是 1.0）：直接返回，
-        // 不要每帧跑一遍 apply() —— 那会扫窗口树，下拉动画期间明显掉帧。
+        // 逐帧回调中重复值为常态（展开后每帧均为 1.0）：直接返回，
+        // 不每帧执行 apply()，否则会扫描窗口树，下拉动画期间明显掉帧。
         if (hasFraction && bounded == previous) return
         if (source == SOURCE_CONTROLS) controlsFraction = bounded else notificationFraction = bounded
         shadeFraction = maxOf(notificationFraction, controlsFraction)
@@ -915,21 +920,21 @@ internal class StatusIconHider(
         if (hasFraction) {
             revealAnimator?.cancel()
             val target = shadeFraction.coerceIn(0f, 1f)
-            // 比例没变就不要标脏：展开后每帧重复 1.0 是常态。
+            // 比例未变则不标脏：展开后每帧重复 1.0 属常态。
             if (kotlin.math.abs(target - reveal) >= 0.001f) {
                 reveal = target
                 notifyPresentation()
             }
         }
-        // 状态栏滚动条只关心「面板算不算展开」：fraction > 0 立刻上报（手指一动就暂停），
-        // 归零也直接确认收起；interactor / 触摸兜底会在 apply 里再校正一次，
-        // 避免 fraction 卡在非 0 时永远不恢复。
+        // 状态栏滚动条仅关注「面板是否展开」：fraction > 0 立即上报（手指开始移动即暂停），
+        // 归零亦直接确认收起；interactor / 触摸兜底会在 apply 中再校正一次，
+        // 避免 fraction 卡在非 0 时永不恢复。
         val expandedBefore = ShadePanelState.isExpanded
         ShadePanelState.onFraction(shadeFraction)
-        // fraction 归零是「面板已收起」的可靠信号；不能只等 interactor/apply 采样，
-        // 否则没有隐藏图标时 apply 不跑，滚动条会永远处于暂停状态。
+        // fraction 归零是「面板已收起」的可靠信号；不可仅等待 interactor/apply 采样，
+        // 否则在没有隐藏图标时 apply 不执行，滚动条将永久处于暂停状态。
         if (shadeFraction <= SHADE_THRESHOLD) ShadePanelState.onExpanded(false)
-        // apply() 逐帧跑就是掉帧本身：只在展开状态翻转或彻底收起的那一拍重排，
+        // apply() 逐帧执行正是掉帧来源：仅在展开状态翻转或彻底收起的那一拍重排；
         // 中间帧的图标淡入淡出由 reveal 逐帧推进。
         if (shadeFraction <= SHADE_THRESHOLD || !expandedBefore) postApply()
     }
@@ -937,8 +942,8 @@ internal class StatusIconHider(
     /**
      * 触摸兜底：只要在状态栏/通知栏窗口里开始向上抹动（下拉），马上视为「已下拉」。
      *
-     * ColorOS 17 的手势下拉在 `PanelExpansionInteractor` 里不一定能立刻读到，
-     * 这条通道保证「一下拉就显示」；抬手 500ms 后再用真实面板状态校正一次。
+     * ColorOS 17 的手势下拉在 `PanelExpansionInteractor` 中不一定能立即读到；
+     * 该通道保证「下拉即显示」，抬手 500ms 后再以真实面板状态校正一次。
      */
     private fun hookShadeTouch(classLoader: ClassLoader) {
         val type =
@@ -962,7 +967,7 @@ internal class StatusIconHider(
                             if (down >= 0f && event.rawY - down > TOUCH_PULL_THRESHOLD_PX) {
                                 if (!shadeOpen) {
                                     shadeOpen = true
-                                    // 手指刚过阈值就通知滚动条：不等 fraction / 200ms 采样。
+                                    // 手指越过阈值即通知滚动条，不等 fraction / 200ms 采样。
                                     ShadePanelState.onExpanded(true)
                                     if (!hasFraction) setReveal(1f, animate = true)
                                     postApply()
@@ -1014,9 +1019,9 @@ internal class StatusIconHider(
                                 if (slot != null) {
                                     matchKey(slot)?.let { key ->
                                         registerDrawKey(view, key)
-                                        // 信号格这类图标真正绘制的是外层 Compose 包装；
-                                        // 这里顺手按内层 dot 的 slot 把包装层也登记上，
-                                        // 不依赖 sweep 是否扫到当前窗口（否则偶尔会露出来）。
+                                        // 信号格这类图标的实际绘制者为外层 Compose 包装；
+                                        // 此处按内层 dot 的 slot 一并登记包装层，
+                                        // 不依赖 sweep 是否扫到当前窗口（否则偶发暴露）。
                                         val parent = view.parent
                                         if (parent is View &&
                                             parent.javaClass.name.contains("ComposeIconView")
@@ -1035,8 +1040,8 @@ internal class StatusIconHider(
 
     /**
      * Compose 图标包装（信号格等）：它自己是容器的直接子视图，但内部 dot 才有 slot。
-     * 直接挂包装层的 setVisibleState：任何窗口里的实例都会在绑定/更新时登记，
-     * 不再依赖 sweepWindow 是否恰好扫到了那个窗口。
+     * 直接挂载包装层的 setVisibleState：任意窗口中的实例都会在绑定/更新时登记，
+     * 不再依赖 sweepWindow 是否恰好扫到该窗口。
      */
     private fun hookComposeWrapper(classLoader: ClassLoader) {
         var hooked = 0
@@ -1101,8 +1106,8 @@ internal class StatusIconHider(
     /**
      * 只看下拉面板本身（不含锁屏）。
      *
-     * 状态栏滚动条用它决定是否暂停：锁屏时状态栏本来就不该滚动，
-     * 但锁屏状态不能污染面板状态，否则解锁后没有 apply 就永远暂停。
+     * 状态栏滚动条据此决定是否暂停：锁屏时状态栏本不应滚动，
+     * 但锁屏状态不得污染面板状态，否则解锁后没有 apply 将永久暂停。
      */
     private fun isPanelExpanded(): Boolean {
         val interactor = expansionInteractor
@@ -1121,8 +1126,8 @@ internal class StatusIconHider(
     /**
      * 面板是否已下拉。
      *
-     * 安全默认是「已下拉」：读不到状态时宁可显示，也不能永久藏起来（r22~r25 的教训）。
-     * 只有明确拿到 `isFullyCollapsed == true` 且不在锁屏上时才隐藏。
+     * 安全默认为「已下拉」：读不到状态时宁可显示，不可永久隐藏（r22~r25 的教训）。
+     * 仅在明确取得 `isFullyCollapsed == true` 且不在锁屏上时才隐藏。
      */
     private fun isShadeOpen(): Boolean {
         if (isKeyguardLocked()) return true
@@ -1145,17 +1150,17 @@ internal class StatusIconHider(
     /**
      * 容器 onLayout 之后按真实布局补位（见 shiftChildren）。
      *
-     * 补位必须落在视图自己的 translationX 上：收起态状态栏由无缝镜像绘制，
-     * 父容器 drawChild / canvas.translate 不进镜像的 display list，改了也看不出来。
+     * 补位必须写入视图自身的 translationX：收起态状态栏由无缝镜像绘制，
+     * 父容器 drawChild / canvas.translate 不进入镜像的 display list，修改后不可见。
      */
     private fun hookContainerLayout(group: android.view.ViewGroup) {
         val type = group.javaClass
         iconContainers[group] = true
         if (!layoutHookedClasses.add(type.name)) return
         installLayoutShiftHook(type)
-        // ColorOS 的 StatusIconContainer 在 onLayout 之外也会调 updateStates() 重算
-        // 图标槽位；只挂 onLayout 时，这条路径会把我们写进去的 translationX 重置回
-        // 槽位，表现就是「隐藏网速后概率性留出一格宽度」。两个入口都补一次，幂等。
+        // ColorOS 的 StatusIconContainer 在 onLayout 之外也会调用 updateStates() 重算
+        // 图标槽位；仅挂 onLayout 时，该路径会将写入的 translationX 重置回
+        // 槽位，表现为「隐藏网速后偶发留出一格宽度」。两个入口均补一次，且幂等。
         installUpdateStatesShiftHook(type)
         ModuleLog.info("HIDE_ICON_SHIFT_HOOKS_" + (if (layoutShiftHooked) 1 else 0))
     }
@@ -1252,9 +1257,9 @@ internal class StatusIconHider(
     /**
      * 记录宿主布局给的基准 translationX（每次 onLayout 都刷新）。
      *
-     * 不能直接存 child.translationX：它可能已经含了上一轮补位（宿主 layout 不重置
-     * translationX），再拿来当基准会一轮一轮翻倍。用 IconShiftBase 区分
-     * 「我们写的值」和「宿主自己写的值」。
+     * 不可直接保存 child.translationX：其可能已包含上一轮补位（宿主 layout 不重置
+     * translationX），用作基准会逐轮翻倍。以 IconShiftBase 区分
+     * 「本模块写入值」与「宿主写入值」。
      */
     private fun captureBaseTranslations(group: android.view.ViewGroup) {
         for (index in 0 until group.childCount) {
@@ -1273,9 +1278,9 @@ internal class StatusIconHider(
     /**
      * 容器第一次进入补位路径（或宿主重建子视图）时补齐缺失的基准。
      *
-     * 只填空值，不覆盖 onLayout / updateStates 采到的基准：宿主会动 translationX 做
-     * 入场动画，把动画中间值当成基准会让补位越算越偏。没有 hook 的设备则靠这里在
-     * 第一次 apply 时拿到槽位值，至少还能补一次。
+     * 仅填充空值，不覆盖 onLayout / updateStates 采集的基准：宿主会修改 translationX 执行
+     * 入场动画，将动画中间值当作基准会使补位偏差累积。未挂钩的设备依靠此处
+     * 首次 apply 取得槽位值，至少可补一次。
      */
     private fun ensureBaseTranslations(group: android.view.ViewGroup) {
         for (index in 0 until group.childCount) {
@@ -1289,9 +1294,9 @@ internal class StatusIconHider(
     /**
      * 清零补位并让宿主重算槽位。
      *
-     * ColorOS 的 StatusIconContainer 用 translationX 当槽位，重排后旧值会留在
-     * 子视图上；先清零再调一次 updateStates()，宿主会按当前图标集合重新分配槽位，
-     * 我们的 updateStates hook 随即按新基准补位。等价于「下拉一次状态栏」的手工修复。
+     * ColorOS 的 StatusIconContainer 以 translationX 表示槽位，重排后旧值会残留于
+     * 子视图上；先清零再调用一次 updateStates()，宿主按当前图标集合重新分配槽位，
+     * 本模块的 updateStates hook 随即按新基准补位。等同于「下拉一次状态栏」的手工修复。
      */
     private fun resetHostSlots(group: android.view.ViewGroup) {
         for (index in 0 until group.childCount) {
@@ -1334,9 +1339,9 @@ internal class StatusIconHider(
     /**
      * 可见子视图的宽度签名：数量或任一宽度变化即视为宿主重排过。
      *
-     * 容器宽度也要算进去：录屏/投放这类隐私指示出现时，宿主常常只把整排槽位整体
-     * 挪一段、每个子视图的宽度一个不变（签名不变 → 不重算 → 网速被钉在旧位置，
-     * 看着就像「跑到电池后面」）。容器宽度变了同样说明重排，必须重算。
+     * 容器宽度亦须计入：录屏/投放等隐私指示出现时，宿主常将整排槽位整体
+     * 平移、各子视图宽度不变（签名不变 → 不重算 → 网速固定在旧位置，
+     * 表现为「跑到电池后面」）。容器宽度变化同样表明重排，必须重算。
      */
     private fun groupSignature(group: android.view.ViewGroup): String {
         val builder = StringBuilder("w").append(group.width).append('|')
@@ -1362,15 +1367,15 @@ internal class StatusIconHider(
 
     /** 补位：按基准位置 + 空档宽度重算，每次 apply 都跑，开关切换立刻生效/还原。 */
     private fun applyShiftsTo(group: android.view.ViewGroup): Boolean {
-        // 没有要隐藏的图标、上一轮也没有补位：完全不动 translationX，
-        // 避免和宿主自己的图标入场动画抢属性。
+        // 无隐藏图标且上一轮无补位：不修改 translationX，
+        // 避免与宿主的图标入场动画争用属性。
         if (!isHidingAnything() && !shiftActive) return false
         val layoutSignature = groupSignature(group)
         if (layoutSignature != lastGroupSignature) {
             lastGroupSignature = layoutSignature
             logGroupLayout(group)
-            // 宿主刚重排过：把补位清零、让宿主用 updateStates() 重算槽位，
-            // 再按新槽位补位。直接还原到旧基准会把定位图标这一格算错
+            // 宿主刚重排：先清零补位、由宿主通过 updateStates() 重算槽位，
+            // 再按新槽位补位。直接还原到旧基准会使定位图标所在格计算错误
             // （实测：重启 SystemUI 后首次定位必现叠位）。
             resetHostSlots(group)
             return false
@@ -1380,7 +1385,7 @@ internal class StatusIconHider(
         var anyShift = false
         var changed = false
         var cancelled = 0
-        if (group.width > 0 && group.childCount > 0 &&
+        if (VerboseLog.enabled && group.width > 0 && group.childCount > 0 &&
             shiftDumped.put(group, true) == null
         ) {
             runCatching { dumpShift(group) }
@@ -1392,7 +1397,7 @@ internal class StatusIconHider(
             for (index in 0 until group.childCount) {
                 val child = group.getChildAt(index)
                 if (child.visibility == View.GONE || child.width <= 0) continue
-                // 正在动画的一格位置还是中间值，不能拿它当空档。
+                // 动画中的格子位置仍为中间值，不可作为空档依据。
                 if (hostAnimating(child, group)) continue
                 val key = drawKeys[child] ?: continue
                 if (!selected(key)) continue
@@ -1403,8 +1408,8 @@ internal class StatusIconHider(
         for (index in 0 until group.childCount) {
             val child = group.getChildAt(index)
             if (child.visibility == View.GONE) continue
-            // 宿主正在挪这一格：这一拍不写，等它落位后下一拍按新基准补位。
-            // 写进去会把宿主的动画取消在半途，位置就停在旧槽位上。
+            // 宿主正在移动该格：本拍不写入，待其落位后下一拍按新基准补位。
+            // 写入会使宿主动画中断在中途，位置停在旧槽位。
             if (hostAnimating(child, group)) continue
             val base = baseTranslations[child] ?: continue
             var shift = 0f
@@ -1419,9 +1424,9 @@ internal class StatusIconHider(
             val target = base + shift * factor
             if (kotlin.math.abs(target - base) > 0.5f) anyShift = true
             if (kotlin.math.abs(child.translationX - target) > 0.5f) {
-                // 宿主在 updateStates 里会对 translationX 起 200ms 的属性动画，
-                // 动画的下一帧会把刚写进去的补位覆盖回槽位，表现为「先空一格、
-                // 过一会儿才收回」。写补位前先取消这条 X 动画，让补位保持住。
+                // 宿主在 updateStates 中会对 translationX 启动 200ms 属性动画；
+                // 动画的下一帧会将刚写入的补位覆盖回槽位，表现为「先空一格、
+                // 稍后才收回」。写入补位前先取消该 X 动画，使补位保持。
                 if (cancelTranslationXAnimation(child, group)) cancelled++
                 child.translationX = target
                 changed = true
@@ -1430,11 +1435,11 @@ internal class StatusIconHider(
             appliedTargets[child] = target
         }
         if (changed) {
-            // translationX 变化只会让子视图自己脏；无缝镜像帧读的是父容器录制的
-            // display list，这里显式标脏一次，保证下一帧按补位后的位置重录。
+            // translationX 变化仅使子视图自身脏；无缝镜像帧读取父容器录制的
+            // display list，因此此处显式标脏一次，保证下一帧按补位后的位置重录。
             group.invalidate()
-            // reveal 动画期间 notifyPresentation() 每帧已经会标脏镜像帧，别重复 post；
-            // 动画结束后的补位变化（宿主动画覆盖后重补）需要额外标脏一次。
+            // reveal 动画期间 notifyPresentation() 每帧已标脏镜像帧，不再重复 post；
+            // 动画结束后的补位变化（宿主动画覆盖后重补）需额外标脏一次。
             if (revealAnimator?.isRunning != true) scheduleShiftInvalidate()
         }
         val signature = "h" + holes.size + "_s" + (if (anyShift) 1 else 0) +
@@ -1452,10 +1457,10 @@ internal class StatusIconHider(
     /**
      * 宿主自己写过 translationX 时，把它当成新基准。
      *
-     * 只认「不是我们写的值」：[appliedTargets] 记的是上一轮我们写进去的目标，
-     * 当前值与它差过半像素，说明这一格被宿主重排/动画挪过。继续用旧基准 + 补位
-     * 写回去，等于把宿主的位移抹掉：录屏时隐私指示出现、整排槽位左移一段，
-     * 网速就会被钉在旧位置上，看着像「跑到电池后面」，要等下一次重排才恢复。
+     * 仅识别「非本模块写入的值」：[appliedTargets] 记录上一轮写入的目标值；
+     * 当前值与之相差超过半像素，说明该格已被宿主重排/动画移动。继续以旧基准 + 补位
+     * 写入等于抹除宿主位移：录屏时隐私指示出现、整排槽位左移一段，
+     * 网速会固定在旧位置，表现为「跑到电池后面」，须待下一次重排才恢复。
      *
      * @return 这一拍采纳了多少格宿主位移（诊断用，平时为 0）。
      */
@@ -1543,10 +1548,11 @@ internal class StatusIconHider(
 
     /** 一次性输出容器与子视图几何，用来核对补位基准（l=宿主 left，x=含 translationX）。 */
     private fun dumpShift(group: android.view.ViewGroup) {
+        if (!VerboseLog.enabled) return
         val loc = IntArray(2)
         runCatching { group.getLocationOnScreen(loc) }
-        // raw：绕过 ModuleLog.info 的 stableKey 去重（"_l0" 会让多个容器撞 key），
-        // 每个容器只 dump 一次，不会刷屏。
+        // raw：绕过 ModuleLog.info 的 stableKey 去重（"_l0" 会使多个容器 key 冲突）；
+        // 每个容器仅 dump 一次，不会刷屏。
         ModuleLog.raw(
             android.util.Log.INFO,
             "HIDE_ICON_SHIFT_PARENT_w" + group.width + "_n" + group.childCount + "_" +
@@ -1602,22 +1608,22 @@ internal class StatusIconHider(
         }.getOrDefault(false)
 
     private fun apply() {
-        // 每个窗口都要处理，但**只有主状态栏**参与「收起/展开」判定。
-        // 之前所有窗口共用 shadeOpen/reveal，面板窗口把 shadeOpen 置 true、
-        // 主状态栏又置回 false，200ms 一轮来回翻，所有被隐藏的图标就一起闪烁。
+        // 每个窗口均需处理，但**仅主状态栏**参与「收起/展开」判定。
+        // 此前所有窗口共用 shadeOpen/reveal：面板窗口将 shadeOpen 置 true、
+        // 主状态栏又置回 false，200ms 一轮反复翻转，导致所有被隐藏图标闪烁。
         val all = synchronized(roots) { ArrayList(roots.keys) }
         val mainRoot = all.firstOrNull { it.rootView.javaClass.name.contains("StatusBarWindowView") }
         applySerial++
-        // 主状态栏每拍都扫；面板/控制中心/锁屏等二十来个窗口每 2 秒扫一次即可。
-        // 原来每 200ms 把所有窗口全树扫一遍（实测 60+ 次/秒），下拉动画期间会明显掉帧。
+        // 主状态栏每拍扫描；面板/控制中心/锁屏等二十余个窗口每 2 秒扫描一次即可。
+        // 此前每 200ms 对全部窗口整树扫描（实测 60+ 次/秒），下拉动画期间明显掉帧。
         val sweepOthers = forceSweep || applySerial % 10 == 0
         if (sweepOthers) forceSweep = false
         if (mainRoot != null) runCatching { applyTo(mainRoot, true) }
         if (!sweepOthers) return
         for (root in all) {
             if (root === mainRoot) continue
-            // 屏幕上不存在的窗口不扫：下拉栏收起时它那棵树有近两千个视图，
-            // 每 2 秒全树扫一遍会正好卡在滚动动画的某一帧上（实测每两秒顿一下）。
+            // 不存在于屏幕的窗口不扫描：下拉栏收起时其视图树有近两千个视图，
+            // 每 2 秒整树扫描会恰好卡在滚动动画的某一帧（实测每两秒卡顿一次）。
             val view = root.rootView
             if (!view.isShown) continue
             if (!ShadePanelState.isExpanded && view.javaClass.name.contains("NotificationShade")) {
@@ -1628,24 +1634,24 @@ internal class StatusIconHider(
     }
 
     private fun applyTo(root: View, mainBar: Boolean) {
-        // 兜底：设置变化依赖 App 广播，广播丢了/进程没收到时这里每 2 秒重读一次，
-        // 避免「关掉开关后图标不恢复」要重启才能生效。
+        // 兜底：设置变化依赖 App 广播；广播丢失或进程未收到时，此处每 2 秒重读一次，
+        // 避免「关闭开关后图标不恢复」需重启才生效。
         val nowMs = android.os.SystemClock.uptimeMillis()
         if (nowMs - lastConfigReload > CONFIG_RELOAD_FALLBACK_MS) {
             lastConfigReload = nowMs
             runCatching { configuration.forceReload() }
         }
-        // 补位必须每拍跑：宿主在 onLayout 之外重算槽位、属性动画结束后都会把
-        // translationX 覆盖回槽位；只在 hook 成功时跑会让失败设备永远补不回去。
+        // 补位必须每拍执行：宿主在 onLayout 之外重算槽位、属性动画结束时均会将
+        // translationX 覆盖回槽位；仅在 hook 成功时执行会使失败设备始终无法补位。
         if (mainBar) applyShifts()
         scheduleTreeDump(root.rootView)
-        // 只有主状态栏更新全局展开状态；下拉/控制中心/锁屏头部一律按「展开」处理，
-        // 既不参与隐藏，也不会反过来改主状态栏的 reveal。
+        // 仅主状态栏更新全局展开状态；下拉/控制中心/锁屏头部一律按「展开」处理，
+        // 既不参与隐藏，也不会反向修改主状态栏的 reveal。
         if (mainBar) {
             shadeOpen = isShadeOpen()
-            // 周期采样是收起判定的兜底：interactor 确认完全收起后才允许滚动条恢复。
-            // 这里用面板状态而不是 shadeOpen——后者把锁屏也算「展开」，
-            // 锁屏解锁后没有 apply 的话会把滚动条永久卡在暂停。
+            // 周期采样是收起判定的兜底：须由 interactor 确认完全收起后才允许滚动条恢复。
+            // 此处采用面板状态而非 shadeOpen；后者将锁屏也计入「展开」，
+            // 锁屏解锁后若无 apply，会使滚动条永久停留在暂停状态。
             ShadePanelState.onExpanded(isPanelExpanded())
             refreshReveal()
             // 合并布局制式文字的 Compose alpha（写 snapshot state，图层会自行重放）。
@@ -1656,12 +1662,12 @@ internal class StatusIconHider(
                     setter.invoke(state, drawReveal(StatusIconOption.NetworkType.key))
                 }
             }
-            // 合并布局箭头：写布尔 state，读取它的 getter 会触发重组。
-            // 整组「信号」由绘制层隐藏时固定写 true（等于完全交给宿主），不跟着面板翻转：
-            // 箭头容器宽度跟着这个值走（实测 86 ↔ 88 px），面板一展开/一收起各改一次，
-            // 图标容器就要多排一次版；收起时补位又被宿主对旧槽位的 200ms 动画挡住，
-            // 要等动画结束才补上，相邻图标就表现为先留在原位、再一次性跳过去。
-            // 整组本来就 alpha=0，箭头按宿主原生逻辑显示/隐藏即可，和
+            // 合并布局箭头：写入布尔 state，读取其 getter 会触发重组。
+            // 整组「信号」由绘制层隐藏时固定写入 true（完全交给宿主），不随面板翻转：
+            // 箭头容器宽度跟随该值（实测 86 ↔ 88 px）；面板每次展开/收起各改一次，
+            // 图标容器就要多排一次版。收起时补位又被宿主对旧槽位的 200ms 动画阻挡，
+            // 须待动画结束才补上，相邻图标表现为先停留原位、再一次性跳转。
+            // 整组本身 alpha=0，箭头按宿主原生逻辑显示/隐藏即可，与
             // hookActivityDrawables / hookNetworkType 的「整组隐藏时不细分处理」一致。
             runCatching {
                 val state = activityVisibleState
@@ -1694,26 +1700,26 @@ internal class StatusIconHider(
                 registerDrawKey(speed, StatusIconOption.NetSpeed.key)
             }
         }
-        // 可见性类的隐藏只由主状态栏窗口执行。
-        // 之前每个窗口都跑：面板窗口的 applyTo(collapsed=false) 会把同一批视图还原，
-        // 主状态栏再藏，200ms 一轮来回翻，电池/时钟的宽度就永远收不回去。
+        // 可见性类隐藏仅由主状态栏窗口执行。
+        // 此前每个窗口均执行：面板窗口的 applyTo(collapsed=false) 会还原同一批视图，
+        // 主状态栏再隐藏，200ms 一轮反复翻转，电池/时钟宽度始终无法收回。
         if (mainBar) {
             // 整条状态栏：alpha 0（保留触摸，手势还能下拉）+ 把能单独控制的部件全部隐藏。
             hideByAlpha(root, "status_bar", StatusIconOption.StatusBar.key, collapsed)
             hideById(root, "notification_icon_area", StatusIconOption.StatusBar.key, collapsed)
             // 独立视图：时钟 / 电池（也可能走 slot，这里是 id 兜底）。
-            // 用真实可见性隐藏，宿主重排后自然收回空档（与系统自带的「时钟/电池不显示」一致）。
+            // 采用真实可见性隐藏，宿主重排后自然收回空档（与系统自带的「时钟/电池不显示」一致）。
             hideClockVisibility(root, collapsed)
             hideByIdVisibility(root, "battery", StatusIconOption.Battery.key, collapsed)
         }
-        // 直接把整个窗口扫一遍：主状态栏、下拉镜像、重建出来的实例都不会漏。
-        // 之前只处理 setVisibleState 见过的实例，信号格（mobile/stacked_mobile）在重建后没被捕获，
-        // 表现为「信号藏不掉/只剩一个小点、空间也挤不掉」。
+        // 直接扫描整个窗口：主状态栏、下拉镜像及重建的实例均不会遗漏。
+        // 此前仅处理 setVisibleState 见过的实例，信号格（mobile/stacked_mobile）重建后未被捕获，
+        // 表现为「信号无法隐藏/仅剩一个小点、空间也无法压缩」。
         sweepWindow(root)
         applyComposeAlpha()
         if (mainBar) applyTypeText(root, collapsed)
-        // 每 200ms 每个窗口都打一行会把日志刷到 60+ 行/秒（实测 5 分钟 1.9 万行），
-        // 诊断模式打开时本身就会掉帧；只在状态变化时打。
+        // 每 200ms 每个窗口输出一行会使日志达到 60+ 行/秒（实测 5 分钟 1.9 万行），
+        // 诊断模式开启时本身就会掉帧；因此仅在状态变化时输出。
         if (mainBar && reportedSlots.isNotEmpty() &&
             (hidden.size != lastApplyHiddenCount || collapsed != lastApplyCollapsed)
         ) {
@@ -1736,7 +1742,7 @@ internal class StatusIconHider(
             val key = drawKeys[view] ?: continue
             if (!view.javaClass.name.contains("ComposeIconView")) continue
             if (view !is android.view.ViewGroup) continue
-            // 取消勾选时也要把 alpha 设回 1，否则会停在 0（「关掉开关也恢复不了」）。
+            // 取消勾选时须将 alpha 设回 1，否则会停留在 0（表现为「关闭开关也无法恢复」）。
             val reveal = drawReveal(key)
             for (index in 0 until view.childCount) {
                 val child = view.getChildAt(index)
@@ -1748,10 +1754,13 @@ internal class StatusIconHider(
 
     /** 延迟 6 秒打一次状态栏视图树（只输出图标相关节点，最多 70 行）。 */
     private fun scheduleTreeDump(root: View) {
+        // 一次性视图树诊断仅在诊断模式开启时调度。
+        if (!VerboseLog.enabled) return
         if (!treeDumped.compareAndSet(false, true)) return
         handler.postDelayed(
             {
                 runCatching {
+                    if (!VerboseLog.enabled) return@runCatching
                     val lines = ArrayList<String>()
                     walkTree(root, 0, lines, intArrayOf(0))
                     for (line in lines.take(70)) ModuleLog.info(line)
@@ -1763,11 +1772,12 @@ internal class StatusIconHider(
     }
 
     /**
-     * 一次性把状态栏右侧图标区（StatusIconContainer）的两层子视图全部打出来：
-     * 类名 / id / 可见性 / x / 宽 / TextView 文本，用来定位堆叠模式下制式文字和
-     * 上下行指示器到底挂在哪个视图上。
+     * 一次性输出状态栏右侧图标区（StatusIconContainer）的两层子视图：
+     * 类名 / id / 可见性 / x / 宽 / TextView 文本，用于定位堆叠模式下制式文字与
+     * 上下行指示器的挂载视图。
      */
     private fun dumpIconArea(root: View) {
+        if (!VerboseLog.enabled) return
         val queue = ArrayDeque<View>()
         queue.add(root)
         var container: View? = null
@@ -1922,8 +1932,8 @@ internal class StatusIconHider(
         while (queue.isNotEmpty() && visited < 900) {
             val view = queue.removeFirst()
             visited++
-            // 通知小图标（NotificationIconContainer）归「单色图标」功能管；
-            // 隐藏图标的登记/补位不能碰它们，否则会把 DSH 这类通知图标藏掉并留下空槽位。
+            // 通知小图标（NotificationIconContainer）归「单色图标」功能管理；
+            // 隐藏图标的登记/补位不得涉及它们，否则会隐藏 DSH 等通知图标并留下空槽位。
             if (inNotificationIconArea(view)) continue
             val name = view.javaClass.name
             val key =
@@ -1932,9 +1942,9 @@ internal class StatusIconHider(
                     name.contains("NetworkSpeedView") -> StatusIconOption.NetSpeed.key
                     name.contains("StatusBarIconView") ->
                         slotOf(view)?.let { matchKey(it) }
-                    // 图标外层包装（StatIconView 等）本身没有 slot，真正的 StatusBarIconView 在里层。
-                    // 容器布局用的是包装层，所以必须把包装层也归属到 slot：
-                    // 否则它既躲不过绘制（内层已被隐藏）又不会被算进补位宽度（r47 还剩一格空白的根因）。
+                    // 图标外层包装（StatIconView 等）本身无 slot，实际的 StatusBarIconView 位于内层。
+                    // 容器布局使用包装层，因此必须将包装层一并归属到 slot：
+                    // 否则既无法在绘制层隐藏（内层已隐藏），也不会计入补位宽度（r47 仍余一格空白的根因）。
                     name.contains("ComposeIconView") -> nestedSlotKey(view)
                     name.contains("StatIconView") ->
                         slotOf(view)?.let { matchKey(it) } ?: nestedSlotKey(view)
@@ -1943,7 +1953,7 @@ internal class StatusIconHider(
                     else -> null
                 }
             if (key != null) {
-                // 只登记，不改 visibility，让补位拿得到真实宽度。
+                // 仅登记，不修改 visibility，使补位能取得真实宽度。
                 registerDrawKey(view, key)
             }
             if (view is android.view.ViewGroup &&
@@ -1977,9 +1987,9 @@ internal class StatusIconHider(
     /**
      * 按资源 id 用真实可见性隐藏（时钟 / 电池）。
      *
-     * 宿主对可见性变化会重新布局，隐藏项占的宽度自然被收回；
+     * 宿主对可见性变化会重新布局，隐藏项占用的宽度自然收回；
      * 同时仍登记绘制层，镜像帧（复用 display list）继续按 alpha 隐藏。
-     * 只还原我们改过的视图，宿主自己的 GONE（例如系统设置里已关掉电池）不会被强行显示。
+     * 仅还原本模块修改过的视图，宿主自身的 GONE（如系统设置中已关闭电池）不会被强制显示。
      */
     private fun hideByIdVisibility(root: View, idName: String, key: String, collapsed: Boolean) {
         val id =
@@ -2001,9 +2011,9 @@ internal class StatusIconHider(
 
     /**
      * 时钟：宿主没有稳定的资源 id（本机 `getIdentifier("clock")` 为 0），
-     * 按类名（StatClock / ClockTimeView）找叶子视图，用真实可见性隐藏。
+     * 改按类名（StatClock / ClockTimeView）查找叶子视图，并以真实可见性隐藏。
      *
-     * 绘制层还是会把它标脏/隐藏（sweep 已登记），这里只负责让宿主重排、收回宽度。
+     * 绘制层仍会标脏/隐藏它（sweep 已登记），此处仅负责触发宿主重排、收回宽度。
      */
     private fun hideClockVisibility(root: View, collapsed: Boolean) {
         val window = root.rootView
@@ -2051,7 +2061,7 @@ internal class StatusIconHider(
             }.getOrDefault(0)
         if (id == 0) return
         val view = runCatching { root.rootView.findViewById<View>(id) }.getOrNull()
-        if (byIdReported.add(idName)) {
+        if (VerboseLog.enabled && byIdReported.add(idName)) {
             ModuleLog.raw(
                 android.util.Log.INFO,
                 "HIDE_ICON_BYID_" + idName + "_" + (view != null),
@@ -2065,12 +2075,12 @@ internal class StatusIconHider(
     /**
      * 收起状态下每 [TICK_INTERVAL_MS] 重新套用一次（200ms）。
      *
-     * 实时网速、以及宿主自己会重设可见性的图标，只在「面板展开/设置变化」时处理会漏掉
-     * 后续的宿主更新；这个循环仅在真的有图标要隐藏时运行，名单为空就自动停。
+     * 实时网速以及宿主会自行重设可见性的图标，仅在「面板展开/设置变化」时处理会遗漏
+     * 后续宿主更新；该循环仅在确有图标需隐藏时运行，名单为空即自动停止。
      */
     private fun scheduleTick() {
         handler.removeCallbacks(tick)
-        // 名单空了但还有补位位移时要多跑几轮，把 translationX 还原回去。
+        // 名单为空但仍有补位位移时多运行几轮，将 translationX 还原。
         if (hidden.isEmpty() && !shiftActive) return
         handler.postDelayed(tick, TICK_INTERVAL_MS)
     }
@@ -2079,7 +2089,7 @@ internal class StatusIconHider(
         object : Runnable {
             override fun run() {
                 if (hidden.isEmpty() && !shiftActive) return
-                // 先刷新「是否已下拉」，再套用；手指刚动一点也会立刻显示。
+                // 先刷新「是否已下拉」再应用；手指刚开始移动亦立即显示。
                 shadeOpen = isShadeOpen()
                 runCatching { apply() }
                 if (hidden.isEmpty() && !shiftActive) return
@@ -2089,15 +2099,15 @@ internal class StatusIconHider(
 
     /** slot → 选项 key；ColorOS 的 slot 名不完全固定，用关键字匹配。 */
     private fun matchKey(slot: String): String? {
-        // 通知小图标的 slot 是「包名/0x…」。包名里可能带 mobile（app.dsh.mobile、
-        // com.tencent.mobileqq），会被误判成「信号」隐藏掉——这就是 DSH/QQ 图标消失的原因。
+        // 通知小图标的 slot 为「包名/0x…」。包名中可能含 mobile（app.dsh.mobile、
+        // com.tencent.mobileqq），会被误判为「信号」而隐藏，此为 DSH/QQ 图标消失的原因。
         if (slot.contains("/0x")) return null
         val name = slot.lowercase()
         fun any(vararg parts: String) = parts.any { name.contains(it) }
         return when {
             // mobile / stacked_mobile 都是蜂窝图标（信号格；大号制式时同一视图内绘制）。
             any("mobile") -> StatusIconOption.Signal.key
-            // vowifi 是 Wi-Fi 通话，不要被 WiFi 误伤。
+            // vowifi 是 Wi-Fi 通话，不应被 WiFi 匹配误伤。
             (name == "wifi" || (name.contains("wifi") && !name.contains("vowifi"))) ->
                 WIFI_KEY
             any("blue", "bt_") -> StatusIconOption.Bluetooth.key

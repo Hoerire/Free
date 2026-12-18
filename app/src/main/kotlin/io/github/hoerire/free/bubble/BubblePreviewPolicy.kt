@@ -4,7 +4,7 @@ package io.github.hoerire.free.bubble
  * 气泡内容卡展示条件的纯逻辑。
  *
  * 「贴边浮层」（[BubbleSettings.previewEdgeOnly]）只负责气泡贴边时补弹内容卡，
- * 不能拦截气泡出现时的正常内容卡，也不能在气泡离开贴边时把内容卡收掉：
+ * 不能在气泡离开贴边时把内容卡收起：
  * 新气泡一律从浮动位置出现，若要求已贴边，内容卡就永远不会直接展示。
  */
 internal object BubblePreviewPolicy {
@@ -33,7 +33,8 @@ internal object BubblePreviewPolicy {
         hasContent: Boolean,
         previewConsumed: Boolean = false,
     ): SkipReason? = when {
-        // 通话类内容卡不受「内容卡」开关与气泡总闸约束：来电必须有可见入口。
+        // 呼叫类内容卡不受「内容卡」开关约束：来电必须留下可见入口。
+        // 即时建议的闸门由调用方经 previewActiveFor() 传入：受「内容浮层」开关约束，不受气泡通知状态影响。
         !previewActive && !isCall -> SkipReason.OFF
         // 用户已经点开/交互过的气泡不再自动展示内容卡（包括被点开的气泡与队列里的其它气泡）。
         previewConsumed -> SkipReason.CONSUMED
@@ -62,8 +63,8 @@ internal object BubblePreviewPolicy {
     /**
      * 用户切换设置后，已经挂在屏幕上的气泡是否应该立刻补弹内容卡。
      *
-     * - 内容卡总开关从关切到开：当前气泡直接补一张，不用等新通知或重新贴边。
-     * - 贴边浮层从关切到开且气泡已经贴边：立刻补弹；气泡仍浮动时不弹，
+     * - 内容卡总开关由关变开：当前气泡直接补一张，不用等新通知或重新贴边。
+     * - 贴边浮层由关变开且气泡已经贴边：立刻补弹；气泡仍浮动时不弹，
      *   等它之后贴边或新通知出现时按正常逻辑展示。
      * 已有内容卡时不重复弹；气泡窗口本身不存在或正在收起时不弹。
      */
@@ -93,8 +94,8 @@ internal object BubblePreviewPolicy {
     }
 
     /**
-     * 队首离开后由下一颗旧气泡顶上时，只关掉这颗的自动预览：
-     * 队列里的旧通知已经各自经历过到达时的展示机会，不能因为前一颗被移除就自动展开内容卡。
+     * 队首离开后由下一条旧气泡顶替时，仅关闭该气泡的自动预览：
+     * 队列中的旧通知都已获得过到达时的展示机会，不能因前一条被移除就自动展开内容卡。
      */
     fun suppressOnPromotion(item: BubbleItem?) {
         item?.previewEligible = false

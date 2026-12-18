@@ -51,9 +51,9 @@ internal class BubblePayloadFactory(private val context: Context) {
                     context.packageManager.getApplicationInfo(packageName, 0)
                         .loadIcon(context.packageManager)
                 }.getOrNull()
-        // 气泡中心的图标优先用「无角标」的应用图标：
-        // 带角标的那张是「图标 + 小角标」合成的位图，图标本体在画布里是缩进过的，
-        // 直接画进圆形气泡时圆形裁剪切不到它，看起来就是方的。角标另有 appBadge 单独绘制。
+        // 气泡中心图标优先使用无角标的应用图标：
+        // 带角标的那张是「图标 + 小角标」合成的位图，图标本体在画布内有缩进，
+        // 直接画进圆形气泡时圆形裁剪覆盖不到它，结果呈方形。角标由 appBadge 单独绘制。
         val plainAppIcon =
             runCatching {
                 userContext.packageManager.getApplicationInfo(packageName, 0)
@@ -64,8 +64,8 @@ internal class BubblePayloadFactory(private val context: Context) {
             runCatching { notification.getLargeIcon()?.loadDrawable(packageContext) }.getOrNull()
                 ?: personIcon(notification, packageContext)
                 ?: shortcutIcon(sbn)
-        // 没有头像时用「通知里的图标」（通知中心展示的那一张），
-        // 不要拿桌面启动器的合成图标——那张为了放角标整体缩小过，画进气泡会显得又小又方。
+        // 无头像时使用通知内的图标（通知中心展示的那张），不取桌面启动器的合成图标：
+        // 后者为容纳角标整体缩小过，画进气泡会偏小且呈方形。
         val notificationIcon =
             runCatching { notification.getSmallIcon()?.loadDrawable(packageContext) }.getOrNull()
         val icon =

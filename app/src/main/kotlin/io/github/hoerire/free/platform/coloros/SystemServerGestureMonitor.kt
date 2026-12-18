@@ -133,8 +133,8 @@ internal class SystemServerGestureMonitor(
     /**
      * 交给协调器处理，并在"确认是角落斜推"的那一帧把流抢过来。
      *
-     * 抢流不可逆：DOWN 就抢会把普通点击一起吞掉（1081 的毛病）。所以只有协调器判定
-     * 引擎已经 Activate 的那一帧才抢，抬手/取消时复位。
+     * 抢流不可逆：DOWN 即抢会连带丢弃普通点击（1081 的问题）。因此仅当协调器判定
+     * 引擎已 Activate 的那一帧才抢；抬手/取消时复位。
      */
     private fun dispatch(event: MotionEvent, pilferMethod: Method): Boolean {
         val startedAt = android.os.SystemClock.uptimeMillis()
@@ -155,7 +155,7 @@ internal class SystemServerGestureMonitor(
         }
         val wantsPilfer = onEvent(event)
         // 触摸诊断：抬手/按下各一行，慢处理（>=8ms）也记一行。
-        // 用来回答「第一次点按到底有没有到这条通道、是不是在这里被拖慢了」。
+        // 用于判断「首次点按是否到达该通道、是否在此处被拖慢」。
         if (io.github.hoerire.free.log.VerboseLog.enabled) {
             val cost = android.os.SystemClock.uptimeMillis() - startedAt
             if (event.actionMasked == MotionEvent.ACTION_DOWN ||

@@ -9,13 +9,13 @@ import java.lang.reflect.Method
 /**
  * 系统进程内访问厂商私有成员的统一入口。
  *
- * 各 Hook 分别实现字段/方法查找会导致行为差异（有的沿继承链找、有的只找本类，
- * 有的按参数个数匹配、有的按参数类型匹配），排查问题时很难判断某一处到底怎么取的值。
- * 这里把语义固定下来：
+ * 各 Hook 分别实现字段/方法查找会导致行为差异（有的沿继承链查找、有的只找本类；
+ * 有的按参数个数匹配、有的按参数类型匹配），排查问题时难以判断某处的实际取值方式。
+ * 此处统一语义：
  *
  * - 查找一律沿继承链向上，命中即返回；厂商常把访问器放在父类。
  * - [readField] / [findMethod] 找不到时返回 null，由调用方决定是否降级；
- *   [requireMethod] 找不到时抛 [NoSuchMethodException]，用于「缺了就没法继续」的场景。
+ *   [requireMethod] 找不到时抛 [NoSuchMethodException]，用于「缺失即无法继续」的场景。
  * - [call] 按参数个数定位方法，[findMethod] 按精确参数类型定位，二者不可互换：
  *   同名重载较多时（例如 `Task.resize`）必须用后者。
  */
@@ -73,8 +73,8 @@ internal object OemReflection {
     /**
      * 写私有字段，返回是否成功。
      *
-     * 只用于「厂商没有 public setter、又必须临时改一个状态位」的场景（例如浮标滑动时的
-     * mScrollState）；业务状态仍应优先走厂商自己的方法。
+     * 仅用于「厂商未提供 public setter、又必须临时修改某个状态位」的场景（例如浮标滑动时的
+     * mScrollState）；业务状态仍应优先调用厂商自身方法。
      */
     fun writeField(instance: Any?, name: String, value: Any?): Boolean {
         val target = instance ?: return false
@@ -102,18 +102,18 @@ internal object OemReflection {
     /**
      * 方法查找缓存：键是「类名#方法名/参数」。
      *
-     * 菜单每次松手都要打好几次反射（isFocused、getBounds、可见性、包名……），每次都要
-     * 走声明方法扫描加父类链。只缓存**命中**结果：找不到时仍然每次重查，避免把"类尚未
-     * 加载"的瞬时失败永久固定下来。
+     * 菜单每次松手需执行多次反射（isFocused、getBounds、可见性、包名……），每次均需
+     * 扫描声明方法并沿父类链查找。仅缓存**命中**结果：找不到时仍每次重查，避免将"类尚未
+     * 加载"的瞬时失败永久固定。
      */
     private val methodCache = java.util.concurrent.ConcurrentHashMap<String, Method>()
 
     /**
-     * 字段查找缓存：键是「类名#字段名」，语义与 [methodCache] 相同——只缓存命中结果。
+     * 字段查找缓存：键是「类名#字段名」，语义与 [methodCache] 相同，仅缓存命中结果。
      *
-     * 输入热路径上每个 DOWN 都要读 WMS（mAtms/mWindowManager/mRoot）与 IME 窗口状态，
-     * 字段不走缓存时每次都沿父类链 getDeclaredField，monitor 接管全屏事件后这个成本
-     * 直接乘上全部触摸。找不到仍每次重查，不把类未加载的瞬时失败固定下来。
+     * 输入热路径上每个 DOWN 均需读取 WMS（mAtms/mWindowManager/mRoot）与 IME 窗口状态；
+     * 字段不走缓存时每次均沿父类链 getDeclaredField，monitor 接管全屏事件后该成本
+     * 将放大到全部触摸。找不到仍每次重查，不固定类未加载的瞬时失败。
      */
     private val fieldCache = java.util.concurrent.ConcurrentHashMap<String, Field>()
 

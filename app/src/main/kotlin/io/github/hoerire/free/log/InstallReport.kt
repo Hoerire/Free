@@ -60,7 +60,7 @@ internal object InstallReport {
      * 记下一次失败：失败不受「诊断模式」开关影响，始终输出。
      *
      * 本地日志导出只展示单行文本，所以这里把异常类型与信息直接拼进这一行，
-     * 看到就能知道是哪一项、为什么失败。
+     * 便于直接定位失败项与原因。
      */
     fun fail(name: String, error: Throwable?) {
         if (recording) failures += Failure(name)
@@ -77,7 +77,7 @@ internal object InstallReport {
      * 输出自上次汇总以来的安装结果。
      *
      * 诊断模式打开时成功项已经逐条打过，这里只清空计数，不重复刷屏。
-     * 失败项的异常已在 [fail] 里单独输出，汇总行只补项目名，方便一眼看全。
+     * 失败项的异常已在 [fail] 里单独输出，汇总行只补项目名，便于整体查看。
      */
     fun flush() {
         val count = installed.getAndSet(0)

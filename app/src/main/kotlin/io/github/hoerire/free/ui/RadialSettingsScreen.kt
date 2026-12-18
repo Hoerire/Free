@@ -29,8 +29,11 @@ import io.github.hoerire.free.ui.component.FreeIcons
 /**
  * 底角手势的二级页面。
  *
- * 只放「怎么呼出、呼出后怎么用」：触发位置、保持挂起、应用入口、触发范围与各页入口。
+ * 整页共 11 项：启用交互、保持挂起、底角应用、隐藏更多、触发位置、触发范围、命中范围、
+ * 外观细节入口，以及横屏模式/游戏模式/屏蔽键盘三项暂停开关。
  * 尺寸、时长和背景参数集中于「外观细节」页，「选中特效」也由该页进入，避免入口重复。
+ * 三项暂停开关走共享手势环境闸门，同时对返回手势、桌面手势与桌面「更多」面板生效，
+ * 不受「启用交互」约束。
  *
  * 拖动触发范围的滑条时，通过 [CornerRangePreview] 叠加显示当前取值，只在拖动期间存在；
  * 拖动命中范围的滑条时改为发广播，让模块把真实菜单浮层拉出来做预览（见 [RadialPreviewBroadcaster]）。
@@ -53,13 +56,13 @@ internal fun RadialSettingsScreen(
     onNavigateToRadialSize: () -> Unit,
 ) {
     val enabled = state.settingsEditable && state.settings.enabled
-    // 「启用交互」关掉时整页其余项一起灰掉：参数都还在，重新打开就能继续调。
+    // 「启用交互」关闭时底角菜单相关项置灰（参数保留）；暂停开关走共享闸门，只跟 enabled。
     val rowEnabled = enabled && state.settings.radialInteractionEnabled
     var cornerRangePreviewDp by remember { mutableStateOf<Int?>(null) }
-    // 命中范围的预览不走页面内叠图，而是让 system_server 把真实菜单浮层拉出来。
+    // 命中范围的预览不经页面内叠图，改由 system_server 拉出真实菜单浮层。
     val context = LocalContext.current
     val previewBroadcaster = remember(context) { RadialPreviewBroadcaster(context) }
-    // 拖动中离开页面/返回时补一条 END：否则浮层要等 5 秒超时才收起。
+    // 拖动中离开页面或返回时补发一条 END：否则浮层需等 5 秒超时才收起。
     DisposableEffect(previewBroadcaster) {
         onDispose { previewBroadcaster.end() }
     }
@@ -84,18 +87,18 @@ internal fun RadialSettingsScreen(
             stringResource(R.string.corner_trigger_side_right),
         )
 
-    // 预览层必须叠在页面之上：作为同级的普通子项参与布局时，
-    // 拖动滑条让预览出现/消失会把整页顶一下，表现为「突然往下跑」。
+    // 预览层必须叠在页面之上：作为同级普通子项参与布局时，
+    // 拖动滑条使预览出现或消失会推动整页，表现为「整页突然下移」。
     Box(modifier = Modifier.fillMaxSize()) {
     SettingsPage(
         title = stringResource(R.string.radial_settings_title),
         onBack = onBack,
         showBack = false,
     ) {
-        // 整页只有一个卡片：九项都是同一层级的开关或入口，再分四段会让页面被标题切成碎片。
+        // 整页只有一个卡片：十一项都是同一层级的开关或入口，再分四段会让页面被标题切成碎片。
         item(key = "radialSettings") {
             SettingsGroup(modifier = Modifier.fillMaxWidth()) {
-                // 总开关放在最上面：不想要菜单的直接关掉即可，下面的配置全部保留。
+                // 总开关置于最上方：不需要菜单时直接关闭，下方配置全部保留。
                 SwitchPreference(
                     checked = state.settings.radialInteractionEnabled,
                     onCheckedChange = onRadialInteractionEnabledChange,
@@ -155,7 +158,7 @@ internal fun RadialSettingsScreen(
                     onPreviewChange = { cornerRangePreviewDp = it },
                     onCommit = onCornerTriggerRangeChange,
                 )
-                // 命中范围是判定参数，与触发范围是同一类：两者一起决定"能不能碰到、碰到了算不算"。
+                // 命中范围是判定参数，与触发范围同类：两者共同决定「能否命中、命中是否生效」。
                 RemoteDpSliderPreference(
                     icon = FreeIcons.Adjust,
                     confirmedValue = state.settings.radialHitRangeDp,
@@ -186,29 +189,31 @@ internal fun RadialSettingsScreen(
                     enabled = rowEnabled,
                     startAction = { PreferenceIcon(FreeIcons.CenterFocusStrong, rowEnabled) },
                 )
+                // 三项暂停走共享手势环境闸门（返回手势/桌面手势/「更多」面板同样受控），
+                // 不受「启用交互」约束，因此只随模块总开关与可编辑状态置灰。
                 SwitchPreference(
                     checked = state.settings.pauseInLandscape,
                     onCheckedChange = onPauseInLandscapeChange,
                     title = stringResource(R.string.pause_in_landscape_title),
                     summary = stringResource(R.string.pause_in_landscape_summary),
-                    enabled = rowEnabled,
-                    startAction = { PreferenceIcon(FreeIcons.ScreenRotation, rowEnabled) },
+                    enabled = enabled,
+                    startAction = { PreferenceIcon(FreeIcons.ScreenRotation, enabled) },
                 )
                 SwitchPreference(
                     checked = state.settings.pauseInGameMode,
                     onCheckedChange = onPauseInGameModeChange,
                     title = stringResource(R.string.pause_in_game_mode_title),
                     summary = stringResource(R.string.pause_in_game_mode_summary),
-                    enabled = rowEnabled,
-                    startAction = { PreferenceIcon(FreeIcons.SportsEsports, rowEnabled) },
+                    enabled = enabled,
+                    startAction = { PreferenceIcon(FreeIcons.SportsEsports, enabled) },
                 )
                 SwitchPreference(
                     checked = state.settings.pauseInKeyboard,
                     onCheckedChange = onPauseInKeyboardChange,
                     title = stringResource(R.string.pause_in_keyboard_title),
                     summary = stringResource(R.string.pause_in_keyboard_summary),
-                    enabled = rowEnabled,
-                    startAction = { PreferenceIcon(FreeIcons.Keyboard, rowEnabled) },
+                    enabled = enabled,
+                    startAction = { PreferenceIcon(FreeIcons.Keyboard, enabled) },
                 )
             }
         }
@@ -228,7 +233,7 @@ internal fun RadialSettingsScreen(
  *
  * 接收方是 system_server 里的浮层协调器（见 ColorOsFreeformCoordinator 的预览接收器），
  * 它按 action 过滤并按发起方 uid 校验。定向包名不能写模块自己的包名：系统进程注册的
- * 动态接收器属于 "android" 包，定向到 io.github.hoerire.free 的广播会被包过滤丢掉。
+ * 定向到 io.github.hoerire.free 的广播会被包过滤丢弃。
  * 因此这里发不带包名的广播，并开启身份共享让接收侧能拿到 uid。
  */
 private class RadialPreviewBroadcaster(
@@ -269,5 +274,5 @@ private class RadialPreviewBroadcaster(
     }
 }
 
-/** 拖动预览广播的最小间隔：约 60ms，肉眼连续、又不至于每帧一条广播。 */
+/** 拖动预览广播的最小间隔：约 60ms，视觉上连续，又不至于每帧一条广播。 */
 private const val RADIAL_PREVIEW_BROADCAST_INTERVAL_MS = 60L

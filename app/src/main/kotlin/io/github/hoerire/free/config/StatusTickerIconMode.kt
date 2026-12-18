@@ -1,7 +1,7 @@
 package io.github.hoerire.free.config
 
 /**
- * 滚动通知左侧图标怎么来。
+ * 滚动通知左侧图标的来源。
  *
  * 存储值属于已发布配置格式，不要改作其他含义：
  * 1. [FollowSystem]（0）：用通知自带的小图标（默认）；

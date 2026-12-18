@@ -47,11 +47,11 @@ internal fun PackageListScreen(
     emptyTitle: String,
     emptySummary: String,
     subtitle: String? = null,
-    /** 额外功能门禁（例如自动贴边在 ColorOS 15 不可用）：与 settingsEditable 取与。 */
+    /** 额外功能门禁（例如自动贴边在 ColorOS 15 不可用）：与 settingsEditable 及模块总开关取与。 */
     featureEnabled: Boolean = true,
 ) {
     val blacklist = packages
-    val enabled = state.settingsEditable && featureEnabled
+    val enabled = state.settingsEditable && state.settings.enabled && featureEnabled
     val byPackage = remember(apps) {
         apps.filter { it.pinned is PinnedTarget.App }.associateBy { it.pkg }
     }
@@ -163,11 +163,11 @@ internal fun PackagePickerScreen(
     packages: List<String>,
     onChange: (List<String>) -> Unit,
     title: String,
-    /** 额外功能门禁（例如自动贴边在 ColorOS 15 不可用）：与 settingsEditable 取与。 */
+    /** 额外功能门禁（例如自动贴边在 ColorOS 15 不可用）：与 settingsEditable 及模块总开关取与。 */
     featureEnabled: Boolean = true,
 ) {
     val blacklist = packages
-    val enabled = state.settingsEditable && featureEnabled
+    val enabled = state.settingsEditable && state.settings.enabled && featureEnabled
     var query by remember { mutableStateOf("") }
     val appEntries = remember(apps) { apps.filter { it.pinned is PinnedTarget.App } }
     val candidates =
@@ -197,7 +197,7 @@ internal fun PackagePickerScreen(
         item(key = "list") {
             SettingsGroup(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
                 if (appsLoading) {
-                    // 首次扫描要给数百个应用重建图标，先给出正在加载的行，避免列表看起来没反应。
+                    // 首次扫描需为数百个应用重建图标；先给出正在加载的行，避免列表表现为无响应。
                     BasicComponent(
                         title = stringResource(R.string.available_apps_loading),
                         enabled = false,

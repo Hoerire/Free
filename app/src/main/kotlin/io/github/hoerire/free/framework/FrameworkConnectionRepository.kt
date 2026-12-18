@@ -42,13 +42,24 @@ private const val TAG = ModuleLog.TAG
 private const val QUEUE_THREAD_NAME = "Free-Service"
 private const val METADATA_LIMIT = 80
 
-/** 设置快照要推给哪些进程；目标没在跑时由它启动后自己来取。 */
+/** 设置快照推送的静态兜底目标；拿不到框架作用域信息时仍覆盖全部已知作用域包。 */
 private val SNAPSHOT_TARGETS = listOf(
     KnownPackages.ANDROID,
     KnownPackages.LAUNCHER,
+    KnownPackages.LAUNCHER3,
+    KnownPackages.OPLUS_LAUNCHER,
+    KnownPackages.OPLUS_OHOME,
     KnownPackages.SYSTEM_UI,
     KnownPackages.SIDEBAR,
+    KnownPackages.ZOOM_SETTINGS,
     KnownPackages.MEDIA_PROVIDER,
+    KnownPackages.MEDIA_PROVIDER_LEGACY,
+)
+
+/** 框架作用域里的伪条目（不是真实包名），不能作为广播目标。 */
+private val PSEUDO_SCOPE_TARGETS = setOf(
+    KnownPackages.SYSTEM,
+    KnownPackages.SYSTEM_SERVER,
 )
 
 /** 身份语义的集合：服务句柄只能按引用比较，不能走 equals。 */
@@ -485,12 +496,30 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
         payload.putBoolean(ModulePreferences.EXTRA_PINS_SAVED, settings.pinsSaved)
         payload.putBoolean(ModulePreferences.EXTRA_MODULE_ENABLED, settings.enabled)
         val action = ModulePreferences.ACTION_PINNED_TARGETS_CHANGED
-        for (target in SNAPSHOT_TARGETS) {
+        for (target in snapshotTargets()) {
             val intent = Intent(action).setPackage(target).putExtras(payload)
             try {
                 appContext.sendBroadcast(intent, null, options)
             } catch (ignored: RuntimeException) {
                 // 目标进程不在，它下次启动会主动来取整份快照。
+            }
+        }
+    }
+
+    /**
+     * 本次推送要覆盖的包名集合：静态兜底 + 框架回报的完整作用域 + 当前已加载模块的运行进程。
+     *
+     * 用户后加的作用域、自由浮窗设置宿主与旧版 MediaProvider 都要覆盖，否则这些进程改完设置需重启才生效。
+     */
+    private fun snapshotTargets(): Set<String> {
+        val state = published.value
+        return linkedSetOf<String>().apply {
+            addAll(SNAPSHOT_TARGETS)
+            state.moduleScopes.forEach { pkg ->
+                if (pkg.isNotBlank() && pkg !in PSEUDO_SCOPE_TARGETS) add(pkg)
+            }
+            state.runningScopePackages.forEach { pkg ->
+                if (pkg.isNotBlank() && pkg !in PSEUDO_SCOPE_TARGETS) add(pkg)
             }
         }
     }
@@ -695,7 +724,7 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
     )
 
     private fun publish(state: FrameworkConnectionState) {
-        // 非 ColorOS 时所有设置项和写入门禁统一锁死；每个发布出口都按实际系统校正一次，
+        // 非 ColorOS 时所有设置项与写入门禁统一锁定；每个发布出口均按实际系统校正一次，
         // 避免初始态 / 断开重置 / 回执校正的 copy 漏带 systemSupported。
         val supported = ColorOsPlatform.isColorOs
         published.value =

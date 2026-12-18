@@ -27,7 +27,7 @@ internal fun GestureScreen(
     onLongPressMuteChange: (Boolean) -> Unit,
     onOutsideTapCloseModeChange: (OutsideTapCloseMode) -> Unit,
 ) {
-    // 灵动小窗总闸关掉时整页灰掉：这些项都只在小窗链路上生效。
+    // 灵动小窗总开关关闭时整页置灰：这些项只在小窗链路上生效。
     val enabled = state.settingsEditable && state.settings.enabled && state.settings.zoomInteractionEnabled
     val outsideTapModes = OutsideTapCloseMode.entries
     val outsideTapItems =

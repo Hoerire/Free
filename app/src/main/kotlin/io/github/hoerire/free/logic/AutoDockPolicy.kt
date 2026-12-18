@@ -68,13 +68,13 @@ internal object AutoDockPolicy {
             !isTransientForeground(newForegroundPackage)
 
     /**
-     * 名单应用被暂停时，保活守卫是否要在浮标建好之前就接管这次暂停。
+     * 名单应用被暂停时，保活守卫是否在浮标建好之前接管这次暂停。
      *
      * 切到别的应用时，系统先暂停旧应用、再恢复新应用；而自动贴边的判定入口是
-     * 「新应用已恢复」，挂起标记因此总是比暂停晚一步（真机日志：抖音 onPause
+     * 「新应用已恢复」，挂起标记因此总是晚于暂停（真机日志：抖音 onPause
      * 已下发约 13ms 后新应用才 resume）。回桌面时顺序不同，所以回桌面能挂机、
      * 应用间切换不能。暂停这一刻能拿到的可靠信号是 userLeaving：为 true 表示
-     * 用户离开了这个应用（切走/回桌面），为 false 多是应用内跳转，不能拦。
+     * 用户离开了这个应用（切走/回桌面），为 false 多为应用内跳转，不得拦截。
      */
     fun shouldKeepAliveOnPause(
         keepAliveEffective: Boolean,

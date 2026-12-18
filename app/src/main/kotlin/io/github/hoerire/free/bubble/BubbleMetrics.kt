@@ -5,8 +5,8 @@ import io.github.hoerire.free.config.ModulePreferences
 /**
  * 气泡的几何基准与外观读取口。
  *
- * 视觉层（气泡、展开层、内容卡）只认这个接口，不认 Settings 快照、不认偏好键。
- * 这样外观参数只有一处来源，hook 换配置通道时视觉层不需要改。
+ * 视觉层（气泡、展开层、内容卡）只依赖该接口，不直接读取 Settings 快照与偏好键。
+ * 外观参数因此只有单一来源；hook 更换配置通道时，视觉层无需改动。
  */
 internal interface BubbleVisualConfig {
     /** 横向位置（屏幕宽度百分比，0–100）。 */
@@ -18,7 +18,7 @@ internal interface BubbleVisualConfig {
     /** -1 左贴边，0 不贴边，1 右贴边。 */
     fun dockEdge(landscape: Boolean): Int
 
-    /** 整颗气泡缩放（60–140，100 为 92dp 原尺寸）。 */
+    /** 气泡整体缩放（60–140，100 为 92dp 原尺寸）。 */
     fun bubbleSizePercent(): Int
 
     /** 通知图标半径（60–150，100 为 20dp）。 */
@@ -34,11 +34,11 @@ internal interface BubbleVisualConfig {
 /**
  * 展开列表的外观：直接取自当前气泡设置。
  *
- * 展开后的每一颗与屏幕上的气泡用同一套比例绘制——用户改了气泡大小 / 图标大小 /
- * 角标大小或动效常驻，展开列表跟着变。
+ * 展开后的每个气泡与屏幕上的气泡使用同一套比例绘制：用户修改气泡大小 / 图标大小 /
+ * 角标大小或动效常驻时，展开列表随之变化。
  */
 internal data class BubbleStackAppearance(
-    /** 整颗气泡缩放（0.6–1.4）。 */
+    /** 气泡整体缩放（0.6–1.4）。 */
     val bubbleScale: Float,
     /** 通知图标缩放（0.6–1.5）。 */
     val iconScale: Float,

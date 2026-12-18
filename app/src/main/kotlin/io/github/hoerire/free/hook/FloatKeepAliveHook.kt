@@ -47,6 +47,8 @@ internal class FloatKeepAliveHook(
 
     /** 浮标任务 -> ActivityRecord，旋转时按它主动把可见性收回去。 */
     private val rotationRecords = ConcurrentHashMap<Int, WeakReference<Any>>()
+    private val rotationEndRunnables = ConcurrentHashMap.newKeySet<Runnable>()
+    private val unlockEndRunnables = ConcurrentHashMap.newKeySet<Runnable>()
     private val rotationLogged = ConcurrentHashMap<String, Boolean>()
     private val handler = Handler(Looper.getMainLooper())
     private val releasedTasks = ConcurrentHashMap<String, Boolean>()
@@ -55,7 +57,7 @@ internal class FloatKeepAliveHook(
      * 最近「用户点开浮标」的任务号 → 时刻。
      *
      * 展开浮标时系统会请求可见性，而这条请求和「浮标里的应用自己起新页面」走的是同一个
-     * setVisibleRequested(true)。不能一律按「非游戏拒绝抬可见」处理：那样展开的那一下会被拒，
+     * setVisibleRequested(true)。不能一律按「非游戏拒绝抬可见」处理：否则展开当次会被拒绝，
      * 窗口停在 always_hidden + 浮标坐标上，屏幕上只剩任务快照（透明、比例不对）。
      * 用户点开浮标的短时间内放行一次。
      */
@@ -104,7 +106,6 @@ internal class FloatKeepAliveHook(
      */
     fun installFullScreenDiagnostics(classLoader: ClassLoader) {
         if (!ColorOsPlatform.isDockingSupported) return
-        if (!configuration.snapshot.floatKeepAliveEffective) return
         val flexibleClass = runCatching { classLoader.loadClass(FLEXIBLE_CONTROLLER_CLASS) }.getOrNull() ?: return
         val seen = ConcurrentHashMap.newKeySet<String>()
         for (method in flexibleClass.declaredMethods) {
@@ -189,7 +190,7 @@ internal class FloatKeepAliveHook(
                         ModuleLog.info("FLOAT_KEEP_ALIVE_UNFLOAT_ALLOW_task" + taskId)
                         hookCall.proceed()
                     } else {
-                        // 非游戏（视频/短剧）：按上游策略拒绝抬成可见，换集就不会弹窗。
+                        // 非游戏（视频/短剧）：按上游策略拒绝抬成可见，换集时不会弹窗。
                         logDenyRaised(hookCall.thisObject)
                         hookCall.proceed(arrayOf<Any?>(false))
                     }
@@ -658,7 +659,7 @@ internal class FloatKeepAliveHook(
                 runCatching { removeFloatWhite(taskId) }
                 hookCall.proceed()
             }
-        // 内部入口：public 的那条只是转手，真正清场走这里。
+        // 内部入口：public 入口仅作转发，实际清场在此执行。
         OemReflection.findMethod(
             floatClass,
             "removeFloatHandleInner",
@@ -715,18 +716,16 @@ internal class FloatKeepAliveHook(
     }
 
     /**
-     * 名单应用回到前台（点图标/任务栏/最近任务，不经浮标）：同样打开可见性放行窗。
+     * 保活浮标应用回到前台（点图标/任务栏/最近任务，不经浮标）：同样打开可见性放行窗。
      *
      * 不打开的话，非游戏策略会拒绝把窗口抬成可见，应用已恢复到前台却只剩黑屏
      * （真机实测：自动贴边后切到别的应用再切回来黑屏）。只对仍在浮标列表里的
-     * 任务放行，正常全屏应用不受影响。
+     * 任务放行，不依赖自动贴边名单（非名单内手动贴边同样生效），正常全屏应用不受影响。
      */
     fun onForeground(record: Any?, packageName: String?) {
         if (!ColorOsPlatform.isDockingSupported) return
         if (record == null || packageName == null) return
-        val snapshot = configuration.snapshot
-        if (!snapshot.floatKeepAliveEffective) return
-        if (packageName !in snapshot.autoDockPackages) return
+        if (!configuration.snapshot.floatKeepAliveEffective) return
         val taskId = taskIdOfRecord(record)
         if (taskId <= 0 || !isFloating(taskId)) return
         foregroundAllowAt[taskId] = SystemClock.uptimeMillis()
@@ -907,22 +906,43 @@ internal class FloatKeepAliveHook(
     private val unlockLogged = ConcurrentHashMap<String, Boolean>()
 
     private fun beginUnlockGuard() {
+        if (!configuration.snapshot.floatKeepAliveEffective) {
+            clearTrackedOnDisabled()
+            return
+        }
         if (!unlockGuard.compareAndSet(false, true)) return
         rehideTracked("unlock")
     }
 
     private fun scheduleUnlockGuardEnd() {
+        if (!configuration.snapshot.floatKeepAliveEffective) {
+            clearTrackedOnDisabled()
+            return
+        }
         UNLOCK_CHECK_DELAYS_MS.forEach { delay ->
-            handler.postDelayed({
-                // 先压回去，再收回守卫，否则这次压回会被自己的钩子改回可见。
-                rehideTracked("unlock" + (delay / 1000))
-                if (delay == UNLOCK_CHECK_DELAYS_MS.last()) unlockGuard.set(false)
-            }, delay)
+            val runnable = object : Runnable {
+                override fun run() {
+                    unlockEndRunnables.remove(this)
+                    if (!configuration.snapshot.floatKeepAliveEffective) {
+                        clearTrackedOnDisabled()
+                        return
+                    }
+                    // 先压回去，再收回守卫，否则这次压回会被自己的钩子改回可见。
+                    rehideTracked("unlock" + (delay / 1000))
+                    if (delay == UNLOCK_CHECK_DELAYS_MS.last()) unlockGuard.set(false)
+                }
+            }
+            unlockEndRunnables.add(runnable)
+            handler.postDelayed(runnable, delay)
         }
     }
 
     /** 仍是浮标、却被按成可见的任务，重新压回不可见，让它回到浮标状态。 */
     private fun rehideTracked(reason: String) {
+        if (!configuration.snapshot.floatKeepAliveEffective) {
+            clearTrackedOnDisabled()
+            return
+        }
         rotationRecords.forEach { (taskId, reference) ->
             val record = reference.get() ?: return@forEach
             if (!isFloating(taskId)) return@forEach
@@ -1057,7 +1077,7 @@ internal class FloatKeepAliveHook(
     /**
      * 对保活中的浮标应用伪装成「亮屏、没进省电」。
      *
-     * 视频类应用在换下一集前普遍会看 `PowerManager.isInteractive()`，息屏就不自动连播，
+     * 视频类应用在切换下一集前普遍会查询 `PowerManager.isInteractive()`，息屏时不自动连播，
      * 于是浮标里的播放停在换集那一刻。这里只对「正在被保活的浮标应用」按调用 uid
      * 返回亮屏，其它进程不受影响。
      */
@@ -1099,7 +1119,7 @@ internal class FloatKeepAliveHook(
      * 不把息屏广播投给正在保活的浮标应用。
      *
      * 视频类应用收到 `ACTION_SCREEN_OFF` 后会把自己标成「熄屏」，当前这集照播，但换下一集时
-     * 就不会自动连播。亮屏时同样的换集就正常，所以判断依据是屏幕状态而不是焦点或进程档位。
+     * 不会自动连播。亮屏时同样的换集即正常，因此判断依据为屏幕状态，而非焦点或进程档位。
      *
      * 做法只在这一条广播上把保活应用的包名加进 `excludedPackages`，其它应用照常收到。
      */
@@ -1172,7 +1192,7 @@ internal class FloatKeepAliveHook(
      * 窗口管理器侧该任务照旧是不可见的（不会在锁屏上显示），这里只改下发给应用的那一个标志：
      * 应用侧 `onWindowVisibilityChanged(true)` / `View.isShown()` 保持可见。
      * 对视频类应用是关键路径：锁屏后播完当前集、准备连播下一集时，窗口被判为
-     * 不可见就不连播；亮屏贴边时（窗口可见）则正常。
+     * 不可见时不连播；亮屏贴边时（窗口可见）则正常。
      */
     private fun installClientVisibleKeepOn(classLoader: ClassLoader) {
         val tokenClass = runCatching { classLoader.loadClass(TOKEN_CLASS) }.getOrNull() ?: return
@@ -1677,6 +1697,10 @@ internal class FloatKeepAliveHook(
     }
 
     private fun beginRotation() {
+        if (!configuration.snapshot.floatKeepAliveEffective) {
+            clearTrackedOnDisabled()
+            return
+        }
         if (!rotationGuard.compareAndSet(false, true)) return
         rotationRecords.forEach { (taskId, reference) ->
             val record = reference.get() ?: return@forEach
@@ -1688,15 +1712,32 @@ internal class FloatKeepAliveHook(
     }
 
     private fun scheduleRotationEnd() {
+        if (!configuration.snapshot.floatKeepAliveEffective) {
+            clearTrackedOnDisabled()
+            return
+        }
         // 原厂旋转过渡可能拖到几秒，单点 800ms 复查会漏，这里多查几次。
         ROTATION_CHECK_DELAYS_MS.forEach { delay ->
-            handler.postDelayed({
-                if (delay >= ROTATION_SETTLE_MS) finishRotation(dropGuard = true) else finishRotation(dropGuard = false)
-            }, delay)
+            val runnable = object : Runnable {
+                override fun run() {
+                    rotationEndRunnables.remove(this)
+                    if (!configuration.snapshot.floatKeepAliveEffective) {
+                        clearTrackedOnDisabled()
+                        return
+                    }
+                    if (delay >= ROTATION_SETTLE_MS) finishRotation(dropGuard = true) else finishRotation(dropGuard = false)
+                }
+            }
+            rotationEndRunnables.add(runnable)
+            handler.postDelayed(runnable, delay)
         }
     }
 
     private fun finishRotation(dropGuard: Boolean) {
+        if (!configuration.snapshot.floatKeepAliveEffective) {
+            clearTrackedOnDisabled()
+            return
+        }
         rotationRecords.forEach { (taskId, reference) ->
             val record = reference.get() ?: return@forEach
             if (!isFloating(taskId)) return@forEach
@@ -1708,6 +1749,17 @@ internal class FloatKeepAliveHook(
             }
         }
         if (dropGuard) rotationGuard.set(false)
+    }
+
+    /** 关闭保活时清空浮标记录并撤掉旋转/解锁挂起回调，避免继续压任务可见性。 */
+    private fun clearTrackedOnDisabled() {
+        rotationRecords.clear()
+        rotationEndRunnables.forEach { handler.removeCallbacks(it) }
+        rotationEndRunnables.clear()
+        unlockEndRunnables.forEach { handler.removeCallbacks(it) }
+        unlockEndRunnables.clear()
+        rotationGuard.set(false)
+        unlockGuard.set(false)
     }
 
     /**
@@ -1807,13 +1859,12 @@ internal class FloatKeepAliveHook(
     private fun shouldKeep(record: Any?, userLeaving: Boolean = false): Boolean {
         if (record == null) return false
         if (!configuration.snapshot.floatKeepAliveEffective) {
-            // 名单应用的暂停却判定保活未生效：可能是设置广播没同步到 system_server
-            // 的快照（界面上已开、这里还是旧值）。节流重读一次再判定。
-            val pkg = packageOfRecord(record)
+            // 暂停却判定保活未生效：可能是设置广播没同步到 system_server
+            // 的快照（界面上已开、这里还是旧值）。只要任务仍在浮标列表里就节流重读一次，
+            // 不依赖自动贴边名单（名单为空或手动贴边同样需要兜底）。
             if (ColorOsPlatform.isDockingSupported &&
                 userLeaving &&
-                pkg != null &&
-                pkg in configuration.snapshot.autoDockPackages
+                isFloating(taskIdOfRecord(record))
             ) {
                 maybeReloadSnapshot()
             }
@@ -1842,7 +1893,7 @@ internal class FloatKeepAliveHook(
             ) {
                 // 应用间切换时暂停比「新应用已恢复」的收窗判定更早，挂起标记还没挂上
                 // （回桌面顺序不同，所以只有应用间切换不挂机）。在暂停这一刻按
-                // 「名单应用 + 用户离开」直接接管，并补挂标记兜住随后的停止/可见性收尾。
+                // 「名单应用 + 用户离开」直接接管，并补挂标记以拦截随后的停止/可见性收尾。
                 PendingAutoDock.arm(pkg!!)
                 pending = true
                 ModuleLog.info("FLOAT_KEEP_ALIVE_AUTO_DOCK_PAUSE_task" + taskId + "_" + pkg)
@@ -2006,7 +2057,7 @@ internal class FloatKeepAliveHook(
         /** 解锁后不把浮标任务转全屏的过渡时长（毫秒）。 */
         const val UNLOCK_SETTLE_MS = 3_000L
 
-        /** 浮标内起新页面后，吃掉「移出浮标」的窗口期（毫秒）。 */
+        /** 浮标内启动新页面后，覆盖「移出浮标」的窗口期（毫秒）。 */
         const val FLOAT_EJECT_WINDOW_MS = 2_500L
 
         /** ColorOS 的游戏识别入口（云端包名表）。 */

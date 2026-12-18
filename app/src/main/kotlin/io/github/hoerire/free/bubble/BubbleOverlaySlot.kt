@@ -7,7 +7,7 @@ package io.github.hoerire.free.bubble
  * 时会异步回调协调器，所以宿主必须能在回调里按身份清掉引用；否则引用会永久指向已经
  * 离开 WindowManager 的旧视图，后续内容卡会一直按「堆叠仍展开」被跳过。
  *
- * 回调只应处理仍属于本槽的视图：被宿主主动收掉（[remove] 已清空）或仍是当前视图时
+ * 回调只应处理仍属于本槽的视图：被宿主主动收回（[remove] 已清空）或仍是当前视图时
  * 接受；若槽位已经换成了更新的视图，旧视图迟到的回调不能再清掉新引用。
  */
 internal class BubbleOverlaySlot<T : Any> {

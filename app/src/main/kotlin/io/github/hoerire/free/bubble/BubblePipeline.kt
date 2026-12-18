@@ -10,7 +10,7 @@ import java.lang.reflect.Method
  * 通知管线的安装器：只负责挂监听、把事件投到主线程。
  *
  * 与队列/窗口分开后，这里可以整段跳过（例如白名单为空时）而不影响其它部分；
- * 出问题也能在一屏内读完。
+ * 出现问题也能在一屏内读完。
  */
 internal class BubblePipeline(
     private val module: XposedModule,
@@ -63,7 +63,7 @@ internal class BubblePipeline(
     }
 
     private fun installRemoved(listenerClass: Class<*>, sink: Sink): Int {
-        // ColorOS 会同时声明多个 onNotificationRemoved 重载；取参数最多的那个（reason 在最后）。
+        // ColorOS 会同时声明多个 onNotificationRemoved 重载；取参数最多的重载（reason 在最后）。
         val method =
             listenerClass.declaredMethods
                 .filter {
@@ -105,7 +105,7 @@ internal class BubblePipeline(
         return 1
     }
 
-    /** 进程晚于通知到达时补扫一次，避免错过开机后已经挂着的通知。 */
+    /** 进程启动晚于通知到达时补扫一次，避免漏掉开机后已存在的通知。 */
     private fun rescan(listener: Any?, sink: Sink) {
         if (listener == null) return
         runCatching {

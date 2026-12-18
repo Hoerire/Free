@@ -94,7 +94,7 @@ internal object ToolLaunchPolicy {
 
     fun isToolContextPackage(packageName: String?): Boolean = packageName == SIDEBAR_PACKAGE
 
-    /** 判断一个 Intent 是否值得交给统一启动层；拿不准的结构返回 false 走原厂回退。 */
+    /** 判断一个 Intent 是否值得交给统一启动层；无法确认的结构返回 false，走原厂回退。 */
     fun shouldCapture(facts: Facts): Boolean {
         val target = facts.effectiveTarget
         if (target == SIDEBAR_PACKAGE || target == MODULE_PACKAGE) return false

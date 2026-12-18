@@ -3,7 +3,7 @@ package io.github.hoerire.free.bubble
 /**
  * 状态栏横向滚动通知的纯数值逻辑：文本宽度、位移推进与轮次收场判定。
  *
- * 这里刻意不碰 `android.graphics.*` 与任何 View，只吃浮点数、吐浮点数，
+ * 这里刻意不涉及 `android.graphics.*` 与任何 View，只做浮点数的输入输出，
  * 这样速度换算和边界夹取可以在 JVM 单测里直接验证；真正的绘制与动画留在
  * `StatusScrollOverlay`。
  *
@@ -53,8 +53,8 @@ internal object HorizontalTickerMotion {
      * 单帧最多推进这么多毫秒。
      *
      * 主线程被拖慢时（通知刷新、状态栏重建、转场），真实帧间隔会突然变成 100ms 以上。
-     * 按真实间隔「补帧」会把积压的位移一次性推过去——那一跳比整体慢一帧刺眼得多，
-     * 所以超过预算的部分直接丢掉。
+     * 按真实间隔「补帧」会一次性补齐积压的位移，视觉跳变更明显；
+     * 因此超过预算的部分直接丢弃。
      */
     const val MAX_STEP_MS = 50L
 
@@ -73,7 +73,7 @@ internal object HorizontalTickerMotion {
         return completedRounds >= displayRounds
     }
 
-    /** 两端渐隐的最大宽度：不超过可视宽度的 1/2，窄屏上也不会整条发虚。 */
+    /** 两端渐隐的最大宽度：不超过可视宽度的 1/2，窄屏上也不会整条变淡。 */
     fun maxEdgeFade(contentWidth: Float, requested: Float): Float {
         if (contentWidth <= 0f || requested <= 0f) return 0f
         return Math.min(requested, contentWidth / 2f)
@@ -82,8 +82,8 @@ internal object HorizontalTickerMotion {
     /**
      * 左端渐隐宽度：文本已经滚出去多少（`-offset`），最多 [maxFade]。
      *
-     * 起点 `offset = 0` 时为 0——第一个字不该一出现就发虚；
-     * 文字向左滚的同时边缘才慢慢浮出来（10dp 在默认速度下约 0.4s 到满），
+     * 起点 `offset = 0` 时为 0：首个字符出现时不应带渐隐；
+     * 文字向左滚动时边缘渐隐才逐步显现（10dp 在默认速度下约 0.4s 达到满宽），
      * 不会出现「刚进场就有一块发白」的突兀感。
      */
     fun leftFadeWidth(offset: Float, contentWidth: Float, maxFade: Float): Float {

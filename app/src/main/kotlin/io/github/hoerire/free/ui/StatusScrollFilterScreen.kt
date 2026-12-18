@@ -39,7 +39,7 @@ import io.github.hoerire.free.ui.component.FreeText
  *
  * 与「面板过滤」共用同一套列表节奏（一个入口行 + 一张名单），但键是气泡白名单那一套
  * （主应用 `包名`、分身 `包名#userId`），所以主应用与分身各占一行、各筛各的：
- * 排除主应用不会连带把同包名的分身也挡掉。
+ * 排除主应用不会连带排除同包名的分身。
  *
  * 过滤发生在 [io.github.hoerire.free.bubble.StatusTickerController] 的入队判定里，
  * 这一页只负责维护名单。
@@ -55,11 +55,11 @@ internal fun StatusScrollFilterScreen(
     onStatusScrollExcludedChange: (List<String>) -> Unit,
 ) {
     val excluded = state.settings.statusScrollExcluded
-    val enabled = state.settingsEditable
+    val enabled = state.settingsEditable && state.settings.enabled
     val appByPackage = remember(apps) { apps.filter { it.pinned is PinnedTarget.App }.associateBy { it.pkg } }
     val cloneByKey = remember(clones) { clones.associateBy(CloneApp::key) }
     val cloneIndexByKey = remember(clones) { cloneIndexes(clones) }
-    // 分身是异步扫出来的，进页就问一次，否则名单里的分身行拿不到名称与图标。
+    // 分身条目由异步扫描得到，进入页面时查询一次；否则名单中的分身行无法取得名称与图标。
     LaunchedEffect(Unit) { onRefreshClones() }
     SettingsPage(title = stringResource(R.string.status_scroll_filter_screen_title), onBack = onBack) {
         item(key = "add") {
@@ -116,7 +116,7 @@ internal fun StatusScrollFilterPickerScreen(
     onStatusScrollExcludedChange: (List<String>) -> Unit,
 ) {
     val excluded = state.settings.statusScrollExcluded
-    val enabled = state.settingsEditable
+    val enabled = state.settingsEditable && state.settings.enabled
     var query by remember { mutableStateOf("") }
     val appEntries = remember(apps) { apps.filter { it.pinned is PinnedTarget.App } }
     val mainCandidates =
@@ -162,7 +162,7 @@ internal fun StatusScrollFilterPickerScreen(
             SettingsGroup(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
                 when {
                     appsLoading ->
-                        // 首次扫描要给数百个应用重建图标，先给一行占位，避免列表看起来没反应。
+                        // 首次扫描需为数百个应用重建图标；先给出占位行，避免列表表现为无响应。
                         BasicComponent(
                             title = stringResource(R.string.available_apps_loading),
                             enabled = false,

@@ -13,15 +13,15 @@ internal data class BubblePayload(
     /**
      * 是否显示右下角的应用角标。
      *
-     * 取到大图头像时才显示（头像 + 应用角标是消息类气泡的常规样子）；
-     * 取不到头像时中心图标本身就是应用图标，再叠一个同样的角标属于重复，且会显得杂乱。
+     * 仅取到大图头像时显示（头像 + 应用角标是消息类气泡的常规形态）；
+     * 取不到头像时中心图标本身就是应用图标，再叠加同样角标属于重复且视觉杂乱。
      */
     val showAppBadge: Boolean = true,
     /**
      * 中心图标是否就是「应用图标」（没取到头像）。
      *
-     * 应用图标位图通常自带一圈留白/白底，直接画会显得又小又方；
-     * 这类图标绘制时需要放大铺满圆形，边角由圆形裁剪切掉。
+     * 应用图标位图通常自带留白/白底，直接绘制会偏小且呈方形；
+     * 这类图标绘制时需放大铺满圆形，边角由圆形裁剪去除。
      */
     val iconIsApp: Boolean = false,
 ) {
@@ -35,7 +35,11 @@ internal data class BubbleItem(
     val contentIntent: PendingIntent?,
     /** 即时建议：点气泡时直接执行，不走通知/启动。 */
     val directAction: (() -> Unit)? = null,
-    /** 即时建议自带的停留秒数；非空时覆盖全局气泡停留设置。 */
+    /**
+     * 保留字段：过去用于让建议自带停留秒数覆盖全局设置。
+     *
+     * 现在三类气泡（通知 / 来电 / 即时建议）统一走「气泡停留」，该值不再被读取。
+     */
     val timeoutOverride: Int? = null,
     /** 建议 id（如 flashlight / clipboard:phone）；普通通知为 null。 */
     val suggestionId: String? = null,
@@ -62,10 +66,10 @@ internal data class BubbleItem(
 }
 
 /**
- * 通知被系统移除时，气泡要不要一起收掉。
+ * 通知被系统移除时，气泡是否一并收回。
  *
- * 只认「用户主动清除」这一类原因；应用自己 cancel 掉一条刚发出的通知（进度、临时提示）
- * 不代表用户看过了，气泡留着。这段策略是纯函数，可单测。
+ * 仅按「用户主动清除」一类原因判定；应用自行 cancel 刚发出的通知（进度、临时提示）
+ * 不代表用户已查看，气泡保留。该策略为纯函数，可单测。
  */
 internal object BubbleRemovalPolicy {
     fun shouldDrop(reason: Int): Boolean =

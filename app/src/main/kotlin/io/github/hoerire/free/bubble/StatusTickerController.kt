@@ -18,7 +18,7 @@ import io.github.libxposed.api.XposedModule
 import io.github.hoerire.free.config.KnownPackages
 
 /**
- * 状态栏滚动：把最新通知的「应用·标题 正文」塞进状态栏时钟的位置滚动一遍。
+ * 状态栏滚动：在状态栏时钟位置滚动显示最新通知的「应用·标题 正文」。
  *
  * 与气泡共用同一条通知管线，但**不共用白名单**：状态栏滚动默认对全部应用生效，
  * 这样即使某个应用没开气泡，也能只看状态栏摘要。不显示图标：文字本身以应用名开头。
@@ -40,7 +40,10 @@ internal class StatusTickerController(
     private val previewGate = PreviewTickerGate()
     private var pending: PendingTicker? = null
 
-    /** 面板展开期间新通知一律不滚；同一轮只记一行日志，避免刷屏。 */
+    /** 上一次生效的图标样式：设置变更时据此判断是否需要即时刷新滚动条图标。 */
+    private var lastIconMode: StatusTickerIconMode? = null
+
+    /** 面板展开期间新通知一律不滚；同一轮只记一行日志，避免逐条输出。 */
     private var panelSkipLogged = false
 
     /** 旧配置为单色图标但系统不满足 ColorOS 17 时，只记一次跳过诊断码。 */
@@ -56,7 +59,7 @@ internal class StatusTickerController(
 
     /**
      * 常驻通知：ONGOING、NO_CLEAR（ColorOS 的"不可清除"）、前台服务三种都算。
-     * 只认 FLAG_ONGOING 会漏掉一大堆前台服务通知——它们照样每秒刷新。
+     * 只识别 FLAG_ONGOING 会遗漏大量前台服务通知——它们同样每秒刷新。
      */
     private fun isPersistent(sbn: StatusBarNotification): Boolean {
         if (sbn.isOngoing) return true
@@ -92,7 +95,7 @@ internal class StatusTickerController(
     private val scanAction = Runnable { scanRoots() }
 
     fun install(classLoader: ClassLoader) {
-        // 面板一展开就停：既避免和面板动画抢帧，也避免收起后旧滚动条压在时钟上。
+        // 面板一展开即停止：既避免与面板动画争用帧，也避免收起后旧滚动条覆盖时钟。
         ShadePanelState.addListener(panelListener)
         runCatching { installFragmentHooks(classLoader) }
             .onFailure { logger("STATUS_TICKER_FRAGMENT_HOOK_FAILED", it) }
@@ -115,7 +118,7 @@ internal class StatusTickerController(
     fun onPosted(sbn: StatusBarNotification, payload: BubblePayload) {
         val config = settings()
         if (!config.statusScrollActive) return
-        // 面板展开时不滚：通知就在用户眼前，收起后也不该凭旧状态冒出一条滚动。
+        // 面板展开时不滚：通知就在用户眼前，收起后也不应依据旧状态再发起滚动。
         if (ShadePanelState.isExpanded) {
             if (!panelSkipLogged) {
                 panelSkipLogged = true
@@ -124,7 +127,7 @@ internal class StatusTickerController(
             return
         }
         val packageName = sbn.packageName ?: return
-        // 过滤列表：表内应用的通知不进滚动。判定放在拼文案之前，过滤掉的连文字都不用拼。
+        // 过滤列表：表内应用的通知不进入滚动。判定置于拼装文案之前，被过滤的通知无需拼装文字。
         val identity = BubbleIdentity(packageName, sbn.userId, sbn.key)
         if (!config.statusScrollAccepts(identity)) {
             logger("STATUS_TICKER_SKIP_EXCLUDED_" + identity.whitelistKey, null)
@@ -146,7 +149,8 @@ internal class StatusTickerController(
                 return
             }
         }
-        val icon = payload.icon
+        // 与状态栏通知图标同源：优先用 SBN 自带的 smallIcon，取不到才退回 payload.icon。
+        val icon = notificationSmallIcon(sbn) ?: payload.icon
         val iconMode = effectiveIconMode(config)
         // 同一条通知的更新不打断；正在滚另一条时排队，让当前这一轮先走完。
         // 音乐切歌是同一 key 的新曲目，也需要排队替换当前一轮。
@@ -162,6 +166,7 @@ internal class StatusTickerController(
                     config.statusScrollSpeed,
                     iconMode,
                     config.statusTickerDwellSeconds,
+                    sbn,
                 )
             runCatching { overlay?.finishCurrentRoundSoon() }
             return
@@ -177,6 +182,7 @@ internal class StatusTickerController(
                     config.statusScrollSpeed,
                     iconMode,
                     config.statusTickerDwellSeconds,
+                    sbn,
                 )
             ensureScanner()
             return
@@ -190,6 +196,7 @@ internal class StatusTickerController(
             config.statusScrollSpeed,
             iconMode,
             config.statusTickerDwellSeconds,
+            sbn,
         )
     }
 
@@ -213,10 +220,20 @@ internal class StatusTickerController(
 
     /** 设置关闭/模块关闭时立刻收回，正显示的那条也一起停。 */
     fun applySettings(config: BubbleSettings) {
+        val iconMode = effectiveIconMode(config)
+        val iconModeChanged = lastIconMode != iconMode
+        lastIconMode = iconMode
         if (!config.statusScrollActive) {
             handler.removeCallbacks(scanAction)
             removeAll()
-        } else if (root == null) {
+            return
+        }
+        if (iconModeChanged) {
+            // 图标样式切换要实时生效：排队项换模式，当前滚动条立即按新样式重出图标。
+            pending = pending?.copy(iconMode = iconMode)
+            runCatching { overlay?.updateIconMode(iconMode) }
+        }
+        if (root == null) {
             ensureScanner()
         }
     }
@@ -230,8 +247,8 @@ internal class StatusTickerController(
     /**
      * 用户已经看过/打开了这条通知：立刻停掉对应的状态栏滚动。
      *
-     * 只认同一个 key；如果当前滚的是别的通知，不动它。key 为 null 时不清任何东西
-     *（调用方拿不到 key 时宁可让它自然结束，也不要误停别人的）。
+     * 只匹配同一个 key；如果当前滚的是别的通知，则不受影响。key 为 null 时不做任何清理
+     *（调用方取不到 key 时允许其自然结束，避免误停其它通知的滚动）。
      */
     fun stopFor(key: String?) {
         if (key == null) return
@@ -304,6 +321,7 @@ internal class StatusTickerController(
         speed: Int,
         iconMode: StatusTickerIconMode,
         dwellSeconds: Int,
+        notification: StatusBarNotification?,
     ) {
         if (ShadePanelState.isExpanded) return
         if (previewGate.blocks(identity)) return
@@ -314,7 +332,7 @@ internal class StatusTickerController(
         runCatching { view.attachTo(host) }
             .onFailure { logger("STATUS_TICKER_ATTACH_FAILED", it) }
         // 应用身份用左侧固定的图标表示；文字只滚标题和正文（见 buildText）。
-        // 图标风格由「通知图标」选项决定：单色复用「单色通知」的取图，但那个开关关着也照用。
+        // 图标风格由「通知图标」选项决定：单色复用「单色通知」的取图，即使该开关关闭也照此取图。
         runCatching {
             view.show(
                 text = text,
@@ -324,6 +342,7 @@ internal class StatusTickerController(
                 iconMode = iconMode,
                 pkg = identity.packageName,
                 dwellSeconds = dwellSeconds,
+                notification = notification,
             )
         }
             .onFailure { logger("STATUS_TICKER_SHOW_FAILED", it) }
@@ -348,12 +367,29 @@ internal class StatusTickerController(
             next.speed,
             next.iconMode,
             next.dwellSeconds,
+            next.notification,
         )
     }
 
     /** 滚动的文字部分：标题 + 正文；重复的会话名由 [StatusTickerText] 去掉。 */
     private fun buildText(payload: BubblePayload): String =
         StatusTickerText.compose(payload.title, payload.body)
+
+    /**
+     * 从 SBN 解析通知自带的 smallIcon（与状态栏 NotificationIconMonoHook 的同名逻辑一致）：
+     * 优先在通知所属包的上下文里加载资源图标，避免宿主主题错配；取不到返回 null。
+     */
+    private fun notificationSmallIcon(sbn: StatusBarNotification): Drawable? =
+        runCatching {
+            val notification = sbn.notification ?: return@runCatching null
+            val icon = notification.smallIcon ?: return@runCatching null
+            val packageName = sbn.packageName?.takeIf { it.isNotEmpty() }
+            val packageContext =
+                packageName?.let { pkg ->
+                    runCatching { context.createPackageContext(pkg, 0) }.getOrNull()
+                } ?: context
+            icon.loadDrawable(packageContext)
+        }.getOrNull()
 
     // ---- 状态栏容器定位 -------------------------------------------------------
 
@@ -378,6 +414,7 @@ internal class StatusTickerController(
                 pendingNow.speed,
                 pendingNow.iconMode,
                 pendingNow.dwellSeconds,
+                pendingNow.notification,
             )
         } else {
             runCatching { overlay?.attachTo(host) }
@@ -562,6 +599,7 @@ internal class StatusTickerController(
         val speed: Int,
         val iconMode: StatusTickerIconMode,
         val dwellSeconds: Int,
+        val notification: StatusBarNotification?,
     ) {
         val key: String? get() = identity.notificationKey
     }

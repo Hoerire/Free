@@ -286,7 +286,7 @@ internal object FavoriteGroupInjector {
         lines.add(ROWS_CACHE_HEADER)
         lines.add(System.currentTimeMillis().toString())
         // 收藏段与最近段分开记：还原时只有收藏段要求一条不差（工具条目缺失会掉图标），
-        // 最近段允许个别条目缺失（应用卸载后 alias 就造不出来了）。
+        // 最近段允许个别条目缺失（应用卸载后 alias 无法再构造）。
         var section = "F"
         for (item in rows) {
             if (isTitleRow(item, panel)) {
@@ -552,7 +552,7 @@ internal object FavoriteGroupInjector {
      */
     private fun restoredRowsFor(panel: PanelAutoMapResult): List<Any?>? {
         val rows = restored ?: return null
-        // 每次都给一份新列表：apply 的兜底路径会把 cleaned 直接塞进 adapter 字段，
+        // 每次都给一份新列表：apply 的兜底路径会将 cleaned 直接写入 adapter 字段，
         // 若与常驻的 restored 共用同一个对象，适配器后续的增删会污染缓存。
         val visible = ArrayList(dropHidden(rows, panel))
         prepared = visible

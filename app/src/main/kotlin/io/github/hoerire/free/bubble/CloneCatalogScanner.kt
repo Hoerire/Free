@@ -11,8 +11,8 @@ import androidx.core.graphics.drawable.toBitmap
  * 分身扫描：只在持有 MANAGE_USERS 的进程里跑。
  *
  * SystemUI 以系统 uid 运行并持有 `MANAGE_USERS`，所以扫描直接放在气泡子系统自己的进程里，
- * 不依赖 system_server 侧的实现——装完模块重启一次 SystemUI 就能拿到画像。
- * 扫描放后台线程，图标压到 72px，结果上限 64 条。
+ * 不依赖 system_server 侧的实现——安装模块后重启一次 SystemUI 即可取得画像。
+ * 扫描在后台线程执行；图标压缩到 72px；结果上限 64 条。
  */
 internal class CloneCatalogScanner(
     private val context: Context,
@@ -56,7 +56,7 @@ internal class CloneCatalogScanner(
     /**
      * `UserManager.getUsers()` 是隐藏 API；SystemUI 属于系统应用，隐藏 API 限制不生效。
      *
-     * 返回元素类型随 ROM 而异：AOSP 为 `UserHandle`，ColorOS 为 `UserInfo`。两种都接，
+     * 返回元素类型随 ROM 而异：AOSP 为 `UserHandle`，ColorOS 为 `UserInfo`。两种都支持，
      * 因为把后者强转成前者会抛 `ClassCastException`。
      */
     private fun usersOf(userManager: UserManager): List<Pair<Int, UserHandle>> {

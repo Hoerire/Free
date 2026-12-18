@@ -469,7 +469,7 @@ internal class ColorOsSidebarClient(
 
     /** 已确认显示：保留绑定与监听，等面板关闭再统一收尾。 */
     private fun handOff(attempt: Attempt) {
-        // 窗口活着就保持服务绑定，否则原生常驻端一 stopService，UIService 就没了。
+        // 窗口存活即保持服务绑定，否则原生常驻端执行 stopService 后 UIService 会停止。
         attempt.committed = true
         // 原生面板确认显示：持久记录当前设备/侧栏指纹，后续不再回退自绘面板。
         nativeAvailability.confirm(sidebarStamp())
@@ -521,7 +521,7 @@ internal class ColorOsSidebarClient(
         try {
             block()
         } catch (caught: ReflectiveOperationException) {
-            // 反射目标抛 Error 说明 system_server 自身出了问题，必须原样上抛，不能吞掉。
+            // 反射目标抛出 Error 说明 system_server 自身异常，必须原样上抛，不得捕获后丢弃。
             val cause = (caught as? InvocationTargetException)?.cause
             if (cause is Error) throw cause
             onTransportFault(attempt, caught)
@@ -826,7 +826,7 @@ internal class ColorOsSidebarClient(
         const val EDGE_PANEL_TOGGLE = ColorOsSystemSettings.EDGE_PANEL_TOGGLE
         const val FAILURE_LOG_INTERVAL_MS = 5_000L
         const val CONFIRMED_MAX_ATTEMPTS = 5
-        /** :ui 被系统杀掉后多久重绑常驻连接（越短，用户撞上冷启动的概率越小）。 */
+        /** :ui 被系统杀掉后多久重绑常驻连接（越短，用户遇到冷启动的概率越低）。 */
         const val KEEPALIVE_REBIND_MS = 300L
         /** 常驻绑定起不来时的重试间隔（用户不在前台、总开关关着等）。 */
         const val KEEPALIVE_RETRY_MS = 30_000L

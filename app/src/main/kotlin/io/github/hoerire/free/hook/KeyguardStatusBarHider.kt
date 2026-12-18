@@ -10,15 +10,15 @@ import java.util.Collections
 import java.util.WeakHashMap
 
 /**
- * 隐藏状态：锁屏页面下隐藏整条状态栏。
+ * 锁屏页隐藏整条状态栏。
  *
- * 锁屏顶部那条是 `KeyguardStatusBarView`（id=keyguard_header），它**只存在于锁屏**；
- * 普通应用界面上的状态栏是另一个 `PhoneStatusBarView`，这里完全不碰。
- * 所以不需要判断「现在是不是锁屏」——隐藏这个类本身即可。
+ * 锁屏顶部状态栏为 `KeyguardStatusBarView`（id=keyguard_header），**仅存在于锁屏**；
+ * 普通应用界面的状态栏是另一个 `PhoneStatusBarView`，此处不作处理。
+ * 因此无需判断「当前是否锁屏」，隐藏该类本身即可。
  *
- * 静态设 INVISIBLE 会被系统覆盖：钥匙屏每次状态更新都会给它 `setVisibility(0)`。
- * 因此这里拦截 `View.setVisibility`：命中这个类时，开启期间一律按 INVISIBLE 放行。
- * 关闭时把实例恢复成 VISIBLE，之后的调用就不再改写。
+ * 静态设置 INVISIBLE 会被系统覆盖：锁屏每次状态更新都会调用 `setVisibility(0)`。
+ * 因此此处拦截 `View.setVisibility`：命中该类时，开启期间一律按 INVISIBLE 放行。
+ * 关闭时将实例恢复为 VISIBLE，其后的调用不再改写。
  */
 internal class KeyguardStatusBarHider(
     private val module: XposedModule,

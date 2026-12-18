@@ -13,10 +13,10 @@ import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.component.FreeIcons
 
 /**
- * 外观参数页：图标大小、菜单大小、背景遮罩、展开/收回时长，以及「选中特效」入口。
+ * 外观细节页：图标大小、菜单大小、背景遮罩、展开/收回时长五条滑杆，以及「选中特效」入口。
  *
- * 命中范围属于判定参数，放在一级页与「触发范围」相邻，不在这里。
- * 本页只有滑条与开关，没有叠加预览：数值直接提交，行内说明写清单位即可。
+ * 命中范围属于判定参数，放在上一级「底角手势」页与「触发范围」相邻，不在这里。
+ * 本页只有滑条与下级页入口，没有叠加预览：数值直接提交，行内说明写清单位即可。
  */
 @Composable
 internal fun RadialSizeScreen(

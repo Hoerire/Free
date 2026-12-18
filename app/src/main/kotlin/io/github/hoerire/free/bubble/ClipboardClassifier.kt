@@ -9,7 +9,7 @@ import kotlin.math.abs
  * 注入在 SystemUI 的进程（负责弹气泡）与 system_server 的剪贴板钩子共用这一份实现。
  * system_server 侧是 Android 10 以上唯一可靠的剪贴板来源——剪贴板读取受焦点限制。
  * 分类只有一处实现，两条来路结论一致；
- * 钩子也只会转发可执行的那一小段文本，而不是整段剪贴板。
+ * 钩子也只转发可执行的那部分文本，而不是整段剪贴板。
  */
 internal object ClipboardClassifier {
     const val KIND_PHONE = 1
@@ -68,7 +68,7 @@ internal object ClipboardClassifier {
     /**
      * 剪贴板里可以参与分类的文本。
      *
-     * 多数应用把一次复制的内容塞进一个条目；有些应用（多段选中后批量复制）
+     * 多数应用把一次复制的内容放入一个条目；有些应用（多段选中后批量复制）
      * 会给出多个条目。全部条目都要参与分类，否则同样会漏掉第二条链接。
      * system_server 钩子与 SystemUI 侧监听共用这一份实现。
      */
@@ -118,7 +118,7 @@ internal object ClipboardClassifier {
      *
      * 系统自身的 App Link 只能覆盖「在 manifest 里声明过域名」的应用；大量国内应用把
      * 分享短链放在自己的短域名上，或者声明了域名却没通过验证，解析出来就只剩浏览器。
-     * 这里补一层常见域名，宁可映射多也不要让链接落到浏览器。
+     * 这里补一层常见域名，优先避免链接落到浏览器。
      * 命中后仍会用 PackageManager 校验该应用确实能处理这个链接，包没装或解析不到时自动退回。
      */
     private val HOST_APPS: Map<String, String> = linkedMapOf(
@@ -368,7 +368,7 @@ internal object ClipboardClassifier {
     /**
      * 文本里所有可执行条目，按优先级排序且不重复。
      * 例如一张地点卡片会同时给出地址、电话与分享链接，
-     * 每一条都应各自成为一颗气泡。
+     * 每一条都应各自成为一条气泡。
      */
     fun classifyAll(text: String?): List<Result> {
         val results = mutableListOf<Result>()
@@ -766,7 +766,7 @@ internal object ClipboardClassifier {
     private fun searchQuery(text: String?): String? {
         if (text == null) return null
         val normalized = SEARCH_WHITESPACE.replace(text, " ").trim()
-        // 单字也允许搜（用户明确要求）：只挡空串与超长。
+        // 单字也允许搜（用户明确要求）：只过滤空串与超长。
         if (normalized.isEmpty() || normalized.length > SEARCH_MAX_CHARS) return null
         if (!SEARCHABLE.containsMatchIn(normalized)) return null
         // 超长、无空格、非中文的单个 token 更像密码/密钥/哈希，不做搜索建议。

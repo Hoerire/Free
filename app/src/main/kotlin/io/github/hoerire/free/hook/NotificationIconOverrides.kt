@@ -17,7 +17,7 @@ import io.github.hoerire.free.logic.NotificationIconPackages
  * - 一加社区：原生图标是"红底 + 白色数字 1"，抠图后只剩一个数字，认不出是哪个应用，
  *   改画 OnePlus 的「1+」标记；
  * - CC 加速器：通知图标就是桌面图标（深色底 + 青色 CC 旋涡 + 发光 + "永久免费"文字），
- *   区域生长会顺着发光把主图案吃掉，只剩文字碎片，改画「CC」两个环；
+ *   区域生长会沿发光区域覆盖主图案，仅余文字碎片，因此改画「CC」两个环；
  * - 软件更新：图标的取图结果在各机型上不一致（有的机型只剩一团像素，认不出是更新），
  *   直接画「17」两个数字，一眼能认出是系统更新通知。
  * - 京东：推送小图标各版本不统一，统一用 Joy 狗 +「京东」的线稿字形（描摹）。
@@ -43,7 +43,7 @@ import io.github.hoerire.free.logic.NotificationIconPackages
 internal object NotificationIconOverrides {
     private val SMS_PACKAGES: Set<String> = NotificationIconPackages.SMS_PACKAGES
 
-    /** 一加社区：老版本包名是 com.oneplus.community，一并兜住。 */
+    /** 一加社区：旧版本包名为 com.oneplus.community，一并覆盖。 */
     private val ONEPLUS_COMMUNITY_PACKAGES: Set<String> =
         NotificationIconPackages.ONEPLUS_COMMUNITY_PACKAGES
 
@@ -158,7 +158,7 @@ internal object NotificationIconOverrides {
                     "10.9,14.38 11.45,14.7 11.64,15.1 11,15.12 10.94,15.8 10.7,15.92 10.46,15.6 " +
                     "10.75,15.7 10.8,15.16|12.57,14.7 13,14.36 13.43,14.7|12.53,15 13.4,14.86 13.44,15.7 " +
                     "12.6,15.75 ",
-            // 闲鱼（com.taobao.idlefish）：只画单色通知图标下半部分的那条鱼（吉祥物本体）。
+            // 闲鱼（com.taobao.idlefish）：仅绘制单色通知图标下半部分的鱼形（吉祥物本体）。
             // 上方「闲鱼」两个字整段丢弃：源图里字（y 66..112）和鱼（y 104..239）是两个互不
             // 连通的墨迹块（y=102..103 是整条空行），按连通块只取鱼那一块，字和鱼从不相连。
             // 来源：/data/oplus/uxicons/com.taobao.idlefish/monochrome.png（240×240 调色板 PNG），
@@ -193,8 +193,8 @@ internal object NotificationIconOverrides {
             // → 填掉半透明区的针孔 → 0.5 等值线 marching squares → RDP(1.2px) 抽稀 → 居中缩放到 24 网格
             // （bbox 1.79..22.21 × 1.00..23.00，20.42 × 22.00 格，宽高比 0.928，最长边 22 格；
             // 与源掩码 IoU ≈ 0.99）。
-            // 1 条闭合环、109 点。R 的「孔」（上半圈内部那块叶形）不是独立闭环：logo 的斜切口从左上切穿
-            // 左柱、一路通到那块叶形，所以它在字形里是外轮廓上的深凹口，靠轮廓本身留白，EVEN_ODD 没有
+            // 1 条闭合环、109 点。R 的「孔」（上半圈内部的叶形区域）不是独立闭环：logo 的斜切口从左上切穿
+            // 左柱、一路通到该叶形区域，因此它在字形中属于外轮廓上的深凹口，依靠轮廓本身留白，EVEN_ODD 没有
             // 第二个环可挖；斜切口两端那两个尖角也原样保留，不要「修好」成完整字母。透明底、随 tint 上色。
             //
             // 与其它描摹字形一致：每段字符串末尾保留空格，| 前后不能粘连。
@@ -223,7 +223,7 @@ internal object NotificationIconOverrides {
     private val BAIDU_NETDISK_PACKAGES: Set<String> =
         setOf(NotificationIconPackages.BAIDU_NETDISK_PACKAGE)
 
-    /** 软件更新 / 系统升级：不同机型包名不同，三个都兜住（channel/tag 里带 ota 的也算）。 */
+    /** 软件更新 / 系统升级：不同机型包名不同，三个均覆盖（channel/tag 中带 ota 的亦计入）。 */
     private val SOFTWARE_UPDATE_PACKAGES: Set<String> =
         NotificationIconPackages.SOFTWARE_UPDATE_PACKAGES
 
@@ -253,7 +253,7 @@ internal object NotificationIconOverrides {
      * 1. 量图：从应用的 APK 里解出 launcher 图（mipmap 里的 png / webp 都行），
      *    量出各图元的外接框，再除以 `图标边长 / 24` 换成 24×24 网格坐标；
      * 2. 画字形：用 `Path` 的圆 / 圆角矩 / 二次贝塞尔拼，单色剪影，颜色只能靠挖空
-     *    （`Path.Op.DIFFERENCE`）表达；坐标系 **y 向下**，别把半圆裁反；
+     *    （`Path.Op.DIFFERENCE`）表达；坐标系 **y 向下**，注意勿将半圆裁反；
      * 3. 登记：在下面加 `包名集合 to ::字形函数`，对象里加一个 `xxxPath` 缓存字段
      *    （写法照 [appStore]）。
      *

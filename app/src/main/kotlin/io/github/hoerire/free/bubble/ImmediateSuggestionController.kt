@@ -154,7 +154,13 @@ internal class ImmediateSuggestionController(
             val packageName = data.schemeSpecificPart
             if (packageName != null && packageName.isNotEmpty()) {
                 val installedPackage: String = packageName
-                handler.postDelayed({ suggestInstalledApp(installedPackage) }, 1_500L)
+                // 新装应用多在 1.5s 内被切至前台，延迟后再读会判为「已在前台」而不弹；
+                // 故在此记录收到广播时刻的前台应用。
+                val foregroundAtReceive = host.getForegroundPackage()
+                handler.postDelayed(
+                    { suggestInstalledApp(installedPackage, foregroundAtReceive) },
+                    1_500L,
+                )
             }
         }
     }
@@ -204,7 +210,7 @@ internal class ImmediateSuggestionController(
             Suggestion(
                 TYPE_FLASHLIGHT, context.packageName, icon, null,
                 "关闭手电筒", "手电筒已持续开启，点击立即关闭",
-                // 手电筒一直开着就一直挂着：只有关灯（或用户点掉）才收。
+                // 手电筒持续开启期间气泡常驻：仅在关灯（或用户关闭）时收回。
                 { turnOffTorch() }, KEEP_UNTIL_DISMISSED,
             ),
         )
@@ -302,11 +308,11 @@ internal class ImmediateSuggestionController(
     }
 
     /**
-     * 气泡弹出时把文件路径写进剪贴板，方便用户随手粘贴。
+     * 气泡弹出时把文件路径写进剪贴板，方便用户直接粘贴。
      *
      * 纯路径文本会被 [ClipboardClassifier.isFileOrUriPayload] 判成文件载荷，system_server
-     * 钩子和本进程监听两条来路都会直接跳过，所以不会跟「复制建议」抢气泡；这里再写一份
-     * [lastClipboardText]，本进程的监听连分类都不会进。
+     * 钩子和本进程监听两条来路都会直接跳过，因此不会与「复制建议」竞争气泡；
+     * 此处再写入一份 [lastClipboardText]，本进程的监听不会进入分类流程。
      */
     private fun copyFilePath(path: String) {
         val clipboard = clipboardManager ?: return
@@ -362,9 +368,9 @@ internal class ImmediateSuggestionController(
         }
     }
 
-    private fun suggestInstalledApp(packageName: String) {
+    private fun suggestInstalledApp(packageName: String, foregroundAtReceive: String?) {
         if (!host.isSuggestionEnabled(TYPE_APP_INSTALL)) return
-        if (packageName == host.getForegroundPackage()) return
+        if (packageName == foregroundAtReceive) return
         val launch = packageManager.getLaunchIntentForPackage(packageName) ?: return
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try {
@@ -439,8 +445,8 @@ internal class ImmediateSuggestionController(
      * 一次复制的全部结果：整批去重后逐条建气泡。
      *
      * 每条结果的建议 id 不同（clipboard:link:1、clipboard:link:2…），
-     * 所以它们在气泡队列里并排存在，而不是后一条顶掉前一条；
-     * 复制三个链接就会有三颗建议气泡。
+     * 因此它们在气泡队列中并列存在，而非后一条覆盖前一条；
+     * 复制三个链接即产生三条建议气泡。
      *
      * 返回是否真的弹了：false 表示这一次复制已经由另一条来路弹过。
      */
@@ -467,7 +473,7 @@ internal class ImmediateSuggestionController(
      * 每条结果的建议 id。
      *
      * 同一个类目在一批里出现多次时（多个链接），按出现顺序编号，
-     * 这样它们各自占一个队列位，不会在 BubbleQueue 里互相顶掉。
+     * 这样它们各自占一个队列位，不会在 BubbleQueue 中相互覆盖。
      */
     private fun clipboardSuggestionIds(items: List<ClipboardClassifier.Result>): List<String> {
         val totals = HashMap<Int, Int>()
@@ -486,7 +492,7 @@ internal class ImmediateSuggestionController(
      * system_server 侧的剪贴板钩子都走这里，保证两条路径行为一致。
      *
      * 去重在上层按整批做（showClassifiedSuggestions），这里只管渲染：
-     * 同一次复制里的多条结果本来就该各弹一颗。
+     * 同一次复制中的多条结果本应各自弹出。
      */
     fun showClassifiedSuggestion(suggestionId: String, result: ClipboardClassifier.Result) {
         if (result.value.isEmpty()) return
@@ -566,7 +572,7 @@ internal class ImmediateSuggestionController(
                 val uri = Uri.parse(result.value)
                 val hostName = ClipboardClassifier.hostOf(result.value)
                 // 正文带上路径：一次复制多条同域链接（三个微博分享）时，
-                // 只有路径能把它们区分开，光写域名会变成三颗一样的建议。
+                // 只有路径能把它们区分开，仅写域名会生成三条相同建议。
                 val body = result.display.takeIf { it.isNotEmpty() }
                     ?: hostName?.takeIf { it.isNotEmpty() }
                     ?: result.value
@@ -581,7 +587,7 @@ internal class ImmediateSuggestionController(
                     )
                 } else {
                     // 购物链接的归属应用（闲鱼/淘宝）认不出这条短链时，至少把应用本身打开：
-                    // 分享文案通常会被应用自己从剪贴板接住，比丢给浏览器更贴近用户意图。
+                    // 分享文案通常会被应用自身从剪贴板读取，比交给浏览器更贴近用户意图。
                     val appPackage = result.appPackage
                     val shoppingApp =
                         if (shopping && appPackage != null && isInstalled(appPackage)) {
@@ -832,7 +838,7 @@ internal class ImmediateSuggestionController(
         const val TYPE_KEEP_AWAKE = "keep_awake"
         const val TYPE_FILE_SAVE = "file_save"
 
-        /** 建议自带停留时间：0 = 跟随「气泡停留」设置，负数 = 不自动消失。 */
+        /** 建议停留时间：已被「气泡停留」统一接管，该值不再生效（保留字段仅兼容调用点）。 */
         const val USE_BUBBLE_TIMEOUT = 0
 
     /** -1 = 不按「气泡停留」计时，一直挂到场景结束或用户操作（手电筒这类）。 */

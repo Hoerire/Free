@@ -11,19 +11,19 @@ import java.util.Collections
 import java.util.WeakHashMap
 
 /**
- * 锁定标识：隐藏锁屏页面顶部那个小锁（上锁 / 解锁两种状态）。
+ * 锁定标识：隐藏锁屏页顶部的小锁（上锁 / 解锁两种状态）。
  *
- * 那个小锁就是 `OplusLockIconView`（id=lock_icon_view，挂在 NotificationShadeWindowView
+ * 该小锁即 `OplusLockIconView`（id=lock_icon_view，挂于 NotificationShadeWindowView
  * 顶部居中），图案由子视图 `EffectiveAnimationView` 按 animated-selector 切换：
  * 0=已上锁、1=指纹、2=未上锁、**-1=不显示**（选择器里对应透明）。
  *
- * 不能靠设 INVISIBLE：`OplusLegacyLockIconViewController.updateVisibility$2()` 的顺序是
- * `updateIcon(0/2) → setContentDescription → setVisibility(0)`，我们的后置处理会被它自己
- * 的 setVisibility(0) 覆盖，所以每次状态切换都"复活"。
+ * 不能依赖设置 INVISIBLE：`OplusLegacyLockIconViewController.updateVisibility$2()` 的顺序为
+ * `updateIcon(0/2) → setContentDescription → setVisibility(0)`；后置处理会被其自身
+ * 的 setVisibility(0) 覆盖，图标在每次状态切换后重新出现。
  *
- * 这里的做法是**改参数**：把 `updateIcon(type, aod)` 的 type 一律换成 -1，让系统自己
- * 走到「无图标」那条透明分支。不改布局、不和可见性/alpha 抢状态，语义也安全。
- * 关闭功能时用记住的原始 type 再调一次 updateIcon 恢复。
+ * 此处做法为**改写参数**：将 `updateIcon(type, aod)` 的 type 统一改为 -1，使系统
+ * 进入「无图标」的透明分支。不改布局，不与可见性/alpha 竞争状态，语义安全。
+ * 关闭功能时以记录的原始 type 再调用一次 updateIcon 恢复。
  */
 internal class LockIconHider(
     private val module: XposedModule,
@@ -31,6 +31,10 @@ internal class LockIconHider(
 ) {
     @Volatile
     private var enabled = false
+
+    /** 模块自身调用 updateIcon 写回期间为 true，钩子不记录类型、不覆盖原始状态。 */
+    @Volatile
+    private var internalWrite = false
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val views = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
@@ -63,10 +67,12 @@ internal class LockIconHider(
                     val requested = hookCall.args.getOrNull(0) as? Int
                     val aod = hookCall.args.getOrNull(1) as? Boolean ?: false
                     if (host != null && requested != null) {
-                        // 记住系统真正想要的类型，关闭开关时用来恢复。
-                        lastType[host] = requested
-                        lastAod[host] = aod
-                        remember(host)
+                        if (!internalWrite) {
+                            // 记住系统真正想要的类型，关闭开关时用来恢复。
+                            lastType[host] = requested
+                            lastAod[host] = aod
+                            remember(host)
+                        }
                         if (enabled) {
                             return@intercept hookCall.proceed(arrayOf<Any?>(-1, aod))
                         }
@@ -126,12 +132,17 @@ internal class LockIconHider(
                     val requested = lastType[view] ?: continue
                     val aod = lastAod[view] ?: false
                     runCatching {
-                        OemReflection.call(
-                            view,
-                            "updateIcon",
-                            if (enabled) -1 else requested,
-                            aod,
-                        )
+                        internalWrite = true
+                        try {
+                            OemReflection.call(
+                                view,
+                                "updateIcon",
+                                if (enabled) -1 else requested,
+                                aod,
+                            )
+                        } finally {
+                            internalWrite = false
+                        }
                     }
                     hideIcon(view, hidden = enabled)
                 }

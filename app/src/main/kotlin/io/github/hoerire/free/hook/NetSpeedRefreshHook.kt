@@ -15,24 +15,24 @@ import java.util.WeakHashMap
 /**
  * 网速刷新（系统相关）。
  *
- * 原厂网速不准的根因是「只压短了重发间隔，没改差分窗口」：分母忽大忽小，
- * 瞬时抖动被放大，实测 1.2 KB/s 会显示成 7.00。这里不改原厂定时器，
+ * 原厂网速不准的根因是「仅缩短了重发间隔，未修改差分窗口」：分母忽大忽小，
+ * 瞬时抖动被放大，实测 1.2 KB/s 会显示为 7.00。此处不修改原厂定时器，
  * 而是接管**数值来源与刷新频率**：
  *
- * 1. 每秒读 `/proc/net/dev`，**只累加物理出口网卡**，按真实时间差算 B/s；
- * 2. hook `NetworkSpeedIconState.getSpeedText()` 返回我们的值（原厂返回的就是字节/秒，
- *    单位换算、KB/s ↔ MB/s、小数位、显隐全交给原厂）；
- * 3. 每秒反射调一次 `NetworkSpeedView.applyNetworkState(mState)`，让显示跟上真实值
- *    （原厂 4 秒才刷一次 TextView，算得再快也看不出来）。
+ * 1. 每秒读取 `/proc/net/dev`，**仅累加物理出口网卡**，按真实时间差计算 B/s；
+ * 2. hook `NetworkSpeedIconState.getSpeedText()` 返回本模块的值（原厂返回的即为字节/秒，
+ *    单位换算、KB/s ↔ MB/s、小数位、显隐均交由原厂）；
+ * 3. 每秒反射调用一次 `NetworkSpeedView.applyNetworkState(mState)`，使显示跟随真实值
+ *    （原厂 4 秒才刷新一次 TextView，计算再快也看不出来）。
  *
- * 约束（见 ColorOS-SignalStack 的 CONSTRAINTS.md，都是踩过的坑）：
- * - **不能用 TrafficStats**：走 VPN/代理时同一份流量经 `tun0` 与 `wlan0` 被算两遍，实测翻倍；
- *   SystemUI 读不到 `/sys/class/net`，只能靠 `/proc/net/dev` + 名字前缀区分接口；
- * - 多实例表**不能按 isAttachedToWindow() 淘汰**：下拉栏/锁屏那份收起时本来就是 detach 的，
- *   删掉之后系统再展开不会重新驱动它（表现为下拉栏网速不动）；这里用 WeakHashMap 交给 GC；
- * - 原厂用负值表示「隐藏」，这种返回值必须原样放行；
- * - 某些重新挂载路径会把宽度算成 0，光 requestLayout 不够，要把 LayoutParams.width 钉回见过的最大值；
- * - 不往 StatusIconContainer 插 View、不改 gravity/padding，只改数值、只清宽度。
+ * 约束（见 ColorOS-SignalStack 的 CONSTRAINTS.md，均为已遇到的问题）：
+ * - **不能使用 TrafficStats**：走 VPN/代理时同一份流量经 `tun0` 与 `wlan0` 被计算两次，实测翻倍；
+ *   SystemUI 读不到 `/sys/class/net`，只能依赖 `/proc/net/dev` + 名字前缀区分接口；
+ * - 多实例表**不能按 isAttachedToWindow() 淘汰**：下拉栏/锁屏的实例收起时本已 detach，
+ *   删除后系统再次展开不会重新驱动它（表现为下拉栏网速不动）；此处使用 WeakHashMap 交由 GC；
+ * - 原厂以负值表示「隐藏」，此类返回值必须原样放行；
+ * - 某些重新挂载路径会将宽度计算为 0，仅 requestLayout 不足，须将 LayoutParams.width 固定回见过的最大值；
+ * - 不向 StatusIconContainer 插入 View，不修改 gravity/padding，仅修改数值与宽度。
  *
  * 本 hook 不创建图标：原厂网速显示仍要用户在系统设置里打开，否则没有 View 可驱动。
  */
@@ -62,11 +62,11 @@ internal class NetSpeedRefreshHook(
     private var maxCellWidth = 0
 
     /**
-     * 被我们钉过宽度（LayoutParams.width）的视图 → 原始宽度。
+     * 被固定过宽度（LayoutParams.width）的视图 → 原始宽度。
      *
-     * 钉宽度是为了修「重新挂载后宽度算成 0」；但原厂把网速设成隐藏时宽度本来就是 0，
-     * 这时再钉回最大值会让状态栏**永远收不回这一格**（右侧留一段空白）。隐藏态必须
-     * 撤销钉宽，让宿主重新布局把空档收掉。
+     * 固定宽度用于修复「重新挂载后宽度计算为 0」；但原厂将网速设为隐藏时宽度本为 0，
+     * 此时再固定回最大值会使状态栏**无法收回该格**（右侧留下空白）。隐藏态必须
+     * 撤销固定，由宿主重新布局收回空档。
      */
     private val pinnedWidths = WeakHashMap<View, Int>()
 
@@ -127,7 +127,7 @@ internal class NetSpeedRefreshHook(
                     // proceed() 可能被其它 hook 改成 null：拿不到原值就原样放行。
                     val originalValue = proceeded as? Long
                     if (!enabled || originalValue == null || originalValue < 0L) {
-                        // 原厂负值 = 要隐藏（无网络/数据关闭），这种不能覆盖。
+                        // 原厂负值表示隐藏（无网络/数据关闭），此类值不可覆盖。
                         proceeded
                     } else {
                         speedBps
@@ -148,9 +148,9 @@ internal class NetSpeedRefreshHook(
     /**
      * hook NetworkSpeedView.applyNetworkState(state)，把入参换成「带我们速率的新 state」。
      *
-     * 为什么必须换对象：原厂每次更新都是 copy() 出一份新 state 再应用，
-     * 拿同一个实例反复 apply 不会产生可见变化（实测每秒都调用了，画面仍是 4 秒一跳）。
-     * 这样连原厂那 4 秒一次的 apply 也会显示我们的值，不会出现两种数值来回抢。
+     * 必须更换对象的原因：原厂每次更新均 copy() 出新 state 再应用，
+     * 对同一实例反复 apply 不产生可见变化（实测每秒均调用，画面仍为 4 秒一跳）。
+     * 如此连原厂 4 秒一次的 apply 也会显示本模块的值，不会出现两种数值互相覆盖。
      */
     private fun installApplyHook(classLoader: ClassLoader) {
         val viewClass =
@@ -175,8 +175,8 @@ internal class NetSpeedRefreshHook(
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                 .setId("free.systemui.netspeed.apply")
                 .intercept { hookCall ->
-                    // 原厂每 4 秒一定会对**真正在屏幕上的**那份实例调用 apply：
-                    // 顺手把它登记进来，比扫描 WindowManagerGlobal 可靠（实测扫到的都是影子实例）。
+                    // 原厂每 4 秒必对**真正在屏幕上的**实例调用 apply：
+                    // 顺势登记该实例，比扫描 WindowManagerGlobal 可靠（实测扫到的均为影子实例）。
                     (hookCall.thisObject as? View)?.let { views[it] = true }
                     if (!enabled) return@intercept hookCall.proceed()
                     val state = hookCall.args?.getOrNull(0) ?: return@intercept hookCall.proceed()
@@ -193,7 +193,7 @@ internal class NetSpeedRefreshHook(
     /**
      * 复制一份当前 state 并写入我们的速率；取不到就返回 null（原样放行）。
      *
-     * 原厂用 visible=false / 负值表示隐藏，这类状态必须原样交给原厂处理，不能改成我们的值。
+     * 原厂以 visible=false / 负值表示隐藏，此类状态必须原样交由原厂处理，不得替换为本模块的值。
      */
     private fun patchedState(state: Any): Any? =
         try {
@@ -211,7 +211,7 @@ internal class NetSpeedRefreshHook(
                     Cached(findField(stateClass, SPEED_FIELD))
                 }.value ?: return null
             speedField.apply { isAccessible = true }
-            // 原厂负值 = 隐藏（无网络/数据关闭），这种状态整份放行，不覆盖。
+            // 原厂负值表示隐藏（无网络/数据关闭），此类状态整份放行，不覆盖。
             if (speedField.getLong(state) < 0L) return null
             val copy =
                 copyMethods.getOrPut(stateClass) {
@@ -239,7 +239,7 @@ internal class NetSpeedRefreshHook(
         enabled = next
         handler.removeCallbacks(tick)
         if (!next) {
-            // 关闭：立刻停止覆盖，速度清零，把钉过的宽度还原，让原厂 4 秒刷新重新接管。
+            // 关闭：立即停止覆盖，速度清零，还原固定过的宽度，由原厂 4 秒刷新重新接管。
             speedBps = 0L
             lastSampleMs = 0L
             restorePinnedWidths()
@@ -279,7 +279,7 @@ internal class NetSpeedRefreshHook(
     /**
      * 读累计收发字节，只算物理出口接口。
      *
-     * 不能用 TrafficStats.getTotalRxBytes()：VPN/代理下同一份数据先经 tun0 再经 wlan0 被算两遍。
+     * 不能使用 TrafficStats.getTotalRxBytes()：VPN/代理下同一份数据先经 tun0 再经 wlan0 被计算两次。
      * SystemUI 域读不到 /sys/class/net，只能按名字前缀判断。
      */
     private fun readBytes(): LongArray {
@@ -315,8 +315,8 @@ internal class NetSpeedRefreshHook(
     private fun repaint() {
         scanViews(deep = false)
         var applied = applyAll()
-        // 一个可见的都没有 → 手里的都是旧实例：同一轮重扫并补一次，
-        // 否则要等下一秒才亮，看起来就是「网速消失了一会儿」。
+        // 无可见实例 → 持有的均为旧实例：同一轮重新扫描并补一次，
+        // 否则需等下一秒才显示，表现为「网速短暂消失」。
         if (visibleCount() == 0) {
             scanViews(deep = true)
             applied += applyAll()
@@ -342,7 +342,7 @@ internal class NetSpeedRefreshHook(
      * 扫一遍所有窗口，登记网速格。
      *
      * [deep] 为 true 时额外按资源 id 名（含 network_speed）兜底：
-     * 只在「一个可见实例都没找到」时启用，避免每秒对整棵视图树做资源名查找。
+     * 仅在「未找到任何可见实例」时启用，避免每秒对整棵视图树做资源名查找。
      */
     private fun scanViews(deep: Boolean) {
         val roots =
@@ -414,8 +414,8 @@ internal class NetSpeedRefreshHook(
     /**
      * 找 applyNetworkState(state)。
      *
-     * **必须沿视图类的继承链找**（17.99.02 上声明在 NetworkSpeedView 自己身上），
-     * 不是沿 state 类的继承链——照着 state 类找会一路走到 Object，永远找不到。
+     * **必须沿视图类的继承链查找**（17.99.02 上声明在 NetworkSpeedView 自身），
+     * 而非沿 state 类继承链：按 state 类查找会一路走到 Object，始终找不到。
      * 参数按实际 state 类型匹配（含子类）。
      */
     private fun applyMethodOf(viewClass: Class<*>, stateClass: Class<*>): Method? {
@@ -463,11 +463,11 @@ internal class NetSpeedRefreshHook(
     }
 
     /**
-     * 宽度归零的兜底：某些重新挂载路径不会重走 measure，sticky 在 0 上。
-     * 只改 LayoutParams.width（不改 gravity/padding），钉回见过的最大宽度。
+     * 宽度归零的兜底：某些重新挂载路径不会重走 measure，宽度停留在 0。
+     * 仅修改 LayoutParams.width（不改 gravity/padding），固定回见过的最大宽度。
      *
-     * 只在原厂要显示网速时钉；原厂隐藏（visible=false / speedText<0）时把宽度还原，
-     * 否则隐藏后这一格会一直占着宽度，状态栏收不回去。
+     * 仅在原厂显示网速时固定；原厂隐藏（visible=false / speedText<0）时还原宽度，
+     * 否则隐藏后该格持续占用宽度，状态栏无法收回。
      */
     private fun pinWidth(view: View, state: Any) {
         if (!stateVisible(state) || stateSpeed(state) < 0L) {

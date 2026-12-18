@@ -32,7 +32,7 @@ internal object CloneDeepLinkStore {
     private const val FIELD = '\t'
     private const val LINE = '\n'
 
-    /** 混淆掩码：只防「设置里裸眼能读」，不是加密，见类注释。 */
+    /** 混淆掩码：仅防止在设置中直接读出，不是加密，见类注释。 */
     private val MASK = "free.clone.deeplink.v1".toByteArray(Charsets.UTF_8)
 
     /** 还原出的一条深链：原始 Intent + 它所属的用户。 */
@@ -41,8 +41,8 @@ internal object CloneDeepLinkStore {
     /**
      * 取回结果。
      *
-     * 失败原因单独带出来：这条通道跨两个进程，出问题时日志里必须能分清是「没写入」
-     * 「key 对不上」「用户对不上」还是「载荷坏了」，否则排查只能靠猜。
+     * 失败原因单独返回：该通道跨两个进程，出问题时日志必须能区分「未写入」
+     * 「key 不匹配」「用户不匹配」与「载荷损坏」，否则排查无法定位。
      */
     data class Lookup(val entry: Entry?, val reason: String) {
         val hit: Boolean get() = entry != null
@@ -83,8 +83,8 @@ internal object CloneDeepLinkStore {
     /**
      * 按通知 key 取回深链。
      *
-     * 只认来源用户一致的那条：记录里的 userId 与气泡身份不符时宁可不用（退回旧行为），
-     * 也不能把别处的会话开进这个实例。
+     * 仅采用来源用户一致的记录：记录中的 userId 与气泡身份不符时不使用（退回旧行为），
+     * 避免把其它实例的会话开进本实例。
      */
     fun lookup(raw: String?, notificationKey: String, userId: Int, now: Long): Lookup {
         if (raw.isNullOrEmpty()) return Lookup(null, "EMPTY")

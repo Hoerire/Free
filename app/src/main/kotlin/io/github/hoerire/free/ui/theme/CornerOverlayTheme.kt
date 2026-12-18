@@ -7,7 +7,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
-/** 菜单条目的绘制配色；“更多”数值取自同模式下 ColorOS 17 工具栏溢出按钮的实机测量。 */
+/** 菜单条目的绘制配色；「更多」数值取自同模式下 ColorOS 17 工具栏溢出按钮的实机测量。 */
 @Immutable
 internal data class RadialItemColors(
     val iconShadeAlpha: Float,
@@ -32,7 +32,7 @@ private val LightRadialItemColors =
         moreShadowOffsetFraction = 0.03f,
     )
 
-// 深色主题里按钮外沿是一道向下的浅色微光而非阴影；图标要压暗，免得压在黑遮罩上太扎眼。
+// 深色主题下按钮外沿为向下的浅色微光而非阴影；图标需压暗，否则叠在黑色遮罩上过于刺眼。
 private val DarkRadialItemColors =
     RadialItemColors(
         iconShadeAlpha = 0x1F / 255f,

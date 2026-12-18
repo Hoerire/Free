@@ -210,7 +210,7 @@ private fun AutoHideTabBarOnScroll(listState: LazyListState) {
             )
         }.collect { (index, offset, scrolling) ->
             if (scrolling) {
-                // 跨越一项时 offset 会重置，直接用方向当作一次完整阈值，不看具体数值。
+                // 跨越一项时 offset 会重置，直接将方向视为一次完整阈值，不参考具体数值。
                 val step =
                     when {
                         index > lastIndex -> threshold
@@ -461,7 +461,7 @@ internal fun SliderRow(
  * 选项行：点击后由自研组件弹出底部单选面板。
  *
  * 副标题固定显示当前选中的选项，而不是泛泛的说明文字：
- * 这类行的用途是随时看清"现在选的是哪个"，说明文字在需要时进列表即可看到。
+ * 这类行的用途是随时确认「当前选中项」；说明文字在需要时可进列表查看。
  */
 @Composable
 internal fun <T> ListChoicePreference(
@@ -475,14 +475,14 @@ internal fun <T> ListChoicePreference(
     /**
      * 是否在标题下再显示一次当前选中项。
      *
-     * 右侧的值区本来就会显示当前选中项，对"值本身就很短"的行（如生效位置）重复一次
-     * 只是多一行灰字，这类场景传 false。
+     * 右侧值区本已显示当前选中项；对「值本身就很短」的行（如生效位置）重复一次
+     * 只是多出一行灰字，这类场景传 false。
      */
     showSummary: Boolean = true,
     /**
      * 标题下的一行说明文字；传了就不再显示选中项（右侧值区本来就有）。
      *
-     * 用于"这一行到底是干什么的"需要展开解释的场景，例如手势类选项。
+     * 用于「该行作用需要展开解释」的场景，例如手势类选项。
      */
     description: String? = null,
     /** 保留参数：自研列表不画行间分割线，值被忽略。 */

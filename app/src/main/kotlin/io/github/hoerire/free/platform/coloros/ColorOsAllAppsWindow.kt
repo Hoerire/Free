@@ -65,7 +65,7 @@ internal class ColorOsAllAppsWindow(
 
     private val root = object : FrameLayout(context) {
         override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-            // 入场/退场期间一律吞掉触摸：此时面板的可见位置和命中区还对不上。
+            // 入场/退场期间一律丢弃触摸：此时面板的可见位置与命中区不一致。
             if (stage != Stage.Open) return true
             resetTimeout()
             return super.dispatchTouchEvent(event)

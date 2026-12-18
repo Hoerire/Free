@@ -60,8 +60,8 @@ internal fun LicensesScreen(onBack: () -> Unit) {
             item(key = "title_$label") {
                 SectionTitle(text = label)
             }
-            // 许可文本自带 70 列硬换行；先合并成一个自然段，交给 Compose 自己折行，
-            // 否则窄屏上会出现「copy and distribute verbatim / copies / of this…」这种断句。
+            // 许可文本自带 70 列硬换行；先合并为自然段，交由 Compose 自动折行，
+            // 否则窄屏上会出现「copy and distribute verbatim / copies / of this…」这类错误断句。
             body.split(Regex("\\n\\s*\\n")).forEachIndexed { index, paragraph ->
                 val text =
                     paragraph

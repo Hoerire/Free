@@ -89,7 +89,7 @@ internal class ColorOsAppCatalog(
     /**
      * 最终图标（塑形 + 裁圆后的位图）按目标缓存。
      *
-     * 最近任务变化会触发目录重建，而图标本身不受影响；不缓存的话每次重建都要
+     * 最近任务变化会触发目录重建，而图标本身不受影响；不缓存时每次重建都要
      * 重新 getIcon/toBitmap/塑形/裁圆，正是呼出菜单时卡顿的来源。
      */
     private var contentSnapshot: CatalogContent? = null // 目录线程独占。

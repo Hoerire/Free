@@ -24,7 +24,7 @@ private fun freeRouteStackSaver(root: AppRoute) =
         save = { stack -> stack.map { route -> route.key } },
         restore = { names ->
             val saved = names.mapNotNull(::routeOfKey)
-            // 根页必须在栈底：缺了就补，重复的只留第一项。
+            // 根页必须在栈底：缺失时补回，重复的只保留第一项。
             val normalized =
                 (if (saved.firstOrNull() == root) saved else listOf(root) + saved)
                     .filterIndexed { index, route -> index == 0 || route != root }

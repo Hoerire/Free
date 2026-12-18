@@ -26,8 +26,8 @@ internal class BubblePlacementStore(context: Context) {
         ).coerceIn(0, 100)
 
     /**
-     * 新气泡一律从浮动位置出现：贴边是**当前这颗**的临时状态（超时收起 / 拖到边缘），
-     * 不写进偏好、也不影响下一条消息。历史上存过 dock=1 的机器这里也返回 0。
+     * 新气泡一律从浮动位置出现：贴边是**当前气泡**的临时状态（超时收起 / 拖到边缘），
+     * 不写入偏好，也不影响下一条消息。历史存有 dock=1 的设备此处同样返回 0。
      */
     fun dockEdge(landscape: Boolean): Int = 0
 
