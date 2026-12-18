@@ -551,6 +551,16 @@ internal fun BubbleSuggestionsPage(
                     enabled = bubbleEditable && settings.suggestionsEnabled,
                     startAction = { PreferenceIcon(FreeIcons.LightMode, bubbleEditable) },
                 )
+                SwitchPreference(
+                    checked = settings.suggestionFileSave,
+                    onCheckedChange = { value ->
+                        onSettingsChange { it.copy(suggestionFileSave = value) }
+                    },
+                    title = stringResource(R.string.bubble_suggestion_file_save_title),
+                    summary = stringResource(R.string.bubble_suggestion_file_save_summary),
+                    enabled = bubbleEditable && settings.suggestionsEnabled,
+                    startAction = { PreferenceIcon(FreeIcons.Description, bubbleEditable) },
+                )
             }
         }
     }

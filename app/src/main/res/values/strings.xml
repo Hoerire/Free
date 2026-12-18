@@ -129,7 +129,7 @@
     <string name="zoom_excluded_empty_title">还没有添加应用</string>
     <string name="zoom_excluded_empty_summary">加入后，这些应用或服务不会以任何形式的自由浮窗打开</string>
     <string name="verbose_log_title">诊断模式</string>
-    <string name="verbose_log_summary">开启后记录详细诊断日志；关闭时清空历史日志；部分功能需重启生效</string>
+    <string name="verbose_log_summary">开启后记录详细诊断日志，重启生效</string>
     <string name="about_export_log_title">分享日志</string>
     <string name="about_export_log_summary">整理模块版本、设备信息与已保存的详细诊断日志并通过系统分享发送</string>
     <string name="about_export_log_summary_verbose_off">诊断模式已关闭，不保存任何日志；开启后再分享</string>
@@ -447,6 +447,8 @@
     <string name="bubble_suggestion_clipboard_summary">识别复制内容（电话/链接/地址/快递/普通文字搜索）；默认关闭</string>
     <string name="bubble_suggestion_keep_awake_title">保持常亮</string>
     <string name="bubble_suggestion_keep_awake_summary">屏幕将要变暗时点一下，弹出气泡把屏幕钉住</string>
+    <string name="bubble_suggestion_file_save_title">文件保存</string>
+    <string name="bubble_suggestion_file_save_summary">保存文件后建议用 MT管理器打开所在路径；默认关闭；QQ 等私有目录需在 LSPosed 额外授权「媒体存储」作用域</string>
     <string name="bubble_skip_title">免打扰</string>
     <string name="bubble_skip_foreground_title">当前应用</string>
     <string name="bubble_skip_foreground_summary">正在用的应用自己发的通知不再弹气泡，避免重复打扰</string>

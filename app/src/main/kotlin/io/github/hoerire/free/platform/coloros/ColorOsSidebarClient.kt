@@ -78,6 +78,12 @@ internal class ColorOsSidebarClient(
     private var live: Attempt? = null
     private val responder = Messenger(Handler(handler.looper, ::onReply))
     private var lastLoggedFailureAt = -FAILURE_LOG_INTERVAL_MS
+    /** 常驻绑定：只负责让 :ui 进程一直活着，不参与 [live] 会话状态机。 */
+    @Volatile
+    private var keepAlive: KeepAlive? = null
+    private var keepAlivePending = false
+    @Volatile
+    private var keepAliveEnabled = false
 
     /** 还在准备/握手阶段、尚未交给系统窗口的会话。 */
     val isPending: Boolean get() = live?.committed == false
@@ -132,6 +138,125 @@ internal class ColorOsSidebarClient(
      * 会自动作废旧确认，重新进入探测阶段。
      */
     fun isNativeConfirmed(): Boolean = nativeAvailability.isConfirmed(sidebarStamp())
+
+    /**
+     * 常驻绑定侧边栏 UI 服务，让 :ui 进程一直活着。
+     *
+     * 冷启动一次「更多」面板要 2.2–2.4s（进程启动 + 模块安装 + dex 解析），热进程只要 0.85s；
+     * 系统会在面板关掉后很快杀掉 :ui 进程，于是每次打开都要重付一遍冷启动。这里用一条
+     * BIND_AUTO_CREATE 常驻连接把进程按住，断开后自动重绑；只绑定、不发任何面板交易，
+     * 也不占用 [live] 会话位。模块停用、用户不在前台或侧边栏总开关关着时解绑。
+     */
+    fun syncKeepAlive(enabled: Boolean) {
+        keepAliveEnabled = enabled
+        if (!enabled) {
+            releaseKeepAlive()
+            return
+        }
+        if (keepAlive != null || keepAlivePending) return
+        keepAlivePending = true
+        try {
+            serialExecutor.execute { armKeepAlive() }
+        } catch (caught: RejectedExecutionException) {
+            keepAlivePending = false
+        }
+    }
+
+    private fun armKeepAlive() {
+        keepAlivePending = false
+        if (keepAlive != null) return
+        val scoped =
+            try {
+                createUserScopedContext()
+            } catch (caught: RuntimeException) {
+                scheduleKeepAliveRetry()
+                return
+            }
+        if (scoped.getSystemService(UserManager::class.java)?.isUserForeground != true) {
+            scheduleKeepAliveRetry()
+            return
+        }
+        val uid = ColorOsSidebarTarget.supportedUid(scoped)
+        if (uid == null) {
+            scheduleKeepAliveRetry()
+            return
+        }
+        val toggle =
+            runCatching {
+                Settings.Secure.getInt(scoped.contentResolver, EDGE_PANEL_TOGGLE, -1)
+            }.getOrDefault(-1)
+        if (toggle != 1) {
+            scheduleKeepAliveRetry()
+            return
+        }
+        val binding = KeepAlive(scoped)
+        keepAlive = binding
+        log(Log.DEBUG, "SIDEBAR_KEEPALIVE_START_UID" + uid, null)
+        val intent =
+            Intent(ColorOsSidebarTarget.BIND_ACTION)
+                .setComponent(SERVICE_COMPONENT)
+                .setIdentifier(KEEPALIVE_ID_PREFIX + UUID.randomUUID())
+        val accepted =
+            try {
+                scoped.bindService(
+                    intent,
+                    // BIND_IMPORTANT 把 :ui 的进程优先级抬到「可感知」一档，
+                    // 否则面板一关系统就把它当后台进程杀掉，常驻绑定形同虚设。
+                    Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT,
+                    { task -> handler.post(task) },
+                    binding.connection,
+                )
+            } catch (caught: RuntimeException) {
+                false
+            }
+        binding.bound.set(accepted)
+        if (!accepted) {
+            log(Log.DEBUG, "SIDEBAR_KEEPALIVE_BIND_REJECTED", null)
+            releaseKeepAlive(binding)
+        }
+    }
+
+    /** 起不来（用户不在前台、总开关关着、身份没解析出来）时晚点再试，不无限空转。 */
+    private fun scheduleKeepAliveRetry() {
+        if (!keepAliveEnabled || keepAlive != null) return
+        handler.removeCallbacks(keepAliveRetry)
+        handler.postDelayed(keepAliveRetry, KEEPALIVE_RETRY_MS)
+    }
+
+    private val keepAliveRetry =
+        Runnable {
+            if (!keepAliveEnabled || keepAlive != null || keepAlivePending) return@Runnable
+            keepAlivePending = true
+            runCatching { serialExecutor.execute { armKeepAlive() } }
+        }
+
+    /** :ui 被系统杀掉后自动重绑，下一次打开仍然是热进程。 */
+    private fun scheduleKeepAliveRebind(binding: KeepAlive) {
+        if (keepAlive !== binding) return
+        keepAlive = null
+        if (!binding.bound.compareAndSet(true, false)) return
+        handler.postDelayed(
+            {
+                if (keepAlive != null || keepAlivePending) return@postDelayed
+                keepAlivePending = true
+                runCatching { serialExecutor.execute { armKeepAlive() } }
+            },
+            KEEPALIVE_REBIND_MS,
+        )
+    }
+
+    private fun releaseKeepAlive(binding: KeepAlive? = keepAlive) {
+        if (binding == null || keepAlive !== binding) return
+        keepAlive = null
+        if (!binding.bound.compareAndSet(true, false)) return
+        val scoped = binding.scopedContext
+        try {
+            serialExecutor.execute { runCatching { scoped.unbindService(binding.connection) } }
+        } catch (caught: RejectedExecutionException) {
+            runCatching { scoped.unbindService(binding.connection) }
+        }
+        log(Log.DEBUG, "SIDEBAR_KEEPALIVE_RELEASED", null)
+    }
 
     fun cancel() {
         val attempt = live ?: return
@@ -471,6 +596,27 @@ internal class ColorOsSidebarClient(
         log(Log.WARN, code, exception)
     }
 
+    /** 一次常驻绑定：只把 :ui 进程按住，不做任何面板交易。 */
+    private inner class KeepAlive(val scopedContext: Context) {
+        val bound = AtomicBoolean(false)
+        val connection =
+            object : ServiceConnection {
+                override fun onServiceConnected(name: ComponentName, service: IBinder) {
+                    log(Log.DEBUG, "SIDEBAR_KEEPALIVE_BOUND", null)
+                }
+
+                override fun onServiceDisconnected(name: ComponentName) {
+                    scheduleKeepAliveRebind(this@KeepAlive)
+                }
+
+                override fun onBindingDied(name: ComponentName) {
+                    scheduleKeepAliveRebind(this@KeepAlive)
+                }
+
+                override fun onNullBinding(name: ComponentName) = Unit
+            }
+    }
+
     private inner class Attempt(
         val handshake: MorePanelSession,
         var beforeOpen: OpenGate?,
@@ -680,6 +826,11 @@ internal class ColorOsSidebarClient(
         const val EDGE_PANEL_TOGGLE = ColorOsSystemSettings.EDGE_PANEL_TOGGLE
         const val FAILURE_LOG_INTERVAL_MS = 5_000L
         const val CONFIRMED_MAX_ATTEMPTS = 5
+        /** :ui 被系统杀掉后多久重绑常驻连接（越短，用户撞上冷启动的概率越小）。 */
+        const val KEEPALIVE_REBIND_MS = 300L
+        /** 常驻绑定起不来时的重试间隔（用户不在前台、总开关关着等）。 */
+        const val KEEPALIVE_RETRY_MS = 30_000L
+        const val KEEPALIVE_ID_PREFIX = "keepalive-"
         const val NATIVE_CONFIRMED_KEY = "free_more_panel_native_confirmed_v1"
         val SERVICE_COMPONENT = ComponentName(ColorOsSidebarTarget.PACKAGE_NAME, ColorOsSidebarTarget.SERVICE_CLASS)
     }

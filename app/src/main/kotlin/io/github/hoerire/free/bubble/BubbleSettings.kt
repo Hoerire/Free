@@ -65,6 +65,7 @@ internal data class BubbleSettings(
     val suggestionAppInstall: Boolean = true,
     val suggestionClipboard: Boolean = false,
     val suggestionKeepAwake: Boolean = false,
+    val suggestionFileSave: Boolean = false,
 
 ) {
     val previewActive: Boolean get() = active && previewEnabled
@@ -78,6 +79,7 @@ internal data class BubbleSettings(
             ImmediateSuggestionController.TYPE_APP_INSTALL -> suggestionAppInstall
             ImmediateSuggestionController.TYPE_CLIPBOARD -> suggestionClipboard
             ImmediateSuggestionController.TYPE_KEEP_AWAKE -> suggestionKeepAwake
+            ImmediateSuggestionController.TYPE_FILE_SAVE -> suggestionFileSave
             else -> false
         }
     }
@@ -163,6 +165,7 @@ internal data class BubbleSettings(
                 suggestionAppInstall = snapshot.suggestionAppInstall,
                 suggestionClipboard = snapshot.suggestionClipboard,
                 suggestionKeepAwake = snapshot.suggestionKeepAwake,
+                suggestionFileSave = snapshot.suggestionFileSave,
         
             )
     }

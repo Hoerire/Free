@@ -91,6 +91,11 @@ internal class ColorOsAllAppsEndpoint(
         environment.start(service)
         environment.observe { if (!environment.isGestureAllowed()) cancel() }
         configuration.observe(settingsListener)
+        // 进程一被拉起（含手势预热）就先还原上次落盘的行结果：不读 XML、不查 UsageStats，
+        // 打开面板时主线程直接上屏；下面 2s 那次仍会重算并覆盖。
+        if (configuration.snapshot.panelDataSource.usesModuleData) {
+            FavoriteGroupInjector.warmFromCache(service, loader)
+        }
         // 首帧之前先把「收藏 + 最近」算好，否则面板会先闪一下原厂列表。
         // 延后 2s 是等工具助手与工具代理初始化完，工具类条目才不会缺。
         main.postDelayed({

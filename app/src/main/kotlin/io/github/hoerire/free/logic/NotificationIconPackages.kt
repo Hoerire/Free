@@ -50,6 +50,9 @@ internal object NotificationIconPackages {
             "com.coloros.securitypermission",
         )
 
+    /** 相册（ColorOS 相册，回收站/删除提醒等系统通知）。 */
+    const val GALLERY_PACKAGE = "com.coloros.gallery3d"
+
     /** 淘宝。 */
     const val TAOBAO_PACKAGE = "com.taobao.taobao"
 
@@ -103,6 +106,7 @@ internal object NotificationIconPackages {
             add(CC_SPEED_PACKAGE)
             addAll(APP_STORE_PACKAGES)
             addAll(CLOCK_PACKAGES)
+            add(GALLERY_PACKAGE)
             add(TAOBAO_PACKAGE)
             addAll(WEATHER_PACKAGES)
             addAll(SECURITY_PERMISSION_PACKAGES)

@@ -20,6 +20,10 @@ internal object KnownPackages {
     const val SIDEBAR = "com.coloros.smartsidebar"
     const val ZOOM_SETTINGS = "com.oplus.pscanvas"
 
+    /** 媒体存储（FUSE 守护进程所在进程，拥有 Android/data 私有目录访问权限）。 */
+    const val MEDIA_PROVIDER = "com.android.providers.media.module"
+    const val MEDIA_PROVIDER_LEGACY = "com.android.providers.media"
+
     /** 桌面（ColorOS / AOSP / 一加等常见包名）。 */
     const val LAUNCHER = "com.android.launcher"
     const val LAUNCHER3 = "com.android.launcher3"

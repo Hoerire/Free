@@ -634,8 +634,8 @@ internal class NotificationIconMonoHook(
     }
 
     /**
-     * 从 StatusBarNotification 解析通知自带的 smallIcon drawable（AOD 系统 / Shell /
-     * 框架通知路径用）。取不到返回 null，调用方保留原图标。
+     * 从 StatusBarNotification 解析通知自带的 smallIcon drawable（状态栏 / 滚动通知 /
+     * AOD 的系统 / Shell / 框架通知路径共用）。取不到返回 null，调用方保留原图标。
      */
     private fun notificationSmallIconDrawable(
         context: android.content.Context,
@@ -648,7 +648,17 @@ internal class NotificationIconMonoHook(
             val icon =
                 notification.javaClass.getMethod("getSmallIcon")?.invoke(notification)
                     as? android.graphics.drawable.Icon ?: return@runCatching null
-            icon.loadDrawable(context)
+            // 与滚动通知一致：优先在通知所属包自己的上下文里加载资源图标，
+            // 避免宿主（SystemUI）上下文解析到错误的主题/资源。
+            val packageName =
+                runCatching {
+                    sbn.javaClass.getMethod("getPackageName").invoke(sbn) as? String
+                }.getOrNull()?.takeIf { it.isNotEmpty() }
+            val packageContext =
+                packageName?.let { pkg ->
+                    runCatching { context.createPackageContext(pkg, 0) }.getOrNull()
+                } ?: context
+            icon.loadDrawable(packageContext)
         }.getOrNull()
 
     /**
@@ -745,9 +755,9 @@ internal class NotificationIconMonoHook(
      * 1. 普通应用只按包名从 PackageManager 取应用图标（忽略通知自带的 source 图标内容），
      *    统一经过包名适配（QQ/豆包/番茄/美团/游戏/手绘描摹等）与 [renderAppIconMono]；
      *    系统 / Shell / 框架通知（[MonoIconLogic.usesNotificationIconSource]）改用通知
-     *    自带的 smallIcon（[source]，由调用方传入状态栏图标视图的原图 / 滚动通知原图 /
-     *    AOD 通知的 smallIcon），走 [renderNotificationIconMono]；通知图标取不到或提取
-     *    失败时返回 null，由调用方保留原图标，不退回错误的包名应用图标；
+     *    自带的 smallIcon（优先从 StatusBarNotification 解析，失败再退回调用方传入的
+     *    状态栏图标视图原图 / 滚动通知原图 / AOD 通知图标），走 [renderNotificationIconMono]；
+     *    通知图标取不到或提取失败时返回 null，由调用方保留原图标，不退回错误的包名应用图标；
      * 2. 统一按 [MonoIconLogic.SUPERSAMPLE] 倍超采样出图，再用预乘 alpha 方框下采样
      *    回目标画布（各表面的 canvas 尺寸、targetHeight 与颜色由调用方决定）；
      *    方块拦截和抗锯齿/毛边修复因此同时覆盖状态栏与滚动通知；
@@ -842,9 +852,42 @@ internal class NotificationIconMonoHook(
         targetHeight: Int,
     ): Bitmap? {
         if (canvas <= 0) return null
-        // source 为 null（如 AOD/滚动通知调用方未带原图）时，用通知对象兜底解析 smallIcon；
-        // 仍取不到就返回 null，由调用方保留原图标，不退回包名的通用应用图标。
-        val drawable = source ?: notificationSmallIconDrawable(context, notification) ?: return null
+        // 系统通知统一优先用 StatusBarNotification 自带的 smallIcon（与滚动通知 / AOD
+        // 同一来源）：StatusBarIconView 的 view.drawable 可能是系统加工/替换后的图标
+        // （带底板或主题包装），直接提取会失败，导致状态栏单色图标退回原图。
+        // smallIcon 取不到或提取失败时再退回调用方传入的 source；都失败返回 null，
+        // 由调用方保留原图标，不退回包名的通用应用图标。
+        val smallIcon = notificationSmallIconDrawable(context, notification)
+        if (smallIcon != null) {
+            renderNotificationIconDrawable(
+                context = context,
+                drawable = smallIcon,
+                pkg = pkg,
+                color = color,
+                canvas = canvas,
+                targetHeight = targetHeight,
+            )?.let { return it }
+        }
+        if (source == null || source === smallIcon) return null
+        return renderNotificationIconDrawable(
+            context = context,
+            drawable = source,
+            pkg = pkg,
+            color = color,
+            canvas = canvas,
+            targetHeight = targetHeight,
+        )
+    }
+
+    /** 把一张通知图标 drawable 按统一形状提取链路转成单色位图；提取失败返回 null。 */
+    private fun renderNotificationIconDrawable(
+        context: android.content.Context,
+        drawable: Drawable,
+        pkg: String?,
+        color: Int,
+        canvas: Int,
+        targetHeight: Int,
+    ): Bitmap? {
         val pixels = renderAppIconDrawablePixels(context, drawable, canvas) ?: return null
         if (!pixels.any { (it ushr 24) > 8 }) return null
         val fillHoles = MonoIconLogic.shouldFillEnclosedHoles(color, pkg)

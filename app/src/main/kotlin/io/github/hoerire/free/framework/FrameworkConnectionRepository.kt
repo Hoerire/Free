@@ -48,6 +48,7 @@ private val SNAPSHOT_TARGETS = listOf(
     KnownPackages.LAUNCHER,
     KnownPackages.SYSTEM_UI,
     KnownPackages.SIDEBAR,
+    KnownPackages.MEDIA_PROVIDER,
 )
 
 /** 身份语义的集合：服务句柄只能按引用比较，不能走 equals。 */

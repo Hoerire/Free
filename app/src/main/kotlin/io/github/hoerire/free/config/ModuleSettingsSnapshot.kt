@@ -214,6 +214,8 @@ internal data class ModuleSettingsSnapshot(
     val suggestionClipboard: Boolean = ModulePreferences.DEFAULT_SUGGESTION_CLIPBOARD,
     /** 常亮建议：屏幕即将休眠时可点气泡保持常亮。 */
     val suggestionKeepAwake: Boolean = ModulePreferences.DEFAULT_SUGGESTION_KEEP_AWAKE,
+    /** 文件保存建议：保存文件后用 MT管理器打开所在路径（默认关闭）。 */
+    val suggestionFileSave: Boolean = ModulePreferences.DEFAULT_SUGGESTION_FILE_SAVE,
     /** 建议气泡不贴边（保持自由位置）。 */
 
 ) {
@@ -559,6 +561,7 @@ internal data class ModuleSettingsSnapshot(
             .putBoolean(ModulePreferences.KEY_SUGGESTION_APP_INSTALL, suggestionAppInstall)
             .putBoolean(ModulePreferences.KEY_SUGGESTION_CLIPBOARD, suggestionClipboard)
             .putBoolean(ModulePreferences.KEY_SUGGESTION_KEEP_AWAKE, suggestionKeepAwake)
+            .putBoolean(ModulePreferences.KEY_SUGGESTION_FILE_SAVE, suggestionFileSave)
             .putBoolean(ModulePreferences.KEY_BUBBLE_SKIP_FOREGROUND, bubbleSkipForeground)
             .putBoolean(ModulePreferences.KEY_BUBBLE_SKIP_GAME, bubbleSkipGame)
             .putBoolean(ModulePreferences.KEY_BUBBLE_SKIP_LOCKED, bubbleSkipLocked)
@@ -1165,6 +1168,10 @@ internal data class ModuleSettingsSnapshot(
                 suggestionKeepAwake = preferences.getBoolean(
                     ModulePreferences.KEY_SUGGESTION_KEEP_AWAKE,
                     ModulePreferences.DEFAULT_SUGGESTION_KEEP_AWAKE,
+                ),
+                suggestionFileSave = preferences.getBoolean(
+                    ModulePreferences.KEY_SUGGESTION_FILE_SAVE,
+                    ModulePreferences.DEFAULT_SUGGESTION_FILE_SAVE,
                 ),
 
                 bubbleSkipForeground = preferences.getBoolean(

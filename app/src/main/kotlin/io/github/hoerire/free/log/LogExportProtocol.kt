@@ -37,6 +37,8 @@ internal object LogExportProtocol {
         KnownPackages.LAUNCHER,
         KnownPackages.SIDEBAR,
         KnownPackages.ZOOM_SETTINGS,
+        KnownPackages.MEDIA_PROVIDER,
+        KnownPackages.MEDIA_PROVIDER_LEGACY,
     )
 
     fun sanitizeProcess(name: String?): String {

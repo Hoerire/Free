@@ -5,6 +5,7 @@ import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
 import io.github.hoerire.free.hook.LauncherHookInstaller
+import io.github.hoerire.free.hook.MediaProviderFileWatcherInstaller
 import io.github.hoerire.free.hook.ProcessConfiguration
 import io.github.hoerire.free.hook.ScopeRestartInstaller
 import io.github.hoerire.free.hook.SettingsHookInstaller
@@ -265,6 +266,11 @@ class ModuleMain : XposedModule() {
             // 按 packageName 匹配，主进程与子进程都挂 hook（主进程没有偏好页，装了也无害）。
             param.packageName == PROCESS_ZOOM_SETTINGS -> {
                 SettingsHookInstaller(this, settings).install(param.classLoader)
+                true
+            }
+            param.packageName == KnownPackages.MEDIA_PROVIDER ||
+                param.packageName == KnownPackages.MEDIA_PROVIDER_LEGACY -> {
+                MediaProviderFileWatcherInstaller(this, settings).install(param.classLoader)
                 true
             }
             else -> true

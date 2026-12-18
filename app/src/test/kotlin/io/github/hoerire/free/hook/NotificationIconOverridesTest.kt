@@ -61,6 +61,8 @@ class NotificationIconOverridesTest {
                 "com.google.android.deskclock",
                 // 淘宝
                 "com.taobao.taobao",
+                // 相册
+                "com.coloros.gallery3d",
                 // 天气
                 "com.coloros.weather2",
                 "com.coloros.weather",

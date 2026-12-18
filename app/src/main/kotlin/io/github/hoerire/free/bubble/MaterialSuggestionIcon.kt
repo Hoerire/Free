@@ -26,6 +26,7 @@ internal class MaterialSuggestionIcon(val kind: Int) : Drawable() {
         const val KEEP_AWAKE = 7
         const val PHONE = 8
         const val SEARCH = 9
+        const val FILE = 10
 
         /** 字形设计坐标系的边长。 */
         private const val GLYPH_SIZE = 24f
@@ -52,6 +53,7 @@ internal class MaterialSuggestionIcon(val kind: Int) : Drawable() {
             PHONE -> Color.rgb(67, 160, 71)
             SEARCH -> Color.rgb(94, 53, 177)
             LINK -> Color.rgb(25, 118, 210)
+            FILE -> Color.rgb(0, 121, 107)
             else -> Color.rgb(25, 118, 210)
         }
 
@@ -100,6 +102,7 @@ internal class MaterialSuggestionIcon(val kind: Int) : Drawable() {
             KEEP_AWAKE -> drawKeepAwake(canvas)
             PHONE -> drawPhone(canvas)
             SEARCH -> drawSearch(canvas)
+            FILE -> drawFile(canvas)
             LINK -> drawLink(canvas)
             else -> drawLink(canvas)
         }
@@ -222,6 +225,22 @@ internal class MaterialSuggestionIcon(val kind: Int) : Drawable() {
     private fun drawSearch(canvas: Canvas) {
         canvas.drawCircle(10.5f, 10.5f, 5.2f, strokePaint)
         canvas.drawLine(14.4f, 14.4f, 19.2f, 19.2f, strokePaint)
+    }
+
+    /** 文档：折角纸张，对应文件保存建议。 */
+    private fun drawFile(canvas: Canvas) {
+        path.reset()
+        path.moveTo(6.6f, 4.8f)
+        path.lineTo(13.4f, 4.8f)
+        path.lineTo(17.4f, 8.8f)
+        path.lineTo(17.4f, 19.2f)
+        path.lineTo(6.6f, 19.2f)
+        path.close()
+        canvas.drawPath(path, strokePaint)
+        canvas.drawLine(13.4f, 4.8f, 13.4f, 8.8f, strokePaint)
+        canvas.drawLine(13.4f, 8.8f, 17.4f, 8.8f, strokePaint)
+        canvas.drawLine(9.1f, 12.6f, 14.9f, 12.6f, strokePaint)
+        canvas.drawLine(9.1f, 15.3f, 13.2f, 15.3f, strokePaint)
     }
 
     override fun setAlpha(alpha: Int) {

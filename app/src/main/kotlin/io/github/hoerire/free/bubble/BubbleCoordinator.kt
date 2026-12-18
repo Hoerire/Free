@@ -131,6 +131,7 @@ internal class BubbleCoordinator(
         // 即时建议：手电筒/耳机/应用安装由控制器自己监听；剪贴板由 system_server 广播。
         suggestions = ImmediateSuggestionController(context, suggestionHost).also { it.start() }
         registerClipboardReceiver()
+        registerFileSaveReceiver()
         registerGameModeObserver()
         log(
             if (settings.active) "BUBBLE_COORDINATOR_READY" else "BUBBLE_COORDINATOR_IDLE",
@@ -844,6 +845,17 @@ internal class BubbleCoordinator(
             }
         }
 
+    /** 媒体存储进程（拥有 Android/data 权限）转来的私有目录文件保存事件。 */
+    private val fileSaveReceiver =
+        object : BroadcastReceiver() {
+            override fun onReceive(receiverContext: Context?, intent: Intent?) {
+                if (intent?.action != ModulePreferences.ACTION_FILE_SAVE_SUGGESTION) return
+                val path = intent.getStringExtra(ModulePreferences.EXTRA_FILE_SAVE_PATH) ?: return
+                if (path.isEmpty()) return
+                handler.post { suggestions?.showSavedFileSuggestion(path) }
+            }
+        }
+
     /** 前台轮询：应用一到前台就收掉它的气泡；只在队列里有气泡通知时运行。 */
     private var foregroundPolling = false
     private var lastForeground: String? = null
@@ -926,6 +938,16 @@ internal class BubbleCoordinator(
                 Context.RECEIVER_EXPORTED,
             )
         }.onFailure { log("BUBBLE_CLIPBOARD_RECEIVER_FAILED", it) }
+    }
+
+    private fun registerFileSaveReceiver() {
+        runCatching {
+            context.registerReceiver(
+                fileSaveReceiver,
+                IntentFilter(ModulePreferences.ACTION_FILE_SAVE_SUGGESTION),
+                Context.RECEIVER_EXPORTED,
+            )
+        }.onFailure { log("BUBBLE_FILE_SAVE_RECEIVER_FAILED", it) }
     }
 
     /**

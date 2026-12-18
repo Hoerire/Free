@@ -304,6 +304,7 @@ internal object ModulePreferences {
     const val ACTION_PREDICTIVE_BACK_MORE_PANEL =
         "io.github.hoerire.free.action.PREDICTIVE_BACK_MORE_PANEL"
 
+
     /**
      * 面板过滤：这些应用不出现在「更多」面板的列表里（收藏、最近、全部三处一起生效）。
      *
@@ -518,6 +519,8 @@ internal object ModulePreferences {
     const val KEY_SUGGESTION_CLIPBOARD = "suggestion_clipboard_v1"
     /** 常亮建议：屏幕即将休眠时建议保持常亮。 */
     const val KEY_SUGGESTION_KEEP_AWAKE = "suggestion_keep_awake_v1"
+    /** 文件保存建议：保存文件后建议用 MT管理器打开所在目录；默认关闭。 */
+    const val KEY_SUGGESTION_FILE_SAVE = "suggestion_file_save_v1"
 
     /**
      * system_server → SystemUI：屏幕正处于「连续变暗、即将休眠」的状态。
@@ -545,6 +548,16 @@ internal object ModulePreferences {
     const val EXTRA_CLIP_VALUES = "clip_values"
     const val EXTRA_CLIP_DISPLAYS = "clip_displays"
     const val EXTRA_CLIP_APPS = "clip_apps"
+
+    /** 媒体存储进程 → SystemUI：私有目录文件保存完成（即时建议 - 文件保存）。 */
+    const val ACTION_FILE_SAVE_SUGGESTION =
+        "io.github.hoerire.free.action.FILE_SAVE_SUGGESTION"
+    const val EXTRA_FILE_SAVE_PATH = "file_save_path"
+
+    /** SystemUI → system_server：以 system_server 身份拉起 MT 并传递文件路径（规避 file:// 暴露限制）。 */
+    const val ACTION_MT_OPEN_PATH = "io.github.hoerire.free.action.MT_OPEN_PATH"
+    const val EXTRA_MT_PACKAGE = "mt_package"
+    const val EXTRA_MT_FILE_PATH = "mt_file_path"
 
     const val DEFAULT_BUBBLE_ENABLED = false
     const val DEFAULT_BUBBLE_SIZE_PERCENT = 100
@@ -580,6 +593,7 @@ internal object ModulePreferences {
     const val DEFAULT_SUGGESTION_APP_INSTALL = true
     const val DEFAULT_SUGGESTION_CLIPBOARD = false
     const val DEFAULT_SUGGESTION_KEEP_AWAKE = false
+    const val DEFAULT_SUGGESTION_FILE_SAVE = false
 
     const val DEFAULT_BUBBLE_SKIP_FOREGROUND = true
     const val DEFAULT_BUBBLE_SKIP_GAME = true

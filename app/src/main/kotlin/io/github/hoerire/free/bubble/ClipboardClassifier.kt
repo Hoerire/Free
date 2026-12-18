@@ -102,6 +102,11 @@ internal object ClipboardClassifier {
     }
 
     /** 购物站点：一律按「打开购物应用」处理。 */
+    /** 闲鱼（com.taobao.idlefish）：和淘宝共用短链域名，只能靠文案区分。 */
+    private const val IDLEFISH_PACKAGE = "com.taobao.idlefish"
+
+    private val XIANYU_MARKERS = arrayOf("闲鱼", "goofish", "idlefish", "xianyu")
+
     private val SHOPPING_HOSTS = arrayOf(
         "taobao.com", "tmall.com", "tb.cn", "tmall.hk", "jd.com", "jd.hk", "3.cn",
         "pinduoduo.com", "yangkeduo.com", "suning.com", "vip.com", "kaola.com",
@@ -389,14 +394,22 @@ internal object ClipboardClassifier {
         // 复制三个链接却只看到一个「打开链接」。
         val urls = allUrls(value)
         if (urls.isNotEmpty()) {
+            // 闲鱼分享用的是 m.tb.cn 短链，和淘宝同域，只能靠分享文案里的「闲鱼」区分归属。
+            val xianyuShare = XIANYU_MARKERS.any { value.contains(it, ignoreCase = true) }
             for (url in urls) {
                 val shopping = isShoppingUrl(url)
+                val appPackage =
+                    if (xianyuShare && isTaobaoFamilyHost(url)) {
+                        IDLEFISH_PACKAGE
+                    } else {
+                        appPackageForUrl(url)
+                    }
                 results.add(
                     Result(
                         if (shopping) KIND_SHOPPING else KIND_LINK,
                         url,
                         linkDisplay(url),
-                        appPackageForUrl(url),
+                        appPackage,
                     ),
                 )
             }
@@ -513,6 +526,17 @@ internal object ClipboardClassifier {
         } else {
             value.substring(0, LINK_DISPLAY_MAX - 1) + "…"
         }
+    }
+
+    /** 淘宝系短链/域名：闲鱼分享和淘宝分享共用这些域名。 */
+    private fun isTaobaoFamilyHost(url: String?): Boolean {
+        val host = hostOf(url) ?: return false
+        return host == "tb.cn" ||
+            host.endsWith(".tb.cn") ||
+            host == "taobao.com" ||
+            host.endsWith(".taobao.com") ||
+            host == "tmall.com" ||
+            host.endsWith(".tmall.com")
     }
 
     private fun isShoppingUrl(url: String?): Boolean {

@@ -53,6 +53,31 @@ internal object FavoriteGroupInjector {
      */
     private const val RECENT_WINDOW_MS = 7L * 24 * 60 * 60 * 1000
     private const val PREPARE_TTL_MS = 15_000L
+    /**
+     * 用量统计缓存：7 天窗口单次查询实测 180–320ms，是冷启动 [prepareAsync] 的大头。
+     *
+     * 进程内与落盘各存一份。TTL 内直接复用；过期后仍先用旧结果上屏，
+     * 真正的重查交给后台 [prepareAsync]——打开面板的这条路径一律不等它。
+     */
+    private const val USAGE_CACHE_TTL_MS = 60_000L
+    /** 后台补查的延迟：先让面板把已有列表画出来，不和首帧抢 CPU。 */
+    private const val USAGE_REFRESH_DELAY_MS = 600L
+    /** 行结果落盘：冷启动时先用上一次的顺序上屏，后台算完再原地覆盖。 */
+    private const val ROWS_CACHE_FILE = "free_panel_rows_v1.txt"
+    private const val USAGE_CACHE_FILE = "free_panel_usage_v1.txt"
+    private const val ROWS_CACHE_HEADER = "free-panel-rows-v1"
+    private const val USAGE_CACHE_HEADER = "free-panel-usage-v1"
+    /** 落盘行结果的最长可用期：再旧就不再拿它上屏（后台刷新本来也会覆盖）。 */
+    private const val ROWS_CACHE_TTL_MS = 7L * 24 * 60 * 60 * 1000
+    /** 冷启动还原的最小重试间隔：工具代理未就绪时第一次会失败，隔一会儿再试，避免连着重建 78 个条目。 */
+    private const val RESTORE_RETRY_INTERVAL_MS = 500L
+    /**
+     * 还原连续失败到这个次数就放弃（下一次进程重启再试）。
+     *
+     * 失败几乎只发生在进程刚起、工具代理还没初始化的时候：收藏里的工具条目造不出来就整份放弃。
+     * 触发点只有后台的 [warmFromCache] / [prepareAsync]，[apply] 不参与重试，所以放宽一些不会拖慢主线程。
+     */
+    private const val MAX_RESTORE_FAILURES = 8
     private val XML = File("/data/user/0/com.coloros.smartsidebar/files/edge_panel/coloros_ep_entry_user.xml")
 
     @Volatile
@@ -92,6 +117,27 @@ internal object FavoriteGroupInjector {
     private var preparing = false
     @Volatile
     private var preparedAt = 0L
+    /** 落盘行结果的冷启动还原：只在 [prepared] 还是空的时候用它上屏。 */
+    @Volatile
+    private var restored: List<Any?>? = null
+    /** 上次还原尝试的时间：失败后隔一段时间再试，成功或文件不存在则不再试。 */
+    private var restoreAttemptedAt = 0L
+    @Volatile
+    private var restoreSettled = false
+    private var restoreFailures = 0
+    private val restoreLock = Any()
+    /** 用量统计缓存：上一次查到的有序「最近」引用，进程内 + 落盘各一份。 */
+    @Volatile
+    private var usageRefs: List<RecentRef>? = null
+    @Volatile
+    private var usageRefsAt = 0L
+    @Volatile
+    private var usageCacheLoaded = false
+    @Volatile
+    private var usageRefreshPending = false
+    private val usageLock = Any()
+    /** 上一次落盘的行描述：内容没变就不再写盘（一次打开会重算好几次）。 */
+    private var lastPersistedRows: String? = null
     private val executor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
         Thread(r, "Free-PanelPrepare").apply { isDaemon = true }
     }
@@ -101,6 +147,8 @@ internal object FavoriteGroupInjector {
         context: android.content.Context? = null,
         loader: ClassLoader? = null,
         force: Boolean = false,
+        /** 忽略用量统计缓存，强制重查一次（缓存过期后的后台刷新走这条）。 */
+        forceUsage: Boolean = false,
     ) {
         ensureRecentsReceiver(context)
         if (preparing) {
@@ -125,28 +173,28 @@ internal object FavoriteGroupInjector {
                     d { "prepareAsync: panel automap unavailable" }
                     return@execute
                 }
-                val rows = buildRows(cl, ctx, panel)
+                // 冷启动先把上次落盘的结果顶上：这一份不读 XML、不查 UsageStats，
+                // 面板打开时能立刻有列表，随后下面算完的新结果会原地覆盖。
+                if (prepared == null) {
+                    ensureRestoredRows(cl, ctx, panel)?.let { cachedRows ->
+                        // 拷一份：restored 要跨多次打开复用，不能被 adapter 原地改写。
+                        prepared = ArrayList(cachedRows)
+                        // 按正常预计算记时：打开期间那几次 prepareAsync(force=false) 会命中 TTL 缓存，
+                        // 不会为了同一份列表在后台重算 5 次；本次的强制重算紧随其后，仍会覆盖它。
+                        preparedAt = System.currentTimeMillis()
+                        publishPrepared(ctx)
+                        d { "prepareAsync: restored size=" + cachedRows.size +
+                                " cost=" + (System.currentTimeMillis() - requestedAt) + "ms" }
+                    }
+                }
+                val rows = buildRows(cl, ctx, panel, forceUsage)
                 if (rows != null) {
                     prepared = rows
                     preparedAt = System.currentTimeMillis()
+                    // 落盘在 buildRows 内部完成（那里才知道用了哪个收藏来源）。
                     d { "prepareAsync done size=" + rows.size +
                             " cost=" + (System.currentTimeMillis() - requestedAt) + "ms" }
-                    // 面板已打开时就地回写；由已绑定的面板内容决定是否可见并统一 notify。
-                    val adapter = appliedAdapter?.get()
-                    if (adapter != null) {
-                        mainHandler.post {
-                            val changed = apply(adapter, ctx, notify = false)
-                            if (changed) {
-                                val observer = applyObserver
-                                if (observer != null) {
-                                    runCatching { observer(adapter) }
-                                        .onFailure { d(it) { "prepareAsync: observer callback fail" } }
-                                } else {
-                                    notifyAdapter(adapter, ctx)
-                                }
-                            }
-                        }
-                    }
+                    publishPrepared(ctx)
                 } else {
                     d { "prepareAsync: buildRows 返回 null" }
                 }
@@ -156,6 +204,220 @@ internal object FavoriteGroupInjector {
                 preparing = false
             }
         }
+    }
+
+    /**
+     * 进程刚起来时先还原落盘的行结果（后台线程）。
+     *
+     * 预热已经把进程拉起来的情况下，真正点「更多」时 [prepared] 已经是现成的，
+     * 主线程只做原地写入。任何失败都静默：打开时仍走原来的现场重排。
+     */
+    fun warmFromCache(context: android.content.Context?, loader: ClassLoader?) {
+        val ctx = context ?: return
+        val cl = loader ?: return
+        if (restored != null && usageCacheLoaded) return
+        executor.execute {
+            // 用量缓存也在这里先读进内存：否则第一次 recentItems 会在主线程上读一次盘。
+            ensureUsageCacheLoaded(ctx)
+            val panel = resolvePanel(ctx, allowResolve = true) ?: return@execute
+            ensureRestoredRows(cl, ctx, panel)
+        }
+    }
+
+    /** 把算好的结果原地回写；面板已打开时由已绑定的面板内容决定是否可见并统一 notify。 */
+    private fun publishPrepared(ctx: android.content.Context?) {
+        val adapter = appliedAdapter?.get() ?: return
+        mainHandler.post {
+            val changed = apply(adapter, ctx, notify = false)
+            if (changed) {
+                val observer = applyObserver
+                if (observer != null) {
+                    runCatching { observer(adapter) }
+                        .onFailure { d(it) { "prepareAsync: observer callback fail" } }
+                } else {
+                    notifyAdapter(adapter, ctx)
+                }
+            }
+        }
+    }
+
+    /**
+     * 落盘缓存目录。
+     *
+     * 用的是侧边栏进程自己的 files 目录（同一进程内运行，与收藏 XML 同级），
+     * 写不进去时返回 null，缓存自动退化成「不落盘」，不影响面板打开。
+     */
+    private fun cacheFile(context: android.content.Context?, name: String): File? = try {
+        val files = context?.filesDir ?: return null
+        val dir = File(files, "edge_panel")
+        if (dir.isDirectory || dir.mkdirs()) File(dir, name) else null
+    } catch (t: Throwable) {
+        d(t) { "cache dir unavailable" }
+        null
+    }
+
+    /** 先写临时文件再改名：进程被杀时不会留下半份缓存（Android 上 rename 是原子的）。 */
+    private fun writeAtomically(file: File, content: String) {
+        try {
+            val temp = File(file.parentFile, file.name + ".tmp")
+            temp.writeText(content)
+            if (!temp.renameTo(file)) {
+                file.delete()
+                if (!temp.renameTo(file)) temp.delete()
+            }
+        } catch (t: Throwable) {
+            d(t) { "cache write fail " + file.name }
+        }
+    }
+
+    /**
+     * 行结果落盘：只记「显示什么」（标题文本 + 条目 alias），不记宿主 bean 本身。
+     *
+     * 冷启动时按同一套反射重新造 bean，省掉读 XML 与查 UsageStats 这两段。
+     * 收藏段必须整段还原成功才采用，最近段允许个别条目缺失（应用可能已卸载）。
+     */
+    private fun persistRows(
+        context: android.content.Context?,
+        panel: PanelAutoMapResult,
+        rows: List<Any?>,
+    ) {
+        val file = cacheFile(context, ROWS_CACHE_FILE) ?: return
+        val lines = ArrayList<String>(rows.size + 3)
+        lines.add(ROWS_CACHE_HEADER)
+        lines.add(System.currentTimeMillis().toString())
+        // 收藏段与最近段分开记：还原时只有收藏段要求一条不差（工具条目缺失会掉图标），
+        // 最近段允许个别条目缺失（应用卸载后 alias 就造不出来了）。
+        var section = "F"
+        for (item in rows) {
+            if (isTitleRow(item, panel)) {
+                val text = titleTextOf(item, panel) ?: return
+                // 按标题文本切段：只有「最近」后面才是最近段，缺收藏段时也不会记错。
+                section = if (text.contains("最近")) "R" else "F"
+                val type = panel.labels.viewTypeField?.let { field ->
+                    (readInstanceField(item!!, field.name) as? Enum<*>)?.name
+                }.orEmpty()
+                lines.add("T\t" + text + "\t" + type)
+            } else {
+                val alias = aliasOf(item, panel) ?: return
+                lines.add(section + "\t" + alias)
+            }
+        }
+        val body = lines.subList(2, lines.size).joinToString("\n")
+        if (body == lastPersistedRows) return
+        lastPersistedRows = body
+        writeAtomically(file, lines[0] + "\n" + lines[1] + "\n" + body)
+        d { "rows cache saved=" + (lines.size - 2) }
+    }
+
+    /** 标题行的文本：优先 text 字段，取不到退回 key（两者都写着分组名）。 */
+    private fun titleTextOf(item: Any?, panel: PanelAutoMapResult): String? {
+        if (item == null) return null
+        val name = panel.labels.textField?.name ?: panel.labels.keyField?.name ?: return null
+        return (readInstanceField(item, name) as? String)?.takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * 落盘行结果的还原入口：进程内只读一次盘，之后走内存。
+     *
+     * 只做反射构造（不读 XML、不查 UsageStats），所以主线程也能用；
+     * 收藏段构造不出来（工具代理尚未初始化）时整份放弃，避免出现半份收藏。
+     */
+    private fun ensureRestoredRows(
+        loader: ClassLoader,
+        context: android.content.Context?,
+        panel: PanelAutoMapResult,
+    ): List<Any?>? {
+        restored?.let { return it }
+        if (restoreSettled) return null
+        synchronized(restoreLock) {
+            restored?.let { return it }
+            if (restoreSettled) return null
+            val now = System.currentTimeMillis()
+            if (now - restoreAttemptedAt < RESTORE_RETRY_INTERVAL_MS) return null
+            restoreAttemptedAt = now
+            val file = cacheFile(context, ROWS_CACHE_FILE) ?: return null
+            val rows = try {
+                if (!file.exists()) {
+                    // 没有缓存就彻底不再试：这台设备上从未成功落盘过。
+                    restoreSettled = true
+                    return null
+                }
+                restoreRows(file.readLines(), loader, context, panel)
+            } catch (t: Throwable) {
+                d(t) { "rows restore fail" }
+                null
+            }
+            if (rows == null) {
+                // 连续几次都造不出来就放弃：进程刚起时工具代理还没初始化，收藏里的工具条目
+                // 会构造失败；等它初始化完再试一两次即可，不能无限重试。
+                restoreFailures++
+                if (restoreFailures >= MAX_RESTORE_FAILURES) restoreSettled = true
+                d { "rows restore 未采用，等下次重试 failures=" + restoreFailures }
+                return null
+            }
+            restored = rows
+            restoreSettled = true
+            d { "rows restored=" + rows.size }
+            return rows
+        }
+    }
+
+    /** 按落盘的行描述重建列表；格式见 [persistRows]。 */
+    private fun restoreRows(
+        lines: List<String>,
+        loader: ClassLoader,
+        context: android.content.Context?,
+        panel: PanelAutoMapResult,
+    ): List<Any?>? {
+        if (lines.size < 3 || lines[0] != ROWS_CACHE_HEADER) return null
+        val savedAt = lines[1].toLongOrNull() ?: return null
+        val age = System.currentTimeMillis() - savedAt
+        if (age > ROWS_CACHE_TTL_MS) {
+            d { "rows cache expired age=" + age + "ms" }
+            return null
+        }
+        val out = ArrayList<Any?>(lines.size - 2)
+        var sawTitle = false
+        for (index in 2 until lines.size) {
+            val line = lines[index]
+            val separator = line.indexOf('\t')
+            if (separator <= 0) continue
+            when (line.substring(0, separator)) {
+                "T" -> {
+                    val parts = line.substring(separator + 1).split('\t')
+                    val title = makeTitle(loader, null, parts[0], panel) ?: return null
+                    if (parts.size > 1 && parts[1].isNotEmpty()) applyTitleViewType(title, parts[1], loader, panel)
+                    out.add(title)
+                    sawTitle = true
+                }
+                "F" -> {
+                    // 收藏段：一条都不能少，否则面板会缺图标，宁可退回现场重排。
+                    out.add(buildAliasItem(loader, context, line.substring(separator + 1), panel) ?: return null)
+                }
+                "R" -> {
+                    // 最近段：允许个别条目缺失（应用已卸载、快捷入口失效）。
+                    buildAliasItem(loader, context, line.substring(separator + 1), panel)?.let { out.add(it) }
+                }
+                else -> Unit
+            }
+        }
+        if (!sawTitle || out.size < 3) return null
+        return out
+    }
+
+    /** 还原标题行时把落盘记下的 viewType 写回去；没有就沿用 [makeTitle] 的兜底。 */
+    private fun applyTitleViewType(item: Any, typeName: String, loader: ClassLoader, panel: PanelAutoMapResult) {
+        val field = panel.labels.viewTypeField ?: return
+        // PanelField.type 是 DEX 描述符，枚举常量要按描述符把类加载出来再取。
+        val typeNameFull = panelClassName(field.type) ?: return
+        val typeClass = runCatching { loader.loadClass(typeNameFull) }.getOrNull() ?: return
+        val value = typeClass.enumConstants?.firstOrNull { (it as? Enum<*>)?.name == typeName } ?: return
+        val setter = panel.labels.setViewType
+        if (setter != null) {
+            val applied = runCatching { invokeMethod(item, item.javaClass, setter, value); true }.getOrDefault(false)
+            if (applied) return
+        }
+        writeInstanceField(item, field.name, value)
     }
 
     /** 侧边栏进程自己的 Application，用作 UsageStatsManager 的 context。 */
@@ -245,8 +507,9 @@ internal object FavoriteGroupInjector {
                 originals[adapter] ?: current.toList().also {
                     if (it.isNotEmpty()) originals[adapter] = it
                 }
-            // 用后台算好的结果；没有就按当前列表重排。
+            // 用后台算好的结果；冷启动时先用上次落盘的结果，再退回按当前列表重排。
             val cleaned = prepared
+                ?: restoredRowsFor(panel)
                 ?: reorder(original, adapter, context, panel)
                 ?: lastGood.also {
                     d { "apply: reorder 失败，回落上次结果 " + (it?.size ?: -1) }
@@ -277,6 +540,25 @@ internal object FavoriteGroupInjector {
             d(t) { "apply fail" }
             return false
         }
+    }
+
+    /**
+     * 冷启动时的落盘结果：只在 [prepared] 还是空的时候生效。
+     *
+     * **只读内存**：读盘 + 反射造条目全部由后台 [warmFromCache] 在 PREPARE 期间完成，
+     * 这里不读盘、不等锁——[apply] 是在面板打开的关键路径上跑的，一旦在这里等后台还原，
+     * 省下来的时间会原样还回去。还没还原好时返回 null，退回原来的现场重排
+     * （正确性不变，只是这一屏慢）。
+     */
+    private fun restoredRowsFor(panel: PanelAutoMapResult): List<Any?>? {
+        val rows = restored ?: return null
+        // 每次都给一份新列表：apply 的兜底路径会把 cleaned 直接塞进 adapter 字段，
+        // 若与常驻的 restored 共用同一个对象，适配器后续的增删会污染缓存。
+        val visible = ArrayList(dropHidden(rows, panel))
+        prepared = visible
+        preparedAt = System.currentTimeMillis()
+        d { "apply: 冷启动用落盘结果 size=" + visible.size }
+        return visible
     }
 
     /**
@@ -412,7 +694,12 @@ internal object FavoriteGroupInjector {
      * 纯数据构造：只看用户设置 XML（或默认资源/置顶兜底）+ 最近使用，不依赖当前列表内容。
      * 在后台线程调用，主线程只负责把结果原地写进 adapter 的列表。
      */
-    private fun buildRows(loader: ClassLoader, context: android.content.Context?, panel: PanelAutoMapResult): List<Any?>? {
+    private fun buildRows(
+        loader: ClassLoader,
+        context: android.content.Context?,
+        panel: PanelAutoMapResult,
+        forceUsage: Boolean = false,
+    ): List<Any?>? {
         var picked: List<Any?> = emptyList()
         var usedSource: String? = null
         for (candidate in favoriteOrders(context)) {
@@ -447,7 +734,7 @@ internal object FavoriteGroupInjector {
                 break
             }
         }
-        val recent = recentItems(loader, context, panel)
+        val recent = recentItems(loader, context, panel, forceUsage)
         // 收藏区先按面板过滤名单剔除应用，再用它的别名去给「最近」去重：
         // 收藏里已经出现过的条目不该在最近里再出现一次。
         val favoriteRows = dropHidden(picked, panel)
@@ -474,6 +761,8 @@ internal object FavoriteGroupInjector {
             d { "buildRows: 收藏与最近均为空 source=" + usedSource }
             return null
         }
+        // 行结果落盘：下次冷启动先用它上屏，不用再等 XML + UsageStats。
+        persistRows(context, panel, out)
         d { "buildRows: source=" + usedSource + " 收藏=" + picked.size + " 最近=" + recent.size + " 合计=" + out.size }
         return out
     }
@@ -656,35 +945,104 @@ internal object FavoriteGroupInjector {
     }
 
     /**
-     * 「最近打开的应用」：侧边栏本身就是按「使用情况访问权限」统计的，
-     * 这里直接用同一个 UsageStatsManager 查，按最后使用时间倒序，再映射成面板条目。
+     * 用量统计缓存：进程内 → 落盘 → 现场查询。
      *
-     * 分身（u998 / u999）与主应用**包名相同**：UsageStats 的事件只带包名，分身在这一步
-     * 就会和主应用合并。因此分身只能靠 system_server 推送的那一份（带 userId）补齐。
+     * 现场查询是 7 天窗口（实测 180–320ms），是冷启动 [prepareAsync] 的大头。
+     * 有缓存就立刻用缓存：过期也只是先用旧结果上屏，重查交给 [requestUsageRefresh]
+     * 在后台做，这次打开不必等。完全没有缓存（首次运行/刚清数据）时保持原行为就地查一次，
+     * 否则首屏会缺「最近」分组。
      */
-    private fun recentItems(
-        loader: ClassLoader,
-        context: android.content.Context?,
-        panel: PanelAutoMapResult,
-    ): List<Any?> {
-        if (context == null) {
-            d { "recent: no context" }
-            return emptyList()
+    private fun cachedRecentRefs(
+        manager: android.app.usage.UsageStatsManager,
+        context: android.content.Context,
+        end: Long,
+        force: Boolean,
+    ): List<RecentRef> {
+        val cached = ensureUsageCacheLoaded(context)
+        if (!force) {
+            if (cached != null && end - usageRefsAt < USAGE_CACHE_TTL_MS) {
+                d { "usage cache hit age=" + (end - usageRefsAt) + "ms" }
+                return cached
+            }
+            // 只要手里还有一份旧结果就先上屏，重查交给后台；主线程在这里绝不查 UsageStats。
+            // 没有任何缓存（首次运行/刚清过数据）时保持原行为：就地查一次，否则首屏会缺「最近」。
+            if (cached != null) {
+                d { "usage cache stale age=" + (end - usageRefsAt) + "ms refresh=background" }
+                requestUsageRefresh(context)
+                return cached
+            }
         }
-        val manager = context.getSystemService(android.app.usage.UsageStatsManager::class.java)
-        if (manager == null) {
-            d { "recent: no UsageStatsManager" }
-            return emptyList()
+        val queried = queryRecentRefs(manager, end)
+        if (queried.isNotEmpty()) {
+            storeUsageCache(context, queried, end)
+            return queried
         }
-        val end = System.currentTimeMillis()
-        // 用「切到前台」事件排真实先后；queryUsageStats 的 lastTimeUsed 是按桶聚合的，排序会变成近似字母序。
-        // 键是 `包名#userId`：主用户 0，分身是自己的 userId，不能并成一条。
+        // 查询失败或确实没有记录：只推进时间戳，避免每次重算都再排一次后台重查；旧结果继续用。
+        usageRefsAt = end
+        return usageRefs ?: emptyList()
+    }
+
+    /** 进程内快照没有时从落盘读一次；读不到返回 null（由调用方决定现场查）。 */
+    private fun ensureUsageCacheLoaded(context: android.content.Context): List<RecentRef>? {
+        usageRefs?.let { return it }
+        if (usageCacheLoaded) return usageRefs
+        synchronized(usageLock) {
+            if (usageCacheLoaded) return usageRefs
+            usageCacheLoaded = true
+            val file = cacheFile(context, USAGE_CACHE_FILE) ?: return null
+            return try {
+                if (!file.exists()) return null
+                val lines = file.readLines()
+                if (lines.size < 3 || lines[0] != USAGE_CACHE_HEADER) return null
+                val savedAt = lines[1].toLongOrNull() ?: return null
+                val refs = ArrayList<RecentRef>(lines.size - 2)
+                for (index in 2 until lines.size) {
+                    parseRecentRef(lines[index])?.let { refs.add(it) }
+                }
+                if (refs.isEmpty()) return null
+                usageRefs = refs
+                usageRefsAt = savedAt
+                d { "usage cache loaded=" + refs.size + " age=" + (System.currentTimeMillis() - savedAt) + "ms" }
+                refs
+            } catch (t: Throwable) {
+                d(t) { "usage cache read fail" }
+                null
+            }
+        }
+    }
+
+    private fun storeUsageCache(context: android.content.Context, refs: List<RecentRef>, at: Long) {
+        usageRefs = refs
+        usageRefsAt = at
+        val file = cacheFile(context, USAGE_CACHE_FILE) ?: return
+        val lines = ArrayList<String>(refs.size + 2)
+        lines.add(USAGE_CACHE_HEADER)
+        lines.add(at.toString())
+        for (ref in refs) {
+            lines.add(ref.packageName + "#" + ref.userId + "#" + (ref.activity ?: ""))
+        }
+        writeAtomically(file, lines.joinToString("\n"))
+    }
+
+    /** 后台补一次用量统计：不阻塞当前这次打开，算完会原地覆盖列表。 */
+    private fun requestUsageRefresh(context: android.content.Context) {
+        if (usageRefreshPending) return
+        usageRefreshPending = true
+        mainHandler.postDelayed({
+            usageRefreshPending = false
+            prepareAsync(context, force = true, forceUsage = true)
+        }, USAGE_REFRESH_DELAY_MS)
+    }
+
+    /**
+     * 现场查 UsageStats（7 天窗口）：先按「切到前台」事件排真实先后，
+     * 合并结果不足三项时再用聚合统计补充。只在后台线程调用。
+     */
+    private fun queryRecentRefs(
+        manager: android.app.usage.UsageStatsManager,
+        end: Long,
+    ): List<RecentRef> {
         val ordered = LinkedHashMap<String, RecentRef>()
-        // 先放 system_server 推来的最近任务：ColorOS 不把游戏写进 UsageStats，靠它补；
-        // 分身也只有这条路带得上 userId。
-        sidebarRecents.forEach { raw ->
-            parseRecentRef(raw)?.let { ordered.putIfAbsent(it.key, it) }
-        }
         try {
             val events = manager.queryEvents(end - RECENT_WINDOW_MS, end)
             val event = android.app.usage.UsageEvents.Event()
@@ -719,6 +1077,44 @@ internal object FavoriteGroupInjector {
                     val ref = RecentRef(stat.packageName, 0, null)
                     ordered.putIfAbsent(ref.key, ref)
                 }
+        }
+        return ordered.values.toList()
+    }
+
+    /**
+     * 「最近打开的应用」：侧边栏本身就是按「使用情况访问权限」统计的，
+     * 这里直接用同一个 UsageStatsManager 查，按最后使用时间倒序，再映射成面板条目。
+     *
+     * 分身（u998 / u999）与主应用**包名相同**：UsageStats 的事件只带包名，分身在这一步
+     * 就会和主应用合并。因此分身只能靠 system_server 推送的那一份（带 userId）补齐。
+     */
+    private fun recentItems(
+        loader: ClassLoader,
+        context: android.content.Context?,
+        panel: PanelAutoMapResult,
+        forceUsage: Boolean = false,
+    ): List<Any?> {
+        if (context == null) {
+            d { "recent: no context" }
+            return emptyList()
+        }
+        val manager = context.getSystemService(android.app.usage.UsageStatsManager::class.java)
+        if (manager == null) {
+            d { "recent: no UsageStatsManager" }
+            return emptyList()
+        }
+        val end = System.currentTimeMillis()
+        // 用「切到前台」事件排真实先后；queryUsageStats 的 lastTimeUsed 是按桶聚合的，排序会变成近似字母序。
+        // 键是 `包名#userId`：主用户 0，分身是自己的 userId，不能并成一条。
+        val ordered = LinkedHashMap<String, RecentRef>()
+        // 先放 system_server 推来的最近任务：ColorOS 不把游戏写进 UsageStats，靠它补；
+        // 分身也只有这条路带得上 userId。
+        sidebarRecents.forEach { raw ->
+            parseRecentRef(raw)?.let { ordered.putIfAbsent(it.key, it) }
+        }
+        // 用量统计走缓存（进程内 + 落盘）：过期后先用旧结果上屏，重查交给后台 prepareAsync。
+        cachedRecentRefs(manager, context, end, forceUsage).forEach { ref ->
+            ordered.putIfAbsent(ref.key, ref)
         }
         ordered.remove("com.coloros.smartsidebar#0")
         ordered.remove("android#0")

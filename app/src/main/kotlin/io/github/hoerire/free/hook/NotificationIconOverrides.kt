@@ -156,6 +156,9 @@ internal object NotificationIconOverrides {
                     "12.6,15.75 "
         )
 
+    /** 相册：系统通知的图标经状态栏包装后提取失败，直接画相册相框 + 山 + 太阳。 */
+    private val GALLERY_PACKAGES: Set<String> = setOf(NotificationIconPackages.GALLERY_PACKAGE)
+
     /** 淘宝：原图标是橙底白「淘」+ 左上黄点，通知里解析不出来，直接描字形。 */
     private val TAOBAO_PACKAGES: Set<String> = setOf(NotificationIconPackages.TAOBAO_PACKAGE)
 
@@ -171,6 +174,7 @@ internal object NotificationIconOverrides {
     private var appStorePath: Path? = null
     private var clockPath: Path? = null
     private var taobaoPath: Path? = null
+    private var galleryPath: Path? = null
     private var weatherPath: Path? = null
     private var securityPermissionPath: Path? = null
 
@@ -203,6 +207,7 @@ internal object NotificationIconOverrides {
             CC_PACKAGES to ::cc,
             APP_STORE_PACKAGES to ::appStore,
             CLOCK_PACKAGES to ::clock,
+            GALLERY_PACKAGES to ::gallery,
             TAOBAO_PACKAGES to ::taobao,
             WEATHER_PACKAGES to ::weather,
             SECURITY_PERMISSION_PACKAGES to ::securityPermission,
@@ -616,6 +621,35 @@ internal object NotificationIconOverrides {
      * 字形细节多，24px 下会糊，但和原图标同形；数据由 tmpp 下的描摹脚本生成，
      * 要重描改 [TAOBAO_CONTOURS] 即可。
      */
+    private fun gallery(): Path {
+        galleryPath?.let { return it }
+        val path = Path()
+        // 圆角相框：外框减去内框，留出约 2.4 单位宽的边框
+        path.addRoundRect(RectF(2f, 3.5f, 22f, 20.5f), 3.2f, 3.2f, Path.Direction.CW)
+        val inner = Path()
+        inner.addRoundRect(RectF(4.6f, 6.1f, 19.4f, 17.9f), 1.2f, 1.2f, Path.Direction.CW)
+        path.op(inner, Path.Op.DIFFERENCE)
+        // 两座山峰
+        val mountain1 = Path()
+        mountain1.moveTo(5.4f, 17.2f)
+        mountain1.lineTo(9.7f, 11.3f)
+        mountain1.lineTo(13.3f, 17.2f)
+        mountain1.close()
+        path.op(mountain1, Path.Op.UNION)
+        val mountain2 = Path()
+        mountain2.moveTo(11.6f, 17.2f)
+        mountain2.lineTo(14.9f, 12.8f)
+        mountain2.lineTo(18.6f, 17.2f)
+        mountain2.close()
+        path.op(mountain2, Path.Op.UNION)
+        // 右上太阳
+        val sun = Path()
+        sun.addCircle(16.4f, 9.2f, 1.35f, Path.Direction.CW)
+        path.op(sun, Path.Op.UNION)
+        galleryPath = path
+        return path
+    }
+
     private fun taobao(): Path {
         taobaoPath?.let { return it }
         val path = Path()

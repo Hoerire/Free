@@ -20,6 +20,8 @@ internal class SystemServerHookInstaller(
     private val floatKeepAlive = FloatKeepAliveHook(module, configuration)
 
     fun install(classLoader: ClassLoader) {
+        runCatching { MtPathLaunchRelay().install() }
+            .onFailure { ModuleLog.warn("MT_PATH_RELAY_INSTALL_FAILED", it) }
         OutsideTapCloseHookInstaller(module, configuration, environment).install(classLoader)
         // 长按静音的回收：任务被划掉/被杀/被系统清理时，把该应用的音量放回去。
         WindowMuteHook(module).install(classLoader)

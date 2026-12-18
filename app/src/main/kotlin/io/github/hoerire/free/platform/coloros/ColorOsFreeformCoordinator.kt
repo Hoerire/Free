@@ -532,6 +532,9 @@ internal class ColorOsFreeformCoordinator(
         // 数据来源/过滤变化时清掉回退冷却：切到系统原生后应立刻按新来源尝试，不残留旧回退。
         if (!settings.enabled || panelResumed || panelSettingsChanged) morePanelFallback.reset()
         lastSettings = settings
+        // 「更多」面板冷启动要 2.2–2.4s：模块开着就用一条常驻绑定把侧边栏 :ui 进程按住，
+        // 让每次打开都走热进程（约 0.85s）。
+        sidebar.syncKeepAlive(settings.enabled)
         // 「屏蔽键盘」是否真的到了本进程：设置推送/落地的诊断（诊断模式）。
         trace("SYSTEM_SETTINGS_APPLIED_pkb" + settings.pauseInKeyboard)
         // 长按静音被关掉（或模块整体停用）时把还静着的应用恢复回去，否则会永久没声音。

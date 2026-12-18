@@ -1,5 +1,6 @@
 package io.github.hoerire.free.bubble
 
+import android.app.BroadcastOptions
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipDescription
@@ -18,6 +19,9 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import io.github.hoerire.free.config.ModulePreferences
+import io.github.hoerire.free.hook.FileUriLaunch
+import java.io.File
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.Locale
@@ -62,6 +66,8 @@ internal class ImmediateSuggestionController(
     private var browsers: Set<String>? = null
     private val activeTorchIds = HashSet<String>()
     private var lastClipboardText: String? = null
+    private var lastFileSavePath: String? = null
+    private var lastFileSaveAt = 0L
     /** 上一次成功展示的那一批剪贴板结果与时刻：两条来路共用的去重窗。 */
     private var lastClipboardSignature: String? = null
     private var lastClipboardAt = 0L
@@ -270,6 +276,90 @@ internal class ImmediateSuggestionController(
         } catch (ignored: Throwable) {
         }
         return false
+    }
+
+    /** 媒体存储进程（唯一文件保存监听来源）广播过来的文件保存建议入口。 */
+    fun showSavedFileSuggestion(path: String) {
+        if (path.isEmpty()) return
+        if (!path.startsWith("/storage/") && !path.startsWith("/data/user/")) return
+        if (!host.isSuggestionEnabled(TYPE_FILE_SAVE)) return
+        val now = SystemClock.elapsedRealtime()
+        if (path == lastFileSavePath && now - lastFileSaveAt < FILE_SAVE_DEDUPE_MS) return
+        lastFileSavePath = path
+        lastFileSaveAt = now
+        val packageName = installedMtPackage() ?: return
+        copyFilePath(path)
+        val appIcon = runCatching { packageManager.getApplicationIcon(packageName) }.getOrNull()
+        val file = File(path)
+        host.showSuggestion(
+            Suggestion(
+                TYPE_FILE_SAVE, packageName,
+                MaterialSuggestionIcon(MaterialSuggestionIcon.FILE), appIcon,
+                "用 MT管理器打开", path,
+                { openWithMtManager(file) }, 10,
+            ),
+        )
+    }
+
+    /**
+     * 气泡弹出时把文件路径写进剪贴板，方便用户随手粘贴。
+     *
+     * 纯路径文本会被 [ClipboardClassifier.isFileOrUriPayload] 判成文件载荷，system_server
+     * 钩子和本进程监听两条来路都会直接跳过，所以不会跟「复制建议」抢气泡；这里再写一份
+     * [lastClipboardText]，本进程的监听连分类都不会进。
+     */
+    private fun copyFilePath(path: String) {
+        val clipboard = clipboardManager ?: return
+        lastClipboardText = path
+        runCatching {
+            clipboard.setPrimaryClip(ClipData.newPlainText("文件路径", path))
+        }.onFailure { host.logSuggestion("file save path copy failed: " + path, it) }
+    }
+
+    /** 已安装的 MT管理器：正式版优先，其次共存版（bin.mt.plus.canary）。 */
+    private fun installedMtPackage(): String? {
+        for (packageName in MT_PACKAGES) {
+            val info =
+                runCatching { packageManager.getApplicationInfo(packageName, 0) }.getOrNull()
+                    ?: continue
+            if (!info.enabled) continue
+            return packageName
+        }
+        return null
+    }
+
+    private fun openWithMtManager(file: File) {
+        val packageName = installedMtPackage() ?: return
+        // 首选 SystemUI 自己发 file://（绕开 StrictMode 后即可），MT 会定位并高亮选中文件。
+        if (launchFileDirectly(packageName, file)) return
+        // 万一仍被拦下，再交给 system_server 的 MtPathLaunchRelay 代发。
+        try {
+            val relay =
+                Intent(ModulePreferences.ACTION_MT_OPEN_PATH)
+                    .putExtra(ModulePreferences.EXTRA_MT_PACKAGE, packageName)
+                    .putExtra(ModulePreferences.EXTRA_MT_FILE_PATH, file.absolutePath)
+            val options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle()
+            context.sendBroadcast(relay, null, options)
+        } catch (error: Throwable) {
+            host.logSuggestion("MT path relay failed: " + file.absolutePath, error)
+        }
+    }
+
+    /** SystemUI 持有 START_ACTIVITIES_FROM_BACKGROUND，可以直接拉起 MT；失败返回 false。 */
+    private fun launchFileDirectly(packageName: String, file: File): Boolean {
+        val intent =
+            Intent(Intent.ACTION_VIEW).apply {
+                setClassName(packageName, MT_MAIN_ACTIVITY)
+                setData(Uri.fromFile(file))
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        return try {
+            FileUriLaunch.start(context, intent)
+            true
+        } catch (error: Throwable) {
+            host.logSuggestion("MT direct file launch failed: " + file.absolutePath, error)
+            false
+        }
     }
 
     private fun suggestInstalledApp(packageName: String) {
@@ -490,22 +580,43 @@ internal class ImmediateSuggestionController(
                         target.info.activityInfo.name,
                     )
                 } else {
-                    // 认不出具体应用时交给浏览器：优先指名默认浏览器，气泡标题与其它建议一致。
-                    val browser = browserTargetFor(uri)
-                    title = if (browser != null) {
-                        "用" + browser.loadLabel(packageManager) + "打开"
-                    } else if (shopping) {
-                        "打开购物链接"
+                    // 购物链接的归属应用（闲鱼/淘宝）认不出这条短链时，至少把应用本身打开：
+                    // 分享文案通常会被应用自己从剪贴板接住，比丢给浏览器更贴近用户意图。
+                    val appPackage = result.appPackage
+                    val shoppingApp =
+                        if (shopping && appPackage != null && isInstalled(appPackage)) {
+                            packageManager.getLaunchIntentForPackage(appPackage)
+                        } else {
+                            null
+                        }
+                    if (shoppingApp != null && appPackage != null) {
+                        shoppingApp.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        val label =
+                            runCatching {
+                                packageManager.getApplicationLabel(
+                                    packageManager.getApplicationInfo(appPackage, 0),
+                                )
+                            }.getOrNull()
+                        title = "用" + (label ?: appPackage) + "打开"
+                        intent = shoppingApp
                     } else {
-                        "打开链接"
-                    }
-                    intent = if (browser != null) {
-                        Intent(Intent.ACTION_VIEW, uri).setClassName(
-                            browser.activityInfo.packageName,
-                            browser.activityInfo.name,
-                        )
-                    } else {
-                        Intent(Intent.ACTION_VIEW, uri)
+                        // 认不出具体应用时交给浏览器：优先指名默认浏览器，气泡标题与其它建议一致。
+                        val browser = browserTargetFor(uri)
+                        title = if (browser != null) {
+                            "用" + browser.loadLabel(packageManager) + "打开"
+                        } else if (shopping) {
+                            "打开购物链接"
+                        } else {
+                            "打开链接"
+                        }
+                        intent = if (browser != null) {
+                            Intent(Intent.ACTION_VIEW, uri).setClassName(
+                                browser.activityInfo.packageName,
+                                browser.activityInfo.name,
+                            )
+                        } else {
+                            Intent(Intent.ACTION_VIEW, uri)
+                        }
                     }
                 }
                 host.logSuggestion(
@@ -719,6 +830,7 @@ internal class ImmediateSuggestionController(
         const val TYPE_APP_INSTALL = "app_install"
         const val TYPE_CLIPBOARD = "clipboard"
         const val TYPE_KEEP_AWAKE = "keep_awake"
+        const val TYPE_FILE_SAVE = "file_save"
 
         /** 建议自带停留时间：0 = 跟随「气泡停留」设置，负数 = 不自动消失。 */
         const val USE_BUBBLE_TIMEOUT = 0
@@ -729,6 +841,12 @@ internal class ImmediateSuggestionController(
         private const val TORCH_DELAY_MS = 5_000L
         private const val NATIVE_CLIPBOARD_GRACE_MS = 1_800L
         private const val CLIPBOARD_DEDUPE_MS = 2_500L
+        private const val FILE_SAVE_DEDUPE_MS = 2_500L
+
+        private val MT_PACKAGES = arrayOf("bin.mt.plus", "bin.mt.plus.canary")
+
+        /** MT 正式版与共存版的类名一致，只有包名不同。 */
+        private const val MT_MAIN_ACTIVITY = "bin.mt.plus.Main"
 
         private val MUSIC_PACKAGES = arrayOf(
             "com.heytap.music", "com.oplus.music", "com.netease.cloudmusic",
