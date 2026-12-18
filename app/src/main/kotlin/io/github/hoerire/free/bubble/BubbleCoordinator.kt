@@ -201,28 +201,39 @@ internal class BubbleCoordinator(
             }
             if (wantsBubble && isDuplicate(sbn.key)) return
             val payload = payloads.build(sbn)
-            // 同一通知已有内容卡承接时不再触发状态栏滚动，避免内容卡和滚动条两份展示。
+            // 先建条目再决定滚动：跳过滚动必须复用 showPreview 的同一套运行期门禁。
+            val item =
+                if (wantsBubble) {
+                    BubbleItem(
+                        identity = identity,
+                        payload = payload,
+                        contentIntent = notification.contentIntent,
+                        isCall = isCall,
+                    )
+                } else {
+                    null
+                }
+            // 仅当内容卡确实会展示时才抑制状态栏滚动，避免滚动和内容卡都不出现；
+            // 新通知到达会先收掉旧内容卡再评估新卡（updateShownItem），旧卡不构成 EXISTING。
             val skipTickerForCard =
-                BubblePreviewPolicy.shouldSkipStatusScroll(
-                    bubbleEligible = wantsBubble,
-                    previewActive = settings.previewActive,
-                    isCall = isCall,
-                    noticeOnly = settings.noticeOnly,
-                    hasContent = payload.hasContent,
-                )
+                item != null &&
+                    BubblePreviewPolicy.shouldSkipStatusScroll(
+                        bubbleEligible = wantsBubble,
+                        previewActive = settings.previewActiveFor(item.suggestionId != null),
+                        isCall = item.isCall,
+                        noticeOnly = noticeOnlyFor(item),
+                        hasContent = item.payload.hasContent,
+                        previewExists = false,
+                        stackOpen = windows.stack != null,
+                        deviceLocked = deviceLocked(),
+                        previewConsumed = !item.previewEligible,
+                    )
             if (wantsTicker && !skipTickerForCard) {
                 statusTicker?.onPosted(sbn, payload)
             } else if (wantsTicker) {
                 log("STATUS_TICKER_SKIP_PREVIEW_CARD", null)
             }
-            if (!wantsBubble) return
-            val item =
-                BubbleItem(
-                    identity = identity,
-                    payload = payload,
-                    contentIntent = notification.contentIntent,
-                    isCall = isCall,
-                )
+            if (item == null) return
             queue.add(item)
             if (item.isCall) {
                 // 诊断：来电气泡用的是头像还是应用图标（决定图标怎么画）。

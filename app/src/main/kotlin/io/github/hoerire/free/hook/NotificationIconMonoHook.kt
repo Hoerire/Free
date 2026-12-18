@@ -34,11 +34,14 @@ import io.github.hoerire.free.config.KnownPackages
 /**
  * 单色通知图标（"系统相关 → 状态图标 → 单色图标"）。
  *
- * 只做一件事：按包名从 PackageManager 取**应用图标**（普通应用的唯一来源，不解析通知内容 /
- * 通知 smallIcon / 群头像 / category / tag / channel），把其中的**图案**取出来，
- * 涂成状态栏自己的图标色。
+ * 只做一件事：按包名从 PackageManager 取**应用图标**（普通应用的主要来源，不解析通知内容 /
+ * 通知 smallIcon / 群头像），把其中的**图案**取出来，涂成状态栏自己的图标色。
  *
- * 例外：系统 / Shell / 框架通知（pkg=android、com.android.shell、com.android.systemui、
+ * 例外一：手绘字形表（[NotificationIconOverrides.pathFor]）的未接来电 / 软件更新特例需要
+ * 通知的 category / tag / channel，会从 StatusBarNotification 读取这三个字段；只做识别，
+ * 不解析通知正文 / 标题 / smallIcon。
+ *
+ * 例外二：系统 / Shell / 框架通知（pkg=android、com.android.shell、com.android.systemui、
  * 系统包/系统 uid，见 [MonoIconLogic.usesNotificationIconSource]）的应用图标只是通用
  * 系统图标，不代表通知身份，改为取**通知自带的 smallIcon**（保留其 alpha / 图案）走同一套
  * 单色提取与超采样链路；已登记包名适配的包不受影响。
@@ -668,6 +671,27 @@ internal class NotificationIconMonoHook(
         }.getOrNull()
 
     /**
+     * 从 StatusBarNotification 取通知 override 识别用的 category / tag / channel。
+     *
+     * 只供 [NotificationIconOverrides.pathFor] 判断未接来电 / 软件更新特例，不读取通知正文、
+     * 标题或 smallIcon。反射取值以兼容不同 Android 版本与 OEM 实现；拿不到返回 null。
+     */
+    private fun notificationOverrideMeta(notification: Any?): Triple<String?, String?, String?> {
+        if (notification == null) return Triple(null, null, null)
+        val tag = notificationString(notification, "getTag")
+        val inner =
+            runCatching {
+                notification.javaClass.getMethod("getNotification").invoke(notification)
+            }.getOrNull()
+        val category =
+            runCatching {
+                inner?.javaClass?.getField("category")?.get(inner) as? String
+            }.getOrNull()?.takeIf { it.isNotEmpty() }
+        val channel = notificationString(inner, "getChannelId")
+        return Triple(category, tag, channel)
+    }
+
+    /**
      * 息屏显示的颜色来源补丁。
      *
      * 状态栏由系统调 setDecorColor 直接给颜色；AOD 不给，只把颜色写进 mIconColor
@@ -781,7 +805,8 @@ internal class NotificationIconMonoHook(
      * 单色图标的唯一渲染入口：状态栏通知图标（[onView]）、滚动通知、AOD 全部走这里。
      *
      * 统一链路：
-     * 1. 普通应用只按包名从 PackageManager 取应用图标（忽略通知自带的 source 图标内容），
+     * 1. 普通应用只按包名从 PackageManager 取应用图标（忽略通知自带的 source 图标内容；
+     *    手绘描摹表另按通知的 category / tag / channel 识别未接来电，不读通知正文），
      *    统一经过包名适配（QQ/豆包/番茄/美团/游戏/手绘描摹等）与 [renderAppIconMono]；
      *    系统 / Shell / 框架通知（[MonoIconLogic.usesNotificationIconSource]）改用通知
      *    自带的 smallIcon（优先从 StatusBarNotification 解析，失败再退回调用方传入的
@@ -799,8 +824,9 @@ internal class NotificationIconMonoHook(
      * @param canvas 最终位图边长（各表面自己的图标槽栅格尺寸）。
      * @param targetHeight 最终位图里图形包围盒的目标高度；0 表示按 HEIGHT_FILL 自适应
      *   （滚动通知/AOD 保持原尺寸比例，状态栏传 drawing size）。
-     * @param notification 可选的 StatusBarNotification（状态栏/AOD 入口有就传）：
-     *   系统 / Shell / 框架通知的 source 为 null 时，用它兜底解析通知自带的 smallIcon。
+     * @param notification 可选的 StatusBarNotification（状态栏/AOD/滚动通知入口有就传）：
+     *   系统 / Shell / 框架通知的 source 为 null 时用它兜底解析通知自带的 smallIcon；
+     *   普通应用用它取 category / tag / channel 供手绘字形表识别未接来电。
      */
     fun renderMonoIcon(
         context: android.content.Context,
@@ -844,6 +870,7 @@ internal class NotificationIconMonoHook(
                     color = color,
                     canvas = surface.renderCanvasPx,
                     targetHeight = surface.renderTargetHeightPx,
+                    notification = notification,
                 )
             }
         if (rendered == null) return null
@@ -1105,9 +1132,10 @@ internal class NotificationIconMonoHook(
      * 2. 按包名策略处理：
      *    - 美团 com.sankuai.meituan：强制对应用图标做黑白灰（沿用 4.2 旧灰度映射），
      *      不做抠图/剪影；
-     *    - 手绘 / 描摹字形包名特例（NotificationIconOverrides）：只按 pkg 匹配
-     *      （不读通知 category / tag / channel），命中即直接渲染字形，不恢复
-     *      旧的通知内容解析 / smallIcon / 旧抠图逻辑；
+     *    - 手绘 / 描摹字形包名特例（NotificationIconOverrides）：按 pkg 匹配，另把通知的
+     *      category / tag / channel 交给 [NotificationIconOverrides.pathFor] 识别未接来电 /
+     *      软件更新特例（不读通知正文 / smallIcon）；命中即直接渲染字形，不恢复旧的通知内容
+     *      解析 / smallIcon / 旧抠图逻辑；
      *    - 豆包 com.larus.nova：优先直接渲染内置的用户提供 logo（doubao_notification_logo，
      *      原样保留白底/脸部/黑发/灰围巾与透明背景，不上 tint）；资源不可用时回退头像细节
      *      单色（doubaoDetailMask）再走默认链路；
@@ -1123,6 +1151,9 @@ internal class NotificationIconMonoHook(
      *    - 其它（含微信 / Tiger）：默认算法（允许 plateInk 提取线稿，extractFlatBackgroundMask /
      *      glyph / stencil / grayscale 兜底）；所有应用形状提取均与目标色无关，亮/暗只换 tint；
      * 3. 只有包名为空、应用图标取不到或渲染失败时才使用统一占位气泡。
+     *
+     * @param notification 可选的 StatusBarNotification：只取 category / tag / channel 供
+     *   [NotificationIconOverrides.pathFor] 识别未接来电 / 软件更新，不解析通知内容或 smallIcon。
      */
     fun renderAppIconMono(
         context: android.content.Context,
@@ -1130,6 +1161,7 @@ internal class NotificationIconMonoHook(
         color: Int,
         canvas: Int,
         targetHeight: Int = 0,
+        notification: Any? = null,
     ): Bitmap? {
         if (canvas <= 0) return null
         if (pkg.isNullOrEmpty()) {
@@ -1205,9 +1237,10 @@ internal class NotificationIconMonoHook(
                 return gray
             }
         }
-        // 按包名匹配的通知图标手绘 / 描摹字形（沿用 4.2 的包名特例，只按 pkg 匹配，
-        // 不读通知 category / tag / channel，也不读通知自带的 smallIcon）。
-        val override = NotificationIconOverrides.pathFor(pkg, null, null, null)
+        // 按包名匹配的通知图标手绘 / 描摹字形（沿用 4.2 的包名特例；另从通知取
+        // category / tag / channel 供未接来电 / 软件更新特例识别，不读通知正文与 smallIcon）。
+        val (category, tag, channel) = notificationOverrideMeta(notification)
+        val override = NotificationIconOverrides.pathFor(pkg, category, tag, channel)
         if (override != null) {
             val drawn =
                 runCatching {
@@ -1539,9 +1572,9 @@ internal class NotificationIconMonoHook(
         // 直接交给系统做 4 倍双线性缩小）。
         val baseCanvas = targetCanvas(view)
         val targetHeight = targetHeightPx(view, baseCanvas)
-        // 只解析应用包名（通知的 packageName 优先，其次图标视图 mSlot 的包名）；
-        // 普通应用不读 smallIcon / 通知图标像素 / category / tag / channel / override，
-        // 系统 / Shell / 框架通知才用视图原始 drawable（通知自带 smallIcon）作单色来源。
+        // 只解析应用包名（通知的 packageName 优先，其次图标视图 mSlot 的包名）以及手绘字形表
+        // 识别未接来电所需的 category / tag / channel（不读通知正文）；普通应用不读
+        // smallIcon / 通知图标像素，系统 / Shell / 框架通知才用视图原始 drawable 作单色来源。
         val pkg = packageOf(view)
         val useNotificationIcon =
             MonoIconLogic.usesNotificationIconSource(pkg, isSystemNotificationPackage(view.context, pkg))

@@ -30,7 +30,7 @@ internal fun DragUnlockScreen(
         title = stringResource(R.string.drag_unlock_screen_title),
         subtitle = stringResource(R.string.drag_unlock_subtitle),
         addAction = stringResource(R.string.drag_unlock_add_action),
-        addSummary = stringResource(R.string.drag_unlock_add_summary),
+        addSummary = stringResource(R.string.drag_unlock_add_summary) + "；" + stringResource(R.string.drag_unlock_restart_tip),
         emptyTitle = stringResource(R.string.drag_unlock_empty_title),
         emptySummary = stringResource(R.string.drag_unlock_empty_summary),
     )

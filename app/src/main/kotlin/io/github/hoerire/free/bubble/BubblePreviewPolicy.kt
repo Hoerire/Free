@@ -104,10 +104,10 @@ internal object BubblePreviewPolicy {
     /**
      * 这条通知是否由气泡内容卡承接、因而不该再触发状态栏滚动。
      *
-     * 与 [skipReason] 同口径：只有气泡通知命中（白名单 / 全屏接管）、内容卡会真正展示
-     * （内容卡开启且非只通知，或通话必显）且标题/正文非空时才跳过滚动；
-     * 关闭内容卡、只通知模式、无正文、非气泡应用的通知仍按原规则滚动，
-     * 音乐/流体云的既有滚动逻辑不受影响。
+     * 直接复用 [skipReason] 的运行期门禁：只有气泡通知命中（白名单 / 全屏接管）且内容卡
+     * 在当前状态下确实会展示（开关开启/通话必显、未消费、非只通知、无已有卡、未展开堆叠、
+     * 未锁屏、标题/正文非空）时才跳过滚动；任一条件不满足时内容卡不会出现，滚动照常进行，
+     * 避免滚动和内容卡都不出现。音乐/流体云的既有滚动逻辑不受影响。
      */
     fun shouldSkipStatusScroll(
         bubbleEligible: Boolean,
@@ -115,10 +115,23 @@ internal object BubblePreviewPolicy {
         isCall: Boolean,
         noticeOnly: Boolean,
         hasContent: Boolean,
+        previewExists: Boolean = false,
+        stackOpen: Boolean = false,
+        deviceLocked: Boolean = false,
+        previewConsumed: Boolean = false,
     ): Boolean {
         if (!bubbleEligible || !hasContent) return false
-        // 通话内容卡不受内容卡开关与只通知模式约束。
+        // 通话内容卡不受内容卡开关与只通知模式约束（与 skipReason 的 isCall 豁免同口径）。
         if (isCall) return true
-        return previewActive && !noticeOnly
+        return skipReason(
+            previewActive = previewActive,
+            isCall = isCall,
+            noticeOnly = noticeOnly,
+            previewExists = previewExists,
+            stackOpen = stackOpen,
+            deviceLocked = deviceLocked,
+            hasContent = hasContent,
+            previewConsumed = previewConsumed,
+        ) == null
     }
 }

@@ -98,6 +98,7 @@
     <string name="drag_unlock_add_summary">长按任意页面的文字或图片都能拖起</string>
     <string name="drag_unlock_empty_title">未选择应用</string>
     <string name="drag_unlock_empty_summary">名单为空即关闭</string>
+    <string name="drag_unlock_restart_tip">修改名单后需重启对应应用生效</string>
     <string name="status_scroll_title">滚动通知</string>
     <string name="status_scroll_filter_title">过滤列表</string>
     <string name="status_scroll_filter_summary">表内应用的通知不在状态栏滚动</string>

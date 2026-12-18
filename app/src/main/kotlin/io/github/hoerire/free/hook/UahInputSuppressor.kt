@@ -3,7 +3,6 @@ package io.github.hoerire.free.hook
 import io.github.hoerire.free.log.VerboseLog
 import android.view.InputDevice
 import android.view.MotionEvent
-import io.github.hoerire.free.gesture.CornerTriggerRegion
 import io.github.hoerire.free.log.ModuleLog
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
@@ -104,16 +103,12 @@ internal class UahInputSuppressor(
         val settings = configuration.snapshot
         // 「启用交互」关闭时不再拦截角区触摸，直接放行至下层。
         if (!settings.cornerInteractionActive) return false
-        val metrics = android.content.res.Resources.getSystem().displayMetrics
-        val width = metrics.widthPixels.toFloat()
-        val height = metrics.heightPixels.toFloat()
-        if (width <= 0f || height <= 0f) return false
-        return CornerTriggerRegion.detectSide(
+        val metrics = CornerDisplayMetrics.resolve()
+        return CornerDisplayMetrics.detectSide(
             x = event.rawX,
             y = event.rawY,
-            displayWidth = width,
-            displayHeight = height,
-            radius = settings.cornerTriggerRangeDp * metrics.density,
+            metrics = metrics,
+            triggerRangeDp = settings.cornerTriggerRangeDp,
             leftEnabled = settings.leftCornerEnabled,
             rightEnabled = settings.rightCornerEnabled,
         ) != null

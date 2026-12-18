@@ -13,7 +13,8 @@ import io.github.hoerire.free.logic.NotificationIconPackages
  *
  * - 短信：ColorOS 给的图标是"绿底板 + 两个浅色气泡"，抠掉底板只剩前气泡，画个标准气泡更清楚；
  * - 未接来电：这个通知的图标是**电话本应用的图标**（com.android.contacts），剪影出来是个"人像"，
- *   跟电话没关系，所以按通知的 category/tag/channel 识别后换成听筒；
+ *   跟电话没关系，所以按通知的 category/tag/channel 识别后换成听筒
+ *   （这三个字段由 [NotificationIconMonoHook] 从 StatusBarNotification 取出传入 [pathFor]）；
  * - 一加社区：原生图标是"红底 + 白色数字 1"，抠图后只剩一个数字，认不出是哪个应用，
  *   改画 OnePlus 的「1+」标记；
  * - CC 加速器：通知图标就是桌面图标（深色底 + 青色 CC 旋涡 + 发光 + "永久免费"文字），
@@ -277,9 +278,15 @@ internal object NotificationIconOverrides {
         )
 
     /**
+     * 按通知与包名选择手绘 / 描摹字形；没有命中返回 null。
+     *
+     * 未接来电、软件更新用通知元数据识别；调用方没有 StatusBarNotification 时传 null，
+     * 此时只按 pkg 匹配包名表。
+     *
+     * @param pkg      通知所属应用包名
      * @param category 通知 category（未接来电 = missed_call）
-     * @param tag     通知 tag（ColorOS 是 MissedCallNotifierImplExt）
-     * @param channel 通知 channel id（ColorOS 是 contacts_missed_call_notification_channel_id）
+     * @param tag      通知 tag（ColorOS 是 MissedCallNotifierImplExt）
+     * @param channel  通知 channel id（ColorOS 是 contacts_missed_call_notification_channel_id）
      */
     fun pathFor(pkg: String?, category: String?, tag: String?, channel: String?): Path? {
         if (isMissedCall(category, tag, channel)) return phone()
@@ -312,6 +319,10 @@ internal object NotificationIconOverrides {
         pkg != null &&
             (GLYPHS.any { pkg in it.first } || pkg in TRACED_GLYPHS || pkg in SOFTWARE_UPDATE_PACKAGES)
 
+    /**
+     * 未接来电识别：category 精确匹配 missed_call，或 tag / channel 含 missedcall / missed_call。
+     * ColorOS 的未接来电通知沿用联系人应用图标，需要靠这些字段换成听筒。
+     */
     private fun isMissedCall(category: String?, tag: String?, channel: String?): Boolean {
         if (category == "missed_call") return true
         val haystack =

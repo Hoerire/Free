@@ -1,6 +1,10 @@
 package io.github.hoerire.free.hook
 
 import android.content.Context
+import android.content.res.Resources
+import android.hardware.display.DisplayManager
+import android.util.DisplayMetrics
+import android.view.Display
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.ViewConfiguration
@@ -10,6 +14,8 @@ import io.github.hoerire.free.config.ModuleSettingsSnapshot
 import io.github.hoerire.free.gesture.AdaptiveCornerGestureConfig
 import io.github.hoerire.free.gesture.CornerGestureConfig
 import io.github.hoerire.free.gesture.CornerGestureEngine
+import io.github.hoerire.free.gesture.CornerSide
+import io.github.hoerire.free.gesture.CornerTriggerRegion
 import io.github.hoerire.free.gesture.GestureAction
 import io.github.hoerire.free.gesture.GesturePhase
 import io.github.hoerire.free.log.ModuleLog
@@ -81,7 +87,7 @@ internal class SystemGestureSuppressor(
                         ) {
                             return@intercept hookCall.proceed()
                         }
-                        val metrics = android.content.res.Resources.getSystem().displayMetrics
+                        val metrics = CornerDisplayMetrics.resolve()
                         val config =
                             AdaptiveCornerGestureConfig.create(
                                 displayWidth = metrics.widthPixels.toFloat(),
@@ -258,4 +264,55 @@ internal object ImeWindowVisibility {
     }
 
     private const val METHOD_NAME = "getInputMethodWindowVisibleHeight"
+}
+
+/**
+ * 角区判定共用的显示参数与命中测试。
+ *
+ * 优先取默认显示屏的 real metrics（含状态栏/导航条，与实际显示一致），取不到时按
+ * 「调用方资源 → 系统资源」回退。UAH 抑制、系统手势抑制与抢流监视器共用同一口径，
+ * 避免修改显示大小/分辨率或特殊屏幕上三处角区范围错位。
+ */
+internal object CornerDisplayMetrics {
+    /**
+     * 当前显示参数。优先默认显示屏 real metrics；无 Context 时通过系统 Context 取
+     * DisplayManager，取不到再回退 [Resources.getSystem]。
+     */
+    fun resolve(context: Context? = null): DisplayMetrics {
+        val fallback =
+            context?.resources?.displayMetrics ?: Resources.getSystem().displayMetrics
+        val host = context ?: OemReflection.systemContext() ?: return fallback
+        val manager =
+            runCatching { host.getSystemService(DisplayManager::class.java) }.getOrNull()
+                ?: return fallback
+        val display =
+            runCatching { manager.getDisplay(Display.DEFAULT_DISPLAY) }.getOrNull()
+                ?: return fallback
+        val metrics = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        return runCatching { display.getRealMetrics(metrics); metrics }.getOrDefault(fallback)
+    }
+
+    /** 按统一显示参数判定 (x, y) 是否落在启用的底角触发区内。 */
+    fun detectSide(
+        x: Float,
+        y: Float,
+        metrics: DisplayMetrics,
+        triggerRangeDp: Int,
+        leftEnabled: Boolean,
+        rightEnabled: Boolean,
+    ): CornerSide? {
+        val width = metrics.widthPixels.toFloat()
+        val height = metrics.heightPixels.toFloat()
+        if (width <= 0f || height <= 0f) return null
+        return CornerTriggerRegion.detectSide(
+            x = x,
+            y = y,
+            displayWidth = width,
+            displayHeight = height,
+            radius = CornerTriggerRegion.radiusPx(triggerRangeDp, metrics.density),
+            leftEnabled = leftEnabled,
+            rightEnabled = rightEnabled,
+        )
+    }
 }

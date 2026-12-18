@@ -2,7 +2,6 @@ package io.github.hoerire.free.hook
 
 import android.app.ActivityManager
 import android.content.Context
-import android.hardware.display.DisplayManager
 import android.os.HandlerThread
 import android.util.DisplayMetrics
 import io.github.hoerire.free.log.ModuleLog
@@ -145,35 +144,14 @@ internal class CornerInputPilferMonitor(private val configuration: ProcessConfig
         ModuleLog.info("CORNER_TRACK_SKIP_" + reason)
     }
 
-    /**
-     * 当前显示的尺寸与密度。
-     *
-     * 角区判定全部按 dp × density 换算，因此不能假定屏幕分辨率固定：
-     *   - 优先取默认显示屏的真实尺寸（含状态栏/导航条）；
-     *   - 取不到时退回本进程资源，再退回系统资源。
-     * `Resources.getSystem()` 为系统默认配置，与实际显示可能不一致（分辨率、密度可能
-     * 不同）；单独用它计算半径会把 DOWN 判定为"不在角区"，表现为无法抢流、选格时漏到下层。
-     */
-    private fun displayMetrics(): DisplayMetrics {
-        val fallback =
-            appContext?.resources?.displayMetrics ?: android.content.res.Resources.getSystem().displayMetrics
-        val manager = appContext?.getSystemService(DisplayManager::class.java) ?: return fallback
-        val display =
-            runCatching { manager.getDisplay(Display.DEFAULT_DISPLAY) }.getOrNull()
-                ?: return fallback
-        val metrics = DisplayMetrics()
-        @Suppress("DEPRECATION")
-        return runCatching { display.getRealMetrics(metrics); metrics }.getOrDefault(fallback)
-    }
-
     private fun handle(event: MotionEvent) {
         if (!event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) return
         // 每条手势仅在 DOWN 时取一次显示参数，避免 getRealMetrics 随每个 MOVE 调用。
         val metrics =
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                displayMetrics().also { gestureMetrics = it }
+                CornerDisplayMetrics.resolve(appContext).also { gestureMetrics = it }
             } else {
-                gestureMetrics ?: displayMetrics()
+                gestureMetrics ?: CornerDisplayMetrics.resolve(appContext)
             }
         val radius = CornerTriggerRegion.radiusPx(settings.cornerTriggerRangeDp, metrics.density)
         when (event.actionMasked) {
@@ -191,12 +169,11 @@ internal class CornerInputPilferMonitor(private val configuration: ProcessConfig
                     return
                 }
                 val detected =
-                    CornerTriggerRegion.detectSide(
+                    CornerDisplayMetrics.detectSide(
                         x = event.rawX,
                         y = event.rawY,
-                        displayWidth = metrics.widthPixels.toFloat(),
-                        displayHeight = metrics.heightPixels.toFloat(),
-                        radius = radius,
+                        metrics = metrics,
+                        triggerRangeDp = settings.cornerTriggerRangeDp,
                         leftEnabled = settings.leftCornerEnabled,
                         rightEnabled = settings.rightCornerEnabled,
                     ) ?: run {
