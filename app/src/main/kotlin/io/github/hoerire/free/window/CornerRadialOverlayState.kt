@@ -25,7 +25,7 @@ import kotlin.math.roundToInt
  * 底角手势菜单浮层的会话状态：视图、动画、绘制与命中判定共用同一份。
  *
  * Compose 状态供组合与绘制阶段读取；普通字段只在主线程读写。字段之间不互相初始化，
- * 每次呼出由视图的 begin 逐项重置。
+ * 每次呼出由 [beginSession] 复位。
  *
  * @param debug 诊断日志出口，只传给选中格跟踪。
  */
