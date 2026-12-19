@@ -1,6 +1,11 @@
 package io.github.hoerire.free.config
 
-/** 设置 App 与各 Hook 进程共用的配置协议：键名与类型一旦发布就不能再挪用。 */
+/**
+ * 设置 App 与各 Hook 进程共用的配置协议：键名与类型一旦发布就不能再挪用。
+ *
+ * 本对象只定义常量与默认值；收口与换算的实现见 [ModulePreferencesNumbers]，
+ * 名单编解码的实现见 [ModulePreferencesCodec]，同名成员在这里逐个转发。
+ */
 internal object ModulePreferences {
     const val GROUP = "module_runtime"
     const val ACTION_PINNED_TARGETS_CHANGED =
@@ -279,10 +284,7 @@ internal object ModulePreferences {
     const val MAX_PREDICTIVE_BACK_SWIPE_DISTANCE_DP = 200
 
     fun coercePredictiveBackSwipeDistanceDp(value: Int): Int =
-        value.coerceIn(
-            MIN_PREDICTIVE_BACK_SWIPE_DISTANCE_DP,
-            MAX_PREDICTIVE_BACK_SWIPE_DISTANCE_DP,
-        )
+        ModulePreferencesNumbers.coercePredictiveBackSwipeDistanceDp(value)
 
     /** 上滑：焦点应用在「全屏 ↔ 小窗」之间切换，由 SystemUI 在松手前发出。 */
     const val ACTION_PREDICTIVE_BACK_ZOOM =
@@ -373,11 +375,11 @@ internal object ModulePreferences {
     const val MAX_FLOAT_HANDLE_WHITE_BAR_ALPHA = 100
 
     fun coerceFloatHandleWhiteBarAlpha(value: Int): Int =
-        value.coerceIn(MIN_FLOAT_HANDLE_WHITE_BAR_ALPHA, MAX_FLOAT_HANDLE_WHITE_BAR_ALPHA)
+        ModulePreferencesNumbers.coerceFloatHandleWhiteBarAlpha(value)
 
     /** 白条的不透明度（0f–1f）：由透明程度换算，钩子直接写进贴边浮标容器的 alpha。 */
     fun floatHandleWhiteBarOpacity(transparency: Int): Float =
-        1f - coerceFloatHandleWhiteBarAlpha(transparency) / 100f
+        ModulePreferencesNumbers.floatHandleWhiteBarOpacity(transparency)
 
     /** 「禁用浮窗」默认屏蔽项的一次性迁移标记；写过一次设置后就不再自动补。 */
     const val KEY_ZOOM_EXCLUDED_LINKER_MIGRATED = "zoom_excluded_linker_migrated_v1"
@@ -626,67 +628,49 @@ internal object ModulePreferences {
     const val DEFAULT_STATUS_TICKER_DWELL_SECONDS = 5
     const val MIN_STATUS_TICKER_DWELL_SECONDS = 1
     const val MAX_STATUS_TICKER_DWELL_SECONDS = 15
-    private const val MAX_BUBBLE_WHITELIST = 200
 
     fun coerceBubbleSizePercent(value: Int): Int =
-        value.coerceIn(MIN_BUBBLE_SIZE_PERCENT, MAX_BUBBLE_SIZE_PERCENT)
+        ModulePreferencesNumbers.coerceBubbleSizePercent(value)
 
     fun coerceBubbleIconPercent(value: Int): Int =
-        value.coerceIn(MIN_BUBBLE_ICON_PERCENT, MAX_BUBBLE_ICON_PERCENT)
+        ModulePreferencesNumbers.coerceBubbleIconPercent(value)
 
     fun coerceBubbleBadgePercent(value: Int): Int =
-        value.coerceIn(MIN_BUBBLE_BADGE_PERCENT, MAX_BUBBLE_BADGE_PERCENT)
+        ModulePreferencesNumbers.coerceBubbleBadgePercent(value)
 
     fun coerceBubbleTimeoutSeconds(value: Int): Int =
-        value.coerceIn(MIN_BUBBLE_TIMEOUT_SECONDS, MAX_BUBBLE_TIMEOUT_SECONDS)
+        ModulePreferencesNumbers.coerceBubbleTimeoutSeconds(value)
 
     fun coerceBubblePreviewAlpha(value: Int): Int =
-        value.coerceIn(MIN_BUBBLE_PREVIEW_ALPHA, MAX_BUBBLE_PREVIEW_ALPHA)
+        ModulePreferencesNumbers.coerceBubblePreviewAlpha(value)
 
     fun coerceStatusScrollRounds(value: Int): Int =
-        value.coerceIn(MIN_STATUS_SCROLL_ROUNDS, MAX_STATUS_SCROLL_ROUNDS)
+        ModulePreferencesNumbers.coerceStatusScrollRounds(value)
 
     fun coerceStatusScrollSpeed(value: Int): Int =
-        value.coerceIn(MIN_STATUS_SCROLL_SPEED, MAX_STATUS_SCROLL_SPEED)
+        ModulePreferencesNumbers.coerceStatusScrollSpeed(value)
 
     fun coerceStatusTickerDwellSeconds(value: Int): Int =
-        value.coerceIn(MIN_STATUS_TICKER_DWELL_SECONDS, MAX_STATUS_TICKER_DWELL_SECONDS)
+        ModulePreferencesNumbers.coerceStatusTickerDwellSeconds(value)
 
     /** 隐藏图标名单：逗号分隔、去重、忽略未知键。 */
     fun decodeStatusIcons(raw: String?): List<String> =
-        raw.orEmpty()
-            .split(',')
-            .map { it.trim() }
-            .filter { StatusIconOption.ofKey(it) != null }
-            .distinct()
+        ModulePreferencesCodec.decodeStatusIcons(raw)
 
     fun encodeStatusIcons(keys: List<String>): String =
-        keys.map { it.trim() }
-            .filter { StatusIconOption.ofKey(it) != null }
-            .distinct()
-            .joinToString(",")
+        ModulePreferencesCodec.encodeStatusIcons(keys)
 
     /**
-     * 气泡白名单键：包名，或 `包名#userId`。
+     * 气泡通知「应用范围」名单的键：包名，或 `包名#userId`。
      *
-     * 解析与编码只在这里做一次，UI 和 hook 都调它，避免两边各拼一份字符串。
+     * 解析与编码只有 [ModulePreferencesCodec] 一份实现，设置应用与各 Hook 进程都经 [ModulePreferences] 调用它，
+     * 避免两边各拼一份字符串。
      */
     fun decodeBubbleKeys(raw: String?): List<String> =
-        raw.orEmpty()
-            .lineSequence()
-            .map { it.trim() }
-            .filter { BUBBLE_KEY_PATTERN.matches(it) }
-            .distinct()
-            .take(MAX_BUBBLE_WHITELIST)
-            .toList()
+        ModulePreferencesCodec.decodeBubbleKeys(raw)
 
     fun encodeBubbleKeys(keys: List<String>): String =
-        keys.filter { BUBBLE_KEY_PATTERN.matches(it) }
-            .distinct()
-            .take(MAX_BUBBLE_WHITELIST)
-            .joinToString("\n")
-
-    private val BUBBLE_KEY_PATTERN = Regex("[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)+(?:#[1-9][0-9]{0,5})?")
+        ModulePreferencesCodec.encodeBubbleKeys(keys)
 
     const val DEFAULT_ENABLED = false
     const val DEFAULT_CORNER_ENABLED = true
@@ -765,39 +749,38 @@ internal object ModulePreferences {
     const val DEFAULT_RADIAL_RADIUS_PERCENT = 100
 
     fun coerceRadialRadiusPercent(value: Int): Int =
-        value.coerceIn(MIN_RADIAL_RADIUS_PERCENT, MAX_RADIAL_RADIUS_PERCENT)
+        ModulePreferencesNumbers.coerceRadialRadiusPercent(value)
 
     fun coerceCornerTriggerRangeDp(value: Int): Int =
-        value.coerceIn(MIN_CORNER_TRIGGER_RANGE_DP, MAX_CORNER_TRIGGER_RANGE_DP)
+        ModulePreferencesNumbers.coerceCornerTriggerRangeDp(value)
 
     fun coerceRadialHitRangeDp(value: Int): Int =
-        value.coerceIn(MIN_RADIAL_HIT_RANGE_DP, MAX_RADIAL_HIT_RANGE_DP)
+        ModulePreferencesNumbers.coerceRadialHitRangeDp(value)
 
     fun coerceRadialIconSizeDp(value: Int): Int =
-        value.coerceIn(MIN_RADIAL_ICON_SIZE_DP, MAX_RADIAL_ICON_SIZE_DP)
+        ModulePreferencesNumbers.coerceRadialIconSizeDp(value)
 
     fun coerceRadialExpandDurationMs(value: Int): Int =
-        value.coerceIn(MIN_RADIAL_DURATION_MS, MAX_RADIAL_DURATION_MS)
+        ModulePreferencesNumbers.coerceRadialExpandDurationMs(value)
 
     fun coerceRadialRetractDurationMs(value: Int): Int =
-        value.coerceIn(MIN_RADIAL_DURATION_MS, MAX_RADIAL_DURATION_MS)
+        ModulePreferencesNumbers.coerceRadialRetractDurationMs(value)
 
     fun coerceFloatHandleMaxCount(value: Int): Int =
-        value.coerceIn(MIN_FLOAT_HANDLE_MAX_COUNT, MAX_FLOAT_HANDLE_MAX_COUNT)
+        ModulePreferencesNumbers.coerceFloatHandleMaxCount(value)
 
     fun coerceZoomMaxWindowCount(value: Int): Int =
-        value.coerceIn(MIN_ZOOM_MAX_WINDOW_COUNT, MAX_ZOOM_MAX_WINDOW_COUNT)
+        ModulePreferencesNumbers.coerceZoomMaxWindowCount(value)
 
     fun coerceBackdropLevel(value: Int): Int =
-        value.coerceIn(MIN_BACKDROP_LEVEL, MAX_BACKDROP_LEVEL)
+        ModulePreferencesNumbers.coerceBackdropLevel(value)
 
     /** 遮罩不透明度（0–1）：只有滑条的负值部分参与压暗。 */
     fun backdropShadeAlpha(level: Int): Float =
-        (-coerceBackdropLevel(level).coerceAtMost(0)).toFloat() / -MIN_BACKDROP_LEVEL
+        ModulePreferencesNumbers.backdropShadeAlpha(level)
 
     /** 模糊半径（dp）：只有滑条的正值部分参与模糊。 */
-    fun backdropBlurDp(level: Int): Int =
-        coerceBackdropLevel(level).coerceAtLeast(0) * MAX_RADIAL_BLUR_DP / MAX_BACKDROP_LEVEL
+    fun backdropBlurDp(level: Int): Int = ModulePreferencesNumbers.backdropBlurDp(level)
 
 
     /**
@@ -806,50 +789,16 @@ internal object ModulePreferences {
      * 未知场景、非法包名与重复项直接忽略；每个场景最多保留 200 条，与其它名单一致。
      */
     fun decodeZoomSceneExcluded(raw: String?): Map<ZoomScenario, List<String>> =
-        raw.orEmpty()
-            .lineSequence()
-            .map { it.trim() }
-            .mapNotNull { line ->
-                val separator = line.indexOf(':')
-                if (separator <= 0) return@mapNotNull null
-                val scenario = ZoomScenario.entries.firstOrNull { it.storedValue == line.substring(0, separator) }
-                    ?: return@mapNotNull null
-                val packageName = line.substring(separator + 1)
-                if (!PACKAGE_PATTERN.matches(packageName)) return@mapNotNull null
-                scenario to packageName
-            }
-            .groupBy({ it.first }, { it.second })
-            .mapValues { (_, packages) -> packages.distinct().take(MAX_BLACKLIST_PACKAGES) }
+        ModulePreferencesCodec.decodeZoomSceneExcluded(raw)
 
     /** 编码按场景固定顺序输出，同样的配置写出同样的字符串，便于比较与排查。 */
     fun encodeZoomSceneExcluded(excluded: Map<ZoomScenario, List<String>>): String =
-        ZoomScenario.entries
-            .flatMap { scenario ->
-                excluded[scenario].orEmpty()
-                    .filter { PACKAGE_PATTERN.matches(it) }
-                    .distinct()
-                    .take(MAX_BLACKLIST_PACKAGES)
-                    .map { scenario.storedValue + ":" + it }
-            }
-            .joinToString("\n")
+        ModulePreferencesCodec.encodeZoomSceneExcluded(excluded)
 
     /** 排除列表包名：换行分隔，逐条校验，最多 200 条。 */
     fun decodePackages(raw: String?): List<String> =
-        raw.orEmpty()
-            .lineSequence()
-            .map { it.trim() }
-            .filter { PACKAGE_PATTERN.matches(it) }
-            .distinct()
-            .take(MAX_BLACKLIST_PACKAGES)
-            .toList()
+        ModulePreferencesCodec.decodePackages(raw)
 
     fun encodePackages(packages: List<String>): String =
-        packages
-            .filter { PACKAGE_PATTERN.matches(it) }
-            .distinct()
-            .take(MAX_BLACKLIST_PACKAGES)
-            .joinToString("\n")
-
-    private val PACKAGE_PATTERN = Regex("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+")
-    private const val MAX_BLACKLIST_PACKAGES = 200
+        ModulePreferencesCodec.encodePackages(packages)
 }
