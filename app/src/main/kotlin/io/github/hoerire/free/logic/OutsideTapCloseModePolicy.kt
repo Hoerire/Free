@@ -16,13 +16,18 @@ internal object OutsideTapCloseModePolicy {
     fun environmentAllowed(moduleActive: Boolean, foregroundExcluded: Boolean): Boolean =
         moduleActive && !foregroundExcluded
 
-    /** 当前生效的档位；任一闸门关闭时为 [OutsideTapCloseMode.Disabled]。 */
+    /**
+     * 当前生效的档位；任一闸门关闭时为 [OutsideTapCloseMode.Disabled]。
+     *
+     * [environmentActive] 取惰性求值：环境闸门要读取模块状态、前台应用与锁屏状态，而本判定
+     * 位于指针事件与触摸区刷新的调用热路径；小窗交互总闸关闭时不读取。
+     */
     fun activeMode(
         zoomInteractionActive: Boolean,
-        environmentActive: Boolean,
+        environmentActive: () -> Boolean,
         configured: OutsideTapCloseMode,
     ): OutsideTapCloseMode =
-        if (zoomInteractionActive && environmentActive) {
+        if (zoomInteractionActive && environmentActive()) {
             configured
         } else {
             OutsideTapCloseMode.Disabled

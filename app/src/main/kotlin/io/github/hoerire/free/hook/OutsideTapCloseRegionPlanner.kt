@@ -38,7 +38,7 @@ internal class OutsideTapCloseRegionPlanner(
         val mode =
             OutsideTapCloseModePolicy.activeMode(
                 zoomInteractionActive = settings.zoomInteractionActive,
-                environmentActive = environmentActive(),
+                environmentActive = { environmentActive() },
                 configured = settings.outsideTapCloseMode,
             )
         val verdict = OutsideTapCloseRegionPolicy.evaluate(mode, readsFor(caption))

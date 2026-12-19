@@ -12,15 +12,15 @@ class OutsideTapCloseModePolicyTest {
     fun `档位只在总闸与环境闸门都放行时生效`() {
         assertEquals(
             OutsideTapCloseMode.SingleTap,
-            OutsideTapCloseModePolicy.activeMode(true, true, OutsideTapCloseMode.SingleTap),
+            OutsideTapCloseModePolicy.activeMode(true, { true }, OutsideTapCloseMode.SingleTap),
         )
         assertEquals(
             OutsideTapCloseMode.DoubleTap,
-            OutsideTapCloseModePolicy.activeMode(true, true, OutsideTapCloseMode.DoubleTap),
+            OutsideTapCloseModePolicy.activeMode(true, { true }, OutsideTapCloseMode.DoubleTap),
         )
         assertEquals(
             OutsideTapCloseMode.BottomTap,
-            OutsideTapCloseModePolicy.activeMode(true, true, OutsideTapCloseMode.BottomTap),
+            OutsideTapCloseModePolicy.activeMode(true, { true }, OutsideTapCloseMode.BottomTap),
         )
     }
 
@@ -28,20 +28,38 @@ class OutsideTapCloseModePolicyTest {
     fun `任一闸门关闭时档位为未启用`() {
         assertEquals(
             OutsideTapCloseMode.Disabled,
-            OutsideTapCloseModePolicy.activeMode(false, true, OutsideTapCloseMode.SingleTap),
+            OutsideTapCloseModePolicy.activeMode(false, { true }, OutsideTapCloseMode.SingleTap),
         )
         assertEquals(
             OutsideTapCloseMode.Disabled,
-            OutsideTapCloseModePolicy.activeMode(true, false, OutsideTapCloseMode.DoubleTap),
+            OutsideTapCloseModePolicy.activeMode(true, { false }, OutsideTapCloseMode.DoubleTap),
         )
         assertEquals(
             OutsideTapCloseMode.Disabled,
-            OutsideTapCloseModePolicy.activeMode(false, false, OutsideTapCloseMode.BottomTap),
+            OutsideTapCloseModePolicy.activeMode(false, { false }, OutsideTapCloseMode.BottomTap),
         )
         assertEquals(
             OutsideTapCloseMode.Disabled,
-            OutsideTapCloseModePolicy.activeMode(true, true, OutsideTapCloseMode.Disabled),
+            OutsideTapCloseModePolicy.activeMode(true, { true }, OutsideTapCloseMode.Disabled),
         )
+    }
+
+    @Test
+    fun `总闸关闭时不读取环境闸门`() {
+        // 环境闸门要读模块状态、前台应用与锁屏，位于指针事件与触摸区刷新的调用热路径：
+        // 总闸关闭时不得读取。
+        var reads = 0
+        val environmentActive = { reads++; true }
+        assertEquals(
+            OutsideTapCloseMode.Disabled,
+            OutsideTapCloseModePolicy.activeMode(false, environmentActive, OutsideTapCloseMode.SingleTap),
+        )
+        assertEquals(0, reads)
+        assertEquals(
+            OutsideTapCloseMode.SingleTap,
+            OutsideTapCloseModePolicy.activeMode(true, environmentActive, OutsideTapCloseMode.SingleTap),
+        )
+        assertEquals(1, reads)
     }
 
     @Test
@@ -66,7 +84,7 @@ class OutsideTapCloseModePolicyTest {
             for (environment in listOf(true, false)) {
                 for (mode in OutsideTapCloseMode.entries) {
                     val active =
-                        OutsideTapCloseModePolicy.activeMode(zoom, environment, mode) != OutsideTapCloseMode.Disabled
+                        OutsideTapCloseModePolicy.activeMode(zoom, { environment }, mode) != OutsideTapCloseMode.Disabled
                     assertEquals(active, OutsideTapCloseModePolicy.protectionWanted(environment, zoom, mode))
                 }
             }

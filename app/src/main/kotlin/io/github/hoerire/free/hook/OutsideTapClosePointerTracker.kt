@@ -39,7 +39,7 @@ internal class OutsideTapClosePointerTracker(
             val mode =
                 OutsideTapCloseModePolicy.activeMode(
                     zoomInteractionActive = settings.zoomInteractionActive,
-                    environmentActive = environmentActive(),
+                    environmentActive = { environmentActive() },
                     configured = settings.outsideTapCloseMode,
                 )
             engine.updateMode(mode)

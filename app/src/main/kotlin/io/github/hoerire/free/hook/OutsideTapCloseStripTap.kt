@@ -29,7 +29,7 @@ internal class OutsideTapCloseStripTap(
         val mode =
             OutsideTapCloseModePolicy.activeMode(
                 zoomInteractionActive = settings.zoomInteractionActive,
-                environmentActive = environmentActive(),
+                environmentActive = { environmentActive() },
                 configured = settings.outsideTapCloseMode,
             )
         if (mode != OutsideTapCloseMode.BottomTap) {
