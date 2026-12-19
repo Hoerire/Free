@@ -7,6 +7,7 @@ import androidx.compose.ui.res.stringResource
 import io.github.hoerire.free.R
 import io.github.hoerire.free.config.StatusIconOption
 import io.github.hoerire.free.framework.FrameworkConnectionState
+import io.github.hoerire.free.logic.SystemEnhanceHiddenIcons
 import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.component.SwitchPreference
 
@@ -34,10 +35,7 @@ internal fun SystemEnhanceGates.SystemEnhanceHiddenIconsPage(
                         StatusIconOption.Signal.key,
                     )
                 StatusIconOption.entries.forEach { option ->
-                    val implied =
-                        signalOn &&
-                            option != StatusIconOption.Signal &&
-                            option in StatusIconOption.SIGNAL_GROUP
+                    val implied = SystemEnhanceHiddenIcons.impliedBySignal(signalOn, option)
                     SwitchPreference(
                         checked =
                             state.settings.hiddenStatusIcons.contains(option.key) ||
@@ -46,13 +44,14 @@ internal fun SystemEnhanceGates.SystemEnhanceHiddenIconsPage(
                             // 勾选结果按 transform 收到的最新名单计算：若使用组合期捕获的旧名单，
                             // 快速连续拨动会丢失其中的更新。
                             onHiddenStatusIconsChange { snapshot ->
-                                val next = snapshot.hiddenStatusIcons.toMutableList()
-                                if (hide) {
-                                    if (!next.contains(option.key)) next.add(option.key)
-                                } else {
-                                    next.remove(option.key)
-                                }
-                                snapshot.copy(hiddenStatusIcons = next.map { it.trim() }.distinct())
+                                snapshot.copy(
+                                    hiddenStatusIcons =
+                                        SystemEnhanceHiddenIcons.toggled(
+                                            snapshot.hiddenStatusIcons,
+                                            option.key,
+                                            hide,
+                                        ),
+                                )
                             }
                         },
                         title = stringResource(option.titleRes()),
