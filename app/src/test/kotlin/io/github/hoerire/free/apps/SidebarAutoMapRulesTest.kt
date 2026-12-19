@@ -4,6 +4,10 @@ import io.github.hoerire.free.apps.DexAutoMapConstants
 import io.github.hoerire.free.logic.SidebarAutoMapDex
 import io.github.hoerire.free.logic.SidebarAutoMapDexFixture
 import io.github.hoerire.free.logic.SidebarAutoMapFixture
+import io.github.hoerire.free.logic.SidebarAutoMapDexFixture.Clazz
+import io.github.hoerire.free.logic.SidebarAutoMapDexFixture.Method
+import io.github.hoerire.free.logic.SidebarAutoMapFixture.ABS_TOOL
+import io.github.hoerire.free.logic.SidebarAutoMapFixture.SECOND_HANDLE
 import io.github.hoerire.free.logic.SidebarAutoMapStructure
 import io.github.hoerire.free.logic.SidebarDexClass
 import io.github.hoerire.free.logic.SidebarStructure
@@ -22,10 +26,17 @@ class SidebarAutoMapRulesTest {
     private val structure: SidebarStructure
 
     init {
+        val loaded = load(SidebarAutoMapFixture.dex())
+        graph = loaded.first
+        structure = loaded.second
+    }
+
+    /** 解码一份宿主 dex 并推断结构，返回类图与结构。 */
+    private fun load(dex: ByteArray): Pair<SidebarAutoMapClassGraph, SidebarStructure> {
         val classes = LinkedHashMap<String, SidebarDexClass>()
-        SidebarAutoMapDex.parse(SidebarAutoMapFixture.dex()).classDefs.forEach { classes[it.name] = it }
-        graph = SidebarAutoMapClassGraph(classes, format) { message, _ -> warnings += message }
-        structure = SidebarAutoMapStructure.resolve(classes, format)!!
+        SidebarAutoMapDex.parse(dex).classDefs.forEach { classes[it.name] = it }
+        val graph = SidebarAutoMapClassGraph(classes, format) { message, _ -> warnings += message }
+        return graph to SidebarAutoMapStructure.resolve(classes, format)!!
     }
 
     @Test
@@ -90,6 +101,22 @@ class SidebarAutoMapRulesTest {
     }
 
     @Test
+    fun `代理基类没有有体的预加载方法时回退到唯一的抽象方法`() {
+        val (variant, variantStructure) = load(SidebarAutoMapFixture.dex(concretePreload = false))
+        val dataProxy = SidebarAutoMapProxyRules(variant).resolveDataProxy(variantStructure)
+        assertEquals("abstractLoad", dataProxy.preload)
+        assertEquals(listOf("clear"), dataProxy.clearLike)
+    }
+
+    @Test
+    fun `加载方法经同类里的另一个方法修改集合时同样被定位`() {
+        val (variant, variantStructure) = load(SidebarAutoMapFixture.dex(launcherDelegates = true))
+        val rules = SidebarAutoMapProxyRules(variant)
+        // 自身只读数据集合并写加载标志，集合写入发生在它调用的同类方法里。
+        assertEquals("load", rules.resolveLauncherLoad(variantStructure, rules.resolveDataProxy(variantStructure)))
+    }
+
+    @Test
     fun `工具助手规则定位按别名取工具方法与单例工厂`() {
         val tool = SidebarAutoMapToolRules(graph).resolveToolHelper(structure)
         assertEquals("getToolByAlias", tool.getToolByAlias)
@@ -106,6 +133,29 @@ class SidebarAutoMapRulesTest {
         assertEquals("onClick", absTool.handle)
         assertEquals(listOf("onClick=8", "onLongClick=3"), absTool.handleCounts)
         assertEquals(SidebarAutoMapFixture.IDENTIFY_TOOL, absTool.screenIdentifyToolClass)
+    }
+
+    @Test
+    fun `点击处理方法的覆盖数并列时不下结论`() {
+        // 再加 5 个只覆盖长按方法的工具类后，长按与点击的覆盖数同为 8。
+        val (variant, variantStructure) = load(
+            SidebarAutoMapFixture.dex(
+                extraClasses = {
+                    for (index in 0 until 5) {
+                        classes += Clazz(
+                            "Ltest/LongPress" + index + ";",
+                            ABS_TOOL,
+                            virtualMethods = listOf(Method(SECOND_HANDLE, insns = intArrayOf(0))),
+                        )
+                    }
+                },
+            ),
+        )
+        val absTool = SidebarAutoMapToolRules(variant).resolveAbsTool(variantStructure)
+        assertNull(absTool.handle)
+        assertEquals(listOf("onClick=8", "onLongClick=8"), absTool.handleCounts)
+        assertNull(absTool.screenIdentifyToolClass)
+        assertEquals("mContext", absTool.absToolContextField)
     }
 
     @Test

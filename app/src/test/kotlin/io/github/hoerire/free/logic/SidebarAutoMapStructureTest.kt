@@ -51,9 +51,17 @@ internal object SidebarAutoMapFixture {
     const val SCREEN_IDENTIFY_MARK = "full_screen_ocr"
 
     /**
-     * 生成宿主 dex。[extraClasses] 在标准类之后追加类，用于构造命中不唯一的场景。
+     * 生成宿主 dex。
+     *
+     * [concretePreload] 为 false 时代理基类没有有体的预加载方法，覆盖回退到抽象方法的分支；
+     * [launcherDelegates] 为 true 时目录代理的加载方法把集合写入委托给同类里的另一个方法，覆盖间接修改集合的分支；
+     * [extraClasses] 在标准类之后追加类，用于构造命中不唯一的场景。
      */
-    fun dex(extraClasses: SidebarAutoMapDexFixture.Builder.() -> Unit = {}): ByteArray {
+    fun dex(
+        concretePreload: Boolean = true,
+        launcherDelegates: Boolean = false,
+        extraClasses: SidebarAutoMapDexFixture.Builder.() -> Unit = {},
+    ): ByteArray {
         val b = SidebarAutoMapDexFixture.Builder()
         fun m(
             name: String,
@@ -96,11 +104,11 @@ internal object SidebarAutoMapFixture {
             ABS_PROXY,
             OBJECT,
             instanceFields = listOf(LIST to "items"),
-            virtualMethods = listOf(
+            virtualMethods = listOfNotNull(
                 m("getItems", ret = LIST, insns = intArrayOf(0x54, items)),
                 m("clear", insns = intArrayOf(0x54, items, 0x6e, listClear, 0)),
                 m("dump", insns = intArrayOf(0x54, items, 0x6e, listIterator, 0)),
-                m("preload", insns = intArrayOf(0x54, items, 0x6e, listAdd, 0)),
+                if (concretePreload) m("preload", insns = intArrayOf(0x54, items, 0x6e, listAdd, 0)) else null,
                 m("abstractLoad", flags = ABSTRACT or PUBLIC),
             ),
         )
@@ -108,12 +116,18 @@ internal object SidebarAutoMapFixture {
             LAUNCHER_PROXY,
             ABS_PROXY,
             staticFields = listOf("Z" to "sLoaded"),
-            virtualMethods = listOf(
+            virtualMethods = listOfNotNull(
                 m("findOrClone", listOf(STRING, STRING, "I"), ENTRY, insns = intArrayOf(0)),
                 m(
                     "load",
-                    insns = intArrayOf(0x54, items, 0x6b, b.field(LAUNCHER_PROXY, "Z", "sLoaded"), 0x6e, listAdd, 0),
+                    insns =
+                        if (launcherDelegates) {
+                            intArrayOf(0x54, items, 0x6b, b.field(LAUNCHER_PROXY, "Z", "sLoaded"), 0x70, b.method(LAUNCHER_PROXY, Method("fill")), 0)
+                        } else {
+                            intArrayOf(0x54, items, 0x6b, b.field(LAUNCHER_PROXY, "Z", "sLoaded"), 0x6e, listAdd, 0)
+                        },
                 ),
+                if (launcherDelegates) m("fill", insns = intArrayOf(0x54, items, 0x6e, listAdd, 0)) else null,
             ),
         )
         b.classes += Clazz(
@@ -209,7 +223,7 @@ class SidebarAutoMapStructureTest {
 
     private fun classGraph(extraClasses: SidebarAutoMapDexFixture.Builder.() -> Unit = {}): LinkedHashMap<String, SidebarDexClass> {
         val classes = LinkedHashMap<String, SidebarDexClass>()
-        SidebarAutoMapDex.parse(SidebarAutoMapFixture.dex(extraClasses)).classDefs.forEach { classes[it.name] = it }
+        SidebarAutoMapDex.parse(SidebarAutoMapFixture.dex(extraClasses = extraClasses)).classDefs.forEach { classes[it.name] = it }
         return classes
     }
 
