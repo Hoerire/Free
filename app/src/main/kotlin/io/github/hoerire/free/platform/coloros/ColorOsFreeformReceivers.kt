@@ -20,9 +20,11 @@ import io.github.hoerire.free.runtime.ProcessConfiguration
  * @param currentSettings 协调器的设置快照；每次读取都取最新值。
  * @param onPackageChanged 应用增删改：目录与侧边栏条目需要刷新。
  * @param onPredictiveBackAction 返回手势动作：打开「更多」面板或切换焦点应用形态。
- * @param onPanelSwitchZoom 「更多」面板点中当前前台应用，原地切成小窗。
- * @param onRadialPreview 设置页拖动「命中范围」时的实时预览。
- * @param onRadialPreviewEnd 命中范围预览结束。
+ * @param onPanelSwitchZoom 「更多」面板点中当前前台应用，原地切成小窗；在主线程调用。
+ * @param onRadialPreview 设置页拖动「命中范围」时的实时预览；在主线程调用。
+ * @param onRadialPreviewEnd 命中范围预览结束；在主线程调用。
+ *
+ * 后三个回调由接收器经主线程 Handler 投递后调用，调用方不再重复投递：窗口与任务操作都要求在主线程执行。
  */
 internal class ColorOsFreeformReceivers(
     private val context: Context,

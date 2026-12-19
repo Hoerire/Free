@@ -255,11 +255,12 @@ internal class ColorOsFreeformCoordinator(
             currentSettings = { lastSettings },
             onPackageChanged = ::onPackageChanged,
             onPredictiveBackAction = ::performPredictiveBackAction,
+            // 这三个回调由接收器投递到主线程后调用，这里直接执行，不重复投递。
             onPanelSwitchZoom = { packageName, userId ->
-                handler.post { entryLauncher.switchPanelTargetToZoom(packageName, userId) }
+                entryLauncher.switchPanelTargetToZoom(packageName, userId)
             },
-            onRadialPreview = { hitRangeDp -> handler.post { overlayHost.showRadialPreview(hitRangeDp) } },
-            onRadialPreviewEnd = { handler.post { overlayHost.endRadialPreview() } },
+            onRadialPreview = { hitRangeDp -> overlayHost.showRadialPreview(hitRangeDp) },
+            onRadialPreviewEnd = { overlayHost.endRadialPreview() },
         )
 
     /** 输入通道：监视器与 WMS 监听的注册、指针队列。 */

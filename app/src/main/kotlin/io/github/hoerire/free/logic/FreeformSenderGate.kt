@@ -13,16 +13,20 @@ internal object FreeformSenderGate {
     /**
      * @param cachedTargetUid 目标应用的 uid 缓存；尚未解析时为 [FREEFORM_SENDER_UID_UNRESOLVED]。
      * @return 是否可信；目标应用尚未解析时返回 null，由调用方解析后按解析结果判定。
+     *
+     * [moduleUid] 取惰性求值：查询模块自身的 uid 要访问 PackageManager，而本判定在每次广播
+     * 到达时执行；发起方无效或是系统进程时不查询。
      */
     fun isTrusted(
         uid: Int,
         systemUid: Int,
-        moduleUid: Int,
+        moduleUid: () -> Int,
         cachedTargetUid: Int,
     ): Boolean? =
         when {
             uid < 0 -> false
-            uid == systemUid || uid == moduleUid -> true
+            uid == systemUid -> true
+            uid == moduleUid() -> true
             cachedTargetUid != FREEFORM_SENDER_UID_UNRESOLVED -> uid == cachedTargetUid
             else -> null
         }

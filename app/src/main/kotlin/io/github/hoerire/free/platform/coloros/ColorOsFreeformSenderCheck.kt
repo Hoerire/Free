@@ -23,7 +23,7 @@ internal class ColorOsFreeformSenderCheck(
             FreeformSenderGate.isTrusted(
                 uid = uid,
                 systemUid = android.os.Process.SYSTEM_UID,
-                moduleUid = moduleUid(),
+                moduleUid = { moduleUid() },
                 cachedTargetUid = sidebarUid,
             )
         if (trusted != null) return trusted
@@ -48,7 +48,7 @@ internal class ColorOsFreeformSenderCheck(
             FreeformSenderGate.isTrusted(
                 uid = uid,
                 systemUid = android.os.Process.SYSTEM_UID,
-                moduleUid = moduleUid(),
+                moduleUid = { moduleUid() },
                 cachedTargetUid = systemUiUid,
             )
         if (trusted != null) return trusted
