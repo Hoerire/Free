@@ -11,7 +11,7 @@ import io.github.hoerire.free.logic.MonoIconPixelMath.TRANSPARENT_ALPHA
  * 2. 形状判定：墨迹包围盒填充率（[bboxFillPercent]）、是否实心（[isSolidGlyph]）、是否为整块底板
  *    （[isBackdropPlateMask]、[isBackdropPlatePixels]）；
  * 3. 负片提取：整块底板上以透明挖空呈现的图案（[extractNegativePlateGlyph]）。
- * 是否启用填孔由包名策略 MonoIconPackageRules.shouldFillEnclosedHoles 决定，本对象只执行。
+ * 是否启用填孔由包名策略 [MonoIconPackageRules.shouldFillEnclosedHoles] 决定，本对象只执行。
  */
 internal object MonoIconMaskShape {
     /** 透明底单色图案（通知 smallIcon / 线稿 / 剪影）的覆盖率上限（百分比）：低于它直接用 alpha。 */

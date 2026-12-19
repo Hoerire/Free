@@ -110,7 +110,7 @@ internal object MonoIconPackageRules {
      *
      * - QQ：亮色页面（深 tint）与暗色页面（亮 tint）都填，统一为实心企鹅剪影；
      * - 番茄小说：恒不填，亮色与暗色页面都保留原始透明细节；
-     * - 豆包：不填（主路径走头像细节 MonoIconInkExtraction.doubaoDetailMask；回退到默认链路时也保留原始透明细节）；
+     * - 豆包：不填（主路径走头像细节 [MonoIconInkExtraction.doubaoDetailMask]；回退到默认链路时也保留原始透明细节）；
      * - 其它所有应用（含微信、DSH 等默认应用）：无论亮色还是暗色页面都不填，
      *   保留图标原始 alpha 与透明镂空细节，避免暗色页面被填成实心而丢失细节。
      *
