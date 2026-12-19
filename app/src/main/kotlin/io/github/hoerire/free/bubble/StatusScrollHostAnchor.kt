@@ -66,6 +66,7 @@ internal interface StatusScrollSession {
     /** 取出结束回调：重启期间不触发，重启后经 [restoreFinishedAction] 交回。 */
     fun takeFinishedAction(): (() -> Unit)?
 
+    /** 把取出的结束回调交回；宿主尺寸变化后重启之前调用。 */
     fun restoreFinishedAction(action: (() -> Unit)?)
 
     /** 换到新的宿主之前撤下旧的挂载关系。 */
@@ -74,6 +75,7 @@ internal interface StatusScrollSession {
     /** 可视宽度变化后：按新边界重算文本宽度并在原进度上继续滚动。 */
     fun onViewportChanged()
 
+    /** 挂载完成后注册「时钟可见 ⇔ 滚动条不可见」的逐帧复核。 */
     fun registerExclusivityListener()
 }
 
@@ -84,9 +86,9 @@ internal interface StatusScrollSession {
  * 宿主与时钟实例都可能被 SystemUI 重建：保活循环只在滚动条真的掉出宿主时补挂，
  * 其余时间只核对邻居与时钟，不做周期性重排。位置与尺寸由 [StatusScrollHostGeometry] 换算。
  *
- * @param overlay 滚动条容器本身。
  * 时钟、邻居与行几何这三样都依附在宿主上，由本类创建并持有。
  *
+ * @param overlay 滚动条容器本身。
  * @param session 当前显示会话；挂载器只经它读写通知内容与显示状态。
  * @param isStyleSyncNeeded 每帧绘制前是否需要同步时钟样式，见 [StatusScrollClockTracker]。
  * @param onIconRefresh 单色图标可能需要按当前前景色重新上色时回调。

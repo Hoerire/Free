@@ -19,9 +19,6 @@ import io.github.hoerire.free.logic.StatusScrollDwell
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.runtime.ShadePanelState
 
-/** 滚动条的淡入时长（毫秒）；起滚延迟以它为准，淡入结束才起滚。 */
-private const val TICKER_FADE_IN_MS = 170L
-
 /** 面板收起回调丢失时的兜底复查间隔（毫秒）。 */
 private const val PANEL_RESTORE_CHECK_INTERVAL_MS = 1_000L
 
@@ -360,9 +357,9 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         ticker.offsetX = 0f
         driver.resetOffset()
         ticker.alpha = 0f
-        ticker.animate().alpha(1f).setDuration(TICKER_FADE_IN_MS).start()
+        ticker.animate().alpha(1f).setDuration(StatusScrollDwell.FADE_IN_MS).start()
         handler.removeCallbacks(removeAction)
-        // 起滚等淡入结束：挂载、隐藏邻居、首帧按需测量都落在这 170ms 里。
+        // 起滚等淡入结束：挂载、隐藏邻居、首帧按需测量都落在淡入这段时间里。
         val longText = driver.widerThanViewport()
         val fluidCovered = !longText && fluidCoveredByCloud()
         val contentWidth = anchor.contentWidth.toFloat()
@@ -481,6 +478,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         ticker.icon = null
         icons.clear()
         fullText = ""
+        driver.resetMeasuredWidth()
         driver.resetOffset()
         shownAt = 0L
         if (restorePeerViews) peers.restore()

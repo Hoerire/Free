@@ -14,6 +14,12 @@ class StatusScrollDwellTest {
     }
 
     @Test
+    fun scrollingStartsWhenTheFadeInEnds() {
+        // 起滚落在淡入中途会与挂载、隐藏邻居挤在同一帧；淡入结束后再留一段静止则像掉帧。
+        assertEquals(StatusScrollDwell.FADE_IN_MS, StatusScrollDwell.SCROLL_START_DELAY_MS)
+    }
+
+    @Test
     fun earlyRemovalIsDeferredWhileTheScreenIsInteractive() {
         assertTrue(StatusScrollDwell.shouldDeferRemoval(force = false, hasText = true, elapsedMs = 0L, screenInteractive = { true }))
         assertTrue(StatusScrollDwell.shouldDeferRemoval(force = false, hasText = true, elapsedMs = 1_499L, screenInteractive = { true }))

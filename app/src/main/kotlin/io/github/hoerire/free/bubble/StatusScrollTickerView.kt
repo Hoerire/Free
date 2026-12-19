@@ -27,6 +27,9 @@ import io.github.hoerire.free.log.ModuleLog
  * @param isPanelBlocked 面板（通知中心/控制中心）展开或滚动被暂停时为 true：这一帧不绘制。
  * @param isScrollActive 滚动动画是否正在进行：进行中一律走文字绘制路径。
  */
+/** 图标与文字之间的间距（dp）。 */
+private const val ICON_TEXT_GAP_DP = 4f
+
 internal class StatusScrollTickerView(
     context: Context,
     private val isPanelBlocked: () -> Boolean,
@@ -71,7 +74,7 @@ internal class StatusScrollTickerView(
     private var lazyWidths = false
 
     /** 图标占用的横向宽度（图标 + 与文字的间距）；没有图标时为 0。 */
-    fun iconSlot(): Int = if (icon == null) 0 else iconSize() + dp(4f)
+    fun iconSlot(): Int = if (icon == null) 0 else iconSize() + dp(ICON_TEXT_GAP_DP)
 
     /** 图标与时钟字号同高（paint.textSize 由时钟样式同步过来）。 */
     private fun iconSize(): Int = paint.textSize.toInt().coerceAtLeast(1)

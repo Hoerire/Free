@@ -12,17 +12,16 @@ import io.github.hoerire.free.log.ModuleLog
 /**
  * 滚动通知的动画驱动：按 vsync 逐帧推进位移、结算轮数，显示轮数全部滚完后通知容器收场。
  *
- * 本类只持有位移、轮数、速度与帧统计。是否需要滚动、面板期间是否禁止起帧都由容器判定，
- * 经构造参数按需读取；位移推进与轮数结算的规则分别是 HorizontalTickerMotion 与
- * logic/ 的 StatusScrollMotion。帧回调与延时都落在 [handler] 所在的主线程。
+ * 本类只持有位移、轮数、速度、帧统计与整条文本的测量宽度；测量宽度同时是起滚判定的输入
+ * 与诊断日志的字段。是否需要滚动、面板期间是否禁止起帧都由容器判定，经构造参数按需读取；
+ * 位移推进与轮数结算的规则分别是 HorizontalTickerMotion 与 logic/ 的 StatusScrollMotion。
+ * 帧回调与延时都落在 [handler] 所在的主线程。
  *
  * @param ticker 被驱动的滚动条视图。
  * @param hasText 容器当前是否有一条通知在显示。
- * @param textEmpty 当前文案是否为空。
- * @param panelBlocked 面板（通知中心/控制中心）展开或滚动被暂停期间为 true。
+ * @param textEmpty 当前文案是否为空；没有文字在显示时不读取。
+ * @param panelBlocked 面板（通知中心/控制中心）展开或滚动被暂停期间为 true；没有文字或文案为空时不读取。
  * @param textNeedsScroll 文本是否超出可视宽度或被流体云胶囊盖住；只在可以起滚时读取。
- * 整条文本的测量宽度也在这里维护：它同时是起滚判定的输入与诊断日志的字段。
- *
  * @param contentWidth 文字的可视宽度。
  * @param viewportWidth 滚动条的视口宽度：决定懒测量的宽度表要补到哪里。
  * @param onShortDwell 短消息不滚动时安排停留与移除。
@@ -97,6 +96,14 @@ internal class StatusScrollDriver(
         displayRounds = ModulePreferences.coerceStatusScrollRounds(rounds)
         scrollPxPerSecond = ModulePreferences.coerceStatusScrollSpeed(speedPxPerSecond).toFloat()
         completedRounds = 0
+    }
+
+    /**
+     * 整条文本的测量宽度清零；收起当前显示时调用。
+     *
+     * 测量宽度描述的是正在显示的那一条通知：收起后没有文字在显示，这个宽度不能继续保留。
+     */
+    fun resetMeasuredWidth() {
         measuredWidth = 0f
     }
 

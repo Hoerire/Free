@@ -25,7 +25,7 @@ internal object StatusScrollForeground {
     /**
      * 依次取：时钟当前文字色 → 上次同步的样式色 → 状态栏图标色（宿主下发）→ 夜间模式推测。
      *
-     * [clockColor] 与 [statusBarIconColor] 是宿主读取，按需调用：前一项命中时不再读取后一项。
+     * [clockColor] 与 [statusBarIconColor] 是宿主读取，按需调用：前一项命中时不读取后一项。
      */
     fun resolve(
         clockColor: () -> Int?,

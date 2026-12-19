@@ -3,7 +3,7 @@ package io.github.hoerire.free.logic
 import io.github.hoerire.free.config.ModulePreferences
 
 /**
- * 滚动通知的停留时长：短消息的可见时长、进场后的最短可见时长与起滚延迟。
+ * 滚动通知的停留与起滚时序：短消息的可见时长、进场后的最短可见时长、淡入时长与起滚延迟。
  *
  * 长消息滚完即收，不使用停留时长；停留只服务于不滚动的短消息。
  */
@@ -14,13 +14,17 @@ internal object StatusScrollDwell {
     /** 进场后的最短可见时长（毫秒）：这段时间内的移除请求推迟到期满。 */
     const val EARLY_REMOVE_GUARD_MS = 1_500L
 
+    /** 滚动条的淡入时长（毫秒）。 */
+    const val FADE_IN_MS = 170L
+
     /**
-     * 淡入结束后再起滚的延迟（毫秒）。
+     * 淡入结束后再起滚的延迟（毫秒），与淡入时长 [FADE_IN_MS] 相等。
      *
      * 起滚与挂载落在同一帧时，第一帧要同时完成挂载滚动条、隐藏邻居、首帧测量与推进位移，
-     * 开头一两帧会明显掉帧；淡入期间文字原地渐显，延迟起滚不可察觉。
+     * 开头一两帧会明显掉帧；淡入期间文字原地渐显，延迟到淡入结束起滚不可察觉。
+     * 两个值写成同一个常量：淡入时长单独改动时，起滚会落在淡入中途或留下一段静止。
      */
-    const val SCROLL_START_DELAY_MS = 170L
+    const val SCROLL_START_DELAY_MS = FADE_IN_MS
 
     /** 短消息停留时长（毫秒）：越界的秒数按设置定义收口。 */
     fun shortDwellMillis(dwellSeconds: Int): Long =
