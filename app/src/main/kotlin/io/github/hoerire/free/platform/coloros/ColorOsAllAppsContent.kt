@@ -14,6 +14,17 @@ import io.github.hoerire.free.apps.PanelField
 import io.github.hoerire.free.apps.PanelSymbol
 import io.github.hoerire.free.apps.SidebarAutoMapResult
 import io.github.hoerire.free.apps.panelClassName
+import io.github.hoerire.free.logic.AllAppsCallArguments
+import io.github.hoerire.free.logic.AllAppsClickPolicy
+import io.github.hoerire.free.logic.AllAppsEntryLaunchPolicy
+import io.github.hoerire.free.logic.AllAppsGroupTitles
+import io.github.hoerire.free.logic.AllAppsHostPanelProbe
+import io.github.hoerire.free.logic.AllAppsLabelKey
+import io.github.hoerire.free.logic.AllAppsMutationGate
+import io.github.hoerire.free.logic.AllAppsNotifyGate
+import io.github.hoerire.free.logic.AllAppsPanelPosture
+import io.github.hoerire.free.logic.AllAppsSearchQuery
+import io.github.hoerire.free.logic.AllAppsSidebarState
 import io.github.hoerire.free.window.AllAppsPanelGeometry
 import java.lang.reflect.Field
 import java.lang.reflect.InvocationTargetException
@@ -85,10 +96,8 @@ internal class ColorOsAllAppsContent(
     private var closed = false
     private var loading = false
     private var boundAdapter: Any? = null
-    private var notifyPending = false
-    private var notifyPosting = false
-    private var pendingMutation = false
-    private var pendingMutationSource = "NOTIFY"
+    private val notifyGate = AllAppsNotifyGate()
+    private val mutationGate = AllAppsMutationGate()
     private var blur: ColorOsSidebarBlur.Session? = null
     private var blurView: View? = null
     private var blurPrepared = false
@@ -142,18 +151,8 @@ internal class ColorOsAllAppsContent(
             else -> null
         }
 
-    private fun defaultValue(descriptor: String): Any? =
-        when (descriptor) {
-            "Z" -> false
-            "B" -> 0.toByte()
-            "C" -> '\u0000'
-            "S" -> 0.toShort()
-            "I" -> 0
-            "J" -> 0L
-            "F" -> 0f
-            "D" -> 0.0
-            else -> null
-        }
+    /** 描述符对应的占位实参见 logic/AllAppsCallArguments；这里保留成员调用的入口名。 */
+    private fun defaultValue(descriptor: String): Any? = AllAppsCallArguments.zeroValue(descriptor)
 
     private fun findDeclaredField(type: Class<*>, name: String): Field? {
         var cur: Class<*>? = type
@@ -330,22 +329,12 @@ internal class ColorOsAllAppsContent(
     }
 
     private fun buildHostFactoryArgs(factory: PanelSymbol): Array<Any?> {
-        var boolIndex = 0
+        var booleanIndex = 0
         return factory.params.map { desc ->
-            when {
-                desc == "Z" -> {
-                    // 宿主调用点实参：第一个 boolean=false，第二个 boolean=true。
-                    val value = boolIndex == 1
-                    boolIndex++
-                    value
-                }
-                desc == "I" -> 0
-                desc == "J" -> 0L
-                desc == "F" -> 0f
-                desc == "D" -> 0.0
-                desc.startsWith("L") -> interfaceArgument(desc)
-                else -> defaultValue(desc)
-            }
+            val argument =
+                AllAppsCallArguments.hostFactory(desc, booleanIndex) { interfaceArgument(it) }
+            if (desc == "Z") booleanIndex++
+            argument
         }.toTypedArray()
     }
 
@@ -615,12 +604,7 @@ internal class ColorOsAllAppsContent(
 
     fun hostAttached(): Boolean = (panelMain() as? View)?.isAttachedToWindow == true
 
-    fun sidebarHidden(): Boolean {
-        val name = nativeStateName() ?: return false
-        // 只把浮标收起态视为原生侧栏已收起；ALL_APP_DIALOG_SHOWING（allAppsState）是宿主原生
-        // 全部应用面板正在显示，已由守卫字段 + 状态 setter 钩子抑制，绝不能当成隐藏态放行。
-        return name == "FLOAT_BAR_SHOWING"
-    }
+    fun sidebarHidden(): Boolean = AllAppsSidebarState.isHidden(nativeStateName())
 
     fun leftSide(): Boolean {
         val main = panelMain() ?: return false
@@ -848,12 +832,10 @@ internal class ColorOsAllAppsContent(
                             val alias = index?.let { aliasAt(adapter, it) }
                             val item = index?.let { itemAt(adapter, it) }
                             val list = currentDataList()
-                            // 系统点击实现取的是 currentDataList.get(index)。列表被重排、
-                            // 或者面板搜索后换成搜索结果时，这一行未必还是那份列表里的同一个对象，
-                            // 此时按索引分发会打开错误的条目（例如搜索「计算器」却点开其它应用）。
-                            val aligned =
-                                index != null && item != null && list != null &&
-                                    index in list.indices && list[index] === item
+                            // 宿主的点击实现按索引读取 currentDataList。列表被重排、或面板搜索后换成搜索结果时，
+                            // 这一行的索引在宿主列表里未必还是同一个对象，按索引分发会打开错误的条目
+                            // （例如搜索「计算器」却点开其它应用）；是否对齐的判断见 logic/AllAppsClickPolicy。
+                            val aligned = AllAppsClickPolicy.isRowAligned(index, item, list)
                             val query = currentQuery()
                             panelLog(
                                 "PANEL_CLICK index=" + index +
@@ -864,15 +846,14 @@ internal class ColorOsAllAppsContent(
                                     " data=" + (adapterData(adapter)?.size ?: -1) +
                                     " query=" + query,
                             )
-                            val data = when {
-                                aligned -> item
-                                alias != null -> list?.firstOrNull { sameAlias(it, alias) }
-                                else -> null
-                            }
+                            val data =
+                                AllAppsClickPolicy.clickedRow(aligned, item, alias, list) { row, name ->
+                                    sameAlias(row, name)
+                                }
                             // 工具（type=0，微信扫一扫/支付宝付款码这类）和现造的快捷方式都不在
                             // 系统的应用表里，按位置分发会找不到；工具走它自己的 handle()，
                             // 快捷方式按 pkg/activity 拉起。
-                            if (data == null || itemType(item) == 0) {
+                            if (data == null || itemType(item) == AllAppsClickPolicy.TOOL_TYPE) {
                                 // 「最近文件」是主面板内嵌视图，工具 handle() 不负责切换页面；
                                 // 先显示侧边栏主面板，再调用原生文件袋切换方法。
                                 if (alias?.toString() == "recent_files") {
@@ -899,7 +880,7 @@ internal class ColorOsAllAppsContent(
                                             (runCatching { readLabelKey(item) }.getOrNull() ?: "?") +
                                             " type=" + itemType(item),
                                     )
-                                    onClick(itemType(item) == 0) {
+                                    onClick(itemType(item) == AllAppsClickPolicy.TOOL_TYPE) {
                                         if (dispatchDisplayed(item, clickType)) closeAction?.invoke()
                                     }
                                 }
@@ -907,23 +888,21 @@ internal class ColorOsAllAppsContent(
                                     val key = readLabelKey(item)
                                     val entry = itemEntryBean(item)
                                     val type = (readEntryField(entry, "type") as? Number)?.toInt()
-                                    val tool = type == 0
+                                    val tool = type == AllAppsClickPolicy.TOOL_TYPE
                                     panelLog("PANEL_LAUNCH_ALIGNED " + key + " tool=" + tool)
-                                    val keyParts = key?.toString()?.split('#').orEmpty()
-                                    val panelPackage =
-                                        keyParts.firstOrNull()?.takeIf { it.isNotEmpty() }
-                                    val panelUser =
-                                        if (keyParts.size >= 3) {
-                                            keyParts.last().toIntOrNull() ?: 0
-                                        } else {
-                                            0
-                                        }
+                                    // 点中当前前台应用（包名与用户都相同）时改为切换为普通小窗；判断见 logic/AllAppsClickPolicy。
+                                    val entryKey = AllAppsLabelKey.parse(key)
                                     val focus =
                                         io.github.hoerire.free.platform.coloros.PanelFocusState
-                                    if (tool.not() && panelPackage != null &&
-                                        panelPackage == focus.focusedPackage &&
-                                        panelUser == focus.focusedUserId
+                                    if (AllAppsClickPolicy.isFocusedApp(
+                                            isTool = tool,
+                                            entry = entryKey,
+                                            focusedPackage = { focus.focusedPackage },
+                                            focusedUserId = { focus.focusedUserId },
+                                        )
                                     ) {
+                                        val panelPackage = entryKey.packageName
+                                        val panelUser = entryKey.userId
                                         panelLog("PANEL_SWITCH_ZOOM " + panelPackage + "#" + panelUser)
                                         onClick(false) {
                                             runCatching {
@@ -959,30 +938,30 @@ internal class ColorOsAllAppsContent(
                                             latest?.indexOfFirst {
                                                 it != null && dataClass.isInstance(it) && readLabelKey(it) == key
                                             } ?: -1
-                                        val legacyClone =
-                                            legacyEntryLayout &&
-                                                (readEntryField(entry, "isCloned") as? Boolean) == true
+                                        // 旧布局下先识别分身，再决定是否由模块侧显式拉起；判断见 logic/AllAppsEntryLaunchPolicy。
+                                        val legacy =
+                                            AllAppsEntryLaunchPolicy.legacyDecision(
+                                                legacyLayout = legacyEntryLayout,
+                                                isTool = tool,
+                                                isCloned = { readEntryField(entry, "isCloned") as? Boolean },
+                                                hasEntry = entry != null,
+                                            )
                                         panelLog(
                                             "PANEL_LAUNCH_RELOCATE hit=" + hitIndex +
                                                 " closed=" + closed +
                                                 " legacy=" + legacyEntryLayout +
-                                                " clone=" + legacyClone +
+                                                " clone=" + legacy.clone +
                                                 " type=" + type,
                                         )
                                         if (!closed && hitIndex >= 0) {
-                                            // 15 旧布局：普通应用/快捷方式由模块自己显式拉起，绕开宿主
-                                            // PageRoutUtils 的 zoom 失败无回退路径；分身保留宿主点击（见降级说明）。
+                                            // 旧布局下普通应用与快捷方式由模块侧显式拉起：宿主 PageRoutUtils 走厂商
+                                            // 小窗入口失败后不回退 startActivity，保留宿主点击只会收起面板、应用不打开。
+                                            // 分身保留宿主点击。
                                             var handled = false
-                                            if (io.github.hoerire.free.logic.PanelEntryLaunchPolicy.shouldLaunchSelf(
-                                                    legacyEntryLayout,
-                                                    tool,
-                                                    legacyClone,
-                                                    entry != null,
-                                                )
-                                            ) {
+                                            if (legacy.launchSelf) {
                                                 handled = launchBean(entry!!)
                                                 panelLog("PANEL_LAUNCH_LEGACY_SELF ok=" + handled)
-                                            } else if (legacyEntryLayout && legacyClone) {
+                                            } else if (legacy.cloneUsesHostClick) {
                                                 panelLog("PANEL_LAUNCH_LEGACY_CLONE_SYSTEM")
                                             }
                                             if (!handled) {
@@ -1023,15 +1002,15 @@ internal class ColorOsAllAppsContent(
         if (entry != null && clickType != null) writeClickType(entry, clickType)
         panelLog("PANEL_SEARCH_ROW_DISPATCH " + (readLabelKey(data) ?: "?"))
         val type = (readEntryField(entry, "type") as? Number)?.toInt()
-        val legacyClone =
-            legacyEntryLayout && (readEntryField(entry, "isCloned") as? Boolean) == true
-        if (io.github.hoerire.free.logic.PanelEntryLaunchPolicy.shouldLaunchSelf(
-                legacyEntryLayout,
-                type == 0,
-                legacyClone,
-                entry != null,
+        // 旧布局下先识别分身，再决定是否由模块侧显式拉起；判断见 logic/AllAppsEntryLaunchPolicy。
+        val legacy =
+            AllAppsEntryLaunchPolicy.legacyDecision(
+                legacyLayout = legacyEntryLayout,
+                isTool = type == AllAppsClickPolicy.TOOL_TYPE,
+                isCloned = { readEntryField(entry, "isCloned") as? Boolean },
+                hasEntry = entry != null,
             )
-        ) {
+        if (legacy.launchSelf) {
             val launched = launchBean(entry!!)
             panelLog("PANEL_SEARCH_LEGACY_SELF ok=" + launched)
             if (launched) return true
@@ -1060,21 +1039,20 @@ internal class ColorOsAllAppsContent(
         if (entry == null) return false
         val type = (readEntryField(entry, "type") as? Number)?.toInt()
         val alias = readEntryField(entry, "alias") as? String
-        if (type == 0) {
-            if (!alias.isNullOrEmpty() && launchTool(alias)) return true
-            return launchBean(entry)
-        }
-        if (launchBean(entry)) return true
-        if (!alias.isNullOrEmpty() && launchTool(alias)) return true
-        return false
+        // 工具与 EntryBean 的启动先后见 logic/AllAppsEntryLaunchPolicy。
+        return AllAppsEntryLaunchPolicy.dispatchFallback(
+            alias = alias,
+            isTool = type == AllAppsClickPolicy.TOOL_TYPE,
+            launchTool = { launchTool(it) },
+            launchBean = { launchBean(entry) },
+        )
     }
 
     /** 当前搜索框里的词；面板搜索用的是系统 EditText，遍历视图树取非空输入。 */
     private fun currentQuery(): String = try {
         val edits = ArrayList<android.widget.EditText>()
         collectEdits(view, edits)
-        val text = edits.firstOrNull { it.text?.isNotBlank() == true }?.text?.toString() ?: ""
-        text.replace(' ', '_')
+        AllAppsSearchQuery.current(edits.size) { edits[it].text?.toString() }
     } catch (_: Throwable) {
         ""
     }
@@ -1188,12 +1166,13 @@ internal class ColorOsAllAppsContent(
      * 1. 工具（type=0，如微信扫一扫/支付宝付款码）调它自己的 handle，系统就是这么做；
      * 2. 应用快捷方式按 pkg/activity 或 intentString 启动。
      */
-    private fun launchEntry(alias: String?, item: Any?): Boolean {
-        if (!alias.isNullOrEmpty() && launchTool(alias)) return true
-        panelLog("PANEL_TOOL_FALLBACK_" + (alias ?: "?"))
-        val bean = itemEntryBean(item) ?: return false
-        return launchBean(bean)
-    }
+    private fun launchEntry(alias: String?, item: Any?): Boolean =
+        AllAppsEntryLaunchPolicy.launchEntry(
+            alias = alias,
+            onToolMissed = { panelLog("PANEL_TOOL_FALLBACK_" + (alias ?: "?")) },
+            launchTool = { launchTool(it) },
+            launchBean = { itemEntryBean(item)?.let { bean -> launchBean(bean) } ?: false },
+        )
 
     /** 取 adapter 第 [index] 个条目的 alias（重排后按 alias 回查系统列表）。 */
     private fun aliasAt(adapter: Any, index: Int): String? {
@@ -1274,18 +1253,15 @@ internal class ColorOsAllAppsContent(
     fun onAdapterMutated(adapter: Any, source: String) {
         if (closed || adapter !== boundAdapter) return
         if (FavoriteGroupInjector.isNotifying()) return
-        pendingMutationSource = source
-        if (pendingMutation) return
-        pendingMutation = true
-        handler.post { handlePendingMutation() }
+        // 同一轮的多次通知合并为一次处理；合并状态见 logic/AllAppsMutationGate。
+        if (mutationGate.offer(source)) handler.post { handlePendingMutation() }
     }
 
     private fun handlePendingMutation() {
-        pendingMutation = false
+        val source = mutationGate.take()
         if (closed) return
         val adapter = boundAdapter ?: return
         if (FavoriteGroupInjector.isNotifying()) return
-        val source = pendingMutationSource
         panelLog("PANEL_OBSERVER_HOOK_" + source + " size=" + dataSizeLog() + " head=" + dataHeadLog())
         if (dataSource.usesModuleData) {
             if (currentQuery().isEmpty()) {
@@ -1329,22 +1305,20 @@ internal class ColorOsAllAppsContent(
 
     private fun requestNotify() {
         if (closed) return
-        notifyPending = true
-        if (notifyPosting) return
-        notifyPosting = true
-        handler.post(flushNotifyRunnable)
+        // 同一轮的多次刷新请求合并为一次 notify；合并状态见 logic/AllAppsNotifyGate。
+        if (notifyGate.request()) handler.post(flushNotifyRunnable)
     }
 
     private val flushNotifyRunnable = Runnable {
-        notifyPosting = false
+        notifyGate.beginFlush()
         flushNotify()
     }
 
     private fun flushNotify() {
-        if (closed || !notifyPending) return
+        if (closed || !notifyGate.pending) return
         val adapter = boundAdapter ?: return
         if (!view.isAttachedToWindow || !view.isShown) return
-        notifyPending = false
+        notifyGate.consume()
         val delivered = FavoriteGroupInjector.notifyAdapter(adapter, context)
         panelLog("PANEL_NOTIFY delivered=" + delivered + " size=" + dataSizeLog())
         if (dataSource.usesModuleData) {
@@ -1374,7 +1348,7 @@ internal class ColorOsAllAppsContent(
         if (closed || titlesRenamed || !dataSource.usesModuleData) return
         runCatching {
             val found = ArrayList<android.widget.TextView>()
-            collectTitles(view, GROUP_TITLE_LABELS, found)
+            collectTitles(view, AllAppsGroupTitles.HOST_TITLE_LABELS, found)
             if (found.isEmpty()) return
             val location = IntArray(2)
             found.sortWith { a, b ->
@@ -1384,23 +1358,18 @@ internal class ColorOsAllAppsContent(
                 val by = location[1]
                 if (ay != by) ay.compareTo(by) else 0
             }
+            // 各段是否改写、是否停止重试的判断见 logic/AllAppsGroupTitles。
+            val plan = AllAppsGroupTitles.plan(found.map { it.text?.toString() }) ?: return
             var renamed = 0
-            // 只有「最近」一段（没有收藏条目）时不要把唯一标题改成「收藏」。
-            if (found.size == 1 && found[0].text?.toString()?.trim() == GROUP_TITLE_RECENT) {
-                titlesRenamed = true
-                return@runCatching
-            }
-            if (found[0].text?.toString() != GROUP_TITLE_PINNED) {
-                found[0].text = GROUP_TITLE_PINNED
+            if (plan.renameFirstToPinned) {
+                found[0].text = AllAppsGroupTitles.PINNED_TITLE
                 renamed++
             }
-            if (found.size > 1) {
-                if (found[1].text?.toString() != GROUP_TITLE_RECENT) {
-                    found[1].text = GROUP_TITLE_RECENT
-                    renamed++
-                }
-                titlesRenamed = true
+            if (plan.renameSecondToRecent) {
+                found[1].text = AllAppsGroupTitles.RECENT_TITLE
+                renamed++
             }
+            if (plan.done) titlesRenamed = true
             if (renamed > 0) panelLog("PANEL_TITLES_RENAMED_" + renamed)
         }
     }
@@ -1492,23 +1461,35 @@ internal class ColorOsAllAppsContent(
      * ColorOS 17 这类直接铺满容器的内容视图返回 null，保持原路径。
      */
     private fun probeHostPanel(screenWidth: Int, screenHeight: Int): AllAppsPanelGeometry.HostPanel? {
-        if (screenWidth <= 0 || screenHeight <= 0 || view.childCount <= 0) return null
+        if (!AllAppsHostPanelProbe.hasSize(screenWidth, screenHeight) || view.childCount <= 0) return null
         return try {
             val widthSpec = View.MeasureSpec.makeMeasureSpec(screenWidth, View.MeasureSpec.EXACTLY)
             val heightSpec = View.MeasureSpec.makeMeasureSpec(screenHeight, View.MeasureSpec.EXACTLY)
             view.measure(widthSpec, heightSpec)
             val hostWidth = view.measuredWidth
             val hostHeight = view.measuredHeight
-            if (hostWidth <= 0 || hostHeight <= 0) return null
+            if (!AllAppsHostPanelProbe.hasSize(hostWidth, hostHeight)) return null
             view.layout(0, 0, hostWidth, hostHeight)
             val child = directPanelChild() ?: return null
-            val left = child.left
-            val top = child.top
-            val width = child.width
-            val height = child.height
-            if (width <= 0 || height <= 0) return null
-            if (left == 0 && top == 0 && width == hostWidth && height == hostHeight) return null
-            AllAppsPanelGeometry.HostPanel(hostWidth, hostHeight, left, top, width, height, top)
+            // 内层卡片不铺满全屏容器时才把它的矩形交给窗口对齐；判断见 logic/AllAppsHostPanelProbe。
+            val card =
+                AllAppsHostPanelProbe.innerCard(
+                    hostWidth,
+                    hostHeight,
+                    child.left,
+                    child.top,
+                    child.width,
+                    child.height,
+                ) ?: return null
+            AllAppsPanelGeometry.HostPanel(
+                card.hostWidth,
+                card.hostHeight,
+                card.left,
+                card.top,
+                card.width,
+                card.height,
+                card.top,
+            )
         } catch (failure: Exception) {
             panelLog("PANEL_HOST_PROBE_FAILED_" + failureDescription(failure))
             null
@@ -1516,11 +1497,11 @@ internal class ColorOsAllAppsContent(
     }
 
     private fun directPanelChild(): View? {
-        for (index in 0 until view.childCount) {
-            val child = view.getChildAt(index)
-            if (cardClass.isInstance(child)) return child
-        }
-        return if (view.childCount == 1) view.getChildAt(0) else null
+        val index =
+            AllAppsHostPanelProbe.directChildIndex(view.childCount) { candidate ->
+                cardClass.isInstance(view.getChildAt(candidate))
+            } ?: return null
+        return view.getChildAt(index)
     }
 
     /** 新加的背景 View 得先走完一次布局，厂商模糊管理器才能拿到它的窗口坐标。 */
@@ -1587,16 +1568,27 @@ internal class ColorOsAllAppsContent(
     }
 
     fun mode(): AllAppsPanelGeometry.Mode {
-        if (modePredicate(isTabletop, false) == true) return AllAppsPanelGeometry.Mode.Tabletop
-        // 优先用本进程的 Configuration 判横竖：侧边栏那几个 isLandscape/isPortrait
-        // 反射调用在横屏下会给出竖屏结果，面板就按竖屏高度展开、底部被屏幕截断。
-        when (context.resources.configuration.orientation) {
-            android.content.res.Configuration.ORIENTATION_LANDSCAPE -> return AllAppsPanelGeometry.Mode.Landscape
-            android.content.res.Configuration.ORIENTATION_PORTRAIT -> return AllAppsPanelGeometry.Mode.Portrait
+        // 姿态来源的优先级见 logic/AllAppsPanelPosture；Configuration 只在桌平判定不成立时读取。
+        val orientation =
+            lazy(LazyThreadSafetyMode.NONE) { context.resources.configuration.orientation }
+        val posture =
+            AllAppsPanelPosture.decide(
+                tabletop = { modePredicate(isTabletop, false) },
+                configurationLandscape = {
+                    orientation.value == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+                },
+                configurationPortrait = {
+                    orientation.value == android.content.res.Configuration.ORIENTATION_PORTRAIT
+                },
+                landscape = { modePredicate(isLandscape) },
+                portrait = { modePredicate(isPortrait) },
+            )
+        return when (posture) {
+            AllAppsPanelPosture.Posture.TABLETOP -> AllAppsPanelGeometry.Mode.Tabletop
+            AllAppsPanelPosture.Posture.LANDSCAPE -> AllAppsPanelGeometry.Mode.Landscape
+            AllAppsPanelPosture.Posture.PORTRAIT -> AllAppsPanelGeometry.Mode.Portrait
+            AllAppsPanelPosture.Posture.LARGE_PORTRAIT -> AllAppsPanelGeometry.Mode.LargePortrait
         }
-        if (modePredicate(isLandscape) == true) return AllAppsPanelGeometry.Mode.Landscape
-        if (modePredicate(isPortrait) == true) return AllAppsPanelGeometry.Mode.Portrait
-        return AllAppsPanelGeometry.Mode.LargePortrait
     }
 
     private fun modePredicate(method: Method, vararg args: Any?): Boolean? =
@@ -1611,9 +1603,8 @@ internal class ColorOsAllAppsContent(
         if (closed) return
         closed = true
         boundAdapter = null
-        notifyPending = false
-        notifyPosting = false
-        pendingMutation = false
+        notifyGate.reset()
+        mutationGate.reset()
         handler.removeCallbacksAndMessages(null)
         FavoriteGroupInjector.clearApplyObserver(this)
         try {
@@ -1688,10 +1679,4 @@ internal class ColorOsAllAppsContent(
         return native
     }
 
-    companion object {
-        /** 标题行的原始文案与改写后的文案；重复回调时按此比较，已改写的不再计数。 */
-        private val GROUP_TITLE_LABELS = hashSetOf("工具", "应用", "收藏", "最近")
-        private const val GROUP_TITLE_PINNED = "收藏"
-        private const val GROUP_TITLE_RECENT = "最近"
-    }
 }
