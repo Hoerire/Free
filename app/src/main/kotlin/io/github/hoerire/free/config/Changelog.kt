@@ -17,7 +17,7 @@ internal object Changelog {
     val ENTRIES: List<Entry> =
         listOf(
             Entry(
-                "4.2.4",
+                "4.2.5",
                 listOf(
                     Group(
                         "变更",
@@ -33,7 +33,7 @@ internal object Changelog {
                     ),
                     Group(
                         "修复",
-                        listOf("修复部分已知问题"),
+                        listOf("修复大部分已知问题"),
                     ),
                     Group(
                         "新增",
