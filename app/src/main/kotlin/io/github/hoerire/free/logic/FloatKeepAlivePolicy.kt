@@ -17,9 +17,16 @@ internal object FloatKeepAlivePolicy {
      *
      * 设置广播可能尚未同步到 system_server 的快照，界面已开而这里仍是旧值。
      * 不依赖自动贴边名单：名单为空或手动贴边的任务同样需要这一兜底。
+     *
+     * [floating] 取惰性求值：查询贴边浮标列表要走反射，而本判定位于可见性守卫的调用热路径；
+     * 只有 ROM 支持贴边且本次是用户离开应用时才查询。
      */
-    fun shouldReloadSnapshot(dockingSupported: Boolean, userLeaving: Boolean, floating: Boolean): Boolean =
-        dockingSupported && userLeaving && floating
+    fun shouldReloadSnapshot(
+        dockingSupported: Boolean,
+        userLeaving: Boolean,
+        floating: () -> Boolean,
+    ): Boolean =
+        dockingSupported && userLeaving && floating()
 
     /** 任务进入贴边浮标列表之前，模块侧接管的依据。 */
     enum class DockBasis {
@@ -63,9 +70,16 @@ internal object FloatKeepAlivePolicy {
      *
      * 宿主可能先摘掉贴边浮标再执行后续动作，只看贴边浮标列表会让这些动作漏过拦截。
      * 用户主动关窗期间不算：关闭是用户的明确意图，优先于保活。
+     *
+     * [floating] 取惰性求值：查询贴边浮标列表要走反射，任务号无效或处于关窗期间时不查询。
      */
-    fun isKeptFloat(taskId: Int, closing: Boolean, floating: Boolean, tracked: Boolean): Boolean =
-        taskId > 0 && !closing && (floating || tracked)
+    fun isKeptFloat(
+        taskId: Int,
+        closing: Boolean,
+        floating: () -> Boolean,
+        tracked: Boolean,
+    ): Boolean =
+        taskId > 0 && !closing && (floating() || tracked)
 
     /**
      * 可见性守卫是否生效：接管的任务保持可见，宿主做整屏重排时放行。

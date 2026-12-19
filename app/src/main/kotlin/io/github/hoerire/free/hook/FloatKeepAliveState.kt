@@ -133,7 +133,7 @@ internal class FloatKeepAliveState(private val configuration: ProcessConfigurati
                 FloatKeepAlivePolicy.shouldReloadSnapshot(
                     dockingSupported = ColorOsPlatform.isDockingSupported,
                     userLeaving = userLeaving,
-                    floating = isFloating(taskIdOfRecord(record)),
+                    floating = { isFloating(taskIdOfRecord(record)) },
                 )
             ) {
                 maybeReloadSnapshot()
@@ -193,7 +193,7 @@ internal class FloatKeepAliveState(private val configuration: ProcessConfigurati
         FloatKeepAlivePolicy.isKeptFloat(
             taskId = taskId,
             closing = TaskCloseGuard.active(taskId),
-            floating = isFloating(taskId),
+            floating = { isFloating(taskId) },
             tracked = keptRecords[taskId]?.get() != null,
         )
 

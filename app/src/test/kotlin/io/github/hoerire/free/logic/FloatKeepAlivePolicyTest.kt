@@ -25,11 +25,23 @@ class FloatKeepAlivePolicyTest {
 
     @Test
     fun snapshotReloadNeedsUserLeavingAndFloatingTask() {
-        assertTrue(FloatKeepAlivePolicy.shouldReloadSnapshot(true, true, true))
+        assertTrue(FloatKeepAlivePolicy.shouldReloadSnapshot(true, true) { true })
         // 应用内跳转、任务已不在贴边浮标列表、ROM 不支持贴边：都不重读配置。
-        assertFalse(FloatKeepAlivePolicy.shouldReloadSnapshot(true, false, true))
-        assertFalse(FloatKeepAlivePolicy.shouldReloadSnapshot(true, true, false))
-        assertFalse(FloatKeepAlivePolicy.shouldReloadSnapshot(false, true, true))
+        assertFalse(FloatKeepAlivePolicy.shouldReloadSnapshot(true, false) { true })
+        assertFalse(FloatKeepAlivePolicy.shouldReloadSnapshot(true, true) { false })
+        assertFalse(FloatKeepAlivePolicy.shouldReloadSnapshot(false, true) { true })
+    }
+
+    @Test
+    fun snapshotReloadQueriesFloatListOnlyWhenNeeded() {
+        // 贴边浮标列表的查询走反射，位于可见性守卫的调用热路径：前置条件不满足时不得查询。
+        var queries = 0
+        val floating = { queries++; true }
+        FloatKeepAlivePolicy.shouldReloadSnapshot(false, true, floating)
+        FloatKeepAlivePolicy.shouldReloadSnapshot(true, false, floating)
+        assertEquals(0, queries)
+        assertTrue(FloatKeepAlivePolicy.shouldReloadSnapshot(true, true, floating))
+        assertEquals(1, queries)
     }
 
     @Test
@@ -58,14 +70,26 @@ class FloatKeepAlivePolicyTest {
 
     @Test
     fun keptFloatNeedsValidTaskNotClosingAndFloatingOrTracked() {
-        assertTrue(FloatKeepAlivePolicy.isKeptFloat(7, closing = false, floating = true, tracked = false))
+        assertTrue(FloatKeepAlivePolicy.isKeptFloat(7, closing = false, floating = { true }, tracked = false))
         // 贴边浮标已被宿主先摘掉：本轮接管过的任务仍算数。
-        assertTrue(FloatKeepAlivePolicy.isKeptFloat(7, closing = false, floating = false, tracked = true))
-        assertFalse(FloatKeepAlivePolicy.isKeptFloat(7, closing = false, floating = false, tracked = false))
+        assertTrue(FloatKeepAlivePolicy.isKeptFloat(7, closing = false, floating = { false }, tracked = true))
+        assertFalse(FloatKeepAlivePolicy.isKeptFloat(7, closing = false, floating = { false }, tracked = false))
         // 用户主动关窗期间不算。
-        assertFalse(FloatKeepAlivePolicy.isKeptFloat(7, closing = true, floating = true, tracked = true))
-        assertFalse(FloatKeepAlivePolicy.isKeptFloat(0, closing = false, floating = true, tracked = true))
-        assertFalse(FloatKeepAlivePolicy.isKeptFloat(-1, closing = false, floating = true, tracked = true))
+        assertFalse(FloatKeepAlivePolicy.isKeptFloat(7, closing = true, floating = { true }, tracked = true))
+        assertFalse(FloatKeepAlivePolicy.isKeptFloat(0, closing = false, floating = { true }, tracked = true))
+        assertFalse(FloatKeepAlivePolicy.isKeptFloat(-1, closing = false, floating = { true }, tracked = true))
+    }
+
+    @Test
+    fun keptFloatQueriesFloatListOnlyForValidTaskOutsideClosing() {
+        // 任务号无效或处于关窗期间时不查询贴边浮标列表。
+        var queries = 0
+        val floating = { queries++; true }
+        FloatKeepAlivePolicy.isKeptFloat(0, closing = false, floating = floating, tracked = true)
+        FloatKeepAlivePolicy.isKeptFloat(7, closing = true, floating = floating, tracked = true)
+        assertEquals(0, queries)
+        assertTrue(FloatKeepAlivePolicy.isKeptFloat(7, closing = false, floating = floating, tracked = false))
+        assertEquals(1, queries)
     }
 
     @Test
