@@ -54,6 +54,8 @@ internal class NotificationPreviewScroller(
     /** 跟随滚动通知的速度设置更新滚动速度，单位为 px/s，不另设配置。 */
     fun setSpeed(speedPxPerSecond: Int) {
         contentScrollSpeed = ModulePreferences.coerceStatusScrollSpeed(speedPxPerSecond).toFloat()
+        // 步进起点重新计时：滚动中改速度时，下一帧不按新速度补算旧速度下的时间。
+        contentScrollStepAt = SystemClock.uptimeMillis()
     }
 
     /** 展开完成后开始滚动：进入滚动状态并排期第一帧。 */

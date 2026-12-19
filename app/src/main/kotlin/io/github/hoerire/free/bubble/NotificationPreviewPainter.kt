@@ -25,6 +25,11 @@ internal class NotificationPreviewPainter(context: Context, overlayAlphaPercent:
     private val overlayBaseColor: Int = MaterialPalette.surfaceContainerHigh(context)
     private val overlayAlphaPercent: Int =
         NotificationPreviewMetrics.overlayAlphaPercent(overlayAlphaPercent)
+    /** 深色模式：背景、描边与文字颜色按它成组切换。必须先于背景初始化：背景渐变与描边在构造时按它取色。 */
+    val darkMode: Boolean =
+        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+
     private val panelDrawable: GradientDrawable = panelBackground()
 
     /** 高光画笔：颜色随深色模式切换。绘制只用玻璃边缘反光表达高光（见 [drawGlassEdge]），不叠加独立的高光层。 */
@@ -33,11 +38,6 @@ internal class NotificationPreviewPainter(context: Context, overlayAlphaPercent:
     private val overlayPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val shapeClip = Path()
     private var currentCornerRadius = 0f
-
-    /** 深色模式：背景、描边与文字颜色按它成组切换。 */
-    val darkMode: Boolean =
-        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
 
     /** 形状过渡的进度：0 为靠气泡一侧的尖楔形，1 为完整面板。 */
     var shapeProgress = 1f
