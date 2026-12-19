@@ -22,7 +22,6 @@ import io.github.hoerire.free.gesture.CornerSide
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.logic.RadialHitRules
 import io.github.hoerire.free.logic.RadialReleaseTarget
-import io.github.hoerire.free.logic.RadialSlots
 import io.github.hoerire.free.platform.coloros.AppCatalogSnapshot
 import io.github.hoerire.free.platform.coloros.RadialEntry
 import io.github.hoerire.free.theme.CornerOverlayTheme
@@ -33,7 +32,8 @@ import io.github.hoerire.free.theme.CornerOverlayTheme
  *
  * 职责：承载 Compose 内容与生命周期，把宿主的调用转成会话状态（[CornerRadialOverlayState]），并协调提交与收起。
  * 组合与动画在 [CornerRadialOverlayContent]，绘制在 [CornerRadialCanvas] 与 [CornerRadialItemPainter]，
- * 更多面板在 [CornerRadialMorePanel]，布局换算在 [CornerRadialLayoutResolver]；
+ * 更多面板在 [CornerRadialMorePanel]，布局换算在 [CornerRadialLayoutResolver]，
+ * 换算结果写入会话状态在 [CornerRadialOverlayLayout]；
  * 判断在 logic/RadialHitRules、logic/RadialSelectionTracker 与 logic/RadialEntryTiming。
  *
  * 提交时机（[dismissAnimated]）：松手当帧即回调 [Listener.onEntryCommitted]，
@@ -367,51 +367,22 @@ internal class CornerRadialOverlayView(
         updateLayout(width, height, CornerRadialInsets.panel(appliedWindowInsets ?: rootWindowInsets))
     }
 
-    /** 布局用的窗口尺寸：优先取当前视图尺寸，其次取上次成功布局的尺寸，最后回落到屏幕尺寸。 */
-    private fun resolvedLayoutSize(): Pair<Int, Int> {
-        if (width > 0 && height > 0) return width to height
-        if (state.lastLayoutWidthPx > 0 && state.lastLayoutHeightPx > 0) {
-            return state.lastLayoutWidthPx to state.lastLayoutHeightPx
-        }
-        val displayMetrics = resources.displayMetrics
-        val fallbackWidth = if (displayMetrics.widthPixels > 0) displayMetrics.widthPixels else 0
-        val fallbackHeight = if (displayMetrics.heightPixels > 0) displayMetrics.heightPixels else 0
-        return fallbackWidth to fallbackHeight
-    }
+    /** 布局用的窗口尺寸；取法见 [CornerRadialOverlayLayout.resolveSize]。 */
+    private fun resolvedLayoutSize(): Pair<Int, Int> =
+        CornerRadialOverlayLayout.resolveSize(state, width, height) { resources.displayMetrics }
 
     private fun updateLayout(widthPx: Int, heightPx: Int, safeArea: OverlaySafeInsets) {
-        if (state.disposed) return
-        val rawRadialSlots = RadialSlots.count(state.catalog.radialApps.size, state.hideMore)
-        // 目录为空且隐藏了「更多」入口时没有任何可画的格子，不再往下算：
-        // RadialIconGeometry.fit 的参数校验只接受 1..8 格。
-        if (RadialSlots.isEmpty(rawRadialSlots, state.backdropOnlyState.value)) {
-            state.metricsState.value = null
-            state.layoutState.value = CornerRadialOverlayState.EMPTY_LAYOUT
-            return
-        }
-        val density = resources.displayMetrics.density
-        if (widthPx <= 0 || heightPx <= 0 || !density.isFinite() || density <= 0f) return
-        // 背景层只需要一个合法的格数；几何最多支持 8 格，超出时截到 8。
-        val placed =
-            layoutResolver.resolve(
-                widthPx,
-                heightPx,
-                safeArea,
-                density,
-                CornerRadialLayoutRequest(
-                    side = state.side,
-                    radialSlots = RadialSlots.fitted(rawRadialSlots),
-                    hitRangeDp = state.radialHitRangeDp,
-                    iconSizeDp = state.radialIconSizeDp,
-                    radiusPercent = state.radialRadiusPercent,
-                    panelItemCount = state.catalog.panelApps.size,
-                ),
-            )
-        state.lastLayoutWidthPx = widthPx
-        state.lastLayoutHeightPx = heightPx
-        state.metricsState.value = placed.metrics
-        state.layoutState.value = placed.layout
-        if (!state.panelModeState.value && !state.dismissing) updateGestureFromLatestPoint()
+        CornerRadialOverlayLayout.update(
+            state = state,
+            layoutResolver = layoutResolver,
+            widthPx = widthPx,
+            heightPx = heightPx,
+            safeArea = safeArea,
+            density = { resources.displayMetrics.density },
+            onLayoutApplied = {
+                if (!state.panelModeState.value && !state.dismissing) updateGestureFromLatestPoint()
+            },
+        )
     }
 
     /**
