@@ -44,7 +44,6 @@ internal object FavoriteGroupRecentRefs {
 
     /**
      * 合并两路来源并按键去重，先出现的优先；随后剔除宿主自身与系统框架的引用。
-     * 顺序与去重必须在剔除之前完成：被剔除的键不占位，也不会挤掉其它引用。
      */
     fun merge(pushed: List<String>, usage: List<RecentRef>): List<RecentRef> {
         val ordered = LinkedHashMap<String, RecentRef>()

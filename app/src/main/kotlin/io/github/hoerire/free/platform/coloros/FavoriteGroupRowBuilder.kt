@@ -31,7 +31,7 @@ private val XML = File("/data/user/0/com.coloros.smartsidebar/files/edge_panel/c
  * @param usage 「最近」用量统计的缓存与查询。
  * @param recents system_server 推送的最近任务。
  * @param filter 按「面板过滤」名单与别名白名单筛选行。
- * @param settings 模块设置；置顶项兜底来源读自这里。
+ * @param settings 模块设置；置顶项兜底来源读自该入口。
  * @param cache 行结果落盘。
  * @param log 排障日志；受「诊断模式」控制。
  */
@@ -233,7 +233,7 @@ internal class FavoriteGroupRowBuilder(
                 d { "recentAliases=" + recentItems.mapNotNull { access.aliasOf(it, panel) } }
                 // ColorOS 15 的系统全部应用列表没有分组标题行（日志显示 titles=0），因此自行构造收藏标题；
                 // 否则最近标题会被分组标题改名逻辑误当成收藏标题。
-                val favoriteTitle = head ?: factory.makeTitle(loader, null, "收藏", panel)
+                val favoriteTitle = head ?: factory.makeTitle(loader, null, FavoriteGroupTitles.FAVORITE, panel)
                 val out = ArrayList<Any?>(picked.size + recentItems.size + 2)
                 var favoriteTitleAdded = false
                 if (favoriteRows.isNotEmpty()) {
@@ -255,7 +255,7 @@ internal class FavoriteGroupRowBuilder(
                 )
                 if (recentKept.isNotEmpty()) {
                     // 用与「收藏」相同的模板新建标题，保证该标题一定按标题布局渲染。
-                    val recentTitle = factory.makeTitle(loader, head ?: favoriteTitle, "最近", panel) ?: second
+                    val recentTitle = factory.makeTitle(loader, head ?: favoriteTitle, FavoriteGroupTitles.RECENT, panel) ?: second
                     recentTitle?.let { out.add(it) }
                     out.addAll(recentKept)
                 }

@@ -16,7 +16,7 @@ import io.github.hoerire.free.logic.FavoriteGroupStaleCheck
  * @param cache 落盘还原结果；冷启动时先用它上屏。
  * @param builder 没有预计算结果时按当前列表现场重排。
  * @param filter 按「面板过滤」名单筛选行。
- * @param settings 模块设置；「系统原生」数据源的过滤名单读自这里。
+ * @param settings 模块设置；「系统原生」数据源的过滤名单读自该入口。
  * @param log 排障日志；受「诊断模式」控制。
  */
 internal class FavoriteGroupAdapterWriter(

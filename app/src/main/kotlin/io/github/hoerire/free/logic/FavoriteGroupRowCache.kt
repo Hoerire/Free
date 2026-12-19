@@ -3,19 +3,19 @@ package io.github.hoerire.free.logic
 /** 落盘的一行描述：分组标题，或带所属分组的条目别名。 */
 internal sealed class FavoriteRowLine {
     /** 分组标题：显示文本，以及落盘时条目的 viewType 枚举名（未记录为空串）。 */
-    class Title(val text: String, val viewType: String) : FavoriteRowLine()
+    data class Title(val text: String, val viewType: String) : FavoriteRowLine()
 
     /**
      * 条目别名。[favorite] 为 true 表示属于收藏段：收藏段缺任何一条都会让面板缺图标，
      * 因此还原时构造失败即整份作废；最近段对应的应用可能已卸载，允许个别缺失。
      */
-    class Entry(val alias: String, val favorite: Boolean) : FavoriteRowLine()
+    data class Entry(val alias: String, val favorite: Boolean) : FavoriteRowLine()
 }
 
 /** 落盘行结果的解码结论：已过期（带过期时长）或有效（带逐行描述）。 */
 internal sealed class FavoriteRowsDecode {
-    class Expired(val ageMs: Long) : FavoriteRowsDecode()
-    class Valid(val lines: List<FavoriteRowLine>) : FavoriteRowsDecode()
+    data class Expired(val ageMs: Long) : FavoriteRowsDecode()
+    data class Valid(val lines: List<FavoriteRowLine>) : FavoriteRowsDecode()
 }
 
 /**

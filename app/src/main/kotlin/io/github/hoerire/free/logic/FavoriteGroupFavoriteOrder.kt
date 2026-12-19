@@ -29,7 +29,7 @@ internal object FavoriteGroupFavoriteOrder {
     /**
      * 按优先级排列的收藏顺序来源，三个来源各读取一次、顺序固定：
      * 1. 用户 XML（系统侧边栏编辑过收藏后写出的权威顺序）；
-     * 2. 系统资源里的默认用户列表（ColorOS 15 未写过 XML 时，系统自身也回退到这里）；
+     * 2. 系统资源里的默认用户列表（ColorOS 15 未写过 XML 时，系统自身也回退到这份列表）；
      * 3. 模块自己的置顶项（系统资源也拿不到时的兜底）。
      */
     fun candidates(
@@ -48,8 +48,8 @@ internal object FavoriteGroupFavoriteOrder {
      * 一个来源构造条目后的结论。
      *
      * 结论为 [FavoriteBuildVerdict.REJECT] 时整次构造作废，不换下一个来源：
-     * 进程刚起时工具代理与工具助手尚未初始化，只能造出应用类条目，换用兜底来源会把
-     * 用户编辑过的收藏顺序替换成默认顺序。
+     * 进程刚起时工具代理与工具助手尚未初始化，造不出工具类条目（只剩应用类），
+     * 权威来源的结果不完整时不采用，否则收藏条目缺失且无标签。
      */
     fun verdict(missingTools: Int, builtCount: Int, strictToolCheck: Boolean): FavoriteBuildVerdict = when {
         missingTools > 0 && strictToolCheck -> FavoriteBuildVerdict.REJECT

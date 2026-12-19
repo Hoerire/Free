@@ -78,7 +78,7 @@ internal class FavoriteGroupUsageCache(
                     return cached
                 }
                 UsageCacheChoice.STALE -> {
-                    // 先用旧结果上屏，重查交给后台；主线程不在这里查 UsageStats。
+                    // 先用旧结果上屏，重查交给后台；主线程在缓存过期分支不查 UsageStats。
                     d { "usage cache stale age=" + (end - usageRefsAt) + "ms refresh=background" }
                     requestUsageRefresh(context)
                     return cached
