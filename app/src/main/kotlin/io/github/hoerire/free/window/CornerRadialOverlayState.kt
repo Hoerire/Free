@@ -101,7 +101,7 @@ internal class CornerRadialOverlayState(debug: (String) -> Unit) {
     /** 选中流光的可调参数，随每次呼出由设置注入。 */
     var shimmer = RadialShimmer()
 
-    /** 浮层显示时刻：呼出手势的抬手会作为 tap 落到这里，必须忽略。 */
+    /** 浮层显示时刻（uptimeMillis）：呼出手势的抬手会作为 tap 落到触摸窗口，静默窗口从这一刻起算。 */
     var shownAtUptime = 0L
 
     /** 「保持挂起」：松手后保留浮层等用户点选；入场放行之前松手时即使扫过格子也不提交。 */

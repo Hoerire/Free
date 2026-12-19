@@ -382,7 +382,8 @@ private fun CornerRadialPanelReveal(
  * 保持挂起期间的点选层：点中条目直接提交，点空白处收起。
  *
  * 呼出后的静默窗口内收到的点击一律忽略：呼出手势松手时系统会把这次抬手补成一个 tap，
- * 落点在底角附近，会命中最近的格子并立刻打开小窗。
+ * 落点在底角附近，会命中最近的格子并立刻打开小窗。静默窗口规则与触摸窗口路径共用
+ * logic/RadialHitRules；这里没有事件时间戳，按处理时刻相对菜单显示时刻判定。
  */
 @Composable
 private fun CornerRadialKeepOpenInput(
@@ -397,7 +398,7 @@ private fun CornerRadialKeepOpenInput(
                 .fillMaxSize()
                 .pointerInput(layout, state.catalog, state.radialHitRangeDp) {
                     detectTapGestures { offset ->
-                        if (RadialHitRules.isTapInGrace(SystemClock.uptimeMillis() - state.shownAtUptime)) {
+                        if (RadialHitRules.isTapInGraceAt(SystemClock.uptimeMillis(), state.shownAtUptime)) {
                             return@detectTapGestures
                         }
                         val index =

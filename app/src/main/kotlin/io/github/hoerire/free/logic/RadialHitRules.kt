@@ -18,8 +18,27 @@ internal sealed interface RadialReleaseTarget {
     data object MorePanel : RadialReleaseTarget
 }
 
+/** 触摸窗口抬手之后的动作。 */
+internal sealed interface RadialTouchRegionAction {
+    /** 静默窗口内：这次抬手是呼出手势残留，不提交也不关闭，保持菜单原状。 */
+    data object IgnoreGrace : RadialTouchRegionAction
+
+    /** 保持挂起且入场未放行：只保留菜单并清掉选中格，不提交。 */
+    data object KeepOpenEarly : RadialTouchRegionAction
+
+    /** 保持挂起关闭且入场未放行：按误触取消菜单，与指针路径的 COMMIT_TOO_EARLY 同一收场。 */
+    data object CancelEarly : RadialTouchRegionAction
+
+    /** 点在菜单之外：点空白关闭。 */
+    data object CloseBlank : RadialTouchRegionAction
+
+    /** 正常点选：交给浮层按选中格提交、打开更多面板或收起。 */
+    data object Release : RadialTouchRegionAction
+}
+
 /**
- * 选中与保持挂起的判定：选中之后做什么、点选是否生效、逐格震动的节流、命中所用的展开进度。
+ * 选中与保持挂起的判定：选中之后做什么、点选是否生效、逐格震动的节流、命中所用的展开进度，
+ * 以及触摸窗口的点选处置与呼出后的静默窗口。
  *
  * 选中哪一格由几何判定（gesture/RadialGeometry）；这里不涉及坐标几何，只回答动作与时机。
  */
@@ -84,6 +103,43 @@ internal object RadialHitRules {
 
     /** 保持挂起期间的点选是否落在静默窗口内；窗口内的点击一律忽略。 */
     fun isTapInGrace(elapsedSinceShownMs: Long): Boolean = elapsedSinceShownMs < OPEN_GRACE_MS
+
+    /**
+     * 按事件自身的时间戳判断点选是否落在呼出后的静默窗口内。
+     *
+     * 窗口从菜单显示时刻起算（[shownAtUptimeMs]），按事件发生时刻比较：触摸窗口晚于菜单显示才挂上，
+     * 系统把呼出手势抬手补成的 tap 可能保留着更早的时间戳，差值为负同样算在窗口内；
+     * 按处理时刻比较会把主线程排队延迟误算成已经离开窗口。
+     */
+    fun isTapInGraceAt(eventTimeMs: Long, shownAtUptimeMs: Long): Boolean =
+        isTapInGrace(eventTimeMs - shownAtUptimeMs)
+
+    /**
+     * 触摸窗口抬手的处置。
+     *
+     * 入场放行之前，保持挂起时只保留菜单并清掉选中格（[RadialTouchRegionAction.KeepOpenEarly]）；
+     * 未保持挂起时按误触取消菜单（[RadialTouchRegionAction.CancelEarly]），与指针路径的 COMMIT_TOO_EARLY 一致。
+     * 入场放行之后，静默窗口内的抬手一律忽略（[RadialTouchRegionAction.IgnoreGrace]），
+     * 避免把呼出手势残留的 tap 当成点选；其余情况才读取 [selection] 判断空白关闭还是正常提交。
+     *
+     * @param keepOpen 菜单是否停在屏幕上等待点选（见 [isKeepOpen]）。
+     * @param entrySettled 入场动画是否已经放行提交。
+     * @param inGrace 这次抬起是否落在呼出后的静默窗口内。
+     * @param selection 读取当前选中格；只在入场已放行且不在静默窗口时才求值。
+     */
+    fun touchRegionReleaseAction(
+        keepOpen: Boolean,
+        entrySettled: Boolean,
+        inGrace: Boolean,
+        selection: () -> Int?,
+    ): RadialTouchRegionAction =
+        when {
+            !entrySettled && keepOpen -> RadialTouchRegionAction.KeepOpenEarly
+            !entrySettled -> RadialTouchRegionAction.CancelEarly
+            inGrace -> RadialTouchRegionAction.IgnoreGrace
+            selection() == null -> RadialTouchRegionAction.CloseBlank
+            else -> RadialTouchRegionAction.Release
+        }
 
     /**
      * 保持挂起时点选的进入半径（像素）。
