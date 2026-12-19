@@ -157,6 +157,9 @@ internal class FavoriteGroupUsageCache(
             }
         } catch (t: Throwable) {
             d(t) { "recent: queryEvents fail" }
+            // 遍历中途失败时整次事件查询作废：不完整的事件序会给出失真的使用先后，
+            // 最近条目改由后面的聚合统计补齐。
+            hits.clear()
         }
         // 合并结果不足三项时补充聚合统计；按最近使用时间排序，保留已有优先级。
         return FavoriteGroupUsagePolicy.order(hits) {
