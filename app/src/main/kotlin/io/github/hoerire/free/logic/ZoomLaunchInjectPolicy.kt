@@ -65,7 +65,8 @@ internal object ZoomLaunchInjectPolicy {
      * 补小窗参数时命中的场景；不满足条件时返回 null，启动交由系统处理。
      *
      * 判定按以下顺序进行，先命中先返回：
-     * 1. 「启用交互」开关、分身用户、保持全屏标记、通话界面、已注入标记；
+     * 1. 「启用交互」开关、已注入标记、保持全屏标记、通话界面；分身与主应用走同一套判定，
+     *    执行层对分身改走系统 zoom 入口（补参数只对主用户成立）；
      * 2. 全局搜索；
      * 3. 「启用交互」开关（与全局开关并列）、锁屏、前台应用的排除列表与禁用浮窗；
      * 4. 分享流程；
@@ -144,7 +145,8 @@ internal object ZoomLaunchInjectPolicy {
     /**
      * 入口门禁，命中即不改写。
      *
-     * 分身用户的启动在读到已注入标记之前就返回：主用户与分身必须同一口径，不接管就一点都不碰。
+     * 分身与主应用使用同一套门禁和场景判定；小窗启动参数只对主用户成立，
+     * 分身改走系统 zoom 入口由执行层按目标用户代发（见 `ActivityStarterZoomInjector`）。
      */
     private fun entryClosed(
         facts: ZoomLaunchRequest,
@@ -153,12 +155,6 @@ internal object ZoomLaunchInjectPolicy {
     ): Boolean {
         if (!facts.hasIntent) {
             log(ZoomLaunchLog.debug { "ZOOM_SKIP_NO_INTENT" })
-            return true
-        }
-        // 发往分身用户的启动一律不改写：只对主用户成立的小窗参数写给分身后窗口建不出来，
-        // 表现为「点了没反应」。
-        if (ZoomLaunchRules.isForOtherUser(facts.launchUser, host.currentUserId())) {
-            log(ZoomLaunchLog.debug { "ZOOM_SKIP_OTHER_USER_INJECT_u" + facts.launchUser })
             return true
         }
         // 模块侧已标记「保持全屏」的启动（分身气泡通知、来电通知）不补小窗参数；
@@ -183,6 +179,11 @@ internal object ZoomLaunchInjectPolicy {
             // Intent 重发一次，ActivityOptions 在这一步丢失）。按标记跳过等于永远全屏，
             // 必须重新注入。正常的两段回调里参数跟着 starter 走，不会出现参数丢失。
             log(ZoomLaunchLog.debug { "ZOOM_REAPPLY_OPTIONS_LOST_$label" })
+        }
+        val currentUserId = host.currentUserId()
+        val targetUser = ZoomLaunchRules.zoomLaunchUser(facts, currentUserId)
+        if (targetUser != currentUserId) {
+            log(ZoomLaunchLog.debug { "ZOOM_CLONE_TARGET_INJECT_u$targetUser" })
         }
         return false
     }
@@ -243,15 +244,16 @@ internal object ZoomLaunchInjectPolicy {
         // 处原样放行，未改写的才补写参数。
         val systemUiPending = facts.hasPendingIntent && facts.callingPackage == KnownPackages.SYSTEM_UI
 
-        // 大量跳转以 action 隐式启动，没有显式组件；解析出目标包后才能参与判定。
+        // 大量跳转以 action 隐式启动，没有显式组件；按目标用户解析出目标包后才能参与判定。
         val target =
-            facts.componentPackage
-                ?: facts.intentPackage
-                ?: host.resolveImplicitTarget()
-                ?: run {
-                    log(ZoomLaunchLog.debug { "ZOOM_SKIP_NO_TARGET_ac" + facts.action.orEmpty() })
-                    return null
-                }
+            ZoomLaunchRules.launchTarget(facts) {
+                host.resolveImplicitTarget(
+                    ZoomLaunchRules.zoomLaunchUser(facts, host.currentUserId()),
+                )
+            } ?: run {
+                log(ZoomLaunchLog.debug { "ZOOM_SKIP_NO_TARGET_ac" + facts.action.orEmpty() })
+                return null
+            }
         if (targetClosed(facts, host, target, log)) return null
 
         // 控制中心（磁贴、快捷入口）：统一目标解析与名单门禁之后判定，与抢占路径同口径；

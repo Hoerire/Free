@@ -28,6 +28,7 @@ class ZoomLaunchInjectPolicyTest {
         var previousForegroundPackage: String? = null
         val thirdParty = mutableSetOf<String>()
         var implicitTarget: String? = null
+        var implicitTargetUser: Int? = null
         val fromControlCenterPackages = mutableSetOf<String>()
         var noticeSceneValue = ZoomLaunchNoticeScene.Unknown
         var optionsAlreadyZoom = false
@@ -48,7 +49,11 @@ class ZoomLaunchInjectPolicyTest {
         override fun isExcluded(packageName: String?): Boolean = queried("excluded") { packageName in excluded }
         override fun previousForeground(): String? = queried("previousForeground") { previousForegroundPackage }
         override fun isThirdPartyApplication(packageName: String): Boolean = queried("thirdParty") { packageName in thirdParty }
-        override fun resolveImplicitTarget(): String? = queried("resolveImplicitTarget") { implicitTarget }
+        override fun resolveImplicitTarget(userId: Int): String? =
+            queried("resolveImplicitTarget") {
+                implicitTargetUser = userId
+                implicitTarget
+            }
         override fun launcherUids(): Set<Int> = queried("launcherUids") { emptySet() }
         override fun pendingDispatchOwner(): String? = null
         override fun isFromControlCenter(packageName: String): Boolean =
@@ -92,14 +97,10 @@ class ZoomLaunchInjectPolicyTest {
     }
 
     @Test
-    fun `入口门禁依次拦下无 Intent、分身用户、保持全屏标记与通话界面`() {
+    fun `入口门禁依次拦下无 Intent、保持全屏标记与通话界面，分身进入场景判定`() {
         val noIntent = Run()
         assertNull(noIntent.reason(ZoomLaunchRequest(hasIntent = false)))
         assertEquals(listOf("ZOOM_SKIP_NO_INTENT"), noIntent.branchCodes())
-
-        val clone = Run()
-        assertNull(clone.reason(ZoomLaunchRequest(componentPackage = "com.tencent.mm", launchUser = 998)))
-        assertEquals(listOf("ZOOM_SKIP_OTHER_USER_INJECT_u998"), clone.branchCodes())
 
         val marked = Run()
         assertNull(marked.reason(ZoomLaunchRequest(componentPackage = "com.tencent.mm", markedFullscreen = true)))
@@ -108,6 +109,21 @@ class ZoomLaunchInjectPolicyTest {
         val call = Run()
         assertNull(call.reason(ZoomLaunchRequest(componentPackage = "com.example.voip", callActivity = true)))
         assertEquals(listOf("ZOOM_SKIP_CALL_ACTIVITY_INJECT"), call.branchCodes())
+
+        // 分身不再在入口被跳过，按与主应用相同的场景判定命中应用跳转。
+        val clone = Run()
+        thirdPartyApp(clone.host, "com.example.caller", "com.tencent.mm")
+        val reason =
+            clone.reason(
+                ZoomLaunchRequest(
+                    componentPackage = "com.tencent.mm",
+                    callingPackage = "com.example.caller",
+                    launchUser = 998,
+                ),
+            )
+        assertEquals(ZoomLaunchReason.InterApp, reason)
+        assertTrue("ZOOM_CLONE_TARGET_INJECT_u998" in clone.branchCodes())
+        assertFalse(clone.branchCodes().any { it.startsWith("ZOOM_SKIP_OTHER_USER") })
     }
 
     @Test
@@ -244,6 +260,105 @@ class ZoomLaunchInjectPolicyTest {
         caller.host.zoomExcluded += "com.example.caller"
         assertNull(caller.reason(facts))
         assertEquals(listOf("ZOOM_SKIP_EXCLUDED_CALLER_com.example.caller"), caller.branchCodes())
+    }
+
+    @Test
+    fun `分身应用跳转按与主应用相同的开关与场景排除判定`() {
+        val clone =
+            ZoomLaunchRequest(
+                componentPackage = "com.example.target",
+                callingPackage = "com.example.caller",
+                launchUser = 999,
+            )
+
+        val allowed = Run()
+        thirdPartyApp(allowed.host, "com.example.caller", "com.example.target")
+        assertEquals(ZoomLaunchReason.InterApp, allowed.reason(clone))
+        assertTrue("ZOOM_CLONE_TARGET_INJECT_u999" in allowed.branchCodes())
+
+        val switchOff = Run()
+        thirdPartyApp(switchOff.host, "com.example.caller", "com.example.target")
+        switchOff.host.settings = activeSettings(interApp = false)
+        assertNull(switchOff.reason(clone))
+        assertTrue("ZOOM_SKIP_INTER_APP_OFF_tgcom.example.target" in switchOff.branchCodes())
+
+        val sceneExcluded = Run()
+        thirdPartyApp(sceneExcluded.host, "com.example.caller", "com.example.target")
+        sceneExcluded.host.settings =
+            activeSettings().copy(zoomSceneExcluded = mapOf(ZoomScenario.InterApp to listOf("com.example.target")))
+        assertNull(sceneExcluded.reason(clone))
+        assertTrue("ZOOM_SKIP_INTER_APP_SCENE_tgcom.example.target" in sceneExcluded.branchCodes())
+    }
+
+    @Test
+    fun `分身控制中心只受控制中心开关与场景排除约束，不算到通知`() {
+        val tile =
+            ZoomLaunchRequest(
+                componentPackage = "com.example.app",
+                controlCenterMarked = true,
+                hasPendingIntent = true,
+                callingPackage = SYSTEM_UI,
+                launchUser = 999,
+            )
+
+        val allowed = Run()
+        allowed.host.settings = activeSettings(controlCenter = true, notice = false)
+        assertEquals(ZoomLaunchReason.ControlCenter, allowed.reason(tile))
+        assertFalse("notificationScene" in allowed.host.calls)
+        assertTrue("ZOOM_CLONE_TARGET_INJECT_u999" in allowed.branchCodes())
+
+        val switchOff = Run()
+        switchOff.host.settings = activeSettings(controlCenter = false, notice = true)
+        switchOff.host.noticeSceneValue = ZoomLaunchNoticeScene.Notice
+        assertNull(switchOff.reason(tile))
+        assertFalse("notificationScene" in switchOff.host.calls)
+        assertTrue("ZOOM_SKIP_CC_OFF" in switchOff.branchCodes())
+
+        val sceneExcluded = Run()
+        sceneExcluded.host.settings =
+            activeSettings(controlCenter = true, notice = false).copy(
+                zoomSceneExcluded = mapOf(ZoomScenario.ControlCenter to listOf("com.example.app")),
+            )
+        assertNull(sceneExcluded.reason(tile))
+        assertFalse("notificationScene" in sceneExcluded.host.calls)
+        assertTrue("ZOOM_SKIP_CC_SCENE_tgcom.example.app" in sceneExcluded.branchCodes())
+    }
+
+    @Test
+    fun `分身隐式启动按分身用户解析目标包，钉住标记优先于请求用户`() {
+        val implicit =
+            ZoomLaunchRequest(
+                action = VIEW,
+                hasData = true,
+                callingPackage = "com.example.caller",
+                launchUser = 0,
+                cachedUserId = 999,
+            )
+
+        val pinned = Run()
+        thirdPartyApp(pinned.host, "com.example.caller", "com.example.browser")
+        pinned.host.implicitTarget = "com.example.browser"
+        assertEquals(ZoomLaunchReason.InterApp, pinned.reason(implicit))
+        assertEquals(999, pinned.host.implicitTargetUser)
+        assertTrue("ZOOM_CLONE_TARGET_INJECT_u999" in pinned.branchCodes())
+
+        val byRequestUser = Run()
+        thirdPartyApp(byRequestUser.host, "com.example.caller", "com.example.browser")
+        byRequestUser.host.implicitTarget = "com.example.browser"
+        assertEquals(
+            ZoomLaunchReason.InterApp,
+            byRequestUser.reason(implicit.copy(launchUser = 998, cachedUserId = 0)),
+        )
+        assertEquals(998, byRequestUser.host.implicitTargetUser)
+
+        val main = Run()
+        thirdPartyApp(main.host, "com.example.caller", "com.example.browser")
+        main.host.implicitTarget = "com.example.browser"
+        assertEquals(
+            ZoomLaunchReason.InterApp,
+            main.reason(implicit.copy(launchUser = 0, cachedUserId = 0)),
+        )
+        assertEquals(0, main.host.implicitTargetUser)
     }
 
     @Test

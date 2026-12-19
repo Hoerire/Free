@@ -58,7 +58,7 @@ class ZoomLaunchPreemptPolicyTest {
 
         override fun isThirdPartyApplication(packageName: String): Boolean = true
 
-        override fun resolveImplicitTarget(): String? = null
+        override fun resolveImplicitTarget(userId: Int): String? = null
 
         override fun launcherUids(): Set<Int> = setOf(LAUNCHER_UID)
 
@@ -124,7 +124,7 @@ class ZoomLaunchPreemptPolicyTest {
     }
 
     @Test
-    fun `入口门禁按顺序拦下：无 Intent、通话界面、保持全屏、分身用户`() {
+    fun `入口门禁依次拦下无 Intent、通话界面与保持全屏，分身进入场景判定`() {
         val noIntent = Run()
         assertFalse(noIntent.preempt(ZoomLaunchRequest(hasIntent = false)).eligible)
         assertEquals(listOf("ZOOM_SKIP_PREEMPT_NO_INTENT_execute"), noIntent.codes())
@@ -138,10 +138,18 @@ class ZoomLaunchPreemptPolicyTest {
         assertFalse(marked.preempt(ZoomLaunchRequest(markedFullscreen = true, launchUser = 998)).eligible)
         assertEquals(listOf("ZOOM_SKIP_MARKED_FULLSCREEN_execute"), marked.codes())
 
+        // 分身不再在入口拦下，记录实际目标用户后进入同样的场景判定。
         val clone = Run()
         assertFalse(clone.preempt(ZoomLaunchRequest(componentPackage = "com.tencent.mm", launchUser = 998)).eligible)
-        assertEquals(listOf("ZOOM_SKIP_OTHER_USER_execute_u998"), clone.codes())
-        assertFalse("systemUiUid" in clone.host.calls)
+        assertEquals(
+            listOf(
+                "ZOOM_CLONE_TARGET_execute_u998",
+                "ZOOM_DECISION_execute_okfalse_pi0_su0_cpnull_tgcom.tencent.mm",
+            ),
+            clone.codes(),
+        )
+        // 进入场景判定后，兜底分支与主应用一样查询系统界面 uid。
+        assertTrue("systemUiUid" in clone.host.calls)
     }
 
     @Test
@@ -173,7 +181,7 @@ class ZoomLaunchPreemptPolicyTest {
         assertEquals("com.tencent.mm", result.target)
         assertEquals(
             listOf(
-                "ZOOM_CLONE_NOTIFICATION_execute_u999",
+                "ZOOM_CLONE_TARGET_execute_u999",
                 "ZOOM_DECISION_execute_oktrue_pi1_su1_cpnull_tgcom.tencent.mm",
             ),
             allowed.codes(),
@@ -252,35 +260,139 @@ class ZoomLaunchPreemptPolicyTest {
     }
 
     @Test
-    fun `发往分身的其余启动仍不改写`() {
+    fun `分身的复制链接按复制链接开关与场景排除抢占`() {
+        val dispatched =
+            ZoomLaunchRequest(
+                componentPackage = "com.example.browser",
+                callingPackage = "android.ext.services",
+                realCallingUid = 10_345,
+                launchUser = 999,
+            )
+
+        val allowed = Run()
+        allowed.host.dispatchOwner = "com.coolapk"
+        val result = allowed.preempt(dispatched)
+        assertTrue(result.eligible)
+        assertEquals("com.example.browser", result.target)
+        assertTrue("ZOOM_CLONE_TARGET_execute_u999" in allowed.codes())
+
+        val switchOff = Run()
+        switchOff.host.dispatchOwner = "com.coolapk"
+        switchOff.host.settings = activeSettings(clipboard = false)
+        assertFalse(switchOff.preempt(dispatched).eligible)
+
+        val sceneExcluded = Run()
+        sceneExcluded.host.dispatchOwner = "com.coolapk"
+        sceneExcluded.host.settings =
+            activeSettings().copy(zoomSceneExcluded = mapOf(ZoomScenario.Clipboard to listOf("com.example.browser")))
+        assertFalse(sceneExcluded.preempt(dispatched).eligible)
+    }
+
+    @Test
+    fun `分身的控制中心入口只受控制中心开关约束，不落到通知开关`() {
+        val tile =
+            ZoomLaunchRequest(
+                intentPackage = "com.example.app",
+                controlCenterMarked = true,
+                hasPendingIntent = true,
+                callingUid = SYSTEM_UI_UID,
+                launchUser = 999,
+            )
+
+        val allowed = Run()
+        allowed.host.settings = activeSettings(controlCenter = true, notice = false)
+        val result = allowed.preempt(tile)
+        assertTrue(result.eligible)
+        assertEquals("com.example.app", result.target)
+        assertFalse("notificationScene" in allowed.host.calls)
+        assertTrue("ZOOM_CLONE_TARGET_execute_u999" in allowed.codes())
+
+        val switchOff = Run()
+        switchOff.host.settings = activeSettings(controlCenter = false, notice = true)
+        switchOff.host.noticeSceneValue = ZoomLaunchNoticeScene.Notice
+        assertFalse(switchOff.preempt(tile).eligible)
+        assertFalse("notificationScene" in switchOff.host.calls)
+        assertTrue(switchOff.codes().last().startsWith("ZOOM_DECISION_execute_okfalse"))
+
+        val sceneExcluded = Run()
+        sceneExcluded.host.settings =
+            activeSettings(controlCenter = true, notice = false).copy(
+                zoomSceneExcluded = mapOf(ZoomScenario.ControlCenter to listOf("com.example.app")),
+            )
+        assertFalse(sceneExcluded.preempt(tile).eligible)
+        assertFalse("notificationScene" in sceneExcluded.host.calls)
+    }
+
+    @Test
+    fun `分身的应用跳转（中转页）按应用跳转开关与场景排除抢占`() {
+        val relay =
+            ZoomLaunchRequest(
+                componentPackage = "mark.via",
+                callingPackage = "mark.via",
+                action = "android.intent.action.VIEW",
+                hasResultTo = true,
+                launchUser = 999,
+            )
+
+        val allowed = Run()
+        allowed.memory.record(target = "mark.via", trampoline = true)
+        val result = allowed.preempt(relay)
+        assertTrue(result.eligible)
+        assertEquals("mark.via", result.target)
+        assertTrue("ZOOM_CLONE_TARGET_execute_u999" in allowed.codes())
+
+        val switchOff = Run()
+        switchOff.host.settings = activeSettings(interApp = false)
+        switchOff.memory.record(target = "mark.via", trampoline = true)
+        assertFalse(switchOff.preempt(relay).eligible)
+
+        val sceneExcluded = Run()
+        sceneExcluded.host.settings =
+            activeSettings().copy(zoomSceneExcluded = mapOf(ZoomScenario.InterApp to listOf("mark.via")))
+        sceneExcluded.memory.record(target = "mark.via", trampoline = true)
+        assertFalse(sceneExcluded.preempt(relay).eligible)
+    }
+
+    @Test
+    fun `分身通知不带显式组件同样进入抢占，非系统界面仍不按通知处理`() {
         val click =
             ZoomLaunchRequest(
-                componentPackage = "com.tencent.mm",
+                intentPackage = "com.tencent.mm",
                 launchUser = 999,
                 hasPendingIntent = true,
                 callingUid = SYSTEM_UI_UID,
             )
-        val skipped = "ZOOM_SKIP_OTHER_USER_execute_u999"
 
-        // 发起方不是系统界面。
+        val allowed = Run()
+        allowed.host.noticeSceneValue = ZoomLaunchNoticeScene.Notice
+        val result = allowed.preempt(click)
+        assertTrue(result.eligible)
+        assertEquals("com.tencent.mm", result.target)
+        assertTrue("ZOOM_CLONE_TARGET_execute_u999" in allowed.codes())
+
+        // 发起方不是系统界面：与主应用一样不按通知点击处理，但不再命中旧的分身跳过日志。
         val notFromSystemUi = Run()
         assertFalse(notFromSystemUi.preempt(click.copy(callingUid = 10_400)).eligible)
-        assertEquals(listOf(skipped), notFromSystemUi.codes())
-
-        // 控制中心入口：不按分身应用的通知点击处理。
-        val controlCenter = Run()
-        assertFalse(controlCenter.preempt(click.copy(controlCenterMarked = true)).eligible)
-        assertEquals(listOf(skipped), controlCenter.codes())
-
-        // 目标不带显式组件：按分身用户代发会被系统改写回主用户，不代发。
-        val noComponent = Run()
-        assertFalse(noComponent.preempt(click.copy(componentPackage = null, intentPackage = "com.tencent.mm")).eligible)
-        assertEquals(listOf(skipped), noComponent.codes())
-
-        // 以上情形都不进入场景判定，通知场景标记不被消费。
+        assertTrue("ZOOM_CLONE_TARGET_execute_u999" in notFromSystemUi.codes())
+        assertFalse(notFromSystemUi.codes().any { it.startsWith("ZOOM_SKIP_OTHER_USER") })
         assertFalse("notificationScene" in notFromSystemUi.host.calls)
-        assertFalse("notificationScene" in controlCenter.host.calls)
-        assertFalse("notificationScene" in noComponent.host.calls)
+    }
+
+    @Test
+    fun `分身用户经 cachedUserId 钉住时按该用户进入场景判定`() {
+        val click =
+            ZoomLaunchRequest(
+                componentPackage = "com.tencent.mm",
+                launchUser = 0,
+                cachedUserId = 999,
+                hasPendingIntent = true,
+                callingUid = SYSTEM_UI_UID,
+            )
+
+        val allowed = Run()
+        allowed.host.noticeSceneValue = ZoomLaunchNoticeScene.Notice
+        assertTrue(allowed.preempt(click).eligible)
+        assertTrue("ZOOM_CLONE_TARGET_execute_u999" in allowed.codes())
     }
 
     @Test

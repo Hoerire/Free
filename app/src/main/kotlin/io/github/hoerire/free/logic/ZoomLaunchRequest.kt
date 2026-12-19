@@ -29,8 +29,10 @@ internal data class ZoomLaunchRequest(
     val realCallingUid: Int = 0,
     /** request.realCallingUid；字段缺失为 -1。 */
     val requestRealUid: Int = -1,
-    /** request.userId；字段缺失按主用户 0。 */
+    /** request.userId；字段缺失按主用户 0。跨用户 PendingIntent 启动可能仍是发送用户，分身实例以 [cachedUserId] 为准。 */
     val launchUser: Int = 0,
+    /** Intent 携带的 ColorOS 多应用实例用户（`oplus.intent.extra.cached_userId`）；未携带或无效为 0。 */
+    val cachedUserId: Int = 0,
     /** request.originatingPendingIntent 是否存在。 */
     val hasPendingIntent: Boolean = false,
     /** request.resultTo 是否存在。 */
@@ -145,8 +147,8 @@ internal interface ZoomLaunchHost {
     /** 是否为非系统应用；无法判定时按系统应用处理。 */
     fun isThirdPartyApplication(packageName: String): Boolean
 
-    /** 隐式意图经系统解析出的目标包名；解析失败返回 null。 */
-    fun resolveImplicitTarget(): String?
+    /** 隐式意图在指定用户下解析出的目标包名；解析失败返回 null。 */
+    fun resolveImplicitTarget(userId: Int): String?
 
     /** 桌面的 uid 集合。 */
     fun launcherUids(): Set<Int>

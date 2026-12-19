@@ -98,25 +98,45 @@ internal object ZoomLaunchRules {
      * 改走系统 zoom 入口代发时使用的用户。
      *
      * 发往分身用户的启动沿用启动请求里的用户：代发时取当前用户会打开主用户里的同包名应用，
-     * 通知因此落到主应用上。其余启动取当前用户。
+     * 分身因此落到主应用上。其余启动取当前用户。
      */
     fun zoomLaunchUser(launchUser: Int, currentUserId: Int): Int =
         if (isForOtherUser(launchUser, currentUserId)) launchUser else currentUserId
 
     /**
-     * 是否为分身应用的通知点击：系统界面经 PendingIntent 发起的启动，目标带显式组件，且不属于控制中心入口。
+     * 一次启动实际落在哪个用户：分身/主应用必须按目标实例区分。
      *
-     * 通知中心与通知横幅的点击、气泡通知的点开都由系统界面发送通知的 PendingIntent，
-     * 在系统框架里是同一类启动。控制中心入口同样带 PendingIntent，按启动标记与 action 排除。
-     * 显式组件是按分身用户代发的前提：不带显式组件时，ColorOS 的多应用服务会把启动改写回主用户
-     * （`platform/coloros/ColorOsEntryCatalog.kt` 的分身启动因此先解析出显式组件）。
-     * [ZoomLaunchHost.systemUiUid] 只在前面各项都成立时查询，不带 PendingIntent 的启动不读取。
+     * Intent 上的 ColorOS 多应用实例标记（[ZoomLaunchRequest.cachedUserId]）优先于启动请求的用户：
+     * 系统界面经 PendingIntent 发起的跨用户启动里，request.userId 可能仍是发送用户，
+     * 只有这个标记指明分身实例。标记缺失或不是有效用户时再按请求用户/当前用户取。
      */
-    fun isCloneNoticeClick(request: ZoomLaunchRequest, host: ZoomLaunchHost): Boolean =
-        request.hasPendingIntent &&
-            request.componentPackage != null &&
-            !isControlCenterLaunch(request) &&
-            isFromSystemUi(request, host.systemUiUid())
+    fun zoomLaunchUser(request: ZoomLaunchRequest, currentUserId: Int): Int {
+        val pinned = request.cachedUserId
+        if (SidebarToolUserIds.isCloneUserId(pinned)) return pinned
+        return zoomLaunchUser(request.launchUser, currentUserId)
+    }
+
+    /** 本次启动是否发往当前用户之外（分身或其他用户）。 */
+    fun isForOtherUser(request: ZoomLaunchRequest, currentUserId: Int): Boolean =
+        zoomLaunchUser(request, currentUserId) != currentUserId
+
+    /**
+     * 改走系统 zoom 入口代发前是否必须解析显式组件。
+     *
+     * 分身/跨用户启动带隐式 Intent 时，ColorOS 多应用服务会把启动改写回主用户；
+     * 目标不是当前用户且 Intent 没有显式组件时，执行层必须先按目标用户解析出组件再代发。
+     * 主用户沿用系统解析，不额外改写 Intent。
+     */
+    fun needsExplicitComponent(hasComponent: Boolean, targetUser: Int, currentUserId: Int): Boolean =
+        targetUser != currentUserId && !hasComponent
+
+    /**
+     * 补参数路径使用的目标包名：显式组件优先，其次 Intent 自带的包名，最后按目标用户解析隐式意图。
+     *
+     * [resolveImplicit] 只在需要解析隐式目标时求值，避免已有目标时多查一次包管理。
+     */
+    fun launchTarget(request: ZoomLaunchRequest, resolveImplicit: () -> String?): String? =
+        request.componentPackage ?: request.intentPackage ?: resolveImplicit()
 
     /** 发起方是否为系统界面：三个 uid 任一命中即算；系统界面 uid 未知（0）时一律不算。 */
     fun isFromSystemUi(request: ZoomLaunchRequest, systemUiUid: Int): Boolean =
@@ -204,7 +224,7 @@ internal object ZoomLaunchRules {
      * 通知点击在系统界面的启动组装入口要执行的步骤；只有写入小窗启动参数按通知所属用户区分。
      *
      * 移除通知横幅与收起通知中心对主应用与分身应用相同，两类通知走同一段处理。分身应用的灵动小窗
-     * 由 system_server 侧的抢占路径按分身用户经系统小窗入口代发（见 [isCloneNoticeClick]），
+     * 由 system_server 侧的抢占路径按分身用户经系统小窗入口代发（见 `ZoomLaunchPreemptPolicy`），
      * 那里只收起通知中心；启动组装入口若不同样移除通知横幅，灵动小窗打开后横幅仍留在屏幕上。
      *
      * 小窗启动参数只对主用户成立，写进分身启动会让窗口建不出来，分身应用的通知因此不写入参数。

@@ -60,6 +60,92 @@ class ZoomLaunchRulesTest {
     }
 
     @Test
+    fun `分身实例钉住标记优先于请求用户，非法值退回请求用户与当前用户`() {
+        // 系统界面经 PendingIntent 跨用户启动时，请求用户可能仍是发送用户，分身实例由 cachedUserId 指明。
+        assertEquals(
+            999,
+            ZoomLaunchRules.zoomLaunchUser(
+                ZoomLaunchRequest(launchUser = 0, cachedUserId = 999),
+                currentUserId = 0,
+            ),
+        )
+        assertEquals(
+            999,
+            ZoomLaunchRules.zoomLaunchUser(
+                ZoomLaunchRequest(launchUser = 998, cachedUserId = 999),
+                currentUserId = 0,
+            ),
+        )
+        assertEquals(
+            998,
+            ZoomLaunchRules.zoomLaunchUser(
+                ZoomLaunchRequest(launchUser = 998, cachedUserId = 0),
+                currentUserId = 0,
+            ),
+        )
+        assertEquals(
+            10,
+            ZoomLaunchRules.zoomLaunchUser(
+                ZoomLaunchRequest(launchUser = 0, cachedUserId = -1),
+                currentUserId = 10,
+            ),
+        )
+        assertEquals(
+            0,
+            ZoomLaunchRules.zoomLaunchUser(
+                ZoomLaunchRequest(launchUser = 0, cachedUserId = 30_000),
+                currentUserId = 0,
+            ),
+        )
+        assertTrue(
+            ZoomLaunchRules.isForOtherUser(
+                ZoomLaunchRequest(launchUser = 0, cachedUserId = 999),
+                currentUserId = 0,
+            ),
+        )
+        assertFalse(
+            ZoomLaunchRules.isForOtherUser(
+                ZoomLaunchRequest(launchUser = 0, cachedUserId = 0),
+                currentUserId = 0,
+            ),
+        )
+    }
+
+    @Test
+    fun `分身目标的隐式组件必须显式解析，主用户或已有组件不需要`() {
+        assertTrue(ZoomLaunchRules.needsExplicitComponent(hasComponent = false, targetUser = 999, currentUserId = 0))
+        assertFalse(ZoomLaunchRules.needsExplicitComponent(hasComponent = true, targetUser = 999, currentUserId = 0))
+        assertFalse(ZoomLaunchRules.needsExplicitComponent(hasComponent = false, targetUser = 0, currentUserId = 0))
+        assertTrue(ZoomLaunchRules.needsExplicitComponent(hasComponent = false, targetUser = 0, currentUserId = 999))
+        assertFalse(ZoomLaunchRules.needsExplicitComponent(hasComponent = true, targetUser = 999, currentUserId = 999))
+    }
+
+    @Test
+    fun `补参数目标解析只在缺显式组件与包名时求值隐式解析`() {
+        var reads = 0
+        val implicit: () -> String? = {
+            reads++
+            "com.implicit"
+        }
+        assertEquals(
+            "com.explicit",
+            ZoomLaunchRules.launchTarget(
+                ZoomLaunchRequest(componentPackage = "com.explicit", intentPackage = "com.pkg"),
+                implicit,
+            ),
+        )
+        assertEquals(0, reads)
+        assertEquals(
+            "com.pkg",
+            ZoomLaunchRules.launchTarget(ZoomLaunchRequest(intentPackage = "com.pkg"), implicit),
+        )
+        assertEquals(0, reads)
+        assertEquals("com.implicit", ZoomLaunchRules.launchTarget(ZoomLaunchRequest(), implicit))
+        assertEquals(1, reads)
+        assertNull(ZoomLaunchRules.launchTarget(ZoomLaunchRequest()) { null })
+    }
+
+    @Test
     fun `抢占目标依次取显式组件、系统解析结果、Intent 包名`() {
         assertEquals(
             "com.a",
