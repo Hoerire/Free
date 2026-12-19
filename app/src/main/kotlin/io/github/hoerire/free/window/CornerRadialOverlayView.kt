@@ -431,6 +431,7 @@ internal class CornerRadialOverlayView(
         // 预览只展示，不参与选格，也不产生震动反馈。
         if (state.previewModeState.value) return
         val metrics = state.metricsState.value ?: return
+        val selectionBefore = state.selection.selectedIndex
         state.selection.update(
             layout = state.layoutState.value,
             x = state.latestX,
@@ -447,7 +448,12 @@ internal class CornerRadialOverlayView(
             },
             tick = { performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) },
         )
-        state.selectedIndexState.intValue = state.selection.selectedIndex ?: RadialHitRules.NO_SELECTION
+        // 选中光圈的状态只在换格时写入。交给「更多」面板时选中格已清空而光圈状态保留，
+        // 此后一次未命中的重判不得把光圈状态清成未选中，否则光圈会在交接淡出之前消退。
+        val selectionAfter = state.selection.selectedIndex
+        if (selectionAfter != selectionBefore) {
+            state.selectedIndexState.intValue = selectionAfter ?: RadialHitRules.NO_SELECTION
+        }
     }
 
     override fun onEntryAnimationStarted() {

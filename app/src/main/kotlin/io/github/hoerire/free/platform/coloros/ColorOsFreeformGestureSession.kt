@@ -32,8 +32,9 @@ import io.github.hoerire.free.window.CornerTouchRegionView
  *
  * 线程：指针队列在主线程逐条处理，[processPointerEvent]、[handlePointerEvent] 与各条收场路径
  * 都只在主线程运行，浮层操作因此直接执行，不再投递。监视器线程只经 [markPilferTaken]、
- * [logFirstPilfer] 与 [dropPilferState] 触碰「抢流即激活」的落点与抢流诊断标记，
- * 这两项由两个线程共享，由监视线程上的抢流判定 ColorOsFreeformMonitorDispatch 写入。
+ * [logFirstPilfer] 与 [dropPilferState] 触碰「抢流即激活」的落点与抢流诊断标记：
+ * 这两项由主线程与监视线程共同读写且不加锁，主线程在会话推进与收场时复位，
+ * 监视线程上的抢流判定（ColorOsFreeformMonitorDispatch）在命中时写入。
  *
  * @param handler 主线程的 Handler；取消观察窗的到期通知经它延迟投递。
  * @param environment 环境监视器；用来判断手势环境是否允许。
