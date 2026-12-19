@@ -23,10 +23,6 @@ import io.github.hoerire.free.gesture.CornerTriggerRegion
 import io.github.hoerire.free.gesture.GestureAction
 import io.github.hoerire.free.gesture.GesturePhase
 import io.github.hoerire.free.hook.ModuleEnvironmentState
-import io.github.hoerire.free.logic.DesktopSwipePanelPolicy
-import io.github.hoerire.free.logic.DesktopSwipePanelTracker
-import io.github.hoerire.free.logic.PredictiveBackDesktopTracker
-import io.github.hoerire.free.logic.PredictiveBackDesktopTrigger
 import io.github.hoerire.free.hook.ProcessConfiguration
 import io.github.hoerire.free.window.CornerRadialOverlayView
 import io.github.hoerire.free.window.CornerTouchRegionView
@@ -280,6 +276,24 @@ internal class ColorOsFreeformCoordinator(
             onQueuedEvent = ::processPointerEvent,
         )
 
+    /** 桌面前的返回手势与「上下滑动」识别；只在输入监视器线程上运行。 */
+    private val desktopGestures: ColorOsFreeformDesktopGestures =
+        ColorOsFreeformDesktopGestures(
+            context = context,
+            handler = handler,
+            environment = environment,
+            gate = gate,
+            logger = logger,
+            debug = ::debug,
+            morePanel = morePanel,
+            formSwitcher = formSwitcher,
+            currentSettings = { lastSettings },
+            overlayPresent = { overlay != null },
+            inCornerZone = ::isInCornerZone,
+            releaseCornerStream = { cornerStream = false },
+            performAction = ::performPredictiveBackAction,
+        )
+
     fun start() {
         ColorOsFreeformRuntime.coordinator = this
         // 统一工具启动器必须先就绪：后续面板/菜单里的工具启动都汇到它。
@@ -409,268 +423,6 @@ internal class ColorOsFreeformCoordinator(
             rightEnabled = settings.rightCornerEnabled,
         ) != null
     }
-
-    /** 桌面返回手势：只在「返回手势 → 桌面支持」开启且桌面在前台时介入。 */
-    private val desktopBackTracker = PredictiveBackDesktopTracker()
-
-    /** 桌面「上下滑动」打开「更多」面板的识别器（仅 monitor 线程读写）。 */
-    private val desktopSwipeTracker = DesktopSwipePanelTracker()
-
-    /**
-     * 当前这条指针流已由桌面返回手势接手（仅 monitor 线程读写）。
-     *
-     * 与 [PredictiveBackDesktopTracker.isActive] 的区别：即使中途命中被拒、多指取消等
-     * 让 tracker 回到 Idle，这条流的后续 MOVE/UP 仍按桌面临界处理，不再进入角区逻辑与抢流。
-     */
-    private var desktopBackStream = false
-
-    /**
-     * 桌面返回手势（「返回手势 → 桌面支持」）：桌面/启动器前台没有返回目标，系统不会开始
-     * 返回手势，所以这里在 system_server 的输入监视器上补上边缘内滑识别，并复用与应用内
-     * 相同的方向判定（[PredictiveBackDesktopTracker] / [PredictiveBackSwipeTracker]）。
-     *
-     * 桌面路径全程只观察、不抢流、不注入取消：SystemUI 的原生侧滑预览需要继续收到事件，
-     * 由系统照常维持与收起。手指越过方向/距离阈值的那一帧就做前置校验并立即执行动作
-     * （与手势内越过阈值即触发一致）；同一流的后续 MOVE/UP 只维持归属与清理，不会重复执行。
-     * ACTION_CANCEL 与多指按下会结束跟踪：未命中的流不再补触发，已执行的动作不回滚。
-     */
-    private fun handleDesktopBackSwipe(event: MotionEvent) {
-        val settings = lastSettings
-        if (!ColorOsPlatform.isColorOs17OrNewer || !settings.predictiveBackDesktopEffective) {
-            if (desktopBackTracker.isActive) desktopBackTracker.cancel()
-            return
-        }
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                desktopBackTracker.cancel()
-                if (!canStartDesktopBack(event)) return
-                val metrics = context.resources.displayMetrics
-                val width = metrics.widthPixels.toFloat()
-                val edgeZone = PredictiveBackDesktopTracker.EDGE_ZONE_DP * metrics.density
-                val left = event.rawX <= edgeZone
-                val right = event.rawX >= width - edgeZone
-                if (!left && !right) return
-                val leftEdge = if (left && right) event.rawX < width / 2f else left
-                // 这条流归桌面返回手势，避免中途被取消后继续按旧角区流复制事件。
-                cornerStream = false
-                desktopBackTracker.begin(event.rawX, event.rawY, leftEdge)
-                debug(
-                    "DESKTOP_BACK_SWIPE_PENDING_" + (if (leftEdge) "L" else "R") +
-                        "_x" + event.rawX.toInt() + "_y" + event.rawY.toInt(),
-                )
-            }
-            MotionEvent.ACTION_MOVE -> {
-                if (!desktopBackTracker.isActive) return
-                // 已命中并执行过：继续放行给 SystemUI 驱动原生预览，不再重复判定。
-                if (desktopBackTracker.isTriggered) return
-                val metrics = context.resources.displayMetrics
-                val trigger =
-                    desktopBackTracker.move(
-                        x = event.rawX,
-                        y = event.rawY,
-                        now = android.os.SystemClock.uptimeMillis(),
-                        snapshot = settings,
-                        density = metrics.density,
-                    )
-                if (trigger == null) return
-                val isMorePanel =
-                    trigger.action == ModulePreferences.ACTION_PREDICTIVE_BACK_MORE_PANEL
-                val label = if (isMorePanel) "MORE_PANEL" else "ZOOM"
-                debug("DESKTOP_BACK_SWIPE_" + label)
-                // 命中当帧先确认动作确实能执行：被环境/前景/目标形态拦下时取消跟踪，
-                // 不执行动作；这条流仍归桌面路径，后续继续放行给系统、不再落到底角或抢流。
-                val blocked = desktopBackActionBlockReason(trigger.action)
-                if (blocked != null) {
-                    debug("DESKTOP_BACK_SWIPE_REJECTED_" + label + "_" + blocked)
-                    desktopBackTracker.cancel()
-                    cornerStream = false
-                    return
-                }
-                debug("DESKTOP_BACK_SWIPE_ACCEPT_" + label)
-                // 与手势内一致：越过阈值就立刻执行，不再等 ACTION_UP（不等松手）。
-                // 不抢流、不注入取消，原生预览由系统照常维持到松手；后续 MOVE/UP 不再触发。
-                executeDesktopBackTrigger(trigger)
-            }
-            MotionEvent.ACTION_UP -> {
-                debugDesktopBackNoAction(settings)
-                val fired = desktopBackTracker.end()
-                if (fired) {
-                    // 动作已在命中当帧执行；抬手只结束本次流，绝不再执行一遍。
-                    debug("DESKTOP_BACK_SWIPE_UP_AFTER_FIRE")
-                } else if (desktopBackStream) {
-                    debug("DESKTOP_BACK_SWIPE_UP_NO_ACTION")
-                }
-            }
-            MotionEvent.ACTION_CANCEL -> {
-                debugDesktopBackNoAction(settings)
-                if (desktopBackTracker.isTriggered) {
-                    debug("DESKTOP_BACK_SWIPE_CANCEL_AFTER_FIRE")
-                } else if (desktopBackTracker.isActive) {
-                    debug("DESKTOP_BACK_SWIPE_CANCEL")
-                }
-                desktopBackTracker.cancel()
-            }
-            MotionEvent.ACTION_POINTER_DOWN -> {
-                // 多指按下：尚未命中则放弃跟踪，避免后续松手误触发；
-                // 已命中并执行过则保持已触发状态到抬手，不撤回动作也不重复执行。
-                if (!desktopBackTracker.isTriggered) {
-                    if (desktopBackTracker.isActive) debug("DESKTOP_BACK_SWIPE_POINTER_CANCEL")
-                    desktopBackTracker.cancel()
-                }
-            }
-            else -> Unit
-        }
-    }
-
-    /**
-     * 命中当帧立即执行桌面返回动作（与手势内越过阈值即触发一致）。
-     * 执行前重新做一遍前置校验，避免命中与执行之间状态变化导致误动作。
-     */
-    private fun executeDesktopBackTrigger(trigger: PredictiveBackDesktopTrigger) {
-        val isMorePanel =
-            trigger.action == ModulePreferences.ACTION_PREDICTIVE_BACK_MORE_PANEL
-        val label = if (isMorePanel) "MORE_PANEL" else "ZOOM"
-        val blocked = desktopBackActionBlockReason(trigger.action)
-        if (blocked != null) {
-            debug("DESKTOP_BACK_SWIPE_FIRE_REJECTED_" + label + "_" + blocked)
-            return
-        }
-        debug("DESKTOP_BACK_SWIPE_FIRE_" + label)
-        performPredictiveBackAction(
-            trigger.action,
-            trigger.leftEdge,
-            trigger.x,
-            trigger.y,
-            requireNoOverlay = isMorePanel,
-        )
-    }
-
-    /** 跟踪过但没命中动作：记录方向与当前模式，便于区分原因。 */
-    private fun debugDesktopBackNoAction(settings: ModuleSettingsSnapshot) {
-        if (!desktopBackTracker.isTracking) return
-        // 跟踪过但没命中动作：把方向与当前模式记下来，便于区分"方向未绑定动作"
-        // （例如仅下拉方案里的上滑）与"位移不够/角度被拒"。
-        val delta = desktopBackTracker.lastDelta
-        debug(
-            "DESKTOP_BACK_SWIPE_NO_ACTION_" + (if (delta <= 0f) "UP" else "DOWN") +
-                "_dy" + delta.toInt() +
-                "_mode" + settings.predictiveBackMode.name,
-        )
-    }
-
-    /** 桌面返回手势命中后，动作真正执行前的前置条件；返回 null 表示可以执行。 */
-    private fun desktopBackActionBlockReason(action: String): String? =
-        when (action) {
-            ModulePreferences.ACTION_PREDICTIVE_BACK_MORE_PANEL ->
-                morePanel.morePanelBlockReason(requireNoOverlay = true)
-            ModulePreferences.ACTION_PREDICTIVE_BACK_ZOOM -> formSwitcher.zoomToggleBlockReason()
-            else -> "UNKNOWN_ACTION"
-        }
-
-    /** 桌面返回手势的起手资格：桌面前台 + 手势环境允许 + 单指触屏 + 避开底角热区。 */
-    private fun canStartDesktopBack(event: MotionEvent): Boolean {
-        val reason = desktopBackStartBlockReason(event)
-        if (reason != null) {
-            debug("DESKTOP_BACK_SWIPE_START_REJECT_" + reason)
-            return false
-        }
-        return true
-    }
-
-    private fun desktopBackStartBlockReason(event: MotionEvent): String? {
-        if (overlay != null) return "OVERLAY_PRESENT"
-        gate.blockReason()?.let { return "ENV_" + it }
-        if (environment.foregroundPackageName() !in ColorOsFreeformFormSwitcher.LAUNCHER_PACKAGES) return "NOT_LAUNCHER"
-        if (!event.isFromSource(android.view.InputDevice.SOURCE_TOUCHSCREEN)) return "NOT_TOUCHSCREEN"
-        if (event.pointerCount != 1 || event.getToolType(0) != MotionEvent.TOOL_TYPE_FINGER) {
-            return "NOT_SINGLE_FINGER"
-        }
-        // 起手落在底角热区里的流仍归底角手势，不参与桌面返回手势。
-        if (isInCornerZone(event, CORNER_BLOCK_MARGIN)) return "CORNER_ZONE"
-        return null
-    }
-
-    /**
-     * 桌面「上下滑动」：快速上滑再折返下滑 → 打开「更多」面板。
-     *
-     * 在 system_server 的 InputMonitor 上判定（桌面自己的输入入口收不到真实触摸），
-     * 只在桌面前台、单指、整段 ≤ [DesktopSwipePanelTracker.FAST_MS] 且两段都够长时接管；
-     * 命中后返回 true，由监视器执行 pilferPointers，桌面收到 CANCEL、不会停在半开抽屉。
-     * 优先级：桌面返回手势接手的流由调用方提前放行，不会进入这里；起手在底角热区内的流
-     * 整条不参与；命中当帧先校验「更多」面板前置条件，被拦下时不抢流，把指针流还给桌面。
-     */
-    private fun handleDesktopVSwipe(event: MotionEvent): Boolean {
-        val settings = lastSettings
-        if (!settings.desktopSwipePanelEffective) {
-            desktopSwipeTracker.reset()
-            return false
-        }
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                desktopSwipeTracker.reset()
-                val reason = desktopSwipeStartBlockReason(event)
-                if (reason != null) {
-                    debug("DESKTOP_SWIPE_PANEL_START_REJECT_" + reason)
-                    return false
-                }
-                desktopSwipeTracker.begin(event.rawY, android.os.SystemClock.uptimeMillis())
-                return false
-            }
-            MotionEvent.ACTION_MOVE -> {
-                // 已命中：持续返回 true 保持抢流直到抬手/取消，不重复执行动作。
-                if (desktopSwipeTracker.isTriggered) return true
-                if (!desktopSwipeTracker.isTracking) return false
-                val density = context.resources.displayMetrics.density
-                val triggered =
-                    desktopSwipeTracker.move(
-                        event.rawY,
-                        android.os.SystemClock.uptimeMillis(),
-                        density,
-                    )
-                if (!triggered) return false
-                val blocked = morePanel.morePanelBlockReason(requireNoOverlay = true)
-                if (blocked != null) {
-                    debug("DESKTOP_SWIPE_PANEL_REJECT_" + blocked)
-                    desktopSwipeTracker.cancel()
-                    return false
-                }
-                val width = context.resources.displayMetrics.widthPixels
-                val leftSide = event.rawX < width / 2f
-                logger(Log.INFO, "DESKTOP_SWIPE_PANEL_TRIGGER", null)
-                handler.post {
-                    morePanel.openMorePanelFromGesture(
-                        leftSide,
-                        event.rawX,
-                        event.rawY,
-                        requireNoOverlay = true,
-                    )
-                }
-                return true
-            }
-            MotionEvent.ACTION_POINTER_DOWN -> {
-                // 多指按下：未命中则放弃跟踪，避免后续误触发；已命中则维持抢流到抬手。
-                if (desktopSwipeTracker.isTriggered) return true
-                desktopSwipeTracker.cancel()
-                return false
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> return desktopSwipeTracker.end()
-            else -> return desktopSwipeTracker.isTriggered
-        }
-    }
-
-    /** 桌面手势的起手资格：开关 + 环境门禁 + 桌面前台 + 单指触屏 + 避开底角热区。 */
-    private fun desktopSwipeStartBlockReason(event: MotionEvent): String? =
-        DesktopSwipePanelPolicy.startBlockReason(
-            switchActive = lastSettings.desktopSwipePanelEffective,
-            overlayPresent = overlay != null,
-            environmentBlockReason = gate.blockReason(),
-            foregroundInLauncher = environment.foregroundPackageName() in ColorOsFreeformFormSwitcher.LAUNCHER_PACKAGES,
-            fromTouchscreen = event.isFromSource(android.view.InputDevice.SOURCE_TOUCHSCREEN),
-            singleFinger =
-                event.pointerCount == 1 &&
-                    event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER,
-            inCornerZone = isInCornerZone(event, CORNER_BLOCK_MARGIN),
-        )
 
     /** 原始指针流：浮动窗口手势、菜单外点击、角区归属都在这里判一次。 */
     private fun handleRawPointer(event: MotionEvent, generation: Long): Boolean {
@@ -1220,7 +972,6 @@ internal class ColorOsFreeformCoordinator(
         }
     }
 
-
     /** 当前菜单浮层；窗口的创建与移除在 [ColorOsFreeformOverlayHost]，这里只读。 */
     private val overlay: CornerRadialOverlayView?
         get() = overlayHost.overlay
@@ -1228,8 +979,8 @@ internal class ColorOsFreeformCoordinator(
     /** 输入通道注销时同步收场桌面手势的跟踪状态，与注销代次的递增保持原有顺序。 */
     private fun unregisterPointerListener() {
         pointerChannel.unregisterPointerListener {
-            desktopBackStream = false
-            desktopSwipeTracker.reset()
+            desktopGestures.desktopBackStream = false
+            desktopGestures.desktopSwipeTracker.reset()
         }
     }
 
@@ -1256,23 +1007,23 @@ internal class ColorOsFreeformCoordinator(
      * 桌面返回手势优先：桌面没有返回目标，系统不会开始返回手势，需要本进程补认。
      * 桌面路径全程不抢流、不注入取消：SystemUI 的原生侧滑预览继续收事件、由系统
      * 照常维持与收起。越过阈值的那一帧就做前置校验并立即执行动作（与手势内一致），
-     * 之后只清理、不重复触发。从桌面路径接手的整条指针流都归它（[desktopBackStream]），
+     * 之后只清理、不重复触发。从桌面路径接手的整条指针流都归它（[ColorOsFreeformDesktopGestures.desktopBackStream]），
      * 即使中途因前置条件失效退出跟踪，也绝不再落到底角逻辑或抢流——
      * 抢流会立即取消系统原生预览。
      */
     private fun onMonitorEvent(event: MotionEvent, generation: Long): Boolean {
         val action = event.actionMasked
         if (action == MotionEvent.ACTION_DOWN) {
-            desktopBackStream = false
+            desktopGestures.desktopBackStream = false
             // 每次新的按下都从干净状态开始：桌面返回手势接手的流不能残留桌面上下滑状态。
-            desktopSwipeTracker.reset()
+            desktopGestures.desktopSwipeTracker.reset()
         }
-        val desktopBackWasActive = desktopBackTracker.isActive
-        handleDesktopBackSwipe(event)
+        val desktopBackWasActive = desktopGestures.desktopBackTracker.isActive
+        desktopGestures.handleDesktopBackSwipe(event)
         val ownsDesktopStream =
-            desktopBackStream || desktopBackWasActive || desktopBackTracker.isActive
+            desktopGestures.desktopBackStream || desktopBackWasActive || desktopGestures.desktopBackTracker.isActive
         if (ownsDesktopStream) {
-            if (!desktopBackStream) {
+            if (!desktopGestures.desktopBackStream) {
                 debug("DESKTOP_BACK_SWIPE_STREAM_OWNED")
                 // 丢弃上一次可能残留的角区抢流状态，避免任何后续帧误触发抢流。
                 pilferEngine.cancel()
@@ -1280,11 +1031,11 @@ internal class ColorOsFreeformCoordinator(
                 pilferLoggedThisGesture = false
                 pilferActivateSide = null
             }
-            desktopBackStream =
+            desktopGestures.desktopBackStream =
                 action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_CANCEL
             return false
         }
-        if (handleDesktopVSwipe(event)) {
+        if (desktopGestures.handleDesktopVSwipe(event)) {
             // 桌面「上下滑动」命中：由监视器抢流，桌面收到 CANCEL、不会停在半开抽屉。
             return true
         }
@@ -1307,10 +1058,9 @@ internal class ColorOsFreeformCoordinator(
         excludedUserId: Int = -1,
     ): Boolean = windowActions.demoteOldestOrdinaryToMini(excludedPackage, excludedUserId)
 
+
     private companion object {
         const val CATALOG_THREAD_NAME = "Free-Catalog"
-        /** 桌面手势 / 桌面返回手势的角区禁区倍数：底角热区半径 × 这个值。 */
-        const val CORNER_BLOCK_MARGIN = 1.6f
         /**
          * 抢流被 CANCEL 后，等这么久没有 MOVE 就按取消收场。
          *
