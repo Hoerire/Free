@@ -8,7 +8,7 @@ import android.graphics.RectF
 import io.github.hoerire.free.logic.MonoIconLogic
 
 /**
- * 通知图标字形的位图化：把 24 网格的 Path 按图形自身包围盒缩放、居中画到正方形位图，
+ * 通知图标字形的位图化：把字形的 Path 按图形自身包围盒缩放、居中画到正方形位图，
  * 暗色页面下把 EVEN_ODD 挖出的内部孔填实。
  */
 internal object NotificationIconOverrideRenderer {

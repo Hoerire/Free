@@ -99,7 +99,7 @@ internal object NotificationIconOverrideRules {
      *   区域生长会沿发光区域覆盖主图案，仅余文字碎片，改画「CC」两个环；
      * - 应用商店、时钟、相册、淘宝、天气、安全隐私：见各自包名集合的说明。
      */
-    val HAND_DRAWN: List<Pair<Set<String>, NotificationIconOverrideGlyph>> =
+    val HAND_DRAWN_GLYPHS: List<Pair<Set<String>, NotificationIconOverrideGlyph>> =
         listOf(
             SMS_PACKAGES to NotificationIconOverrideGlyph.CHAT,
             ONEPLUS_COMMUNITY_PACKAGES to NotificationIconOverrideGlyph.ONEPLUS_COMMUNITY,
@@ -134,7 +134,7 @@ internal object NotificationIconOverrideRules {
             return NotificationIconOverrideSelection.HandDrawn(NotificationIconOverrideGlyph.PHONE)
         }
         if (pkg != null) {
-            HAND_DRAWN.firstOrNull { pkg in it.first }?.let {
+            HAND_DRAWN_GLYPHS.firstOrNull { pkg in it.first }?.let {
                 return NotificationIconOverrideSelection.HandDrawn(it.second)
             }
             NotificationIconOverrideGlyphData.TRACED_GLYPHS[pkg]?.let {
@@ -158,7 +158,7 @@ internal object NotificationIconOverrideRules {
      */
     fun hasPackageOverride(pkg: String?): Boolean =
         pkg != null &&
-            (HAND_DRAWN.any { pkg in it.first } ||
+            (HAND_DRAWN_GLYPHS.any { pkg in it.first } ||
                 pkg in NotificationIconOverrideGlyphData.TRACED_GLYPHS ||
                 pkg in SOFTWARE_UPDATE_PACKAGES)
 

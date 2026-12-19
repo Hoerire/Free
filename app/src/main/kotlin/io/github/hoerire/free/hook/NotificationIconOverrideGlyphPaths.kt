@@ -24,8 +24,8 @@ import io.github.hoerire.free.logic.NotificationIconOverrideGlyphData
  *    （写法同 [appStorePath]）；
  * 3. 登记：在 logic/NotificationIconOverrideRules 的登记表里加「包名集合 → 字形种类」。
  *
- * 字形先经 tmp/icongen/ 下的 Java 预览程序（`BagFinal*.java`，与本文件同一套几何）出预览图再进包，
- * 装机后才发现形状偏差的代价高。
+ * 字形先经 tmp/icongen/ 下的 Java 预览程序（`BagFinal*.java`，与本文件同一套几何）出预览图，
+ * 确认形状后再进包。
  */
 internal object NotificationIconOverrideGlyphPaths {
     private var chatPath: Path? = null

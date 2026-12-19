@@ -76,7 +76,7 @@ class NotificationIconOverrideRulesTest {
                 NotificationIconOverrideGlyph.WEATHER,
                 NotificationIconOverrideGlyph.SECURITY_PERMISSION,
             ),
-            NotificationIconOverrideRules.HAND_DRAWN.map { it.second },
+            NotificationIconOverrideRules.HAND_DRAWN_GLYPHS.map { it.second },
         )
     }
 
@@ -121,7 +121,7 @@ class NotificationIconOverrideRulesTest {
 
     @Test
     fun registryIsConsistentWithGlyphKindsAndTables() {
-        val handDrawnPackages = NotificationIconOverrideRules.HAND_DRAWN.flatMap { it.first }
+        val handDrawnPackages = NotificationIconOverrideRules.HAND_DRAWN_GLYPHS.flatMap { it.first }
         // 同一个包名只登记一次，重复登记时后一条永远不会命中
         assertEquals(handDrawnPackages.size, handDrawnPackages.toSet().size)
         // 未接来电与软件更新只按通知元数据识别，其余字形种类都必须在登记表里有一个构造函数
@@ -129,13 +129,13 @@ class NotificationIconOverrideRulesTest {
             NotificationIconOverrideGlyph.values()
                 .filter { it != NotificationIconOverrideGlyph.PHONE && it != NotificationIconOverrideGlyph.SOFTWARE_UPDATE }
                 .toSet()
-        assertEquals(expectedGlyphs, NotificationIconOverrideRules.HAND_DRAWN.map { it.second }.toSet())
+        assertEquals(expectedGlyphs, NotificationIconOverrideRules.HAND_DRAWN_GLYPHS.map { it.second }.toSet())
         // 手绘登记表与描摹数据表的包名互不重叠，两表的先后顺序因此不影响结果
         for (pkg in NotificationIconOverrideGlyphData.TRACED_GLYPHS.keys) {
             assertFalse(pkg, pkg in handDrawnPackages)
         }
         // 按包名匹配与登记表一致：没有通知元数据时每个手绘包名都返回登记的字形
-        for ((packages, glyph) in NotificationIconOverrideRules.HAND_DRAWN) {
+        for ((packages, glyph) in NotificationIconOverrideRules.HAND_DRAWN_GLYPHS) {
             for (pkg in packages) {
                 assertEquals(pkg, glyph, handDrawnGlyph(pkg))
             }
