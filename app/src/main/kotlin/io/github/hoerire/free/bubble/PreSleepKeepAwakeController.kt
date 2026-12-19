@@ -65,6 +65,9 @@ internal class PreSleepKeepAwakeController(
     /** 用户点过一次之后，这一轮亮屏周期内不再自动弹（灭屏后复位）。 */
     private var consumedThisProcess = false
 
+    /** 用户划掉了建议气泡：冷却在下一轮变暗起点解除（一次性，见 [maybeSuggest]）。 */
+    private var resetCooldownOnNextEpisode = false
+
     /** 本次「变暗」信号是从什么时候开始连续保持的；0 表示当前不在变暗。 */
     private var armedSince = 0L
     private var receiverRegistered = false
@@ -83,6 +86,7 @@ internal class PreSleepKeepAwakeController(
                     consumedThisProcess = false
                     lastSuggestionAt = 0L
                     armedSince = 0L
+                    resetCooldownOnNextEpisode = false
                 }
             }
         }
@@ -100,6 +104,7 @@ internal class PreSleepKeepAwakeController(
             // 关掉再打开视为重新要这个功能：把「已经用过」的标记清掉。
             consumedThisProcess = false
             lastSuggestionAt = 0L
+            resetCooldownOnNextEpisode = false
             polling = true
             handler.post(pollAction)
             host.log("PRE_SLEEP_WATCH_STARTED", null)
@@ -113,6 +118,16 @@ internal class PreSleepKeepAwakeController(
     }
 
     fun stop() = setEnabled(false)
+
+    /**
+     * 用户亲手划掉了常亮建议气泡（协调器回调）：下一轮变暗起点解除冷却。
+     * 划掉的触摸会点亮屏幕、结束本轮变暗，下次变暗即新一轮——届时建议照常再弹；
+     * 同一轮变暗内不立即重弹，未划掉时冷却照旧（视频抖动的防抖不受影响）。
+     * 点中（[engage]）后的「本轮已使用」语义不变。
+     */
+    fun onSuggestionDismissedByUser() {
+        resetCooldownOnNextEpisode = true
+    }
 
     private fun poll() {
         if (!polling) return
@@ -140,7 +155,20 @@ internal class PreSleepKeepAwakeController(
      */
     private fun maybeSuggest() {
         val now = SystemClock.elapsedRealtime()
-        if (armedSince == 0L) armedSince = now
+        if (armedSince == 0L) {
+            armedSince = now
+            // 新一轮变暗起点：用户划掉过的，上一轮冷却到此解除（一次性）。
+            // 只在轮起点生效——同一轮内不重弹；没有划掉则冷却原样保留，
+            // 视频播放的瞬时 DIMMED 抖动不会每轮误弹。
+            val reset = resetCooldownOnNextEpisode
+            lastSuggestionAt = cooldownAtEpisodeStart(lastSuggestionAt, reset)
+            resetCooldownOnNextEpisode = false
+            if (reset) {
+                io.github.hoerire.free.log.ModuleLog.debug("PRE_SLEEP") {
+                    "PRE_SLEEP_COOLDOWN_RESET_AFTER_USER_DISMISS"
+                }
+            }
+        }
         if (now - armedSince < DIM_CONFIRM_MS) return
         onDimDetected()
     }
@@ -153,11 +181,11 @@ internal class PreSleepKeepAwakeController(
      *
      * 用户点击过一次之后，本轮亮屏周期内不再自动弹出：表示本轮已使用，而非每次变暗都提醒。
      * 灭屏（[screenOffReceiver]）即视为本轮结束，下次点亮后再变暗会重新提醒一次。
+     * 用户划掉（[onSuggestionDismissedByUser]）则下一轮变暗起点解除冷却，照常再弹。
      */
     private fun onDimDetected() {
-        if (consumedThisProcess) return
         val now = SystemClock.elapsedRealtime()
-        if (now - lastSuggestionAt < SUGGESTION_COOLDOWN_MS) return
+        if (!suggestionAllowed(consumedThisProcess, lastSuggestionAt, now)) return
         lastSuggestionAt = now
         // 不要清 armed 标志：它由 system_server 侧按真实状态维护。
         // 早先在这里清一次，下一次轮询会认为「变暗信号消失」而撤掉刚弹出的气泡，
@@ -341,7 +369,7 @@ internal class PreSleepKeepAwakeController(
         }
     }
 
-    private companion object {
+    internal companion object {
         const val POLL_MS = 250L
 
         /**
@@ -361,8 +389,23 @@ internal class PreSleepKeepAwakeController(
         /** 常亮诊断日志的间隔。 */
         const val ALIVE_PROBE_MS = 10_000L
 
-        /** 两次自动弹出之间的最小间隔：被忽略的一次之后，十分钟内不再提醒。 */
+        /**
+         * 两次自动弹出之间的最小间隔：被忽略（到点自动收起）的一次之后，十分钟内不再提醒；
+         * 用户亲手划掉不算忽略——下一轮变暗起点解除冷却（见 [cooldownAtEpisodeStart]）。
+         */
         const val SUGGESTION_COOLDOWN_MS = 10 * 60_000L
+
+        /**
+         * 纯判定（供 JVM 单测）：新一轮变暗起点的冷却处置。
+         * 用户划掉过（resetPending）才把上一轮冷却清零；否则原样保留——
+         * 视频播放的瞬时 DIMMED 抖动没有划掉，不能每轮误弹。
+         */
+        fun cooldownAtEpisodeStart(lastSuggestionAt: Long, resetPending: Boolean): Long =
+            if (resetPending) 0L else lastSuggestionAt
+
+        /** 纯判定（供 JVM 单测）：「本轮已使用」与冷却两道闸之后是否允许弹出。 */
+        fun suggestionAllowed(consumed: Boolean, lastSuggestionAt: Long, now: Long): Boolean =
+            !consumed && now - lastSuggestionAt >= SUGGESTION_COOLDOWN_MS
 
         /** 触摸事件：PowerManager.USER_ACTIVITY_EVENT_TOUCH */
         const val USER_ACTIVITY_EVENT_TOUCH = 2

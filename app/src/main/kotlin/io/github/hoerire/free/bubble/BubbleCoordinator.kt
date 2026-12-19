@@ -533,6 +533,9 @@ internal class BubbleCoordinator(
         transitioning = bubble
         rememberPosition(bubble)
         queue.removeHead()
+        // 用户亲手划掉即时建议：常亮建议据此在下一轮变暗解除冷却。
+        // 模块主动收起（dismissSuggestionKey/到点/免打扰）不走这里，不会误触发。
+        item.suggestionId?.let { suggestions?.onSuggestionDismissedByUser(it) }
         syncForegroundPolling()
         dismissPreview(animated = true)
         dismissStack()
@@ -596,6 +599,10 @@ internal class BubbleCoordinator(
     }
 
     private fun dismissForBottomDrop() {
+        // 下甩到底同样是用户亲手收起：队里的即时建议（常亮）一并解除冷却。
+        queue.snapshot().mapNotNull { it.suggestionId }.distinct().forEach {
+            suggestions?.onSuggestionDismissedByUser(it)
+        }
         queue.clear()
         syncForegroundPolling()
         shownItem = null

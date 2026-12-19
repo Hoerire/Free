@@ -201,6 +201,14 @@ internal class ImmediateSuggestionController(
         keepAwakeController.setEnabled(host.isSuggestionEnabled(TYPE_KEEP_AWAKE))
     }
 
+    /**
+     * 用户亲手划掉建议气泡（协调器回调）：只有常亮建议需要据此解除冷却，
+     * 其它建议（手电筒/剪贴板等）没有跨轮冷却，忽略即可。
+     */
+    fun onSuggestionDismissedByUser(id: String) {
+        if (id == TYPE_KEEP_AWAKE) keepAwakeController.onSuggestionDismissedByUser()
+    }
+
     private fun showTorchSuggestionIfNeeded() {
         if (!host.isSuggestionEnabled(TYPE_FLASHLIGHT) || activeTorchIds.isEmpty()) return
         val foreground = host.getForegroundPackage()
