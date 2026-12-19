@@ -26,6 +26,21 @@ import io.github.hoerire.free.framework.FrameworkConnectionState
 import io.github.hoerire.free.logic.PinnedAppsDragOrder
 import io.github.hoerire.free.logic.PinnedAppsListRules
 
+/*
+ * 「底角应用」页的页面骨架与状态编排。
+ *
+ * 本文件只保留页面骨架与状态编排，各区块的位置如下：
+ * - 页首说明与「编辑分组」「生效位置」「添加应用」选项组：PinnedAppsOptions.kt；
+ * - 「已添加」标题、已添加列表与可拖动的行：PinnedAppsAddedList.kt；
+ * - 「添加应用」弹层：PinnedAppsPickerSheet.kt；
+ * - 条目图标：PinnedAppsAppIcon.kt；
+ * - 分身应用条目：PinnedAppsCloneEntries.kt。
+ *
+ * 列表条目的键与顺序、各事件的回调都留在骨架里：区块内部的行数与外观变化不触及页面状态，
+ * 回调因此直接读写页面持有的状态，拖动过程中取到的是最新值。
+ * 候选的筛选、分组排序与拖动换位规则见 PinnedAppsListRules 与 PinnedAppsDragOrder。
+ */
+
 @Composable
 internal fun PinnedAppsScreen(
     state: FrameworkConnectionState,
