@@ -22,6 +22,13 @@ class RadialSlotsTest {
     }
 
     @Test
+    fun `空目录且隐藏更多入口时不允许呼出菜单`() {
+        assertTrue(RadialSlots.hasMenuSlot(0, hideMore = false))
+        assertTrue(RadialSlots.hasMenuSlot(1, hideMore = true))
+        assertFalse(RadialSlots.hasMenuSlot(0, hideMore = true))
+    }
+
+    @Test
     fun `交给几何的格数夹在 1 到 8 之间`() {
         assertEquals(1, RadialSlots.fitted(0))
         assertEquals(5, RadialSlots.fitted(5))

@@ -11,6 +11,7 @@ import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.config.ModuleSettingsSnapshot
 import io.github.hoerire.free.config.RadialGroup
 import io.github.hoerire.free.gesture.CornerSide
+import io.github.hoerire.free.logic.RadialSlots
 import io.github.hoerire.free.window.CornerRadialOverlayView
 import io.github.hoerire.free.window.SystemMotion
 /**
@@ -79,6 +80,17 @@ internal class ColorOsFreeformOverlayHost(
 
     /** 浮层窗口当前的 LayoutParams；模糊渐变直接改它再交给 WindowManager。 */
     private var overlayParams: WindowManager.LayoutParams? = null
+    /** 退场兜底：正常退场动画或完成回调未在期限内结束时，强制收场并移除窗口与触摸层。 */
+    private val exitFallback = ColorOsFreeformOverlayExitFallback(
+        handler = handler,
+        currentOverlay = { overlay },
+        listener = listener,
+        trace = trace,
+        logFailure = ::logOverlayFailure,
+        retractDurationMs = { lastSettings.radialRetractDurationMs },
+        durationScale = { SystemMotion.durationScale() },
+        removeOverlay = ::removeOverlay,
+    )
 
     /**
      * 预热浮层：把 Compose 的一次性成本（类加载、Skia、字体、首次组合与布局）挪到开机后的空闲时段。
@@ -130,11 +142,12 @@ internal class ColorOsFreeformOverlayHost(
         )
     }
 
+    /** 创建并显示菜单浮层；没有任何可画格子时直接跳过并返回 false，不创建窗口与触摸层。 */
     internal fun showOverlay(
         side: io.github.hoerire.free.gesture.CornerSide,
         x: Float,
         y: Float,
-    ) {
+    ): Boolean {
         onMenuSessionStarted()
         removeOverlay()
         // 菜单呼出时收掉「更多」面板：面板是应用层之上的 overlay，留着会盖住菜单，
@@ -163,6 +176,13 @@ internal class ColorOsFreeformOverlayHost(
             debug("SYSTEM_CATALOG_EMPTY_REFRESH")
             refreshCatalog()
         }
+        if (!RadialSlots.hasMenuSlot(sideCatalog.radialApps.size, lastSettings.radialHideMore)) {
+            // 没有可画的格子（应用格为 0 且隐藏「更多」入口）：不创建菜单窗口与触摸层。
+            // 空浮层没有 Compose 内容，收场回调不会到来，透明触摸层会永久拦住整机输入。
+            debug("SYSTEM_OVERLAY_SKIP_EMPTY_MENU")
+            cancelGesture()
+            return false
+        }
         // 保持挂起只影响「抬手后是否收起」，与窗口是否可触摸无关：
         // 触摸统一由 attachTouchRegion() 那块小窗口接住。
         val keepOpen = lastSettings.radialKeepOpen
@@ -179,7 +199,7 @@ internal class ColorOsFreeformOverlayHost(
         trace("SYSTEM_OVERLAY_LAYER_" + overlayWindowType)
         val params = overlayWindow.createOverlayParams(overlayWindowType, initialBlurPx)
         var view: CornerRadialOverlayView? = null
-        try {
+        return try {
             view = CornerRadialOverlayView(context, listener, debug)
             // 每次呼出都按当前设置初始化遮罩浓度：设置变化时浮层通常不存在，
             // 只靠 applySettings 里的注入会漏掉"改完再呼出"这条路径。
@@ -219,10 +239,13 @@ internal class ColorOsFreeformOverlayHost(
             // 主窗口只是画；点选必须另有人接。
             touchRegion.attach(overlayWindowType, overlay?.isKeepOpen() == true)
             // 模糊由 onEntryAnimationStarted 拉起：和菜单入场动画同一帧起步。
+            true
         } catch (error: LinkageError) {
             handleOverlayFailure(view, "SYSTEM_OVERLAY_ADD_FAILED", error)
+            false
         } catch (caught: RuntimeException) {
             handleOverlayFailure(view, "SYSTEM_OVERLAY_ADD_FAILED", caught)
+            false
         }
     }
 
@@ -477,6 +500,7 @@ internal class ColorOsFreeformOverlayHost(
     internal fun removeOverlay() {
         // 预览超时只属于预览窗口：窗口不管以哪条路径收场，都不该再留着这个回调。
         handler.removeCallbacks(radialPreviewTimeout)
+        exitFallback.cancel()
         val view = overlay ?: return
         // 不引入"最短可见时长"：把移除推迟到临界点可以规避闪烁，
         // 但会用延迟换取视觉稳定，代价是每次收起都要等待。
@@ -520,10 +544,13 @@ internal class ColorOsFreeformOverlayHost(
     }
 
     internal fun onBackdropExitStarted() {
+        armExitFallback()
         // 取消/超时：模糊跟着同一条收起动画（设置里的收回时长）淡出，窗口移除时已归零。
         rampOverlayBlur(0, overlayRetractDurationMillis())
     }
 
+    /** 布置退场兜底：正常动画结束会走 [removeOverlay] 取消它；到期仍未收场时强制完成收场并移除窗口与触摸层。 */
+    internal fun armExitFallback() = exitFallback.arm()
 
     /** 停掉模糊渐变并把半径归零；面板接管背景或窗口移除前调用。 */
     internal fun stopBlur() {

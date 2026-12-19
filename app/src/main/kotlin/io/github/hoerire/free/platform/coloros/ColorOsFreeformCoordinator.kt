@@ -439,7 +439,14 @@ internal class ColorOsFreeformCoordinator(
             // 选中应用/快捷方式：模糊在 200ms 内淡出，不跟满缩回动画。
             // 启动是并行发起的，小窗一出现就该是清晰的；但也不应瞬间跳变。
             overlayHost.fadeBlurAfterCommit()
-            overlay?.retractAnimated() ?: overlayHost.removeOverlay()
+            val view = overlay
+            if (view != null) {
+                view.retractAnimated()
+                // 正常退场动画结束由组合层回调移除；动画或回调缺失时由宿主兜底移除窗口与触摸层。
+                overlayHost.armExitFallback()
+            } else {
+                overlayHost.removeOverlay()
+            }
         }
         handler.post {
             if (generation == pointerChannel.pointerGeneration) entryLauncher.launchCommittedEntry(entry)
