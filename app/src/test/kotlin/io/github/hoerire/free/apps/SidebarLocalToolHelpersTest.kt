@@ -50,7 +50,7 @@ class SidebarLocalToolHelpersTest {
 
     private val warns = ArrayList<String>()
     private val moduleCodes = ArrayList<String>()
-    private val helpers = SidebarLocalToolHelpers { code, _ -> warns += code }
+    private val helpers = SidebarLocalToolHelpers(warn = { code, _ -> warns += code })
     private lateinit var sinkField: Field
     private var originalSink: Any? = null
 

@@ -6,9 +6,6 @@ import io.github.hoerire.free.apps.SidebarLocalToolReflection.findField
 import io.github.hoerire.free.log.ModuleLog
 import java.lang.reflect.Modifier
 
-/** 助手缺失诊断在 logcat 里的标签，与入口 SidebarLocalTools 的标签一致。 */
-private const val LOG_TAG = "FreeSidebarLocal"
-
 /**
  * 宿主助手类单例的获取与初始化；目录助手、工具助手、快捷方式助手都经这里取单例并调用 init(Context)。
  *
@@ -16,9 +13,12 @@ private const val LOG_TAG = "FreeSidebarLocal"
  * 别的成员。
  *
  * @param warn 输出日志码；带异常时一并给出。
+ * @param logText 输出不带异常的诊断文本。助手缺失的诊断文本可能很长，生产环境用不带异常的两参日志调用，
+ *   避免三参调用在文本末尾多拼一个换行；未指定时沿用 [warn]。
  */
 internal class SidebarLocalToolHelpers(
     private val warn: (code: String, throwable: Throwable?) -> Unit,
+    private val logText: (text: String) -> Unit = { warn(it, null) },
 ) {
     /**
      * 取助手类的单例，依次尝试：读结构解析出的静态单例字段 → 调用结构解析出的静态工厂 →
@@ -107,8 +107,7 @@ internal class SidebarLocalToolHelpers(
         val ctors = cls.declaredConstructors
             .joinToString(";") { c -> "(" + c.parameterTypes.joinToString(",") { t -> t.simpleName } + ")" }
         val detail = "SIDEBAR_HELPER_MISSING_" + cls.simpleName + "_static_methods[" + methods + "]_static_fields[" + fields + "]_ctors[" + ctors + "]"
-        // 诊断文本可能很长：这里用不带异常的两参重载输出，避免三参重载在末尾多拼一个换行。
-        android.util.Log.w(LOG_TAG, detail)
+        logText(detail)
         ModuleLog.warn(detail, null)
     }
 
