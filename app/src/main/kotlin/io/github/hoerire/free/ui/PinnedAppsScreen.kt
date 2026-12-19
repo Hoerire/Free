@@ -1,70 +1,45 @@
 package io.github.hoerire.free.ui
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.hoerire.free.R
 import io.github.hoerire.free.apps.SelectableEntry
 import io.github.hoerire.free.apps.SidebarCatalogState
-import io.github.hoerire.free.apps.SidebarCatalogStatus
 import io.github.hoerire.free.bubble.CloneApp
 import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.config.PinnedTarget
-import io.github.hoerire.free.config.PinnedTargetCodec
 import io.github.hoerire.free.config.RadialGroup
 import io.github.hoerire.free.config.RadialGroupSide
 import io.github.hoerire.free.framework.FrameworkConnectionState
-import io.github.hoerire.free.theme.AppEntryIconShape
-import io.github.hoerire.free.ui.component.AppEntryRemoveButton
-import io.github.hoerire.free.ui.component.AppEntryRow
-import io.github.hoerire.free.ui.component.BasicComponent
-import io.github.hoerire.free.ui.component.FreeBottomSheet
-import io.github.hoerire.free.ui.component.FreeTextField
-import io.github.hoerire.free.ui.component.ListChoicePreference
-import io.github.hoerire.free.ui.component.PreferenceIcon
-import io.github.hoerire.free.ui.component.SettingsGroup
-import io.github.hoerire.free.theme.FreeUI
-import io.github.hoerire.free.theme.FreeIcon
-import io.github.hoerire.free.ui.component.FreeIcons
-import io.github.hoerire.free.theme.FreeText
+import io.github.hoerire.free.logic.PinnedAppsDragOrder
+import io.github.hoerire.free.logic.PinnedAppsListRules
+
+/*
+ * 「底角应用」页的页面骨架与状态编排。
+ *
+ * 本文件只保留页面骨架与状态编排，各区块的位置如下：
+ * - 页首说明与「编辑分组」「生效位置」「添加应用」选项组：PinnedAppsOptions.kt；
+ * - 「已添加」标题、已添加列表与可拖动的行：PinnedAppsAddedList.kt；
+ * - 「添加应用」弹层：PinnedAppsPickerSheet.kt；
+ * - 条目图标：PinnedAppsAppIcon.kt；
+ * - 分身应用条目：PinnedAppsCloneEntries.kt。
+ *
+ * 列表条目的键与顺序、各事件的回调都留在骨架里：区块内部的行数与外观变化不触及页面状态，
+ * 回调因此直接读写页面持有的状态，拖动过程中取到的是最新值。
+ * 候选的筛选、分组排序与拖动换位规则见 PinnedAppsListRules 与 PinnedAppsDragOrder。
+ */
 
 @Composable
 internal fun PinnedAppsScreen(
@@ -89,14 +64,11 @@ internal fun PinnedAppsScreen(
         }
         onPauseOrDispose { cancelCatalog() }
     }
-    // 应用列表现在包含全部已安装应用（排除列表要按包名选到没有图标的组件），
-    // 但菜单只能启动有启动入口的应用：这里把没有入口的条目挡在添加列表之外。
+    // 应用列表包含全部已安装应用（「排除列表」要按包名选到没有图标的组件），
+    // 而菜单只能启动有启动入口的应用：没有启动入口的条目不进入「添加应用」的候选。
     val launchableApps =
         remember(apps) {
-            apps.filter { entry ->
-                val target = entry.pinned
-                target !is PinnedTarget.App || target.className.isNotEmpty()
-            }
+            apps.filter { PinnedAppsListRules.hasLaunchEntry(it.pinned) }
         }
     val context = LocalContext.current
     val allEntries = remember(launchableApps, sidebarCatalog.entries, clones, context) {
@@ -136,475 +108,121 @@ internal fun PinnedAppsScreen(
         ) {
             // 说明放在页面顶部而不是顶栏副标题：顶栏副标题只有单行，长文案会被截断。
             item(key = "intro") {
-                FreeText(
-                    text =
-                        stringResource(
-                            if (group == RadialGroup.Alternate) {
-                                R.string.radial_apps_alt_subtitle
-                            } else {
-                                R.string.radial_apps_screen_subtitle
-                            },
-                        ),
-                    modifier = Modifier.padding(start = 32.dp, end = 16.dp, top = 2.dp, bottom = 2.dp),
-                    style = FreeUI.textStyles.bodyS,
-                    color = FreeUI.colors.labelSecondary,
-                )
+                PinnedAppsIntro(group = group)
             }
             item(key = "radial_options") {
-                SettingsGroup(modifier = Modifier.fillMaxWidth()) {
-                    ListChoicePreference(
-                        title = stringResource(R.string.radial_apps_group_title),
-                        icon = { PreferenceIcon(FreeIcons.Widgets, enabled) },
-                        selected = group,
-                        values = RadialGroup.entries,
-                        valueText = { radialGroupLabel(it) },
-                        onSelected = { next ->
-                            // 切换分组等于换一份数据：清掉本地拖拽顺序，避免把上一组的顺序套过来。
-                            if (next != group) {
-                                group = next
-                                localOrder = null
-                            }
-                        },
-                        enabled = enabled,
-                    )
-                    if (group == RadialGroup.Alternate) {
-                        // 只有第二组需要「生效位置」：默认不启用，选了哪一侧就只替换那一侧。
-                        ListChoicePreference(
-                            title = stringResource(R.string.radial_secondary_side_title),
-                            icon = { PreferenceIcon(FreeIcons.SwipeRight, enabled) },
-                            selected = state.settings.secondaryGroupSide,
-                            values = RadialGroupSide.entries,
-                            valueText = { radialGroupSideLabel(it) },
-                            onSelected = onSecondaryGroupSideChange,
-                            enabled = enabled,
-                            // 右侧值区已经显示当前状态，标题下不再重复一行。
-                            showSummary = false,
-                        )
-                    }
-                    BasicComponent(
-                        title = stringResource(R.string.select_apps_action),
-                        startAction = { PreferenceIcon(FreeIcons.Add, enabled) },
-                        onClick = {
-                            pickerQuery = ""
-                            pickerOpen = true
-                        },
-                        enabled = enabled,
-                    )
-                }
-            }
-            item(key = "added_intro") {
-                FreeText(
-                    text =
-                        stringResource(
-                            R.string.added_apps_title,
-                            displayed.size,
-                            ModulePreferences.MAX_PINNED_APPS,
-                        ),
-                    modifier =
-                        Modifier
-                            .padding(start = 16.dp, bottom = 8.dp)
-                            .semantics { heading() },
-                    color = FreeUI.colors.labelSecondary,
-                    style = FreeUI.textStyles.bodyS,
+                PinnedAppsOptionsGroup(
+                    group = group,
+                    enabled = enabled,
+                    secondarySide = state.settings.secondaryGroupSide,
+                    onGroupSelected = { next ->
+                        // 切换分组等于换一份数据：清掉本地拖拽顺序，避免把上一组的顺序套过来。
+                        if (next != group) {
+                            group = next
+                            localOrder = null
+                        }
+                    },
+                    onSideSelected = onSecondaryGroupSideChange,
+                    onAdd = {
+                        pickerQuery = ""
+                        pickerOpen = true
+                    },
                 )
             }
+            item(key = "added_intro") {
+                PinnedAppsAddedHeading(count = displayed.size)
+            }
             item(key = "added") {
-                SettingsGroup(modifier = Modifier.fillMaxWidth()) {
-                    displayed.forEachIndexed { index, component ->
-                        key(PinnedTargetCodec.encode(component)) {
-                            AddedAppRow(
-                                component = component,
-                                app = appByComponent[component],
-                                catalogLoading = sidebarCatalog.status == SidebarCatalogStatus.Loading,
-                                index = index,
-                                enabled = enabled,
-                                draggable = enabled && displayed.size > 1,
-                                dragging = draggingComponent == component,
-                                dragOffsetY = dragOffsetY,
-                                rowHeightPx = rowHeightPx,
-                                onRowHeight = { height ->
-                                    if (rowHeightPx != height) rowHeightPx = height
-                                },
-                                onRemove = {
-                                    val updated = displayed.filterNot { it == component }
-                                    localOrder = updated
-                                    onPinnedTargetsChange(group, updated)
-                                },
-                                onDragStart = {
-                                    localOrder = displayed
-                                    draggingComponent = component
-                                    dragOffsetY = 0f
-                                },
-                                onDrag = { deltaY ->
-                                    if (rowHeightPx > 0f) {
-                                        dragOffsetY += deltaY
-                                        val order =
-                                            (localOrder ?: displayed).toMutableList()
-                                        var current = order.indexOf(component)
-                                        while (current >= 0 &&
-                                            dragOffsetY > rowHeightPx / 2 &&
-                                            current < order.size - 1
-                                        ) {
-                                            order.add(current + 1, order.removeAt(current))
-                                            dragOffsetY -= rowHeightPx
-                                            current++
-                                        }
-                                        while (current >= 0 &&
-                                            dragOffsetY < -rowHeightPx / 2 &&
-                                            current > 0
-                                        ) {
-                                            order.add(current - 1, order.removeAt(current))
-                                            dragOffsetY += rowHeightPx
-                                            current--
-                                        }
-                                        localOrder = order
-                                    }
-                                },
-                                onDragEnd = {
-                                    val order = localOrder
-                                    draggingComponent = null
-                                    dragOffsetY = 0f
-                                    if (order != null) {
-                                        if (order == pinned) {
-                                            localOrder = null
-                                        } else {
-                                            onPinnedTargetsChange(group, order)
-                                        }
-                                    }
-                                },
-                            )
+                PinnedAppsAddedGroup(
+                    displayed = displayed,
+                    appByComponent = appByComponent,
+                    sidebarCatalog = sidebarCatalog,
+                    enabled = enabled,
+                    draggingComponent = draggingComponent,
+                    dragOffsetY = dragOffsetY,
+                    rowHeightPx = rowHeightPx,
+                    onRowHeight = { height ->
+                        if (rowHeightPx != height) rowHeightPx = height
+                    },
+                    onRemove = { component ->
+                        val updated = displayed.filterNot { it == component }
+                        localOrder = updated
+                        onPinnedTargetsChange(group, updated)
+                    },
+                    onDragStart = { component ->
+                        localOrder = displayed
+                        draggingComponent = component
+                        dragOffsetY = 0f
+                    },
+                    onDrag = { component, deltaY ->
+                        if (rowHeightPx > 0f) {
+                            dragOffsetY += deltaY
+                            val move =
+                                PinnedAppsDragOrder.move(
+                                    localOrder ?: displayed,
+                                    component,
+                                    dragOffsetY,
+                                    rowHeightPx,
+                                )
+                            dragOffsetY = move.offset
+                            localOrder = move.order
                         }
-                    }
-                    if (displayed.isEmpty()) {
-                        BasicComponent(
-                            title = stringResource(R.string.added_apps_empty),
-                            summary = stringResource(R.string.added_apps_empty_summary),
-                            enabled = false,
-                        )
-                    }
-                }
+                    },
+                    onDragEnd = {
+                        val order = localOrder
+                        draggingComponent = null
+                        dragOffsetY = 0f
+                        if (order != null) {
+                            if (order == pinned) {
+                                localOrder = null
+                            } else {
+                                onPinnedTargetsChange(group, order)
+                            }
+                        }
+                    },
+                )
             }
         }
         // 勾选状态跟随 displayed，sheet 内增删即时可见
         val addedSet = remember(displayed) { displayed.toSet() }
         val candidates =
             remember(allEntries, pickerQuery) {
-                if (pickerQuery.isBlank()) {
-                    allEntries
-                } else {
-                    allEntries.filter {
-                        it.title.contains(pickerQuery, ignoreCase = true) ||
-                            it.pkg.contains(pickerQuery, ignoreCase = true)
-                    }
-                }
+                PinnedAppsListRules.candidates(allEntries, pickerQuery, SelectableEntry::pkg, SelectableEntry::title)
             }
-        val groups = remember(candidates, addedSet) {
-            // 已选中的排在本组最前：弹层打开即可见已选条目，无需向下翻找。
-            fun List<SelectableEntry>.selectedFirst(): List<SelectableEntry> =
-                sortedBy { it.pinned !in addedSet }
-            listOf(
-                R.string.entry_group_tools to
-                    candidates
-                        .filter { (it.pinned as? PinnedTarget.Sidebar)?.kind == PinnedTarget.Kind.Tool }
-                        .selectedFirst(),
-                R.string.entry_group_shortcuts to
-                    candidates
-                        .filter {
-                            val kind = (it.pinned as? PinnedTarget.Sidebar)?.kind
-                            kind == PinnedTarget.Kind.Shortcut || kind == PinnedTarget.Kind.AppEntry
-                        }
-                        .selectedFirst(),
-                R.string.entry_group_cloned_apps to
-                    candidates
-                        .filter { (it.pinned as? PinnedTarget.Sidebar)?.kind == PinnedTarget.Kind.CloneApp }
-                        .selectedFirst(),
-                // 只列可启动的应用：系统服务在豁免/排除列表里可选，但没有启动入口，不能进菜单。
-                R.string.entry_group_apps to
-                    candidates
-                        .filter { (it.pinned as? PinnedTarget.App)?.className?.isNotEmpty() == true }
-                        .selectedFirst(),
-            ).filter { it.second.isNotEmpty() }
-        }
+        val groups =
+            remember(candidates, addedSet) {
+                PinnedAppsListRules.groups(candidates, addedSet) { it.pinned }
+                    .map { (group, entries) -> pinnedAppsGroupTitle(group) to entries }
+            }
         val sheetTitle = stringResource(R.string.select_apps_action)
-        FreeBottomSheet(
+        PinnedAppsPickerSheet(
             show = pickerOpen,
             title = sheetTitle,
-            onDismissRequest = { pickerOpen = false },
-        ) {
-            androidx.compose.foundation.layout.Column(
-                modifier = Modifier.fillMaxWidth().fillMaxHeight(0.85f),
-            ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp, end = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                FreeIcon(
-                    spec = FreeIcons.Search,
-                    contentDescription = null,
-                    modifier = Modifier.padding(start = 16.dp, end = 4.dp).size(20.dp),
-                    tint = FreeUI.colors.labelSecondary,
-                )
-                FreeTextField(
-                    value = pickerQuery,
-                    onValueChange = { pickerQuery = it },
-                    modifier = Modifier.weight(1f),
-                    label = stringResource(R.string.search_apps_placeholder),
-                    singleLine = true,
-                )
-            }
-            LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 12.dp)) {
-                if (sidebarCatalog.status != SidebarCatalogStatus.Ready) {
-                    item(key = "sidebar_status") {
-                        BasicComponent(
-                            title = stringResource(if (sidebarCatalog.status == SidebarCatalogStatus.Loading) R.string.sidebar_catalog_loading else R.string.sidebar_catalog_unavailable),
-                            summary = stringResource(if (sidebarCatalog.status == SidebarCatalogStatus.Loading) R.string.sidebar_catalog_loading_summary else R.string.sidebar_catalog_retry_summary),
-                            onClick = {
-                                onRefreshCatalog()
-                                onRefreshClones()
-                            },
-                            // 读取中仍可点击：卡住时这是唯一的恢复入口，每次点击重新发起一轮。
-                            enabled = enabled,
-                        )
-                    }
-                }
-                when {
-                    allEntries.isEmpty() ->
-                        item(key = "apps_loading") {
-                            BasicComponent(
-                                title = stringResource(R.string.available_apps_loading),
-                                summary = stringResource(R.string.available_apps_loading_summary),
-                                enabled = false,
-                            )
-                        }
-                    candidates.isEmpty() ->
-                        item(key = "apps_no_match") {
-                            BasicComponent(
-                                title = stringResource(R.string.no_matching_apps),
-                                enabled = false,
-                            )
-                        }
-                    else -> groups.forEach { (groupTitle, entries) ->
-                        item(key = "group_$groupTitle") {
-                            FreeText(
-                                text = stringResource(groupTitle),
-                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp).semantics { heading() },
-                                style = FreeUI.textStyles.bodyS,
-                                color = FreeUI.colors.labelSecondary,
-                            )
-                        }
-                        items(entries, key = { PinnedTargetCodec.encode(it.pinned) }) { app ->
-                            val added = app.pinned in addedSet
-                            // 同一个应用/工具只能属于一组：另一组已有的条目在此处直接拦截。
-                            val conflict = !added && app.pinned in otherSet
-                            AppEntryRow(
-                                title = app.title,
-                                packageName =
-                                    if (conflict) {
-                                        stringResource(
-                                            R.string.pinned_in_other_group,
-                                            radialGroupLabel(group.opposite),
-                                        )
-                                    } else {
-                                        app.pkg
-                                    },
-                                icon = { AppIcon(app) },
-                                added = added,
-                                onClick = {
-                                    val updated =
-                                        if (added) {
-                                            displayed.filterNot { it == app.pinned }
-                                        } else {
-                                            (displayed + app.pinned)
-                                                .take(ModulePreferences.MAX_PINNED_APPS)
-                                        }
-                                    localOrder = updated
-                                    onPinnedTargetsChange(group, updated)
-                                },
-                                enabled =
-                                    enabled &&
-                                        !conflict &&
-                                        (added || displayed.size < ModulePreferences.MAX_PINNED_APPS) &&
-                                        (added || app.pinned is PinnedTarget.App || sidebarCatalog.status == SidebarCatalogStatus.Ready),
-                            )
-                        }
-                    }
-                }
-            }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AddedAppRow(
-    component: PinnedTarget,
-    app: SelectableEntry?,
-    catalogLoading: Boolean,
-    index: Int,
-    enabled: Boolean,
-    draggable: Boolean,
-    dragging: Boolean,
-    dragOffsetY: Float,
-    rowHeightPx: Float,
-    onRowHeight: (Float) -> Unit,
-    onRemove: () -> Unit,
-    onDragStart: () -> Unit,
-    onDrag: (Float) -> Unit,
-    onDragEnd: () -> Unit,
-) {
-    // 被拖行换位时，其余行先从旧视觉位置吸附再弹簧归位，形成实时让位动画
-    val offsetAnim = remember { Animatable(0f) }
-    var restIndex by remember { mutableIntStateOf(index) }
-    LaunchedEffect(index, dragging) {
-        if (dragging || index == restIndex) {
-            restIndex = index
-        } else {
-            offsetAnim.snapTo(offsetAnim.value + (restIndex - index) * rowHeightPx)
-            restIndex = index
-            offsetAnim.animateTo(0f, spring(stiffness = Spring.StiffnessMedium))
-        }
-    }
-    val currentOnDragStart by rememberUpdatedState(onDragStart)
-    val currentOnDrag by rememberUpdatedState(onDrag)
-    val currentOnDragEnd by rememberUpdatedState(onDragEnd)
-    val dragModifier =
-        if (draggable) {
-            Modifier.pointerInput(Unit) {
-                detectDragGesturesAfterLongPress(
-                    onDragStart = { currentOnDragStart() },
-                    onDragCancel = { currentOnDragEnd() },
-                    onDragEnd = { currentOnDragEnd() },
-                    onDrag = { change, amount ->
-                        change.consume()
-                        currentOnDrag(amount.y)
-                    },
-                )
-            }
-        } else {
-            Modifier
-        }
-    Box(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .onSizeChanged { size -> onRowHeight(size.height.toFloat()) }
-                .graphicsLayer { translationY = if (dragging) dragOffsetY else offsetAnim.value }
-                .zIndex(if (dragging) 1f else 0f)
-                .then(dragModifier),
-    ) {
-        BasicComponent(
-            title = app?.title ?: component.displayIdentity(),
-            summary = when {
-                app != null -> null
-                catalogLoading -> stringResource(R.string.sidebar_catalog_loading)
-                else -> stringResource(R.string.pinned_app_missing)
-            },
-            startAction = {
-                if (app != null) {
-                    AppIcon(app)
-                } else {
-                    Box(
-                        modifier =
-                            Modifier
-                                .size(44.dp)
-                                .clip(AppEntryIconShape)
-                                .background(FreeUI.colors.backgroundElevated),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        FreeText(
-                            text = "?",
-                            color = FreeUI.colors.labelSecondary,
-                            style = FreeUI.textStyles.bodyM,
-                        )
-                    }
-                }
-            },
-            endActions = {
-                AppEntryRemoveButton(
-                    contentDescription =
-                        stringResource(
-                            R.string.remove_named_app_action,
-                            app?.title ?: component.displayIdentity(),
-                        ),
-                    enabled = enabled,
-                    onClick = onRemove,
-                )
-            },
+            onDismiss = { pickerOpen = false },
+            query = pickerQuery,
+            onQueryChange = { pickerQuery = it },
+            allEntries = allEntries,
+            candidates = candidates,
+            groups = groups,
+            addedSet = addedSet,
+            otherSet = otherSet,
+            group = group,
+            displayed = displayed,
             enabled = enabled,
-        )
-    }
-}
-
-@Composable
-private fun AppIcon(app: SelectableEntry) {
-    Box(modifier = Modifier.size(44.dp)) {
-        Image(
-            bitmap = app.glyph.asImageBitmap(),
-            contentDescription = null,
-            modifier = Modifier.matchParentSize().clip(AppEntryIconShape),
-        )
-        app.overlay?.let { badge ->
-            Image(
-                bitmap = badge.asImageBitmap(),
-                contentDescription = null,
-                modifier = Modifier.matchParentSize(),
-            )
-        }
-    }
-}
-
-private fun PinnedTarget.displayIdentity(): String = when (this) {
-    is PinnedTarget.App -> packageName
-    is PinnedTarget.Sidebar -> alias
-}
-
-/** 分组在界面上的名字；两处（编辑页与左右侧选择）共用同一套文案。 */
-@Composable
-internal fun radialGroupLabel(group: RadialGroup): String =
-    stringResource(
-        when (group) {
-            RadialGroup.Primary -> R.string.radial_group_default
-            RadialGroup.Alternate -> R.string.radial_group_second
-        },
-    )
-
-/** 第二组生效位置在界面上的名字。 */
-@Composable
-internal fun radialGroupSideLabel(side: RadialGroupSide): String =
-    stringResource(
-        when (side) {
-            RadialGroupSide.Disabled -> R.string.radial_group_side_disabled
-            RadialGroupSide.Left -> R.string.radial_side_left
-            RadialGroupSide.Right -> R.string.radial_side_right
-        },
-    )
-
-/**
- * 应用分身条目。
- *
- * 模块进程没有 `INTERACT_ACROSS_USERS`，自己枚举不到其他用户；这里直接用气泡通知已在用的
- * 分身目录（SystemUI 侧扫描后广播过来），不新增任何通道。
- *
- * 别名固定为 `包名#用户id`：两侧（App 与 system_server）都必须算出同一个值，
- * 否则固定项在菜单里匹配不上。启动 Activity 由 system_server 侧按目标用户现查，
- * 不写进别名——同一个包在不同用户下解析到的入口可能不同。
- */
-private fun cloneEntries(context: android.content.Context, clones: List<CloneApp>): List<SelectableEntry> {
-    if (clones.isEmpty()) return emptyList()
-    val size = io.github.hoerire.free.platform.coloros.SidebarEntryProtocol.ICON_SIZE
-    return clones.map { clone ->
-        SelectableEntry(
-            pinned = PinnedTarget.Sidebar(
-                PinnedTarget.Kind.CloneApp,
-                clone.packageName + "#" + clone.userId,
-                clone.userId,
-            ),
-            title = clone.label.take(160),
-            pkg = clone.packageName.take(256),
-            glyph = clone.icon ?: runCatching {
-                context.packageManager.getApplicationIcon(clone.packageName).toBitmap(size, size)
-            }.getOrElse { context.packageManager.defaultActivityIcon.toBitmap(size, size) },
-            overlay = io.github.hoerire.free.apps.CloneBadges.of(context, clone.userId),
+            sidebarCatalog = sidebarCatalog,
+            onRefreshCatalog = onRefreshCatalog,
+            onRefreshClones = onRefreshClones,
+            onToggle = { app, added ->
+                val updated =
+                    if (added) {
+                        displayed.filterNot { it == app.pinned }
+                    } else {
+                        (displayed + app.pinned)
+                            .take(ModulePreferences.MAX_PINNED_APPS)
+                    }
+                localOrder = updated
+                onPinnedTargetsChange(group, updated)
+            },
         )
     }
 }
