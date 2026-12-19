@@ -303,4 +303,31 @@ class NotificationIconScopeTest {
         )
         assertFalse(NotificationIconScope.isKeyguardNotification(false, "android.widget.ImageView"))
     }
+
+    @Test
+    fun crossRootMigrationSwitchesFromStatusBarToKeyguardOrAod() {
+        // 同一个通知图标视图可能从主状态栏根迁到锁屏 / 息屏显示根（ColorOS 17 跨根迁移）：
+        // 迁移后不再是主状态栏根，改由锁屏/AOD 根判定与独立开关接管。
+        assertTrue(NotificationIconScope.isMainStatusBarRoot(mainRoot))
+        assertFalse(MonoIconViewRules.isKeyguardRoot(mainRoot))
+        for (root in listOf(
+            "com.android.systemui.keyguard.ui.view.KeyguardRootView",
+            "com.oplus.systemui.aod.AodRootView",
+        )) {
+            assertFalse(NotificationIconScope.isMainStatusBarRoot(root))
+            assertTrue(MonoIconViewRules.isKeyguardRoot(root))
+            // 即使旧父链仍是主状态栏的通知容器形态，锁屏/AOD 根也不走主状态栏放行
+            assertFalse(
+                NotificationIconScope.isMainStatusBarNotification(
+                    rootClassName = root,
+                    ancestorClassNames =
+                        listOf("com.android.systemui.statusbar.phone.NotificationIconContainer"),
+                    ancestorIds = listOf("notificationIcons"),
+                    selfClassName = "com.android.systemui.statusbar.StatusBarIconView",
+                    hasNotification = true,
+                    notificationIconView = true,
+                )
+            )
+        }
+    }
 }

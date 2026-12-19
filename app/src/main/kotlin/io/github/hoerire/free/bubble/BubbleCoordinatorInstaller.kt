@@ -2,13 +2,15 @@ package io.github.hoerire.free.bubble
 
 import android.content.Context
 import android.os.Handler
+import io.github.hoerire.free.logic.BubbleInstallRetryRules
 import io.github.libxposed.api.XposedModule
 
 /**
  * 气泡通知挂钩的安装：通知管线与「接管横幅」。
  *
  * 两项按同一口径重试：插件类加载器可能晚于 Application.onCreate 就绪，类加载的瞬时失败若不重试，
- * 通知管线或通知横幅接管会静默缺失到进程重启。安装成功的项不重复安装。
+ * 通知管线或通知横幅接管会静默缺失到进程重启。安装成功的项不重复安装；重试决策见
+ * [BubbleInstallRetryRules]。
  *
  * @param module libxposed 模块实例，挂钩经它安装。
  * @param context 被注入进程（SystemUI）的上下文。
@@ -30,22 +32,21 @@ internal class BubbleCoordinatorInstaller(
     private var headsUpGate: BubbleHeadsUpGate? = null
     private var headsUpAttempts = 0
 
-    /** 安装通知管线；一个挂钩都没有装上时重试，超过 [MAX_INSTALL_ATTEMPTS] 次后放弃。 */
+    /** 安装通知管线；一个挂钩都没有装上时重试，超过 [BubbleInstallRetryRules.MAX_RETRIES] 次后放弃。 */
     fun installPipeline(classLoader: ClassLoader) {
         if (pipelineInstalled) return
         val count = runCatching {
             BubblePipeline(module, handler, log).install(classLoader, sink)
         }.getOrDefault(0)
-        if (count > 0) {
-            pipelineInstalled = true
-            return
+        val step = BubbleInstallRetryRules.next(count, pipelineAttempts)
+        when (step.action) {
+            BubbleInstallRetryRules.Action.INSTALLED -> pipelineInstalled = true
+            BubbleInstallRetryRules.Action.GIVE_UP -> log("BUBBLE_PIPELINE_UNAVAILABLE", null)
+            BubbleInstallRetryRules.Action.RETRY -> {
+                pipelineAttempts = step.retries
+                handler.postDelayed({ installPipeline(classLoader) }, step.delayMs)
+            }
         }
-        if (pipelineAttempts >= MAX_INSTALL_ATTEMPTS) {
-            log("BUBBLE_PIPELINE_UNAVAILABLE", null)
-            return
-        }
-        pipelineAttempts++
-        handler.postDelayed({ installPipeline(classLoader) }, INSTALL_RETRY_MS)
     }
 
     /** 安装「接管横幅」；一个挂钩都没有装上时按 [installPipeline] 的口径重试。 */
@@ -53,22 +54,14 @@ internal class BubbleCoordinatorInstaller(
         if (headsUpGate != null) return
         val gate = BubbleHeadsUpGate(module, context, settings, log)
         val count = gate.install(classLoader)
-        if (count > 0) {
-            headsUpGate = gate
-            return
+        val step = BubbleInstallRetryRules.next(count, headsUpAttempts)
+        when (step.action) {
+            BubbleInstallRetryRules.Action.INSTALLED -> headsUpGate = gate
+            BubbleInstallRetryRules.Action.GIVE_UP -> log("BUBBLE_HEADSUP_UNAVAILABLE", null)
+            BubbleInstallRetryRules.Action.RETRY -> {
+                headsUpAttempts = step.retries
+                handler.postDelayed({ installHeadsUp(classLoader) }, step.delayMs)
+            }
         }
-        if (headsUpAttempts >= MAX_INSTALL_ATTEMPTS) {
-            log("BUBBLE_HEADSUP_UNAVAILABLE", null)
-            return
-        }
-        headsUpAttempts++
-        handler.postDelayed({ installHeadsUp(classLoader) }, INSTALL_RETRY_MS)
-    }
-
-    private companion object {
-        /** 安装失败后的重试间隔。 */
-        const val INSTALL_RETRY_MS = 800L
-        /** 安装失败的最大重试次数。 */
-        const val MAX_INSTALL_ATTEMPTS = 5
     }
 }
