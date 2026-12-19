@@ -51,6 +51,13 @@ internal object NotificationIconOverrides {
     /** 高度兜底比例：正常由调用方按状态栏时钟数字的高度传入。 */
     private const val HEIGHT_FILL = 0.78f
 
+    /**
+     * Nano 光学标定因子（A 方案）：描摹的「R」是实心粗体字形，按满盒高度对齐会比
+     * 相邻带内边距的原生图标光学显大；仅把 Nano 的墨迹缩到 drawing box 的约 85%，
+     * 与描边邻图标光学齐平。其它包传 opticalScale=1 保持满盒不变。
+     */
+    const val NANO_OPTICAL_SCALE = 0.85f
+
 
     /** CC 加速器。 */
     private val CC_PACKAGES: Set<String> = setOf(NotificationIconPackages.CC_SPEED_PACKAGE)
@@ -364,8 +371,10 @@ internal object NotificationIconOverrides {
     }
 
     /**
-     * 把字形画进画布：按**图形自身包围盒**缩放到画布的 92%；
-     * 高度由调用方传入（与状态栏时钟数字对齐），缺省时按 [HEIGHT_FILL] 兜底。
+     * 把字形画进画布：按**图形自身包围盒**高度对齐（高度由调用方传入，与状态栏时钟
+     * 数字对齐，缺省时按 [HEIGHT_FILL] 兜底），宽度最多占满画布。
+     * [opticalScale] 为光学标定因子：默认 1 保持满盒；Nano 传 [NANO_OPTICAL_SCALE]
+     * 把墨迹缩到约 85%，与带内边距的邻图标光学齐平（A 方案，仅 Nano）。
      */
     fun render(
         path: Path,
@@ -373,13 +382,15 @@ internal object NotificationIconOverrides {
         canvas: Int,
         targetHeight: Int = 0,
         fillEnclosedHoles: Boolean = false,
+        opticalScale: Float = 1f,
     ): Bitmap {
         val bitmap = Bitmap.createBitmap(canvas, canvas, Bitmap.Config.ARGB_8888)
         val bounds = RectF()
         path.computeBounds(bounds, true)
         if (bounds.width() <= 0f || bounds.height() <= 0f) return bitmap
         val target = Canvas(bitmap)
-        val heightPx = if (targetHeight > 0) targetHeight.toFloat() else canvas * HEIGHT_FILL
+        // 光学标定（A 方案）：高度对齐目标乘 opticalScale；默认 1 不变，仅 Nano 传 0.85。
+        val heightPx = (if (targetHeight > 0) targetHeight.toFloat() else canvas * HEIGHT_FILL) * opticalScale
         // 手绘图形与自动链路同一规则：高度对齐，宽度最多占满画布。
         val scale =
             minOf(

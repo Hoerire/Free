@@ -23,6 +23,7 @@ import io.github.hoerire.free.R
 import io.github.hoerire.free.config.StatusTickerIconMode
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.logic.MonoIconLogic
+import io.github.hoerire.free.logic.NotificationIconPackages
 import io.github.hoerire.free.logic.NotificationIconScope
 import io.github.hoerire.free.platform.coloros.ColorOsPlatform
 import io.github.libxposed.api.XposedInterface
@@ -1263,7 +1264,16 @@ internal class NotificationIconMonoHook(
         if (override != null) {
             val drawn =
                 runCatching {
-                    NotificationIconOverrides.render(override, color, canvas, targetHeight)
+                    // A 方案光学标定：仅 Nano 的实心字形缩到约 85%（与描边邻图标光学齐平），
+                    // 其它包保持满盒。状态栏 / 滚动通知 / AOD 共用此调用点，因子一致。
+                    NotificationIconOverrides.render(
+                        override,
+                        color,
+                        canvas,
+                        targetHeight,
+                        opticalScale =
+                            if (pkg == NotificationIconPackages.NANO_PACKAGE) NotificationIconOverrides.NANO_OPTICAL_SCALE else 1f,
+                    )
                 }.getOrNull()
             if (drawn != null && hasVisiblePixels(drawn)) {
                 report("MONO_ICON_OVERRIDE")
