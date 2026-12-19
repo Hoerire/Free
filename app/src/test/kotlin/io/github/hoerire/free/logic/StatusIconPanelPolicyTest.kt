@@ -196,6 +196,17 @@ class StatusIconPanelPolicyTest {
     }
 
     @Test
+    fun `解锁重置首次触发且同一次解锁只重置一次`() {
+        // 解锁广播与采样转换可能先后到达：去重窗口内只允许第一次触发布位重置。
+        assertTrue(StatusIconPanelPolicy.shouldResetAfterUnlock(lastResetUptimeMs = -1L, nowUptimeMs = 0L))
+        assertFalse(StatusIconPanelPolicy.shouldResetAfterUnlock(1000L, 1100L))
+        assertFalse(StatusIconPanelPolicy.shouldResetAfterUnlock(1000L, 1999L))
+        assertTrue(StatusIconPanelPolicy.shouldResetAfterUnlock(1000L, 2000L))
+        assertTrue(StatusIconPanelPolicy.shouldResetAfterUnlock(1000L, 3500L))
+        assertEquals(1000L, StatusIconPanelPolicy.UNLOCK_RESET_WINDOW_MS)
+    }
+
+    @Test
     fun `变化不足最小变化量时不更新`() {
         // 逐帧回调里重复的目标值是常态，每次都更新会无谓地标脏重绘。
         assertNull(StatusIconPanelPolicy.revealChange(0.5f, 0.5f))
