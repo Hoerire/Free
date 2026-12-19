@@ -249,7 +249,7 @@ internal class BubbleCoordinator(
         preview.dismissPreview(animated = true)
         stack.dismissStack()
         if (settings.skipLocked) {
-            // 开启免打扰时息屏即收回：锁屏上不应保留浮层，新消息也已在 [onPosted] 中跳过。
+            // 开启免打扰时息屏即收回：锁屏上不应保留浮层，新消息也已在 onPosted 中跳过。
             // 通话例外：响铃中的来电不能被清除。
             head.dismissAll(keepCalls = true)
             return
