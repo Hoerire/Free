@@ -91,6 +91,30 @@ internal object ZoomLaunchRules {
     fun isForOtherUser(launchUser: Int, currentUserId: Int): Boolean =
         launchUser != 0 && launchUser != currentUserId
 
+    /**
+     * 改走系统 zoom 入口代发时使用的用户。
+     *
+     * 发往分身用户的启动沿用启动请求里的用户：代发时取当前用户会打开主用户里的同包名应用，
+     * 通知因此落到主应用上。其余启动取当前用户。
+     */
+    fun zoomLaunchUser(launchUser: Int, currentUserId: Int): Int =
+        if (isForOtherUser(launchUser, currentUserId)) launchUser else currentUserId
+
+    /**
+     * 是否为分身应用的通知点击：系统界面经 PendingIntent 发起的启动，目标带显式组件，且不属于控制中心入口。
+     *
+     * 通知中心与通知横幅的点击、气泡通知的点开都由系统界面发送通知的 PendingIntent，
+     * 在系统框架里是同一类启动。控制中心入口同样带 PendingIntent，按启动标记与 action 排除。
+     * 显式组件是按分身用户代发的前提：不带显式组件时，ColorOS 的多应用服务会把启动改写回主用户
+     * （`platform/coloros/ColorOsEntryCatalog.kt` 的分身启动因此先解析出显式组件）。
+     * [ZoomLaunchHost.systemUiUid] 只在前面各项都成立时查询，不带 PendingIntent 的启动不读取。
+     */
+    fun isCloneNoticeClick(request: ZoomLaunchRequest, host: ZoomLaunchHost): Boolean =
+        request.hasPendingIntent &&
+            request.componentPackage != null &&
+            !isControlCenterLaunch(request) &&
+            isFromSystemUi(request, host.systemUiUid())
+
     /** 发起方是否为系统界面：三个 uid 任一命中即算；系统界面 uid 未知（0）时一律不算。 */
     fun isFromSystemUi(request: ZoomLaunchRequest, systemUiUid: Int): Boolean =
         systemUiUid > 0 &&
