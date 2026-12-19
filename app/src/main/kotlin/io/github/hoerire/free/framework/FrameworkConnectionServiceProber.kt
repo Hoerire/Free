@@ -20,7 +20,7 @@ internal object FrameworkConnectionServiceProber {
     /**
      * 探测一个已绑定的服务：API 版本与能力位、远程偏好里的设置、模块作用域、已注入进程。
      *
-     * 任何一步失败都折成带原因的快照，不向上抛异常。
+     * 框架服务调用抛出的异常一律折成带原因的快照，不向上传递。
      */
     fun probe(service: XposedService): FrameworkConnectionProbeOutcome<XposedService> {
         val meta = FrameworkConnectionProbeMeta()
@@ -42,7 +42,7 @@ internal object FrameworkConnectionServiceProber {
             if (unsupported != null) return incompatible(meta, unsupported)
             val prefs = service.getRemotePreferences(ModulePreferences.GROUP)
             val settings =
-                FrameworkConnectionRemoteSettings.readOrRepair(prefs)
+                FrameworkConnectionRemotePreferences.readOrRepair(prefs)
                     ?: return failed(meta, FrameworkConnectionIssue.WriteFailed)
             val moduleScope = service.scope
             val granted =

@@ -38,7 +38,7 @@ private const val QUEUE_THREAD_NAME = "Free-Service"
  * - 写入门禁、内容合并与版本号比较、推送目标的选取是纯判断，见 logic/ 下的 FrameworkConnectionWriteGate、
  *   FrameworkConnectionSettingsMerge、FrameworkConnectionPushTargets；
  * - 服务的登记、探测与连接句柄由 [FrameworkConnectionServiceRegistry] 维护，框架服务调用在
- *   [FrameworkConnectionServiceProber]，远程偏好读写见 [FrameworkConnectionRemoteSettings]；
+ *   [FrameworkConnectionServiceProber]，远程偏好读写见 [FrameworkConnectionRemotePreferences]；
  * - 快照广播由 [FrameworkConnectionSnapshotPusher] 发送。
  *
  * 两条约束决定了这里的写法：
@@ -390,7 +390,7 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
             )
         if (!permitted) return@post
         publish(before.copy(isUpdating = true, issue = null))
-        val stored = FrameworkConnectionRemoteSettings.write(link.remotePrefs, after)
+        val stored = FrameworkConnectionRemotePreferences.write(link.remotePrefs, after)
         // 落盘期间服务可能已经断开：连接句柄换人后，这次写入的结果不再代表当前连接。
         if (registry.currentLink?.binder !== link.binder) return@post
         if (stored) {

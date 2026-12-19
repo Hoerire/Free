@@ -33,7 +33,7 @@ internal object FrameworkConnectionSettingsMerge {
      * 左右两侧的底角开关。
      *
      * 两侧同时提交关闭时按两侧开启保存：底角手势总开关另有一个字段，
-     * 两侧全关会让总开关仍然开着，却没有任何一角能呼出菜单。
+     * 这样总开关打开时始终至少有一侧底角可以呼出菜单。
      */
     fun cornerSides(
         current: ModuleSettingsSnapshot,

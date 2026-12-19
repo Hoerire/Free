@@ -11,7 +11,7 @@ import io.github.libxposed.service.XposedService
  * 远端提交失败必须返回给调用方：只吞掉异常会让没写进去的设置在界面上显示为已保存。
  * 框架服务调用抛出的异常一律折成失败结果，由调用方决定降级（读取失败算探测失败，写入失败断开连接）。
  */
-internal object FrameworkConnectionRemoteSettings {
+internal object FrameworkConnectionRemotePreferences {
     /**
      * 读取整份设置；存量值的类型与设置协议不符时按默认值重写一次。
      *

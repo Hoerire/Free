@@ -10,27 +10,27 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** 远程偏好读写：提交结果原样返回，框架服务调用失败折成失败，类型不符的存量值按默认值修复。 */
-class FrameworkConnectionRemoteSettingsTest {
+class FrameworkConnectionRemotePreferencesTest {
     @Test
     fun writeReturnsTheCommitResultOfTheRemotePreferences() {
         val prefs = MemoryPreferences()
         val settings = ModuleSettingsSnapshot(enabled = true, revision = 3)
 
-        assertTrue(FrameworkConnectionRemoteSettings.write(prefs, settings))
+        assertTrue(FrameworkConnectionRemotePreferences.write(prefs, settings))
         assertEquals(3, prefs.getInt(ModulePreferences.KEY_SETTINGS_REVISION, -1))
         assertTrue(prefs.getBoolean(ModulePreferences.KEY_MODULE_ENABLED, false))
     }
 
     @Test
     fun rejectedCommitIsReportedAsFailure() {
-        assertFalse(FrameworkConnectionRemoteSettings.write(MemoryPreferences(commitResult = false), ModuleSettingsSnapshot()))
+        assertFalse(FrameworkConnectionRemotePreferences.write(MemoryPreferences(commitResult = false), ModuleSettingsSnapshot()))
     }
 
     @Test
     fun failingRemoteCallIsReportedAsFailure() {
         val prefs = MemoryPreferences().apply { editFailure = IllegalStateException("remote call failed") }
 
-        assertFalse(FrameworkConnectionRemoteSettings.write(prefs, ModuleSettingsSnapshot(enabled = true)))
+        assertFalse(FrameworkConnectionRemotePreferences.write(prefs, ModuleSettingsSnapshot(enabled = true)))
         assertFalse(prefs.getBoolean(ModulePreferences.KEY_MODULE_ENABLED, false))
     }
 
@@ -38,16 +38,16 @@ class FrameworkConnectionRemoteSettingsTest {
     fun readablePreferencesAreReturnedAsStored() {
         val prefs = MemoryPreferences()
         val settings = ModuleSettingsSnapshot(enabled = true, revision = 5)
-        FrameworkConnectionRemoteSettings.write(prefs, settings)
+        FrameworkConnectionRemotePreferences.write(prefs, settings)
 
-        assertEquals(settings, FrameworkConnectionRemoteSettings.readOrRepair(prefs))
+        assertEquals(settings, FrameworkConnectionRemotePreferences.readOrRepair(prefs))
     }
 
     @Test
     fun unreadablePreferencesAreRepairedWithDefaults() {
         val prefs = MemoryPreferences(ModulePreferences.KEY_MODULE_ENABLED to "not a boolean")
 
-        assertEquals(ModuleSettingsSnapshot(), FrameworkConnectionRemoteSettings.readOrRepair(prefs))
+        assertEquals(ModuleSettingsSnapshot(), FrameworkConnectionRemotePreferences.readOrRepair(prefs))
         assertTrue(prefs.contains(ModulePreferences.KEY_SETTINGS_REVISION))
     }
 
@@ -56,7 +56,7 @@ class FrameworkConnectionRemoteSettingsTest {
         val prefs =
             MemoryPreferences(ModulePreferences.KEY_MODULE_ENABLED to "not a boolean", commitResult = false)
 
-        assertNull(FrameworkConnectionRemoteSettings.readOrRepair(prefs))
+        assertNull(FrameworkConnectionRemotePreferences.readOrRepair(prefs))
     }
 }
 
