@@ -58,10 +58,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import io.github.hoerire.free.ui.theme.FreeTokens
-import io.github.hoerire.free.ui.theme.FreeUI
-import io.github.hoerire.free.ui.component.FreeText
-import io.github.hoerire.free.ui.component.FreeIcon
+import io.github.hoerire.free.theme.FreeTokens
+import io.github.hoerire.free.theme.FreeUI
+import io.github.hoerire.free.theme.FreeText
+import io.github.hoerire.free.theme.FreeIcon
 import kotlin.math.abs
 import kotlin.math.roundToInt
 

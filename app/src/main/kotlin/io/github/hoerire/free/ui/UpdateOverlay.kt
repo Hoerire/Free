@@ -22,9 +22,9 @@ import androidx.compose.ui.unit.dp
 import io.github.hoerire.free.R
 import io.github.hoerire.free.ui.component.FreeAlertDialog
 import io.github.hoerire.free.ui.component.FreeDialogButtonBar
-import io.github.hoerire.free.ui.theme.FreeUI
+import io.github.hoerire.free.theme.FreeUI
 import io.github.hoerire.free.update.UpdateState
-import io.github.hoerire.free.ui.component.FreeText
+import io.github.hoerire.free.theme.FreeText
 
 /**
  * 更新弹窗的统一入口。

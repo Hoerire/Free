@@ -14,7 +14,7 @@ import androidx.compose.runtime.setValue
 import io.github.hoerire.free.agreement.AgreementStore
 import io.github.hoerire.free.ui.FreeNavHost
 import io.github.hoerire.free.ui.UserAgreementScreen
-import io.github.hoerire.free.ui.theme.FreeTheme
+import io.github.hoerire.free.theme.FreeTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {

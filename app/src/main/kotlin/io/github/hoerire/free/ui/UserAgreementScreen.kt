@@ -47,10 +47,10 @@ import io.github.hoerire.free.R
 import io.github.hoerire.free.agreement.AgreementBlock
 import io.github.hoerire.free.agreement.AgreementGate
 import io.github.hoerire.free.agreement.AgreementText
-import io.github.hoerire.free.ui.component.FreeText
+import io.github.hoerire.free.theme.FreeText
 import io.github.hoerire.free.ui.component.SectionTitle
 import io.github.hoerire.free.ui.component.SettingsGroup
-import io.github.hoerire.free.ui.theme.FreeUI
+import io.github.hoerire.free.theme.FreeUI
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 

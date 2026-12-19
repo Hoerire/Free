@@ -30,10 +30,10 @@ import io.github.hoerire.free.ui.component.AppEntryRow
 import io.github.hoerire.free.ui.component.BasicComponent
 import io.github.hoerire.free.ui.component.FreeTextField
 import io.github.hoerire.free.ui.component.SettingsGroup
-import io.github.hoerire.free.ui.theme.FreeUI
-import io.github.hoerire.free.ui.component.FreeIcon
+import io.github.hoerire.free.theme.FreeUI
+import io.github.hoerire.free.theme.FreeIcon
 import io.github.hoerire.free.ui.component.FreeIcons
-import io.github.hoerire.free.ui.component.FreeText
+import io.github.hoerire.free.theme.FreeText
 
 /**
  * 滚动通知的过滤列表：表内应用的通知不在状态栏滚动。

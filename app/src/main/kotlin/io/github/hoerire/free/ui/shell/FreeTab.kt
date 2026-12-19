@@ -3,7 +3,7 @@ package io.github.hoerire.free.ui.shell
 import androidx.annotation.StringRes
 import io.github.hoerire.free.R
 import io.github.hoerire.free.ui.AppRoute
-import io.github.hoerire.free.ui.component.FreeIconSpec
+import io.github.hoerire.free.theme.FreeIconSpec
 import io.github.hoerire.free.ui.component.FreeIcons
 
 /**

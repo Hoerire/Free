@@ -28,7 +28,7 @@ import io.github.hoerire.free.ui.component.SectionTitle
 import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.component.SwitchPreference
 import io.github.hoerire.free.ui.shell.LocalFreeTabBarVisibility
-import io.github.hoerire.free.ui.theme.FreeTokens
+import io.github.hoerire.free.theme.FreeTokens
 import io.github.hoerire.free.ui.component.FreeIcons
 
 /**

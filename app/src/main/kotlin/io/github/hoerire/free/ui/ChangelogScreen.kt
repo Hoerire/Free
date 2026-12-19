@@ -13,10 +13,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.hoerire.free.R
 import io.github.hoerire.free.config.Changelog
-import io.github.hoerire.free.ui.component.FreeText
+import io.github.hoerire.free.theme.FreeText
 import io.github.hoerire.free.ui.component.SectionTitle
 import io.github.hoerire.free.ui.component.SettingsGroup
-import io.github.hoerire.free.ui.theme.FreeUI
+import io.github.hoerire.free.theme.FreeUI
 
 /**
  * 更新记录页：按版本倒序列出已发布的变更。

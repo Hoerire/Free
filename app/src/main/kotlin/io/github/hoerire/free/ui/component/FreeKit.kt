@@ -73,10 +73,12 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import io.github.hoerire.free.ui.shell.LocalFreeTabBarVisibility
-import io.github.hoerire.free.ui.theme.FreeUI
+import io.github.hoerire.free.theme.FreeUI
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import io.github.hoerire.free.theme.FreeText
+import io.github.hoerire.free.theme.FreeIcon
 
 /**
  * 自研界面组件集。

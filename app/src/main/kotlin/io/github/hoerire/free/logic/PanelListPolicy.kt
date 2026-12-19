@@ -3,7 +3,7 @@ package io.github.hoerire.free.logic
 /**
  * 「更多」面板列表的两件纯逻辑：按「面板过滤」名单剔除应用、给「最近」去掉收藏区已有的条目。
  *
- * 抽成纯函数而不是散在 [io.github.hoerire.free.platform.coloros.FavoriteGroupInjector]
+ * 抽成纯函数而不是散在 platform/coloros 的分组注入器里
  * 里，是因为这里的判定只吃 alias / 包名这类字符串，可以在 JVM 单测里直接验证——
  * 面板本身的反射路径无法单测，可搬出的判定均搬出。
  *

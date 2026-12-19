@@ -52,7 +52,7 @@ import io.github.hoerire.free.config.PinnedTargetCodec
 import io.github.hoerire.free.config.RadialGroup
 import io.github.hoerire.free.config.RadialGroupSide
 import io.github.hoerire.free.framework.FrameworkConnectionState
-import io.github.hoerire.free.ui.component.AppEntryIconShape
+import io.github.hoerire.free.theme.AppEntryIconShape
 import io.github.hoerire.free.ui.component.AppEntryRemoveButton
 import io.github.hoerire.free.ui.component.AppEntryRow
 import io.github.hoerire.free.ui.component.BasicComponent
@@ -61,10 +61,10 @@ import io.github.hoerire.free.ui.component.FreeTextField
 import io.github.hoerire.free.ui.component.ListChoicePreference
 import io.github.hoerire.free.ui.component.PreferenceIcon
 import io.github.hoerire.free.ui.component.SettingsGroup
-import io.github.hoerire.free.ui.theme.FreeUI
-import io.github.hoerire.free.ui.component.FreeIcon
+import io.github.hoerire.free.theme.FreeUI
+import io.github.hoerire.free.theme.FreeIcon
 import io.github.hoerire.free.ui.component.FreeIcons
-import io.github.hoerire.free.ui.component.FreeText
+import io.github.hoerire.free.theme.FreeText
 
 @Composable
 internal fun PinnedAppsScreen(

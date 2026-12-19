@@ -46,9 +46,9 @@ import androidx.compose.ui.unit.sp
 import io.github.hoerire.free.config.PinnedTarget
 import io.github.hoerire.free.config.PinnedTargetCodec
 import io.github.hoerire.free.platform.coloros.RadialEntry
-import io.github.hoerire.free.ui.component.AppEntryIconShape
-import io.github.hoerire.free.ui.component.FreeText
-import io.github.hoerire.free.ui.theme.LocalMorePanelColors
+import io.github.hoerire.free.theme.AppEntryIconShape
+import io.github.hoerire.free.theme.FreeText
+import io.github.hoerire.free.theme.LocalMorePanelColors
 import kotlin.math.roundToInt
 
 /**

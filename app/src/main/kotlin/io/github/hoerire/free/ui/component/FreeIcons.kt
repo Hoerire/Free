@@ -1,5 +1,7 @@
 package io.github.hoerire.free.ui.component
 
+import io.github.hoerire.free.theme.FreeIconSpec
+
 /**
  * 自研图标集（扁平实心风格）。
  *

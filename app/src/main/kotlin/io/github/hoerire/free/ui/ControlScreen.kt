@@ -57,12 +57,12 @@ import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.component.SliderRow
 import io.github.hoerire.free.ui.component.SupportNoticeRow
 import io.github.hoerire.free.ui.component.SwitchPreference
-import io.github.hoerire.free.ui.theme.FreeUI
+import io.github.hoerire.free.theme.FreeUI
 import io.github.hoerire.free.update.UpdateState
 import kotlin.math.roundToInt
-import io.github.hoerire.free.ui.component.FreeText
+import io.github.hoerire.free.theme.FreeText
 import io.github.hoerire.free.ui.component.FreeIcons
-import io.github.hoerire.free.ui.component.FreeIconSpec
+import io.github.hoerire.free.theme.FreeIconSpec
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch

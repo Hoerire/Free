@@ -25,8 +25,8 @@ import io.github.hoerire.free.ui.component.AppEntryRow
 import io.github.hoerire.free.ui.component.BasicComponent
 import io.github.hoerire.free.ui.component.FreeTextField
 import io.github.hoerire.free.ui.component.SettingsGroup
-import io.github.hoerire.free.ui.theme.FreeUI
-import io.github.hoerire.free.ui.component.FreeIcon
+import io.github.hoerire.free.theme.FreeUI
+import io.github.hoerire.free.theme.FreeIcon
 import io.github.hoerire.free.ui.component.FreeIcons
 
 /** 名单键归一化：与设置写入口同一套键规（校验、去重、上限），供各名单页的写入 transform 复用。 */

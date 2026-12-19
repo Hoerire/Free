@@ -11,10 +11,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.hoerire.free.R
 import io.github.hoerire.free.ui.component.SectionTitle
-import io.github.hoerire.free.ui.theme.FreeUI
+import io.github.hoerire.free.theme.FreeUI
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import io.github.hoerire.free.ui.component.FreeText
+import io.github.hoerire.free.theme.FreeText
 
 /** 随 APK 分发的许可文本：本项目在前，其次直接依赖。 */
 private val LicenseAssets =

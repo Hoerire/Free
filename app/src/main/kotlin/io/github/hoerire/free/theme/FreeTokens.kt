@@ -1,4 +1,4 @@
-package io.github.hoerire.free.ui.theme
+package io.github.hoerire.free.theme
 
 import androidx.compose.ui.unit.dp
 

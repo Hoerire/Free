@@ -22,7 +22,7 @@ import io.github.hoerire.free.logic.RadialItemPose
 import io.github.hoerire.free.logic.RadialMorePlateScale
 import io.github.hoerire.free.logic.RadialShimmerFrame
 import io.github.hoerire.free.logic.RadialShimmerGeometry
-import io.github.hoerire.free.ui.theme.RadialItemColors
+import io.github.hoerire.free.theme.RadialItemColors
 import kotlin.math.roundToInt
 
 /**

@@ -15,7 +15,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
 import io.github.hoerire.free.apps.SelectableEntry
-import io.github.hoerire.free.ui.theme.FreeUI
+import io.github.hoerire.free.theme.FreeUI
+import io.github.hoerire.free.theme.AppEntryIconShape
+import io.github.hoerire.free.theme.FreeIcon
 
 /**
  * 应用行的统一外观：图标 + 名称 + 包名，尾部由调用方决定（已添加勾 / 移除横杠）。
@@ -55,13 +57,6 @@ internal fun AppEntryRow(
     )
 }
 
-/**
- * 应用/工具图标统一圆角：按边长 22% 取圆角，与系统图标观感一致。
- *
- * 侧栏工具（小布识屏、截屏、屏幕录制等）的原始位图是满幅正方形，
- * 列表与菜单都用这套圆角裁切，避免出现直角方块。
- */
-internal val AppEntryIconShape = RoundedCornerShape(percent = 22)
 
 /** 应用图标：列表里统一 32dp，右侧留 6dp 与文字隔开。 */
 @Composable

@@ -12,7 +12,7 @@ import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.component.SwitchPreference
 import io.github.hoerire.free.ui.component.PreferenceIcon
 import io.github.hoerire.free.ui.component.FreeIcons
-import io.github.hoerire.free.ui.component.FreeIconSpec
+import io.github.hoerire.free.theme.FreeIconSpec
 
 /**
  * 流光特效页：「启用特效」开关 + 六条参数滑杆。

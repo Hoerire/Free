@@ -29,7 +29,7 @@ import io.github.hoerire.free.bubble.CloneApp
 import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.config.ModuleSettingsSnapshot
 import io.github.hoerire.free.framework.FrameworkConnectionState
-import io.github.hoerire.free.ui.component.AppEntryIconShape
+import io.github.hoerire.free.theme.AppEntryIconShape
 import io.github.hoerire.free.ui.component.AppEntryRemoveButton
 import io.github.hoerire.free.ui.component.AppEntryRow
 import io.github.hoerire.free.ui.component.BasicComponent
@@ -38,10 +38,10 @@ import io.github.hoerire.free.ui.component.FreeTextField
 import io.github.hoerire.free.ui.component.PreferenceIcon
 import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.component.SwitchPreference
-import io.github.hoerire.free.ui.theme.FreeUI
-import io.github.hoerire.free.ui.component.FreeIcon
+import io.github.hoerire.free.theme.FreeUI
+import io.github.hoerire.free.theme.FreeIcon
 import io.github.hoerire.free.ui.component.FreeIcons
-import io.github.hoerire.free.ui.component.FreeText
+import io.github.hoerire.free.theme.FreeText
 
 /** 气泡设置的写入口：页面只描述下一份快照。 */
 internal typealias BubbleSettingsTransform = (ModuleSettingsSnapshot) -> ModuleSettingsSnapshot

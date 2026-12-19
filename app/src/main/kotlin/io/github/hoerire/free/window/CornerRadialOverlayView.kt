@@ -25,7 +25,7 @@ import io.github.hoerire.free.logic.RadialReleaseTarget
 import io.github.hoerire.free.logic.RadialSlots
 import io.github.hoerire.free.platform.coloros.AppCatalogSnapshot
 import io.github.hoerire.free.platform.coloros.RadialEntry
-import io.github.hoerire.free.ui.theme.CornerOverlayTheme
+import io.github.hoerire.free.theme.CornerOverlayTheme
 
 @SuppressLint("ViewConstructor")
 /**

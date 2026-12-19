@@ -46,8 +46,12 @@ import io.github.hoerire.free.ui.component.FreeRow
 import io.github.hoerire.free.ui.component.FreeSliderRow
 import io.github.hoerire.free.ui.component.FreeSwitch
 import io.github.hoerire.free.ui.shell.LocalFreeTabBarVisibility
-import io.github.hoerire.free.ui.theme.FreeTokens
-import io.github.hoerire.free.ui.theme.FreeUI
+import io.github.hoerire.free.theme.FreeTokens
+import io.github.hoerire.free.theme.FreeUI
+import io.github.hoerire.free.theme.FreeText
+import io.github.hoerire.free.theme.FreeIconSpec
+import io.github.hoerire.free.theme.FreeIcon
+import io.github.hoerire.free.theme.FreeVectorIcon
 
 /**
  * 设置界面的公共部件，全部落在自研组件（FreeKit）与主题令牌（[FreeUI]）的语义上。
