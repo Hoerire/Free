@@ -151,7 +151,7 @@ internal object SidebarAutoMapFixture {
                     "getInstance",
                     ret = TOOL_HELPER,
                     flags = STATIC or PUBLIC,
-                    insns = intArrayOf(0x22, b.type(TOOL_HELPER), 0x69, b.field(TOOL_HELPER, TOOL_HELPER, "INSTANCE")),
+                    insns = intArrayOf(0x60, b.field(TOOL_HELPER, TOOL_HELPER, "INSTANCE"), 0x22, b.type(TOOL_HELPER), 0x69, b.field(TOOL_HELPER, TOOL_HELPER, "INSTANCE")),
                 ),
                 m("peek", ret = TOOL_HELPER, flags = STATIC or PUBLIC, insns = intArrayOf(0x60, b.field(TOOL_HELPER, TOOL_HELPER, "INSTANCE"))),
             ),
