@@ -51,6 +51,15 @@ class ZoomLaunchRulesTest {
     }
 
     @Test
+    fun `代发用的用户：发往分身时沿用启动请求里的用户，其余取当前用户`() {
+        assertEquals(999, ZoomLaunchRules.zoomLaunchUser(launchUser = 999, currentUserId = 0))
+        assertEquals(998, ZoomLaunchRules.zoomLaunchUser(launchUser = 998, currentUserId = 10))
+        // 主用户与当前用户的启动仍按当前用户代发。
+        assertEquals(0, ZoomLaunchRules.zoomLaunchUser(launchUser = 0, currentUserId = 0))
+        assertEquals(998, ZoomLaunchRules.zoomLaunchUser(launchUser = 998, currentUserId = 998))
+    }
+
+    @Test
     fun `抢占目标依次取显式组件、系统解析结果、Intent 包名`() {
         assertEquals(
             "com.a",

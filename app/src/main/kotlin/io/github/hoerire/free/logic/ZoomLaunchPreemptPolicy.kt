@@ -15,7 +15,8 @@ internal class ZoomLaunchPreempt(val eligible: Boolean, val target: String?) {
  * 「轻量打开」的抢占路径判定：是否改走系统 zoom 入口代发这次启动。
  *
  * 下列情形无法在原启动上补参数，只能由系统 zoom 入口重新发起：后台代发的启动（复制链接）、
- * 目标应用经中转页的二次启动（应用跳转）、需要系统过渡动画的通知点击与控制中心入口。
+ * 目标应用经中转页的二次启动（应用跳转）、需要系统过渡动画的通知点击与控制中心入口、
+ * 分身应用的通知点击（补参数路径对分身一律不改写）。
  *
  * 判定只读 [ZoomLaunchRequest] 与配置快照，宿主状态经 [ZoomLaunchHost] 按需查询。
  * 日志不在这里输出，而是以 [ZoomLaunchLog] 交给注入侧：每个分支都有一条可检索的日志码。
@@ -134,11 +135,17 @@ internal object ZoomLaunchPreemptPolicy {
             log(ZoomLaunchLog.debug { "ZOOM_SKIP_MARKED_FULLSCREEN_$stage" })
             return true
         }
-        // 发往分身用户的启动不改写：分身通知的启动请求里 request.userId 是分身用户
-        // （日志显示为 998），改写成主用户小窗后通知会落到主应用上。
+        // 发往分身用户的启动不改写：按当前用户代发会让通知落到主应用上。
+        // 例外是分身应用的通知点击（通知中心、通知横幅、气泡通知）：补参数路径对分身一律不改写
+        // （小窗参数在分身里建不出窗口），小窗只能由系统 zoom 入口按分身用户代发，
+        // 代发用的用户见 [ZoomLaunchRules.zoomLaunchUser]。
         if (ZoomLaunchRules.isForOtherUser(facts.launchUser, host.currentUserId())) {
-            log(ZoomLaunchLog.debug { "ZOOM_SKIP_OTHER_USER_" + stage + "_u" + facts.launchUser })
-            return true
+            if (!ZoomLaunchRules.isCloneNoticeClick(facts, host)) {
+                log(ZoomLaunchLog.debug { "ZOOM_SKIP_OTHER_USER_" + stage + "_u" + facts.launchUser })
+                return true
+            }
+            // 通过的启动带 PendingIntent 且不属于控制中心入口，场景判定落在通知中心与通知横幅分支。
+            log(ZoomLaunchLog.debug { "ZOOM_CLONE_NOTIFICATION_" + stage + "_u" + facts.launchUser })
         }
         return false
     }
@@ -181,7 +188,7 @@ internal object ZoomLaunchPreemptPolicy {
      * 2. 复制链接：系统分发服务代发的第三方启动；
      * 3. 应用跳转：目标应用的中转页二次发起同一目标；
      * 4. 控制中心的磁贴与快捷入口；
-     * 5. 通知中心与通知横幅点击；
+     * 5. 通知中心与通知横幅点击（含分身应用的通知点击）；
      * 6. 系统界面发起的其余启动，归入控制中心。
      *
      * 控制中心必须先于通知点击判定：磁贴长按等入口同样携带 PendingIntent，

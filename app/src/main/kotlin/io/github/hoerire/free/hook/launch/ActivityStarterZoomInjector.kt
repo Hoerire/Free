@@ -13,6 +13,7 @@ import io.github.hoerire.free.logic.ZoomLaunchInjectPolicy
 import io.github.hoerire.free.logic.ZoomLaunchLog
 import io.github.hoerire.free.logic.ZoomLaunchPreemptPolicy
 import io.github.hoerire.free.logic.ZoomLaunchReason
+import io.github.hoerire.free.logic.ZoomLaunchRules
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.platform.coloros.OplusZoomWindow
 
@@ -117,7 +118,7 @@ internal class ActivityStarterZoomInjector(
         if (intent == null || target == null) return false
         preempting.set(true)
         return try {
-            val started = startZoomWindow(intent, target)
+            val started = startZoomWindow(intent, target, launch.facts.launchUser)
             if (started) {
                 // 仅在代发成功后收起：失败时原启动照常执行，面板保持原样。
                 shadeCollapse.collapseImmediately()
@@ -129,14 +130,27 @@ internal class ActivityStarterZoomInjector(
         }
     }
 
-    private fun startZoomWindow(intent: android.content.Intent, targetPackage: String): Boolean =
+    /**
+     * 改走系统 zoom 入口代发；[launchUser] 为启动请求里的目标用户。
+     * 代发用的用户见 [ZoomLaunchRules.zoomLaunchUser]：分身应用的通知按分身用户代发，其余取当前用户。
+     */
+    private fun startZoomWindow(
+        intent: android.content.Intent,
+        targetPackage: String,
+        launchUser: Int,
+    ): Boolean =
         runCatching {
             // 必须在调用 startZoomWindow 之前记录时刻：复用已有任务时，系统在
             // startZoomWindow 内部同步执行 layoutLaunchBounds / setLaunchBounds，
             // 调用返回后再记录就错过布局阶段（日志显示该情形下的点击未被识别为新开窗口）。
             ZoomLaunchMoment.note()
             val started =
-                OplusZoomWindow.start(intent, zoomBundle(), ZoomLaunchStarterAccess.currentUserId(), targetPackage)
+                OplusZoomWindow.start(
+                    intent,
+                    zoomBundle(),
+                    ZoomLaunchRules.zoomLaunchUser(launchUser, ZoomLaunchStarterAccess.currentUserId()),
+                    targetPackage,
+                )
             if (!started) ZoomLaunchMoment.clear()
             started
         }.getOrElse {

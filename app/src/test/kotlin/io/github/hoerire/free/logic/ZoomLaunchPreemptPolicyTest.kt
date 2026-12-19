@@ -156,6 +156,86 @@ class ZoomLaunchPreemptPolicyTest {
     }
 
     @Test
+    fun `分身应用的通知点击按通知场景抢占`() {
+        val click =
+            ZoomLaunchRequest(
+                componentPackage = "com.tencent.mm",
+                launchUser = 999,
+                hasPendingIntent = true,
+                callingUid = SYSTEM_UI_UID,
+            )
+
+        val allowed = Run()
+        allowed.host.noticeSceneValue = ZoomLaunchNoticeScene.Notice
+        val result = allowed.preempt(click)
+
+        assertTrue(result.eligible)
+        assertEquals("com.tencent.mm", result.target)
+        assertEquals(
+            listOf(
+                "ZOOM_CLONE_NOTIFICATION_execute_u999",
+                "ZOOM_DECISION_execute_oktrue_pi1_su1_cpnull_tgcom.tencent.mm",
+            ),
+            allowed.codes(),
+        )
+        // 场景标记照常消费；系统已带小窗参数时同样让位。
+        assertTrue("notificationScene" in allowed.host.calls)
+        assertTrue("launchOptionsAlreadyZoom" in allowed.host.calls)
+
+        // 通知中心与通知横幅开关都关闭时不接管：控制中心、应用跳转、复制链接的开关不代为接管。
+        val switchesOff = Run()
+        switchesOff.host.settings = activeSettings(notice = false, headsUp = false)
+        assertFalse(switchesOff.preempt(click).eligible)
+        assertEquals(
+            "ZOOM_DECISION_execute_okfalse_pi1_su1_cpnull_tgcom.tencent.mm",
+            switchesOff.codes().last(),
+        )
+
+        // 锁屏时不接管，通知场景标记不被消费。
+        val locked = Run()
+        locked.host.unlocked = false
+        assertFalse(locked.preempt(click).eligible)
+        assertFalse("notificationScene" in locked.host.calls)
+
+        // 已带小窗参数的启动不再代发。
+        val alreadyZoom = Run()
+        alreadyZoom.host.optionsAlreadyZoom = true
+        assertFalse(alreadyZoom.preempt(click).eligible)
+    }
+
+    @Test
+    fun `发往分身的其余启动仍不改写`() {
+        val click =
+            ZoomLaunchRequest(
+                componentPackage = "com.tencent.mm",
+                launchUser = 999,
+                hasPendingIntent = true,
+                callingUid = SYSTEM_UI_UID,
+            )
+        val skipped = "ZOOM_SKIP_OTHER_USER_execute_u999"
+
+        // 发起方不是系统界面。
+        val notFromSystemUi = Run()
+        assertFalse(notFromSystemUi.preempt(click.copy(callingUid = 10_400)).eligible)
+        assertEquals(listOf(skipped), notFromSystemUi.codes())
+
+        // 控制中心入口：不按分身应用的通知点击处理。
+        val controlCenter = Run()
+        assertFalse(controlCenter.preempt(click.copy(controlCenterMarked = true)).eligible)
+        assertEquals(listOf(skipped), controlCenter.codes())
+
+        // 目标不带显式组件：按分身用户代发会被系统改写回主用户，不代发。
+        val noComponent = Run()
+        assertFalse(noComponent.preempt(click.copy(componentPackage = null, intentPackage = "com.tencent.mm")).eligible)
+        assertEquals(listOf(skipped), noComponent.codes())
+
+        // 以上情形都不进入场景判定，通知场景标记不被消费。
+        assertFalse("notificationScene" in notFromSystemUi.host.calls)
+        assertFalse("notificationScene" in controlCenter.host.calls)
+        assertFalse("notificationScene" in noComponent.host.calls)
+    }
+
+    @Test
     fun `目标为空、分享流程、目标或发起方在禁用浮窗内时不抢占`() {
         val noTarget = Run()
         assertFalse(noTarget.preempt(ZoomLaunchRequest(action = "android.intent.action.VIEW")).eligible)
