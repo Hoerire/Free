@@ -111,7 +111,34 @@ internal object ZoomLaunchInjectPolicy {
                     "_cc" + (if (host.isFromControlCenter(label ?: "")) 1 else 0)
             },
         )
-        return sceneReason(facts, host, log)
+        val reason = sceneReason(facts, host, log)
+        if (reason == null) logShadeLeftToNative(facts, host, log)
+        return reason
+    }
+
+    /**
+     * 诊断：通过入口门禁、却没有命中任何场景的通知中心 / 通知横幅启动，记录关键状态，
+     * 用于区分「放行后系统原生打开」与「此处已写入参数」。
+     *
+     * 入口门禁拦下的启动不记录：这类启动在门禁处已有对应的原因码。
+     */
+    private fun logShadeLeftToNative(
+        facts: ZoomLaunchRequest,
+        host: ZoomLaunchHost,
+        log: (ZoomLaunchLog) -> Unit,
+    ) {
+        if (!facts.hasPendingIntent && facts.callingPackage != KnownPackages.SYSTEM_UI) return
+        log(
+            ZoomLaunchLog.debug {
+                val alreadyZoom = host.launchOptionsAlreadyZoom()
+                "ZOOM_SHADE_DIAG_cp" + facts.callingPackage +
+                    "_pi" + (if (facts.hasPendingIntent) 1 else 0) +
+                    "_az" + (if (alreadyZoom) 1 else 0) +
+                    "_ex" + facts.appliedMark +
+                    "_ac" + facts.action.orEmpty() +
+                    "_tg" + (facts.componentPackage ?: facts.intentPackage).orEmpty()
+            },
+        )
     }
 
     /**

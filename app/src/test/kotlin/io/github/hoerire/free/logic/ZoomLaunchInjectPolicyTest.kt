@@ -265,18 +265,28 @@ class ZoomLaunchInjectPolicyTest {
         val switchOff = Run()
         switchOff.host.settings = activeSettings(controlCenter = false)
         assertNull(switchOff.reason(tile))
-        assertEquals(listOf("ZOOM_SKIP_CC_OFF"), switchOff.branchCodes())
+        // 通过入口门禁后未命中场景：带 PendingIntent 的启动记录放行诊断。
+        assertEquals(
+            listOf("ZOOM_SKIP_CC_OFF", "ZOOM_SHADE_DIAG_cpcom.android.systemui_pi1_az0_ex0_ac_tgcom.example.app"),
+            switchOff.branchCodes(),
+        )
 
         // 磁贴长按场景允许打开系统设置页，只排除系统界面自身等系统目标。
         val systemTarget = Run()
         assertNull(systemTarget.reason(tile.copy(componentPackage = "android")))
-        assertEquals(listOf("ZOOM_SKIP_CC_TARGET_tgandroid"), systemTarget.branchCodes())
+        assertEquals(
+            listOf("ZOOM_SKIP_CC_TARGET_tgandroid", "ZOOM_SHADE_DIAG_cpcom.android.systemui_pi1_az0_ex0_ac_tgandroid"),
+            systemTarget.branchCodes(),
+        )
 
         val sceneExcluded = Run()
         sceneExcluded.host.settings =
             activeSettings().copy(zoomSceneExcluded = mapOf(ZoomScenario.ControlCenter to listOf("com.example.app")))
         assertNull(sceneExcluded.reason(tile))
-        assertEquals(listOf("ZOOM_SKIP_CC_SCENE_tgcom.example.app"), sceneExcluded.branchCodes())
+        assertEquals(
+            listOf("ZOOM_SKIP_CC_SCENE_tgcom.example.app", "ZOOM_SHADE_DIAG_cpcom.android.systemui_pi1_az0_ex0_ac_tgcom.example.app"),
+            sceneExcluded.branchCodes(),
+        )
     }
 
     @Test
@@ -337,11 +347,18 @@ class ZoomLaunchInjectPolicyTest {
         switchOff.host.noticeSceneValue = ZoomLaunchNoticeScene.Notice
         switchOff.host.settings = activeSettings(notice = false, headsUp = true)
         assertNull(switchOff.reason(click))
-        assertEquals(listOf("ZOOM_SKIP_NOTICE_OFF_tgcom.example.chat"), switchOff.branchCodes())
+        // 通过入口门禁后未命中场景：带 PendingIntent 的启动记录放行诊断。
+        assertEquals(
+            listOf("ZOOM_SKIP_NOTICE_OFF_tgcom.example.chat", "ZOOM_SHADE_DIAG_cpcom.android.systemui_pi1_az0_ex0_ac_tgcom.example.chat"),
+            switchOff.branchCodes(),
+        )
 
         val systemTarget = Run()
         assertNull(systemTarget.reason(click.copy(componentPackage = "com.android.settings")))
-        assertEquals(listOf("ZOOM_SKIP_NOTIFICATION_SYSTEM_TARGET_com.android.settings"), systemTarget.branchCodes())
+        assertEquals(
+            listOf("ZOOM_SKIP_NOTIFICATION_SYSTEM_TARGET_com.android.settings", "ZOOM_SHADE_DIAG_cpcom.android.systemui_pi1_az0_ex0_ac_tgcom.android.settings"),
+            systemTarget.branchCodes(),
+        )
     }
 
     @Test
@@ -512,6 +529,34 @@ class ZoomLaunchInjectPolicyTest {
 
         assertNull(reason)
         assertEquals(listOf("ZOOM_SKIP_NO_RULE_cpnull_tgcom.example.app_acandroid.intent.action.VIEW_rt0_su0"), run.branchCodes())
+    }
+
+    @Test
+    fun `放行诊断只记录通过入口门禁却未命中场景的通知中心与通知横幅启动`() {
+        // 通过入口门禁、未命中场景，且带 PendingIntent：记录放行诊断，用于区分系统原生打开与已写入参数。
+        val pending = Run()
+        assertNull(
+            pending.reason(
+                ZoomLaunchRequest(componentPackage = "com.example.app", action = VIEW, hasPendingIntent = true),
+            ),
+        )
+        assertTrue(
+            pending.branchCodes().any { it.startsWith("ZOOM_SHADE_DIAG_cp") && it.contains("_pi1_az0_ex0") },
+        )
+
+        // 未命中场景，但既不带 PendingIntent、发起方也不是系统界面：不记录。
+        val plain = Run()
+        assertNull(plain.reason(ZoomLaunchRequest(componentPackage = "com.example.app", action = VIEW)))
+        assertFalse(plain.branchCodes().any { it.startsWith("ZOOM_SHADE_DIAG_") })
+
+        // 入口门禁拦下的启动不记录，门禁处已有对应的原因码。
+        val gated = Run()
+        assertNull(
+            gated.reason(
+                ZoomLaunchRequest(componentPackage = "com.example.app", hasPendingIntent = true, markedFullscreen = true),
+            ),
+        )
+        assertEquals(listOf("ZOOM_SKIP_MARKED_FULLSCREEN_INJECT"), gated.branchCodes())
     }
 
     private companion object {

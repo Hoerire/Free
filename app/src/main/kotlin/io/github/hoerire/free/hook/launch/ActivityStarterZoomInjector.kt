@@ -169,23 +169,7 @@ internal class ActivityStarterZoomInjector(
         val launch = hostQueries.forLaunch(starter)
         val reason =
             ZoomLaunchInjectPolicy.reason(request = { launch.facts }, host = launch, log = ::emit)
-                ?: run {
-                    val facts = launch.facts
-                    // 诊断：不接管的通知中心 / 通知横幅启动，记录关键状态，
-                    // 用于区分「放行后系统原生打开」与「此处已写入参数」。
-                    if (facts.hasPendingIntent || facts.callingPackage == KnownPackages.SYSTEM_UI) {
-                        val az = ZoomLaunchSpec.alreadyZoom(launch.launchOptions())
-                        ModuleLog.debug(TAG) {
-                            "ZOOM_SHADE_DIAG_cp" + facts.callingPackage +
-                                "_pi" + (if (facts.hasPendingIntent) 1 else 0) +
-                                "_az" + (if (az) 1 else 0) +
-                                "_ex" + facts.appliedMark +
-                                "_ac" + facts.action.orEmpty() +
-                                "_tg" + (facts.componentPackage ?: facts.intentPackage).orEmpty()
-                        }
-                    }
-                    return
-                }
+                ?: return
         val facts = launch.facts
         val intent = launch.intent ?: return
         intent.putExtra(ZoomLaunchSpec.EXTRA_APPLIED, 1)

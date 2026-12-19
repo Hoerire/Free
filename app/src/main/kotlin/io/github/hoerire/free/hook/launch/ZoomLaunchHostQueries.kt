@@ -111,9 +111,10 @@ internal class ZoomLaunchHostQueries(
 
         override fun systemUiUid(): Int = this@ZoomLaunchHostQueries.systemUiUid()
 
-        // 环境状态不可用时的取值与判定链对空环境的口径一致：名单类按未命中，锁屏按未解锁。
+        // 环境状态不可用时的取值：名单类按未命中；锁屏状态取不到时不按锁屏拦截，
+        // 否则环境状态暂不可用期间所有启动都会被当成本机仍锁定。
         override fun isDeviceUnlocked(): Boolean =
-            environment?.isDeviceUnlocked(refreshKeyguard = true) == true
+            environment == null || environment.isDeviceUnlocked(refreshKeyguard = true)
 
         override fun isForegroundExcluded(): Boolean = environment?.isForegroundExcluded() == true
 
