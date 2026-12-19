@@ -190,7 +190,7 @@ internal class SystemGestureSuppressor(
 /**
  * 角区手势的统一环境闸门（抑制类 hook 与协调器激活阶段共用同一口径）。
  *
- * 判定与 ColorOsFreeformCoordinator.gestureEnvironmentBlockReason 一致：
+ * 判定与 ColorOsFreeformEnvironmentGate.gestureEnvironmentBlockReason 一致：
  * 系统面板 → 额外拦截 → 键盘暂停 → 前台黑名单 → 模块/环境状态（锁屏、横屏、
  * 游戏模式、手势导航等）。前台包名与输入法可见性由各进程注入，避免重复实现。
  */

@@ -93,7 +93,7 @@ internal object NotificationIconOverrides {
      * 坐标就是描摹时的源图像素，[render] 会按包围盒缩放到状态栏尺寸，不需要归一到 24 网格。
      *
      * 只登记「主体抠得干净」的图标；照片式人脸这类复杂图标**不要**在这里一条条适配，
-     * 自动链路失败后由 [NotificationIconMonoHook.grayscale] 把原图标转成黑白灰。
+     * 自动链路失败后由 [NotificationIconMonoBitmaps] 把原图标转成黑白灰。
      *
      * - 支付宝：直接描图标前景层里的那枚「支」（含下方飘带），图标底部的「AI」已剔除。
      * - CF / 王者荣耀：照片式 launcher 图，走黑白灰兜底，不在此表。
@@ -253,7 +253,7 @@ internal object NotificationIconOverrides {
      *
      * ## 什么时候才加一条
      * 只有**自动链路认不出来**的应用才加，不是"手绘更好看"就加。自动链路的顺序见
-     * [NotificationIconMonoHook.onView]：系统给的图 → adaptive `monochrome`/`foreground` →
+     * [NotificationIconMonoViewProcessor.onView]：系统给的图 → adaptive `monochrome`/`foreground` →
      * 通知自带的 `smallIcon`（系统那张图是整块底板时优先）→ 平底色分割 → 区域生长 →
      * 照片式 stencil → 兜底气泡。
      *

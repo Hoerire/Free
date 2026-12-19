@@ -231,7 +231,7 @@ internal fun RadialSettingsScreen(
 /**
  * 「命中范围」拖动预览的广播发送器。
  *
- * 接收方是 system_server 里的浮层协调器（见 ColorOsFreeformCoordinator 的预览接收器），
+ * 接收方是 system_server 里的预览接收器（见 ColorOsFreeformReceivers），
  * 它按 action 过滤并按发起方 uid 校验。定向包名不能写模块自己的包名：系统进程注册的
  * 定向到 io.github.hoerire.free 的广播会被包过滤丢弃。
  * 因此这里发不带包名的广播，并开启身份共享让接收侧能拿到 uid。

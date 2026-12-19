@@ -109,7 +109,7 @@ internal class FlexibleWindowLimitHook(
                         } else if (isMaxNumLike) {
                             // 上限取用户设置值：让系统自己在超限时触发退场事务。
                             // 系统把全屏任务也计入可见数，会误判超限；该误判在
-                            // OutsideTapCloseHookInstaller 的 determineFlexibleTaskToExit 闸门中
+                            // OutsideTapCloseEvictionHook 的 determineFlexibleTaskToExit 闸门中
                             // 按真实浮动窗口条数拦截；真超限时将驱逐对象换成台账最旧的窗口。
                             // 模块不再自行关窗：自行关闭脱离系统 transition，做不到同帧。
                             // 迷你窗不占用「小窗数量」额度：上限 = 设置值 + 迷你窗数。

@@ -495,7 +495,7 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
                         ) {
                             return
                         }
-                        // 合法发送方仅 system_server（ColorOsFreeformCoordinator.announcePanelFocus）；
+                        // 合法发送方仅 system_server（ColorOsFreeformMorePanel.announcePanelFocus）；
                         // 发送端开 shareIdentity 后据此校验，伪造的面板焦点广播直接丢弃。
                         val senderUid = runCatching { sentFromUid }.getOrNull() ?: -1
                         if (senderUid != Process.SYSTEM_UID) {

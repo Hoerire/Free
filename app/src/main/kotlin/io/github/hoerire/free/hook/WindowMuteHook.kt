@@ -11,7 +11,7 @@ import io.github.hoerire.free.runtime.OemClasses
  * 任务被移除时向长按静音投递「窗口已消失」事件。
  *
  * 关闭小窗走 `FlexibleTaskController` 的退场入口（事件在
- * [OutsideTapCloseHookInstaller] 中投递）；划掉任务、应用被杀、被系统清理等路径不走退场，
+ * [OutsideTapCloseExitHook] 中投递）；划掉任务、应用被杀、被系统清理等路径不走退场，
  * 任务直接从任务栈消失。若静音只依赖退场事件回收，上述情况会遗留永久静音，
  * 故在此补一路：`Task.removeImmediately()`（`removeIfPossible()` 内部亦调用它）。
  */

@@ -111,7 +111,7 @@ import io.github.hoerire.free.ui.component.FreeText
  * 管理入场/退场动画与提交时机。
  *
  * 提交时机（[dismissAnimated]）：松手当帧即回调 [Listener.onEntryCommitted]，
- * 不等 200ms 退场动画；浮层随后自行淡出。取屏类工具由宿主 [removeOverlay][io.github.hoerire.free.platform.coloros.ColorOsFreeformCoordinator]
+ * 不等 200ms 退场动画；浮层随后自行淡出。取屏类工具由宿主 [removeOverlay][io.github.hoerire.free.platform.coloros.ColorOsFreeformOverlayHost]
  * 立即移除并通过两帧等待保证屏幕干净，因此不需要在此区分目标类型。
  *
  * 格数 = 应用数 + 1，最后一格固定是「更多」面板入口，不参与应用列表索引。

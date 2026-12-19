@@ -8,7 +8,7 @@ import io.github.hoerire.free.runtime.OemReflection
  * 两条判据都来自系统自己，模块不自己造状态：
  *
  * 1. `FlexibleTaskController.isTaskInFlexibleState(task, state)`：系统查询任务当前形态的
- *    官方入口，`OutsideTapCloseHookInstaller` 判「普通小窗」用的就是它；
+ *    官方入口，`OutsideTapCloseHostAccess.isOrdinaryZoom` 判「普通小窗」用的就是它；
  * 2. 路径二 `Task.getWrapper().getExtImpl().getFlexibleZoomState()`：`FlexibleCaptionView`
  *    的 `isMiniZoomState` / `isMiniOrReadyState` 读的同一个字段。
  *
