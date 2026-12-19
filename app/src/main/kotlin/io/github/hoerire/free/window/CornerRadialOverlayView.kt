@@ -252,8 +252,8 @@ internal class CornerRadialOverlayView(
                 RadialHitRules.tapEnterRadius(state.radialHitRangeDp, resources.displayMetrics.density).toInt() +
                 "PX",
         )
-        // 抬手即结束：保持挂起模式下未选中时不收起，其余情况未选中则收起。
-        commit(RadialHitRules.releaseTarget(selection, apps.size, state.keepOpen))
+        // 抬手即结束：保持挂起时入场放行之前的抬手只保留菜单，其余情况未选中时按是否保持挂起决定去留，选中则提交。
+        commit(RadialHitRules.gestureReleaseTarget(selection, apps.size, state.keepOpen, state.entrySettled))
     }
 
     fun cancelGesture() = dismissAnimated()
@@ -521,10 +521,20 @@ internal class CornerRadialOverlayView(
         completeRadialExit()
     }
 
-    /** 执行抬手或点选得到的动作；保持挂起时未选中只停掉手势超时。 */
+    /** 执行抬手或点选得到的动作；保持挂起时停掉手势超时，并清掉入场放行之前扫过的选中格。 */
     override fun commit(target: RadialReleaseTarget) {
         when (target) {
-            RadialReleaseTarget.KeepOpen -> removeCallbacks(timeout)
+            RadialReleaseTarget.KeepOpen -> {
+                // 带着选中格走到这里只会是入场放行之前的抬手（见 logic/RadialHitRules.gestureReleaseTarget）：
+                // 那一格不是挑定的，选中格与光圈一并清掉，菜单不带选中地等用户点选；
+                // 只停掉超时而留着选中格，光圈会一直亮在这一格上，像是已经替用户选好了。
+                if (state.selection.selectedIndex != null) {
+                    debug("SYSTEM_HIT_RELEASE_EARLY_KEEP_OPEN")
+                    state.selection.clearSelection()
+                    state.selectedIndexState.intValue = RadialHitRules.NO_SELECTION
+                }
+                removeCallbacks(timeout)
+            }
             RadialReleaseTarget.Dismiss -> dismissAnimated()
             is RadialReleaseTarget.Commit -> dismissAnimated(state.catalog.radialApps[target.index])
             RadialReleaseTarget.MorePanel -> showMorePanel()
