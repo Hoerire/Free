@@ -69,7 +69,10 @@ internal fun BubbleScreenSkipGroup(
     }
 }
 
-/** 「应用范围」页的应用名单分组：「添加应用」、主应用名单、分身名单与空态。 */
+/**
+ * 「应用范围」页的应用名单分组：「添加应用」、主应用名单、分身名单与空态。
+ * [appListEditable] 为 false 时整组置灰：「添加应用」不可点，行尾的移除按钮不可点；已保存的名单原样显示。
+ */
 @Composable
 internal fun BubbleScreenAppsGroup(
     state: FrameworkConnectionState,
@@ -78,7 +81,7 @@ internal fun BubbleScreenAppsGroup(
     cloneIndexByKey: Map<String, Int>,
     clones: List<CloneApp>,
     total: Int,
-    bubbleEditable: Boolean,
+    appListEditable: Boolean,
     onAdd: () -> Unit,
     onSettingsChange: (transform: BubbleSettingsTransform) -> Unit,
 ) {
@@ -93,9 +96,9 @@ internal fun BubbleScreenAppsGroup(
                 } else {
                     stringResource(R.string.bubble_clones_available, clones.size)
                 },
-            startAction = { PreferenceIcon(FreeIcons.Add, bubbleEditable) },
+            startAction = { PreferenceIcon(FreeIcons.Add, appListEditable) },
             onClick = onAdd,
-            enabled = bubbleEditable,
+            enabled = appListEditable,
         )
         settings.bubbleWhitelist.forEach { packageName ->
             val app = appByPackage[packageName]
@@ -104,7 +107,7 @@ internal fun BubbleScreenAppsGroup(
                 summary = packageName,
                 icon = app?.glyph,
                 cloneNumber = 0,
-                enabled = bubbleEditable,
+                enabled = appListEditable,
                 onRemove = {
                     // 名单按 transform 内的最新快照计算：组合期捕获的旧名单在快速连续移除时会丢更新。
                     onSettingsChange {
@@ -127,7 +130,7 @@ internal fun BubbleScreenAppsGroup(
                 summary = key,
                 icon = clone?.icon,
                 cloneNumber = cloneIndexByKey[key] ?: 0,
-                enabled = bubbleEditable,
+                enabled = appListEditable,
                 onRemove = {
                     onSettingsChange {
                         it.copy(

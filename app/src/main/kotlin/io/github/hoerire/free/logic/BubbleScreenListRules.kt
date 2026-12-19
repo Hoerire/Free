@@ -3,7 +3,7 @@ package io.github.hoerire.free.logic
 import io.github.hoerire.free.config.KnownPackages
 
 /**
- * 气泡通知名单的列表规则：「添加应用」弹层的候选过滤与排序、分身序号。
+ * 气泡通知名单的列表规则：「添加应用」弹层的候选过滤与排序、分身序号、「应用范围」页应用名单分组的可操作条件。
  *
  * 规则只接收字段取值函数，不接收应用条目类型：条目类型带有图标位图，属于功能实现层，
  * logic/ 引用它会使依赖方向反转。
@@ -62,4 +62,16 @@ internal object BubbleScreenListRules {
                 }
             }
             .toMap()
+
+    /**
+     * 「应用范围」页的应用名单分组是否可操作：设置可编辑，且「启用接管」已开启。
+     *
+     * 「启用接管」关闭时名单不参与任何判断，分组置灰，避免修改后不生效的添加与移除。
+     * 置灰只拦住界面上的操作，不清除名单：重新开启后已保存的名单直接生效。
+     * 同页的「免打扰」分组不受此条件约束：它关系到来电通知、即时建议等功能的避让，始终可操作。
+     */
+    fun appListGroupEditable(
+        editable: Boolean,
+        takeoverEnabled: Boolean,
+    ): Boolean = editable && takeoverEnabled
 }

@@ -2,6 +2,8 @@ package io.github.hoerire.free.logic
 
 import io.github.hoerire.free.config.KnownPackages
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** 测试用候选：只带规则读取的字段，不依赖图标位图。 */
@@ -121,6 +123,26 @@ class BubbleScreenListRulesTest {
         assertEquals(
             emptyMap<String, Int>(),
             BubbleScreenListRules.cloneIndexByKey(emptyList(), pkg, user, key),
+        )
+    }
+
+    @Test
+    fun appListGroupIsEditableOnlyWhenTakeoverIsEnabled() {
+        assertTrue(
+            BubbleScreenListRules.appListGroupEditable(editable = true, takeoverEnabled = true),
+        )
+        assertFalse(
+            BubbleScreenListRules.appListGroupEditable(editable = true, takeoverEnabled = false),
+        )
+    }
+
+    @Test
+    fun appListGroupIsNotEditableWhenSettingsAreNotEditable() {
+        assertFalse(
+            BubbleScreenListRules.appListGroupEditable(editable = false, takeoverEnabled = true),
+        )
+        assertFalse(
+            BubbleScreenListRules.appListGroupEditable(editable = false, takeoverEnabled = false),
         )
     }
 }
