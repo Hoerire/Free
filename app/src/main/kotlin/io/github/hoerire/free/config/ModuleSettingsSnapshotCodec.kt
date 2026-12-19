@@ -13,7 +13,27 @@ package io.github.hoerire.free.config
 import android.content.SharedPreferences
 
 /**
+ * 先以快照版本号建一份默认快照，再由各功能组逐个覆盖自己负责的字段。
+ * 每个字段只由一个功能组赋值，结果与一次性传满全部构造参数相同。
+ */
+internal fun readModuleSettingsSnapshot(preferences: SharedPreferences): ModuleSettingsSnapshot =
+    ModuleSettingsSnapshot(
+        revision = preferences.getInt(ModulePreferences.KEY_SETTINGS_REVISION, 0),
+    )
+        .readCornerSwitchesAndRanges(preferences)
+        .readRadialMenu(preferences)
+        .readPinsAndMorePanel(preferences)
+        .readBackGesture(preferences)
+        .readZoom(preferences)
+        .readZoomGestures(preferences)
+        .readFloatHandle(preferences)
+        .readSystemEnhance(preferences)
+        .readBubble(preferences)
+        .readBubbleSkipAndSuggestions(preferences)
+
+/**
  * 写入按功能组分段调用。同一个键在一次写入里只出现一次，各段的先后因此不影响写入结果；
+ * 对同一个键的第二次写入或先写后删会让结果取决于分段顺序，新增写入时不得出现。
  */
 internal fun ModuleSettingsSnapshot.writeToPreferences(
     editor: SharedPreferences.Editor,
