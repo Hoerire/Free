@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -111,7 +112,9 @@ internal fun SystemEnhanceScreen(
     }
     val goBack: () -> Unit = { if (page == SystemEnhancePage.Overview) onBack() else backOne() }
     val colorOsSupport = remember { ColorOsPlatform.support }
-    val gates = systemEnhanceGates(state, colorOsSupport)
+    // 门禁只由连接状态与系统版本推出：按这两个输入 remember 缓存，内容不变时保持同一实例，
+    // 页面容器的路由分发据此跳过；输入变化时重建，门禁不会停在旧值上。
+    val gates = remember(state, colorOsSupport) { systemEnhanceGates(state, colorOsSupport) }
 
     // 二级页在顶层路由之内：系统返回键必须先退出二级页，再退出本页。
     // **必须同时判 active**：本页在 PageStackHost 里常驻组合，若压了别的路由（如气泡通知），
@@ -159,7 +162,11 @@ internal fun SystemEnhanceScreen(
  * 门禁在入口组合时计算一次再下发，原因有两条：
  * - 同一门禁被多页共用（例如 [enabled]），逐页各算一份会在版本线调整时漏改；
  * - 各页 composable 以本类为扩展接收者，页内沿用门禁的同名字段，搬移的函数体不必改写。
+ *
+ * 入口按连接状态与系统支持 remember 缓存本实例；字段都没变时保持同一实例（[Stable]），
+ * 页面容器因此可以跳过路由分发。
  */
+@Stable
 internal class SystemEnhanceGates(
     /** 模块总开关已开且设置可写。 */
     val enabled: Boolean,
