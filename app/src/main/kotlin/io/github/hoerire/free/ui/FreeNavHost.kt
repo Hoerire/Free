@@ -142,7 +142,7 @@ internal fun FreeNavHost(
     onDismissUpdate: (String) -> Unit,
 ) {
     // 五个一级标签各一条返回栈：栈底是标签根页，根页永不弹出。
-    // 每条栈按路由 key 独立保存，旋转/进程重建后逐条恢复，互不影响。
+    // 每条栈按根路由 key 显式保存（不随调用位置变化），旋转/进程重建后逐条恢复，互不影响。
     val homeStack = rememberFreeRouteStack(FreeTab.Home.root)
     val gestureStack = rememberFreeRouteStack(FreeTab.Gesture.root)
     val zoomStack = rememberFreeRouteStack(FreeTab.Zoom.root)
@@ -150,7 +150,9 @@ internal fun FreeNavHost(
     val notificationsStack = rememberFreeRouteStack(FreeTab.Notifications.root)
 
     // 当前标签存序号：枚举本身也能进 Bundle，但序号不依赖序列化细节，恢复更稳。
-    var tabIndex by rememberSaveable { mutableIntStateOf(0) }
+    // 显式保存键不随源码位置变化，界面文件拆分或宿主改写后当前标签仍能恢复；
+    // 带下划线前缀，不与自动生成的位置键（三十六进制）重名，且在本保存域内唯一。
+    var tabIndex by rememberSaveable(key = "nav_tab_index") { mutableIntStateOf(0) }
     val tab = FreeTab.of(tabIndex)
     // 标签内容的可保存状态（滚动位置等）统一由外壳持有：pager 会把远处页面移出组合，
     // holder 留在外壳里，切回来时才能恢复各标签离开时的滚动位置。
@@ -435,9 +437,10 @@ internal fun FreeNavHost(
     LaunchedEffect(tab, route) { tabBarVisibility.show() }
 
     // 底栏是浮层：内容铺满整屏并从其下方穿过，页面自行留出底部空白，避免最后一行被遮挡。
-    // 各路由页面共用的数据与回调：每次组合重新组装，页面读到的始终是本次组合的值。
+    // 各路由页面共用的数据与回调：按全部字段 remember 缓存，内容不变时保持同一实例，页面容器据此跳过分发；
+    // 任一字段（包括回调）变化都会重建，页面读到的始终是本次组合的最新值，不会捕获旧回调。
     val routeContent =
-        FreeNavRouteContentParams(
+        rememberFreeNavRouteContentParams(
             state = state,
             update = update,
             activeRoute = route,

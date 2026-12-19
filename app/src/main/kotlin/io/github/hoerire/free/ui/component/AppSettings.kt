@@ -23,9 +23,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -150,7 +150,13 @@ private fun PageScaffold(
     val barHeight = if (large) LargeTopBarHeight else SmallTopBarHeight
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val listState = rememberLazyListState()
+    // 列表滚动位置用显式保存键：不随页面骨架的源码位置变化，后续拆分页面文件也能恢复。
+    // 每个页面各自处在独立的 SaveableStateProvider 作用域内，该键不会跨页冲突；
+    // 带下划线前缀，不与自动生成的位置键（三十六进制）重名。
+    val listState =
+        rememberSaveable(key = "page_list_state", saver = LazyListState.Saver) {
+            LazyListState()
+        }
     AutoHideTabBarOnScroll(listState)
     Box(modifier = Modifier.fillMaxSize().background(FreeUI.colors.background)) {
         LazyColumn(
