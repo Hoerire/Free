@@ -99,8 +99,8 @@ internal object ImmediateSuggestionClipboardRules {
     /**
      * 包名是否为浏览器：按包名判断。
      *
-     * 按系统的「浏览器」分类查询认不出所有浏览器：国内浏览器（Via、夸克、UC 等）的包名不一定带
-     * browser 字样，因此名称判断作为分类查询的补充。
+     * 包名判断只是「浏览器」分类查询的补充，不能代替分类查询：国内浏览器（Via、夸克、UC 等）的
+     * 包名不一定带 browser 字样，只按包名判断会漏掉它们。
      */
     fun isBrowserPackageName(packageName: String): Boolean {
         val normalized = packageName.lowercase(Locale.ROOT)
