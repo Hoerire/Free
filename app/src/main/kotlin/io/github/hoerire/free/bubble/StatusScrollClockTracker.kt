@@ -10,9 +10,9 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.widget.TextView
 import io.github.hoerire.free.config.KnownPackages
-import io.github.hoerire.free.hook.NotificationIconMonoHook
 import io.github.hoerire.free.logic.StatusScrollForeground
 import io.github.hoerire.free.logic.StatusScrollGeometry
+import io.github.hoerire.free.runtime.NotificationIconMonoBridge
 import java.util.Locale
 
 /**
@@ -166,7 +166,7 @@ internal class StatusScrollClockTracker(
             clockColor = { current?.currentTextColor },
             styleColor = styleColor,
             statusBarIconColor = {
-                NotificationIconMonoHook.shared?.lastStatusBarColor ?: StatusScrollForeground.UNSET
+                NotificationIconMonoBridge.access?.lastStatusBarColor ?: StatusScrollForeground.UNSET
             },
             nightMode = { isNightMode() },
         )

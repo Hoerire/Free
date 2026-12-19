@@ -1,6 +1,5 @@
 package io.github.hoerire.free.apps
 
-import io.github.hoerire.free.apps.DexAutoMapConstants
 import io.github.hoerire.free.logic.SidebarAutoMapDex
 import io.github.hoerire.free.logic.SidebarAutoMapDexFixture
 import io.github.hoerire.free.logic.SidebarAutoMapFixture

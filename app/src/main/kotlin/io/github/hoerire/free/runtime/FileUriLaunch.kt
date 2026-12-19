@@ -1,4 +1,4 @@
-package io.github.hoerire.free.hook
+package io.github.hoerire.free.runtime
 
 import android.content.Context
 import android.content.Intent

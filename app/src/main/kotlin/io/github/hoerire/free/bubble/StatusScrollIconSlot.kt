@@ -8,11 +8,11 @@ import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import android.service.notification.StatusBarNotification
 import io.github.hoerire.free.config.StatusTickerIconMode
-import io.github.hoerire.free.hook.NotificationIconMonoHook
 import io.github.hoerire.free.logic.StatusScrollForeground
 import io.github.hoerire.free.logic.StatusScrollGeometry
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.platform.coloros.ColorOsPlatform
+import io.github.hoerire.free.runtime.NotificationIconMonoBridge
 
 /** 图标位图的最终栅格分辨率（像素）：绘制时再缩到行高。 */
 private const val ICON_RASTER_PX = 72
@@ -20,8 +20,9 @@ private const val ICON_RASTER_PX = 72
 /**
  * 滚动通知左侧的图标位：保存当前图标与样式，并产出要交给滚动通知绘制的位图。
  *
- * 单色模式走 NotificationIconMonoHook.renderMonoIcon，与状态栏通知图标共用同一条渲染链路
- * （应用图标唯一来源、包名适配、方块拦截、3× 超采样加预乘下采样，再栅格化到 [ICON_RASTER_PX]）。
+ * 单色模式经 [NotificationIconMonoBridge] 复用 NotificationIconMonoHook.renderMonoIcon，
+ * 与状态栏通知图标共用同一条渲染链路（应用图标唯一来源、包名适配、方块拦截、
+ * 3× 超采样加预乘下采样，再栅格化到 [ICON_RASTER_PX]）。
  * 单色取图与「通知图标」的开关无关：那边关掉，这里照样出单色；图标槽的栅格尺寸、
  * 前景色与布局仍由滚动通知自己决定。
  * 「跟随系统」直接栅格化通知自带图标，保持样式开关的语义不变。
@@ -123,7 +124,7 @@ internal class StatusScrollIconSlot(
             ColorOsPlatform.isMonoIconSupported
         ) {
             val tint = foreground()
-            val renderer = NotificationIconMonoHook.shared
+            val renderer = NotificationIconMonoBridge.access
             if (renderer != null) {
                 val rendered =
                     runCatching {
@@ -143,7 +144,7 @@ internal class StatusScrollIconSlot(
                             " tint=#" + Integer.toHexString(tint) +
                             " clock=#" + Integer.toHexString(clockColor()) +
                             " bar=#" + Integer.toHexString(
-                            NotificationIconMonoHook.shared
+                            NotificationIconMonoBridge.access
                                 ?.lastStatusBarColor ?: 0,
                         ) +
                             " night=" + nightMode()

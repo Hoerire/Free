@@ -14,6 +14,7 @@ import io.github.hoerire.free.config.KnownPackages
 import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.log.ModuleLog
 import java.io.File
+import io.github.hoerire.free.runtime.FileUriLaunch
 import io.github.hoerire.free.runtime.OemReflection
 
 /**
