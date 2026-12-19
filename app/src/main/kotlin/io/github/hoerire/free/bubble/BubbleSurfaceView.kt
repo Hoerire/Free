@@ -30,6 +30,14 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
+import io.github.hoerire.free.logic.BubbleSurfaceCurves
+import io.github.hoerire.free.logic.BubbleSurfaceDragLanding
+import io.github.hoerire.free.logic.BubbleSurfaceGeometry
+import io.github.hoerire.free.logic.BubbleSurfaceGestureRules
+import io.github.hoerire.free.logic.BubbleSurfaceLandingFrame
+import io.github.hoerire.free.logic.BubbleSurfacePermits
+import io.github.hoerire.free.logic.BubbleSurfaceSwipe
+import io.github.hoerire.free.logic.BubbleSurfaceWindowRange
 import io.github.hoerire.free.log.ModuleLog
 
 /** 承载在通屏浮层里的通知气泡，落地动画柔和。 */
@@ -313,7 +321,7 @@ internal class BubbleSurfaceView(
 
     private fun restoreVisibleAlpha() {
         if (!timeoutDimmed) {
-            alpha = if (dockedEdge == 0) 1f else 0.5f
+            alpha = BubbleSurfaceCurves.restingAlpha(dockedEdge != 0)
         }
     }
 
@@ -350,7 +358,7 @@ internal class BubbleSurfaceView(
         val previousSize = viewSize
         bubbleScale = nextScale
         viewSize = BubbleGeometry.windowSizePx(designSize, bubbleScale)
-        val delta = (viewSize - previousSize) / 2
+        val delta = BubbleSurfaceGeometry.centeredResizeOffset(previousSize, viewSize)
         // 以中心为锚缩放：位置不动会使气泡视觉上向右下角扩张。
         params.x += delta
         params.y += delta
@@ -383,8 +391,7 @@ internal class BubbleSurfaceView(
         animator.duration = if (expanded) 190L else 240L
         animator.addUpdateListener { a ->
             val progress = a.animatedValue as Float
-            val curve = if (expanded) backIn(progress) else backOut(progress)
-            badgeScale = clamp(lerp(start, if (expanded) 0f else 1f, curve), 0f, 1.18f)
+            badgeScale = BubbleSurfaceCurves.stackBadgeScale(start, expanded, progress)
             invalidate()
         }
         badgeAnimator = animator
@@ -397,9 +404,9 @@ internal class BubbleSurfaceView(
             return
         }
         mainHandler.removeCallbacks(timeoutAction)
-        if (attached && !dismissing && dockedEdge == 0) {
+        if (BubbleSurfacePermits.isFloatingActive(attached, dismissing, dockedEdge != 0)) {
             if (!landingSuppressed) mainHandler.postDelayed(repeatLandingAction, 700L)
-            if (!timeoutSuspended && timeoutSeconds > 0) {
+            if (BubbleSurfacePermits.hasPendingTimeout(timeoutSuspended, timeoutSeconds)) {
                 mainHandler.postDelayed(timeoutAction, timeoutSeconds * 1000L)
             }
         }
@@ -540,13 +547,11 @@ internal class BubbleSurfaceView(
 
     /** 在浮层挂出之前应用已保存的落点。 */
     fun applyPersistedPosition(xPercent: Int, yPercent: Int, edge: Int) {
-        val horizontalRange = Math.max(0, visibleRight - visibleLeft)
-        val verticalRange = Math.max(0, safeBottom - safeTop)
+        val horizontalRange = BubbleSurfaceGeometry.rangeLength(visibleLeft, visibleRight)
+        val verticalRange = BubbleSurfaceGeometry.rangeLength(safeTop, safeBottom)
         dockState = dockState.shown(edge)
-        params.x = visibleLeft +
-            Math.round(horizontalRange * clamp(xPercent.toFloat(), 0f, 100f) / 100f)
-        params.y = safeTop +
-            Math.round(verticalRange * clamp(yPercent.toFloat(), 0f, 100f) / 100f)
+        params.x = BubbleSurfaceGeometry.clampedPercentOrigin(visibleLeft, horizontalRange, xPercent)
+        params.y = BubbleSurfaceGeometry.clampedPercentOrigin(safeTop, verticalRange, yPercent)
         if (dockedEdge != 0) {
             params.x = BubbleGeometry.dockWindowX(dockedEdge, viewSize, screenWidth)
         }
@@ -563,11 +568,21 @@ internal class BubbleSurfaceView(
         val bars = insets.getInsetsIgnoringVisibility(
             WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
         )
+        val range = BubbleSurfaceGeometry.windowRange(
+            displayWidth = bounds.width(),
+            displayHeight = bounds.height(),
+            insetLeft = bars.left,
+            insetRight = bars.right,
+            insetTop = bars.top,
+            insetBottom = bars.bottom,
+            windowSize = viewSize,
+            density = resources.displayMetrics.density,
+        )
         screenWidth = bounds.width()
-        visibleLeft = bars.left + dp(8f)
-        visibleRight = bounds.width() - bars.right - viewSize - dp(8f)
-        safeTop = bars.top + dp(8f)
-        safeBottom = bounds.height() - bars.bottom - viewSize - dp(12f)
+        visibleLeft = range.visibleLeft
+        visibleRight = range.visibleRight
+        safeTop = range.safeTop
+        safeBottom = range.safeBottom
     }
 
     fun show(
@@ -598,14 +613,14 @@ internal class BubbleSurfaceView(
         scaleY = 1f
         translationY = 0f
         animate()
-            .alpha(if (dockedEdge == 0) 1f else 0.5f)
+            .alpha(BubbleSurfaceCurves.restingAlpha(dockedEdge != 0))
             .setDuration(180L)
             .start()
         if (dockedEdge != 0) mainHandler.postDelayed({ startDockBreathing() }, 190L)
         if (dockedEdge == 0 && !landingSuppressed) {
             startBreathingAnimation()
         }
-        if (dockedEdge == 0 && !timeoutSuspended && timeoutSeconds > 0) {
+        if (dockedEdge == 0 && BubbleSurfacePermits.hasPendingTimeout(timeoutSuspended, timeoutSeconds)) {
             mainHandler.postDelayed(timeoutAction, timeoutSeconds * 1000L)
         }
         return true
@@ -652,12 +667,15 @@ internal class BubbleSurfaceView(
         // 恢复常态透明度（贴边与浮动都适用）：息屏期间入场动画可能没跑完，
         // 否则点亮后气泡会停在不可见状态。
         if (attached && !dismissing && !bursting) {
-            animate().alpha(if (dockedEdge == 0) 1f else 0.5f).setDuration(160L).start()
+            animate().alpha(BubbleSurfaceCurves.restingAlpha(dockedEdge != 0)).setDuration(160L).start()
         }
-        if (attached && !dismissing && dockedEdge == 0 && !timeoutSuspended && timeoutSeconds > 0) {
+        if (BubbleSurfacePermits.mayArmTimeout(
+                attached, dismissing, dockedEdge != 0, timeoutSuspended, timeoutSeconds,
+            )
+        ) {
             mainHandler.postDelayed(timeoutAction, timeoutSeconds * 1000L)
         }
-        if (attached && !dismissing && dockedEdge == 0 && !timeoutDimmed) {
+        if (BubbleSurfacePermits.isFloatingActive(attached, dismissing, dockedEdge != 0) && !timeoutDimmed) {
             startBreathingAnimation()
         }
     }
@@ -785,15 +803,15 @@ internal class BubbleSurfaceView(
                 releaseVelocityTracker()
                 velocityTracker = VelocityTracker.obtain().also { it.addMovement(event) }
                 lastVelocityY = 0f
-                mainHandler.postDelayed(longPressAction, 450L)
+                mainHandler.postDelayed(longPressAction, BubbleSurfaceGestureRules.LONG_PRESS_DELAY_MS)
             }
             MotionEvent.ACTION_MOVE -> {
                 velocityTracker?.addMovement(event)
                 val distanceX = event.rawX - downRawX
                 val distanceY = event.rawY - downRawY
-                if (longPressHandled && !dragging &&
-                    distanceY < -dp(EXPAND_SWIPE_DP) &&
-                    Math.abs(distanceY) > Math.abs(distanceX) * 1.15f
+                if (BubbleSurfaceGestureRules.isExpandSwipe(
+                        longPressHandled, dragging, distanceX, distanceY, resources.displayMetrics.density,
+                    )
                 ) {
                     // 长按后上滑：展开排队的气泡，而不是拖动该条目。
                     // 其它方向仍按拖动处理。
@@ -805,8 +823,8 @@ internal class BubbleSurfaceView(
                     expand?.invoke()
                     return true
                 }
-                if (!dragging && distanceX * distanceX + distanceY * distanceY >
-                    touchSlop * touchSlop
+                if (!dragging &&
+                    BubbleSurfaceGestureRules.isDragStart(distanceX, distanceY, touchSlop)
                 ) {
                     // 移动超过触摸阈值即开始拖动：气泡遮挡内容时可立即移动，
                     // 不再要求先长按。长按仍是「展开排队」的入口（见 ACTION_UP）。
@@ -861,18 +879,8 @@ internal class BubbleSurfaceView(
         // 窗口本身是 viewSize = designSize * bubbleScale。
         val cx = designSize / 2f
         val cy = designSize / 2f
-        val mainAlpha = if (bursting) {
-            clamp(1f - Math.max(0f, burstProgress - 0.18f) / 0.62f, 0f, 1f)
-        } else {
-            1f
-        }
-        val mainScale = if (bursting) {
-            1f + 0.18f * Math.sin(
-                Math.PI * Math.min(1f, burstProgress / 0.7f).toDouble(),
-            ).toFloat()
-        } else {
-            1f
-        }
+        val mainAlpha = if (bursting) BubbleSurfaceCurves.burstAlpha(burstProgress) else 1f
+        val mainScale = if (bursting) BubbleSurfaceCurves.burstScale(burstProgress) else 1f
         val outer = canvas.save()
         canvas.scale(bubbleScale, bubbleScale)
         val layer = canvas.saveLayerAlpha(
@@ -935,14 +943,12 @@ internal class BubbleSurfaceView(
         // 对角线偏移沿用历史上的取值并做归一化，
         // 使任何角标尺寸下都有一半露在圆外。
         val rim = dp(BubbleGeometry.CORE_RADIUS_DP).toFloat()
-        val dirLength = Math.hypot(
-            BubbleGeometry.BADGE_CENTER_X_DP.toDouble(),
-            BubbleGeometry.BADGE_CENTER_Y_DP.toDouble(),
-        ).toFloat()
-        val dirX = BubbleGeometry.BADGE_CENTER_X_DP / dirLength
-        val dirY = BubbleGeometry.BADGE_CENTER_Y_DP / dirLength
-        val x = if (dockedEdge > 0) cx - rim * dirX else cx + rim * dirX
-        val y = cy + rim * dirY
+        val direction = BubbleSurfaceGeometry.badgeDirection(
+            BubbleGeometry.BADGE_CENTER_X_DP,
+            BubbleGeometry.BADGE_CENTER_Y_DP,
+        )
+        val x = BubbleSurfaceGeometry.mirroredOffset(cx, rim * direction.x, dockedEdge > 0)
+        val y = cy + rim * direction.y
         canvas.save()
         canvas.scale(appBadgeScale, appBadgeScale, x, y)
         // 角标原样绘制：这张图是「应用图标 + 分身/主应用角标」的合成位图，
@@ -961,36 +967,20 @@ internal class BubbleSurfaceView(
         right: Float,
         bottom: Float,
     ) {
-        val intrinsicWidth = drawable.intrinsicWidth
-        val intrinsicHeight = drawable.intrinsicHeight
-        val boxWidth = right - left
-        val boxHeight = bottom - top
-        if (intrinsicWidth <= 0 || intrinsicHeight <= 0) {
-            iconBounds.set(
-                Math.round(left), Math.round(top),
-                Math.round(right), Math.round(bottom),
-            )
-        } else {
-            val scale = Math.min(boxWidth / intrinsicWidth, boxHeight / intrinsicHeight)
-            val drawWidth = intrinsicWidth * scale
-            val drawHeight = intrinsicHeight * scale
-            val centerX = (left + right) / 2f
-            val centerY = (top + bottom) / 2f
-            iconBounds.set(
-                Math.round(centerX - drawWidth / 2f),
-                Math.round(centerY - drawHeight / 2f),
-                Math.round(centerX + drawWidth / 2f),
-                Math.round(centerY + drawHeight / 2f),
-            )
-        }
+        val bounds = BubbleSurfaceGeometry.fittedBounds(
+            drawable.intrinsicWidth, drawable.intrinsicHeight, left, top, right, bottom,
+        )
+        iconBounds.set(bounds.left, bounds.top, bounds.right, bounds.bottom)
         drawable.bounds = iconBounds
     }
 
     private fun stackBadgeCenterX(): Float =
         // 设计空间坐标；整个画布在 onDraw 里按 bubbleScale 缩放。
-        designSize / 2f +
-            (if (dockedEdge > 0) -dp(BubbleBadgeGeometry.STACK_CENTER_OFFSET_DP)
-            else dp(BubbleBadgeGeometry.STACK_CENTER_OFFSET_DP))
+        BubbleSurfaceGeometry.mirroredOffset(
+            designSize / 2f,
+            dp(BubbleBadgeGeometry.STACK_CENTER_OFFSET_DP).toFloat(),
+            dockedEdge > 0,
+        )
 
     private fun drawMainBubble(canvas: Canvas, cx: Float, cy: Float) {
         val coreRadius = dp(BubbleGeometry.CORE_RADIUS_DP).toFloat()
@@ -1010,15 +1000,18 @@ internal class BubbleSurfaceView(
     }
 
     private fun drawBurstFragments(canvas: Canvas, cx: Float, cy: Float) {
-        val fragmentProgress = clamp((burstProgress - 0.12f) / 0.88f, 0f, 1f)
-        val alpha = Math.round(210f * (1f - fragmentProgress))
-        for (index in 0 until 12) {
-            val angle = Math.toRadians((index * 30f + (index % 2) * 8f).toDouble())
-            val distance = dp(18f + 24f * fragmentProgress + index % 3 * 2f).toFloat()
+        val fragmentProgress = BubbleSurfaceCurves.burstFragmentProgress(burstProgress)
+        val alpha = BubbleSurfaceCurves.burstFragmentAlpha(fragmentProgress)
+        for (index in 0 until BubbleSurfaceCurves.BURST_FRAGMENT_COUNT) {
+            val angle = BubbleSurfaceCurves.burstFragmentAngleRadians(index)
+            val distance = dp(BubbleSurfaceCurves.burstFragmentDistanceDp(fragmentProgress, index))
+                .toFloat()
             val x = cx + distance * Math.cos(angle).toFloat()
             val y = cy + distance * Math.sin(angle).toFloat()
             burstPaint.color = Color.argb(alpha, 236, 248, 255)
-            canvas.drawCircle(x, y, dp(1.8f + index % 3).toFloat(), burstPaint)
+            canvas.drawCircle(
+                x, y, dp(BubbleSurfaceCurves.burstFragmentRadiusDp(index)).toFloat(), burstPaint,
+            )
         }
     }
 
@@ -1031,14 +1024,14 @@ internal class BubbleSurfaceView(
             }
             return
         }
-        val progress = smooth(iconTransition)
+        val crossfade = BubbleSurfaceCurves.iconCrossfade(iconTransition)
         drawTransitionIcon(
             canvas, outgoingIcon, cx, cy, radius,
-            1f - progress, lerp(1f, 0.78f, progress),
+            crossfade.outgoingAlpha, crossfade.outgoingScale,
         )
         drawTransitionIcon(
             canvas, incomingIcon, cx, cy, radius,
-            progress, lerp(0.78f, 1f, progress),
+            crossfade.incomingAlpha, crossfade.incomingScale,
         )
     }
 
@@ -1069,8 +1062,10 @@ internal class BubbleSurfaceView(
      * 又不会出现自上方掉落或上下位移的观感。
      */
     private fun startBreathingAnimation() {
-        if (!mainAnimationContinuous || !attached || dockedEdge != 0 || dismissing ||
-            landingSuppressed || timeoutDimmed || dragging || bursting
+        if (!BubbleSurfacePermits.mayBreathe(
+                mainAnimationContinuous, attached, dismissing, landingSuppressed,
+                dockedEdge != 0, timeoutDimmed, dragging, bursting,
+            )
         ) {
             return
         }
@@ -1082,14 +1077,14 @@ internal class BubbleSurfaceView(
             return
         }
         if (breathingAnimator != null) return
-        val animator = ValueAnimator.ofFloat(0f, (Math.PI * 2.0).toFloat())
-        animator.duration = 4200L
+        val animator = ValueAnimator.ofFloat(0f, BubbleSurfaceCurves.breathingPhaseRange())
+        animator.duration = BubbleSurfaceCurves.BREATHING_PERIOD_MS
         animator.repeatCount = ValueAnimator.INFINITE
         animator.interpolator = LinearInterpolator()
         animator.addUpdateListener { a ->
             val phase = a.animatedValue as Float
-            landingFrameProgress = (phase / (Math.PI * 2.0).toFloat()) % 1f
-            val scale = 1f + 0.02f * Math.sin(phase.toDouble()).toFloat()
+            landingFrameProgress = BubbleSurfaceCurves.breathingFrameProgress(phase)
+            val scale = BubbleSurfaceCurves.breathingScale(phase)
             scaleX = scale
             scaleY = scale
             invalidate()
@@ -1112,25 +1107,20 @@ internal class BubbleSurfaceView(
         // 落地回弹循环已由「原地呼吸」取代；布局刷新时仍可能调度到这里，直接忽略。
         if (!LANDING_BOUNCE_ENABLED) return
         stopLandingAnimation()
-        if (!attached || dockedEdge != 0 || dismissing || landingSuppressed) return
+        if (!BubbleSurfacePermits.isMotionAllowed(attached, dismissing, landingSuppressed) ||
+            dockedEdge != 0
+        ) {
+            return
+        }
         val animator = ValueAnimator.ofFloat(0f, 1f)
         animator.duration = 1480L
         animator.addUpdateListener { a ->
             val progress = a.animatedValue as Float
             landingFrameProgress = progress
             invalidate()
-            // 特效（背后小气泡/残影/呼吸）仍然按进度绘制，但不再做上下位移与形变。
-            // 这样既保留持续动效，又消除「自上向下掉落」的观感。
-            if (!LANDING_BOUNCE_ENABLED) {
-                applyRestFrame()
-            } else if (progress < 0.45f) {
-                applyBounceFrame(progress / 0.45f, 1f)
-            } else if (progress < 0.52f) {
-                applyRestFrame()
-            } else if (progress < 0.91f) {
-                applyBounceFrame((progress - 0.52f) / 0.39f, 0.68f)
-            } else {
-                applyRestFrame()
+            when (val frame = BubbleSurfaceCurves.landingFrame(progress)) {
+                is BubbleSurfaceLandingFrame.Bounce -> applyBounceFrame(frame.progress, frame.amplitude)
+                else -> applyRestFrame()
             }
         }
         animator.addListener(object : AnimatorListenerAdapter() {
@@ -1146,9 +1136,10 @@ internal class BubbleSurfaceView(
                 scaleX = 1f
                 scaleY = 1f
                 translationY = 0f
-                if (!canceled && mainAnimationContinuous && attached &&
-                    dockedEdge == 0 && !dismissing && !timeoutDimmed &&
-                    !landingSuppressed
+                if (!canceled && BubbleSurfacePermits.mayRepeatLanding(
+                        mainAnimationContinuous, attached, dismissing, landingSuppressed,
+                        dockedEdge != 0, timeoutDimmed,
+                    )
                 ) {
                     mainHandler.postDelayed(repeatLandingAction, 2600L)
                 }
@@ -1197,7 +1188,7 @@ internal class BubbleSurfaceView(
         stopLandingAnimation()
         stopDockBreathing()
         animate().cancel()
-        animate().alpha(0.35f).setDuration(360L)
+        animate().alpha(BubbleSurfaceCurves.TIMEOUT_DIM_ALPHA).setDuration(360L)
             .setInterpolator(DecelerateInterpolator()).start()
     }
 
@@ -1252,7 +1243,7 @@ internal class BubbleSurfaceView(
         dockState = dockState.undim()
         animate().cancel()
         animate().alpha(1f).setDuration(150L).start()
-        if (!timeoutSuspended && timeoutSeconds > 0) {
+        if (BubbleSurfacePermits.hasPendingTimeout(timeoutSuspended, timeoutSeconds)) {
             mainHandler.removeCallbacks(timeoutAction)
             mainHandler.postDelayed(timeoutAction, timeoutSeconds * 1000L)
         }
@@ -1288,16 +1279,8 @@ internal class BubbleSurfaceView(
     }
 
     private fun updateDrag(distanceX: Float, distanceY: Float) {
-        params.x = Math.round(
-            clamp(
-                downWindowX + distanceX,
-                -viewSize / 2f,
-                screenWidth - viewSize / 2f,
-            ),
-        )
-        params.y = Math.round(
-            clamp(downWindowY + distanceY, safeTop.toFloat(), safeBottom.toFloat()),
-        )
+        params.x = BubbleSurfaceGeometry.dragX(downWindowX, distanceX, viewSize, screenWidth)
+        params.y = BubbleSurfaceGeometry.dragY(downWindowY, distanceY, safeTop, safeBottom)
         try {
             windowManager!!.updateViewLayout(this, params)
         } catch (ignored: Throwable) {
@@ -1316,18 +1299,10 @@ internal class BubbleSurfaceView(
         if (rawX != null && rawY != null) {
             val distanceX = rawX - downRawX
             val distanceY = rawY - downRawY
-            val vertical = Math.abs(distanceY) > Math.abs(distanceX) * 1.25f
-            val flick =
-                elapsed <= FLICK_MAX_MS &&
-                    Math.abs(distanceY) > dp(FLICK_MIN_DP) &&
-                    vertical
-            // 快速拖动：速度快但距离不足 80dp 的情况此前会按普通拖动弹回。
-            // 此处补充速度判据（仍要求明显向下且有一定行程），快速甩动即收起。
-            val quickDown =
-                distanceY > dp(QUICK_DISMISS_MIN_DP) &&
-                    Math.abs(distanceY) > Math.abs(distanceX) * QUICK_DISMISS_VERTICAL_RATIO &&
-                    lastVelocityY >= dp(QUICK_DISMISS_MIN_VELOCITY).toFloat()
-            if (flick || quickDown) {
+            if (BubbleSurfaceGestureRules.isReleaseSwipe(
+                    elapsed, distanceX, distanceY, lastVelocityY, resources.displayMetrics.density,
+                )
+            ) {
                 params.x = downWindowX
                 params.y = downWindowY
                 updateWindowLayout()
@@ -1335,35 +1310,36 @@ internal class BubbleSurfaceView(
                 return
             }
         }
-        params.y = Math.round(
-            clamp(params.y.toFloat(), safeTop.toFloat(), safeBottom.toFloat()),
-        )
-        if (params.y >= safeBottom - dp(52f)) {
-            dismissToBottom()
-            return
-        }
+        params.y = BubbleSurfaceGeometry.clampToInt(params.y, safeTop, safeBottom)
         val centerX = params.x + viewSize / 2f
         val snapDistance = dp(BubbleGeometry.DOCK_SNAP_DP).toFloat()
         val releaseEdge =
             BubbleGeometry.releaseDockEdge(centerX, screenWidth, snapDistance)
-        // 关掉吸附（即时建议的「建议不贴边」）时，靠边松手也要留在浮动位置：
-                // 直接走下面那段收尾（夹到可见范围 + 记落点），不能交给 animateToDock——
-        // 它会在内部提前返回，位置既未夹紧，也未通知协调器。
-        if (releaseEdge != null && dockingAllowed) {
-            animateToDock(releaseEdge)
-        } else {
-            stopDockBreathing()
-            dockState = dockState.float()
-            restoreVisibleAlpha()
-            params.x = Math.round(
-                clamp(params.x.toFloat(), visibleLeft.toFloat(), visibleRight.toFloat()),
+        when (val landing = BubbleSurfaceGeometry.dragLanding(
+                params.y, releaseEdge, dockingAllowed,
+                BubbleSurfaceGeometry.bottomDismissLimit(safeBottom, resources.displayMetrics.density),
             )
-            updateWindowLayout()
-            notifyPositionChanged()
+        ) {
+            BubbleSurfaceDragLanding.DismissToBottom -> {
+                dismissToBottom()
+                return
+            }
+            is BubbleSurfaceDragLanding.Dock -> animateToDock(landing.edge)
+            BubbleSurfaceDragLanding.StayFloating -> {
+                // 关闭吸附（即时建议的「建议不贴边」）时，靠边松手也留在浮动位置并走浮动收尾
+                // （夹到可见范围并记录落点）：交给 animateToDock 会在其内部提前返回，
+                // 位置既未夹紧，也未通知协调器。
+                stopDockBreathing()
+                dockState = dockState.float()
+                restoreVisibleAlpha()
+                params.x = BubbleSurfaceGeometry.clampToInt(params.x, visibleLeft, visibleRight)
+                updateWindowLayout()
+                notifyPositionChanged()
+            }
         }
         animate().cancel()
         animate()
-            .alpha(if (dockedEdge == 0) 1f else 0.5f)
+            .alpha(BubbleSurfaceCurves.restingAlpha(dockedEdge != 0))
             .scaleX(1f)
             .scaleY(1f)
             .setDuration(220L)
@@ -1373,7 +1349,7 @@ internal class BubbleSurfaceView(
             if (!landingSuppressed) {
                 startBreathingAnimation()
             }
-            if (!timeoutSuspended && timeoutSeconds > 0) {
+            if (BubbleSurfacePermits.hasPendingTimeout(timeoutSuspended, timeoutSeconds)) {
                 mainHandler.postDelayed(timeoutAction, timeoutSeconds * 1000L)
             }
         }
@@ -1416,13 +1392,11 @@ internal class BubbleSurfaceView(
     }
 
     private fun dispatchSwipe(distanceX: Float, distanceY: Float): Boolean {
-        val threshold = dp(38f).toFloat()
-        if (Math.abs(distanceX) < threshold && Math.abs(distanceY) < threshold) return false
-        if (Math.abs(distanceX) > Math.abs(distanceY)) {
-            if (dockingAllowed) animateToDock(if (distanceX < 0f) -1 else 1)
-            return true
+        when (val swipe = BubbleSurfaceGestureRules.swipeOf(distanceX, distanceY, resources.displayMetrics.density)) {
+            null -> return false
+            is BubbleSurfaceSwipe.ToEdge -> if (dockingAllowed) animateToDock(swipe.edge)
+            is BubbleSurfaceSwipe.Vertical -> swipeListener?.onSwipe(swipe.up)
         }
-        swipeListener?.onSwipe(distanceY < 0f)
         return true
     }
 
@@ -1460,11 +1434,8 @@ internal class BubbleSurfaceView(
         dockState = dockState.withEdge(0)
         stopDockBreathing()
         alpha = 1f
-        params.x = Math.round(
-            clamp(
-                params.x.toFloat(), 0f,
-                Math.max(0, screenWidth - viewSize).toFloat(),
-            ),
+        params.x = BubbleSurfaceGeometry.clampToInt(
+            params.x, 0, Math.max(0, screenWidth - viewSize),
         )
         if (!attached || dismissing) return
         try {
@@ -1485,10 +1456,8 @@ internal class BubbleSurfaceView(
         stopDockBreathing()
         dockAnimator?.cancel()
         dockAnimator = null
-        val targetX =
-            Math.round(clamp(floatingX.toFloat(), visibleLeft.toFloat(), visibleRight.toFloat()))
-        val targetY =
-            Math.round(clamp(floatingY.toFloat(), safeTop.toFloat(), safeBottom.toFloat()))
+        val targetX = BubbleSurfaceGeometry.clampToInt(floatingX, visibleLeft, visibleRight)
+        val targetY = BubbleSurfaceGeometry.clampToInt(floatingY, safeTop, safeBottom)
         val startX = params.x
         val startY = params.y
         val animator = ValueAnimator.ofFloat(0f, 1f)
@@ -1496,8 +1465,8 @@ internal class BubbleSurfaceView(
         animator.interpolator = DecelerateInterpolator()
         animator.addUpdateListener { a ->
             val progress = a.animatedValue as Float
-            params.x = Math.round(lerp(startX.toFloat(), targetX.toFloat(), progress))
-            params.y = Math.round(lerp(startY.toFloat(), targetY.toFloat(), progress))
+            params.x = Math.round(BubbleSurfaceCurves.lerp(startX.toFloat(), targetX.toFloat(), progress))
+            params.y = Math.round(BubbleSurfaceCurves.lerp(startY.toFloat(), targetY.toFloat(), progress))
             updateWindowLayout()
         }
         animator.addListener(object : AnimatorListenerAdapter() {
@@ -1558,7 +1527,7 @@ internal class BubbleSurfaceView(
             }
         })
         animate().cancel()
-        animate().alpha(0.5f).scaleX(1f).scaleY(1f).setDuration(180L).start()
+        animate().alpha(BubbleSurfaceCurves.DOCKED_ALPHA).scaleX(1f).scaleY(1f).setDuration(180L).start()
         dockAnimator = animator
         animator.start()
     }
@@ -1572,7 +1541,11 @@ internal class BubbleSurfaceView(
 
     private fun startDockBreathing() {
         stopBreathingAnimation()
-        if (!attached || dockedEdge == 0 || dismissing || landingSuppressed) return
+        if (!BubbleSurfacePermits.isMotionAllowed(attached, dismissing, landingSuppressed) ||
+            dockedEdge == 0
+        ) {
+            return
+        }
         if (dockBreathAnimator != null) return
         val animator = ValueAnimator.ofFloat(0f, 1f)
         animator.duration = 2600L
@@ -1582,12 +1555,10 @@ internal class BubbleSurfaceView(
         animator.addUpdateListener { animation ->
             if (!attached || dockedEdge == 0 || dismissing) return@addUpdateListener
             val progress = animation.animatedValue as Float
-            val wave = Math.sin(progress * Math.PI).toFloat()
-            val baseAlpha = if (timeoutDimmed) 0.35f else 0.5f
-            alpha = baseAlpha - wave * 0.15f
-            val scale = 1f - wave * 0.055f
-            scaleX = scale
-            scaleY = scale + wave * 0.018f
+            val frame = BubbleSurfaceCurves.dockBreathFrame(progress, timeoutDimmed)
+            alpha = frame.alpha
+            scaleX = frame.scaleX
+            scaleY = frame.scaleY
         }
         dockBreathAnimator = animator
         animator.start()
@@ -1599,7 +1570,9 @@ internal class BubbleSurfaceView(
         if (!dismissing) {
             scaleX = 1f
             scaleY = 1f
-            if (dockedEdge == 0) alpha = if (timeoutDimmed) 0.35f else 1f
+            if (dockedEdge == 0) {
+                alpha = if (timeoutDimmed) BubbleSurfaceCurves.TIMEOUT_DIM_ALPHA else BubbleSurfaceCurves.FLOATING_ALPHA
+            }
         }
     }
 
@@ -1616,8 +1589,11 @@ internal class BubbleSurfaceView(
             val bounds = metrics.bounds
             val windowInsets = metrics.windowInsets
             val ime = windowInsets.getInsets(WindowInsets.Type.ime())
-            val visible = windowInsets.isVisible(WindowInsets.Type.ime()) &&
-                ime.bottom > dp(48f)
+            val visible = BubbleSurfaceGeometry.isImeVisible(
+                windowInsets.isVisible(WindowInsets.Type.ime()),
+                ime.bottom,
+                resources.displayMetrics.density,
+            )
             var targetY = params.y
             if (visible) {
                 if (!imeAvoiding) {
@@ -1625,8 +1601,9 @@ internal class BubbleSurfaceView(
                     imeRestoreY = params.y
                 }
                 val imeTop = bounds.bottom - ime.bottom
-                targetY = Math.min(imeRestoreY, imeTop - viewSize - dp(12f))
-                targetY = Math.max(safeTop, targetY)
+                targetY = BubbleSurfaceGeometry.imeAvoidY(
+                    imeRestoreY, imeTop, viewSize, safeTop, resources.displayMetrics.density,
+                )
             } else if (imeAvoiding) {
                 targetY = imeRestoreY
             }
@@ -1639,9 +1616,7 @@ internal class BubbleSurfaceView(
     }
 
     private fun animateImeTo(targetY: Int, restoring: Boolean) {
-        val target = Math.round(
-            clamp(targetY.toFloat(), safeTop.toFloat(), safeBottom.toFloat()),
-        )
+        val target = BubbleSurfaceGeometry.clampToInt(targetY, safeTop, safeBottom)
         val running = imeAnimator
         if (running != null && running.isRunning && imeTargetY == target) return
         if (params.y == target) {
@@ -1680,16 +1655,15 @@ internal class BubbleSurfaceView(
     }
 
     private fun notifyPositionChanged() {
-        val rangeX = Math.max(1f, (visibleRight - visibleLeft).toFloat())
-        val rangeY = Math.max(1f, (safeBottom - safeTop).toFloat())
-        val clampedX = clamp(params.x.toFloat(), visibleLeft.toFloat(), visibleRight.toFloat())
-        val x = Math.round((clampedX - visibleLeft) / rangeX * 100f)
-        val y = Math.round((params.y - safeTop) / rangeY * 100f)
+        val percent = BubbleSurfaceGeometry.positionPercent(
+            params.x, params.y,
+            BubbleSurfaceWindowRange(visibleLeft, visibleRight, safeTop, safeBottom),
+        )
         if (dockedEdge == 0) {
             floatingX = params.x
             floatingY = params.y
         }
-        positionListener?.onPositionChanged(landscape, x, y, dockedEdge)
+        positionListener?.onPositionChanged(landscape, percent.x, percent.y, dockedEdge)
     }
 
 
@@ -1697,8 +1671,9 @@ internal class BubbleSurfaceView(
     private fun isCoreTouch(event: MotionEvent): Boolean {
         val dx = event.x - width / 2f
         val dy = event.y - height / 2f
-        val touchRadius = dp(BubbleGeometry.CORE_RADIUS_DP) * bubbleScale + dp(8f)
-        return dx * dx + dy * dy <= touchRadius * touchRadius
+        val touchRadius = dp(BubbleGeometry.CORE_RADIUS_DP) * bubbleScale +
+            dp(BubbleGeometry.TOUCH_SLOP_DP)
+        return BubbleSurfaceGestureRules.isInsideTouchRadius(dx, dy, touchRadius)
     }
 
     private fun resolvePosition(config: BubbleVisualConfig) {
@@ -1706,12 +1681,14 @@ internal class BubbleSurfaceView(
 
         landscape = resources.configuration.orientation ==
             Configuration.ORIENTATION_LANDSCAPE
-        val horizontalRange = Math.max(0, visibleRight - visibleLeft)
-        val verticalRange = Math.max(0, safeBottom - safeTop)
-        params.x = visibleLeft +
-            Math.round(horizontalRange * config.positionX(landscape) / 100f)
-        params.y = safeTop +
-            Math.round(verticalRange * config.positionY(landscape) / 100f)
+        val horizontalRange = BubbleSurfaceGeometry.rangeLength(visibleLeft, visibleRight)
+        val verticalRange = BubbleSurfaceGeometry.rangeLength(safeTop, safeBottom)
+        params.x = BubbleSurfaceGeometry.percentOrigin(
+            visibleLeft, horizontalRange, config.positionX(landscape),
+        )
+        params.y = BubbleSurfaceGeometry.percentOrigin(
+            safeTop, verticalRange, config.positionY(landscape),
+        )
         dockState = dockState.shown(config.dockEdge(landscape))
         if (dockedEdge != 0) {
             params.x = BubbleGeometry.dockWindowX(dockedEdge, viewSize, screenWidth)
@@ -1720,28 +1697,6 @@ internal class BubbleSurfaceView(
             floatingX = params.x
             floatingY = params.y
         }
-    }
-
-    private fun clamp(value: Float, min: Float, max: Float): Float =
-        Math.max(min, Math.min(max, value))
-
-    private fun lerp(start: Float, end: Float, progress: Float): Float =
-        start + (end - start) * progress
-
-    private fun smooth(progress: Float): Float {
-        val value = clamp(progress, 0f, 1f)
-        return value * value * (3f - 2f * value)
-    }
-
-    private fun backIn(value: Float): Float {
-        val tension = 1.35f
-        return value * value * ((tension + 1f) * value - tension)
-    }
-
-    private fun backOut(value: Float): Float {
-        val tension = 1.55f
-        val shifted = value - 1f
-        return 1f + shifted * shifted * ((tension + 1f) * shifted + tension)
     }
 
     internal fun interface PositionListener {
@@ -1759,19 +1714,5 @@ internal class BubbleSurfaceView(
     private companion object {
         /** 落地回弹/循环呼吸位移开关；关闭后气泡只在原地淡入。 */
         const val LANDING_BOUNCE_ENABLED = true
-        /** 长按后转为「展开队列」的上滑位移。 */
-        private const val EXPAND_SWIPE_DP = 22f
-
-        /** 快速甩动判定：从按下到抬手的最大时长（毫秒）。 */
-        private const val FLICK_MAX_MS = 220L
-
-        /** 快速甩动判定：纵向位移至少这么多 dp 才算甩动，而不是拖动。 */
-        private const val FLICK_MIN_DP = 80f
-
-        /** 快速下甩收起：最短下滑行程与最低纵向速度（dp/秒），两者同时满足才收起。 */
-        private const val QUICK_DISMISS_MIN_DP = 40f
-        private const val QUICK_DISMISS_MIN_VELOCITY = 450f
-        /** 下甩方向的宽容量：相比刻意的上甩/横甩更宽松，避免斜向甩动不生效。 */
-        private const val QUICK_DISMISS_VERTICAL_RATIO = 1.15f
     }
 }
