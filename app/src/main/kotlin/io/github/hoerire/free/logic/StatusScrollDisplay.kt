@@ -42,13 +42,13 @@ internal object StatusScrollDisplay {
     /**
      * 起滚时刻滚动却没能开始（可视宽度在淡入期间变了）时是否需要补一次短消息停留。
      *
-     * 不补的话这一条会一直驻留状态栏。
+     * 不补时这一条会一直驻留状态栏。
      */
     fun needsShortDwellAfterStart(scrollActive: Boolean, hasText: Boolean): Boolean =
         !scrollActive && hasText
 
     /**
-     * 滚动条没在显示时，被隐藏的时钟与通知图标组是否应当立即恢复。
+     * 滚动通知没在显示时，被隐藏的时钟与通知图标组是否应当立即恢复。
      *
      * 不恢复就是「状态栏空白」。面板暂停期间例外：收起时统一恢复。
      */

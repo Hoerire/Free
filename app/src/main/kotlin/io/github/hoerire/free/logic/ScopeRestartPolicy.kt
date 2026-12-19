@@ -25,7 +25,7 @@ internal data class ScopeRestartReadiness(
  * - 门禁**不要求 system_server 已加载当前版本**（模块更新后它通常还是旧版，
  *   此时正是需要重启各作用域的场景）；只要求 LSPosed 服务可用、模块未停用且作用域列表非空。
  * - 系统框架（system_server）硬排除。
- * - 系统桌面（HOME/Launcher）也是重启目标（日志实测重启 SystemUI 不会自动重启桌面）；
+ * - 系统桌面（HOME/Launcher）也是重启目标（日志显示重启 SystemUI 不会自动重启桌面）；
  *   旧版桌面没有新 hook 时需要辅助进程强制重启并重新拉起，所以单独提供桌面识别供兜底流程使用。
  */
 internal object ScopeRestartPolicy {
@@ -77,7 +77,7 @@ internal object ScopeRestartPolicy {
      * 计算本次真正要重启的作用域包：
      * - 已知在运行的作用域（runningScopes 非空时只取运行中的）；
      * - 系统桌面（HOME/Launcher）无论是否出现在 LSPosed 的运行目标快照里都必须纳入：
-     *   旧版桌面进程可能早于模块/框架服务启动，runningTargets 里没有它（实测日志中桌面
+     *   旧版桌面进程可能早于模块/框架服务启动，runningTargets 里没有它（日志显示桌面
      *   没有收到任何请求、也没走辅助重启），而桌面正是更新后最需要重启的目标；它的
      *   辅助重启路径自带结束旧进程与拉起新进程能力，不依赖运行快照。
      * 运行列表拿不到（为空）时退回全部可重启作用域。

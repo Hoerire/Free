@@ -8,7 +8,7 @@ import kotlin.math.abs
  * 输入一律是已经换算好的像素值（dp 由视图层换算），这里不做单位换算，可在 JVM 单测中直接验证。
  */
 internal object StatusScrollGeometry {
-    /** 滚动条的最小行高（dp）。 */
+    /** 滚动通知的最小行高（dp）。 */
     const val MIN_ROW_HEIGHT_DP = 18f
 
     /** 宿主宽度变化超过该值（dp）才视为旋转或分辨率变化。 */
@@ -17,10 +17,10 @@ internal object StatusScrollGeometry {
     /** 宿主高度变化超过该值（dp）才视为旋转或分辨率变化。 */
     const val HOST_HEIGHT_CHANGE_DP = 8f
 
-    /** 时钟字号同步到滚动条的下限（dp）。 */
+    /** 时钟字号同步到滚动通知的下限（dp）。 */
     const val MIN_CLOCK_TEXT_SIZE_DP = 9f
 
-    /** 时钟字号同步到滚动条的上限（dp）。 */
+    /** 时钟字号同步到滚动通知的上限（dp）。 */
     const val MAX_CLOCK_TEXT_SIZE_DP = 12f
 
     /** 时钟被采样时的最小透明度：只采信完全可见的时钟。 */
@@ -29,7 +29,7 @@ internal object StatusScrollGeometry {
     /** 邻居被判为可见的最小透明度。 */
     const val PEER_MIN_ALPHA = 0.01f
 
-    /** 应用图标在滚动条里的圆角比例（相对图标边长，接近自适应图标的 22%）。 */
+    /** 应用图标在滚动通知里的圆角比例（相对图标边长，接近自适应图标的 22%）。 */
     const val ICON_CORNER_RATIO = 0.22f
 
     /** 已采到时钟高度时的行高：与时钟同高，不低于 [minRow]、不超过状态栏高度。 */
@@ -53,7 +53,7 @@ internal object StatusScrollGeometry {
     }
 
     /**
-     * 滚动条这一行的纵向落点：与时钟中心对齐（top + height/2 == clockTop + clockHeight/2），
+     * 滚动通知这一行的纵向落点：与时钟中心对齐（top + height/2 == clockTop + clockHeight/2），
      * 而不是和宿主容器中心对齐。
      *
      * 时钟几何不可用或对齐后越出宿主时，在宿主内居中并下移 [centerBias]；
@@ -75,9 +75,9 @@ internal object StatusScrollGeometry {
     }
 
     /**
-     * 宿主宽高的变化是否达到重开滚动条的阈值。
+     * 宿主宽高的变化是否达到重开滚动通知的阈值。
      *
-     * 阈值之内的抖动不重开：每次重开都要收起再显示，频繁触发会让滚动条闪烁。
+     * 阈值之内的抖动不重开：每次重开都要收起再显示，频繁触发会让滚动通知闪烁。
      */
     fun hostGeometryChanged(
         width: Int,
@@ -104,7 +104,7 @@ internal object StatusScrollGeometry {
     fun isPeerVisible(visible: Boolean, alpha: Float): Boolean =
         visible && alpha > PEER_MIN_ALPHA
 
-    /** 时钟字号同步到滚动条时夹在 [minSize] 与 [maxSize] 之间。 */
+    /** 时钟字号同步到滚动通知时夹在 [minSize] 与 [maxSize] 之间。 */
     fun clampTextSize(size: Float, minSize: Float, maxSize: Float): Float =
         Math.max(minSize, Math.min(maxSize, size))
 

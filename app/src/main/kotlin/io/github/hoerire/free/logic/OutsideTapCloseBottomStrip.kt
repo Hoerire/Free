@@ -11,7 +11,7 @@ private const val STRIP_SIDE_MARGIN_PERCENT = 15
 private const val TAP_HOLD_LIMIT_MS = 400L
 private const val TAP_DRIFT_LIMIT_DP = 8f
 
-/** 向上位移超过 4dp 即判为上滑（变迷你窗），不再当点击处理。 */
+/** 向上位移超过 4dp 即判为上滑（变迷你窗），不当作点击处理。 */
 private const val TAP_UPWARD_GUARD_DP = 4f
 
 /**

@@ -50,7 +50,7 @@ internal fun FreeText(
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Clip,
 ) {
-    // 逐项 merge：调用方传入的项覆盖默认样式，未传入的保持默认，语义与原先的 Text 一致。
+    // 逐项 merge：调用方传入的项覆盖默认样式，未传入的保持默认，语义与 `Text` 一致。
     val merged =
         style.merge(
             TextStyle(
