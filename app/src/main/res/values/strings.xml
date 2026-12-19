@@ -111,6 +111,7 @@
     <string name="entry_on">开</string>
     <string name="gesture_enhance_summary">返回手势 %1$s</string>
     <string name="gesture_enhance_summary_desktop_back">返回手势 %1$s（桌面支持）</string>
+    <string name="gesture_enhance_entry_summary">%1$s · 桌面手势 %2$s</string>
     <string name="float_group_title">贴边浮标</string>
     <string name="float_entry_summary">自动贴边 · 贴边挂机 · 贴边白条 · 贴边数量</string>
     <string name="entry_off">关</string>

@@ -98,19 +98,37 @@ internal fun StatusIconOption.titleRes(): Int =
         StatusIconOption.Location -> R.string.hidden_icon_location
     }
 
-/** 手势相关入口摘要：报返回手势的开、关状态，桌面支持生效时在文案中标出；二级页的说明不在此重复。 */
+/**
+ * 手势相关入口摘要：返回手势与桌面手势的开、关状态依次列出，桌面支持生效时在返回手势后标出；
+ * 二级页的说明不在此重复。
+ *
+ * 桌面手势只跟模块总开关走，不受返回手势的版本门禁约束，所以返回手势「版本不支持」时
+ * 仍报出它的状态；此时只显示「版本不支持」会让入口显得整页不可用。
+ *
+ * @param predictiveBackUnsupported 返回手势在当前系统版本上不可用。
+ */
 @Composable
-internal fun gestureEnhanceSummary(state: FrameworkConnectionState): String {
+internal fun gestureEnhanceSummary(
+    state: FrameworkConnectionState,
+    predictiveBackUnsupported: Boolean,
+): String {
+    val backState = entryState(state.settings.predictiveBackSwipeActive)
     val back =
-        if (state.settings.predictiveBackSwipeActive) {
-            stringResource(R.string.entry_on)
-        } else {
-            stringResource(R.string.entry_off)
+        when {
+            predictiveBackUnsupported -> stringResource(R.string.version_unsupported_title)
+            state.settings.predictiveBackDesktopEffective ->
+                stringResource(R.string.gesture_enhance_summary_desktop_back, backState)
+            else -> stringResource(R.string.gesture_enhance_summary, backState)
         }
-    return if (state.settings.predictiveBackDesktopEffective) {
-        stringResource(R.string.gesture_enhance_summary_desktop_back, back)
-    } else {
-        stringResource(R.string.gesture_enhance_summary, back)
-    }
+    return stringResource(
+        R.string.gesture_enhance_entry_summary,
+        back,
+        entryState(state.settings.desktopSwipePanelEffective),
+    )
 }
+
+/** 入口摘要里的开关状态文案：「开」或「关」。 */
+@Composable
+private fun entryState(active: Boolean): String =
+    stringResource(if (active) R.string.entry_on else R.string.entry_off)
 

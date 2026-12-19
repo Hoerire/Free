@@ -117,7 +117,7 @@ internal fun FreeNavHost(
     onZoomExcludedChange: (BubbleSettingsTransform) -> Unit,
     onPanelHiddenChange: (BubbleSettingsTransform) -> Unit,
     onPanelDataSourceChange: (PanelDataSource) -> Unit,
-    // 桌面手势（系统相关 → 更多面板）：桌面上下滑打开「更多」面板。
+    // 桌面手势（系统相关 → 手势相关）：桌面上下滑打开「更多」面板。
     onDesktopSwipePanelChange: (Boolean) -> Unit,
     onRadialInteractionEnabledChange: (Boolean) -> Unit,
     onZoomInteractionEnabledChange: (Boolean) -> Unit,

@@ -12,10 +12,9 @@ import io.github.hoerire.free.ui.component.FreeIcons
 import io.github.hoerire.free.ui.component.ListChoicePreference
 import io.github.hoerire.free.ui.component.PreferenceIcon
 import io.github.hoerire.free.ui.component.SettingsGroup
-import io.github.hoerire.free.ui.component.SwitchPreference
 
 /**
- * 更多面板二级页：桌面手势、面板过滤、数据来源同处一张卡片。
+ * 更多面板二级页：面板过滤、数据来源同处一张卡片。
  *
  * 可用性门禁取自扩展接收者 [SystemEnhanceGates]。
  */
@@ -25,7 +24,6 @@ internal fun SystemEnhanceGates.SystemEnhanceMorePanelPage(
     goBack: () -> Unit,
     onNavigateToPanelHidden: () -> Unit,
     onPanelDataSourceChange: (PanelDataSource) -> Unit,
-    onDesktopSwipePanelChange: (Boolean) -> Unit,
 ) {
     SettingsPage(
         title = stringResource(R.string.more_panel_title),
@@ -33,16 +31,6 @@ internal fun SystemEnhanceGates.SystemEnhanceMorePanelPage(
     ) {
         item(key = "morePanel") {
             SettingsGroup(modifier = Modifier.fillMaxWidth()) {
-                // 桌面手势：桌面下快速上滑再折返下滑打开更多面板。
-                // 只跟模块总开关走，不受底角手势、返回手势开关影响。
-                SwitchPreference(
-                    checked = state.settings.desktopSwipePanel,
-                    onCheckedChange = onDesktopSwipePanelChange,
-                    title = stringResource(R.string.desktop_swipe_title),
-                    summary = stringResource(R.string.desktop_swipe_summary),
-                    enabled = enabled,
-                    startAction = { PreferenceIcon(FreeIcons.SwipeDown, enabled) },
-                )
                 // 面板过滤：配置不出现在更多面板里的应用。
                 ArrowPreference(
                     title = stringResource(R.string.panel_hidden_title),
