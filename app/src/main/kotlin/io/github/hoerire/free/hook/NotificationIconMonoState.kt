@@ -71,7 +71,7 @@ internal class NotificationIconMonoState {
     val lastColors: MutableMap<ImageView, Int> =
         Collections.synchronizedMap(WeakHashMap<ImageView, Int>())
 
-    /** view → 命中时的根视图；根视图变化（如被挪进通知架 / 面板）后缓存自动失效。 */
+    /** view → 命中时的根视图；根视图变化（如被挪进通知中心 / 展开面板）后缓存自动失效。 */
     val notificationIcons: MutableMap<ImageView, View> =
         Collections.synchronizedMap(WeakHashMap<ImageView, View>())
 

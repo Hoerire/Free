@@ -81,7 +81,7 @@ internal class NotificationIconMonoHook(
         runCatching { hooks.hookNotificationBind(viewClass) }.onFailure {
             ModuleLog.warn("MONO_ICON_BIND_HOOK_FAILED", it)
         }
-        // 息屏显示（AOD）：AOD 内容挂在 NotificationShade 窗口里，既有判据都认不出来；
+        // 息屏显示（AOD）：AOD 内容挂在 NotificationShade 窗口里，视图作用域的判据都不命中；
         // 展示时定位图标行（VariUIEngine 的自定义 View）并挂钩。
         runCatching { aod.hookTreeProbe(classLoader) }.onFailure {
             ModuleLog.warn("MONO_ICON_AOD_TREE_HOOK_FAILED", it)

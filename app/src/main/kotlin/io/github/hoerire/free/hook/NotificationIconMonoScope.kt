@@ -49,9 +49,9 @@ internal class NotificationIconMonoScope(private val state: NotificationIconMono
      * 视图是否是单色化要处理的通知图标。
      *
      * 判定规则在 [NotificationIconScope]：主状态栏只认 StatusBarWindowView 根下、不在
-     * 通知中心 / 控制中心 / 锁屏面板父链里的通知图标；锁屏 / 息屏显示只认钥匙屏根下的
+     * 通知中心 / 控制中心 / 锁屏面板父链里的通知图标；锁屏 / 息屏显示只认锁屏根下的
      * 通知区或 StatusBarIconView 系视图。命中后按根视图缓存：根视图变了（例如视图被挪进
-     * 通知架 / 展开面板）就重新判定，缓存不能放行过期的结果。
+     * 通知中心 / 展开面板）就重新判定，缓存不能放行过期的结果。
      */
     fun isNotificationIcon(view: ImageView): Boolean {
         val root = view.rootView

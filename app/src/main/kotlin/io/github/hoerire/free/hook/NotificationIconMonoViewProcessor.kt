@@ -65,7 +65,7 @@ internal class NotificationIconMonoViewProcessor(
     }
 
     /** 重新处理当前记住的全部图标：onView 会按各自开关（状态栏 / 锁屏）自行筛选。 */
-    fun refreshIcons() {
+    private fun refreshIcons() {
         val views = ArrayList<ImageView>(state.lastColors.size + state.candidateIcons.size)
         // 同步包装的集合迭代期间可能被钩子线程写入，须持锁取快照。
         synchronized(state.lastColors) { views.addAll(state.lastColors.keys) }
@@ -74,7 +74,7 @@ internal class NotificationIconMonoViewProcessor(
     }
 
     /** 只恢复指定开关名下的替换，保留另一项设置的已替换图标。 */
-    fun restoreReplacements(keyguard: Boolean) {
+    private fun restoreReplacements(keyguard: Boolean) {
         // 持锁取快照、锁外恢复（与 refreshIcons 同范式）：恢复触发的 setImageDrawable 钩子
         // 可能重入 onView 写回 replacements，而 WeakHashMap.put 会顺带清除 GC 陈旧项
         // （结构变更），边迭代边恢复会撞 CME 中断恢复。
@@ -89,7 +89,7 @@ internal class NotificationIconMonoViewProcessor(
             runCatching {
                 if (view.drawable === replacement.drawable) view.setImageDrawable(replacement.source)
             }
-            // 只删本次恢复的旧台账（值仍为同一实例才删）：重入 onView 若已写入新 Replacement
+            // 只删除本次恢复的那条台账（值仍为同一实例才删）：重入 onView 若已写入新 Replacement
             // （归属漂移且目标 scope 仍开启），保留新台账，避免视图显单色却无台账、
             // tint 抑制失效至下次 onView。显式持锁 check-and-remove：两参 remove 可能
             // 退化为 get→remove 各自加锁，间隙被其它线程 put 新台账会误删。
@@ -180,7 +180,7 @@ internal class NotificationIconMonoViewProcessor(
         val source = if (previous != null && current === previous.drawable) previous.source else current
         if (previous != null && current === previous.drawable && previous.color == color) {
             // 同色早退也要刷新锁屏归属：视图可能已跨根迁移（状态栏 ↔ 锁屏/息屏显示），
-            // 归属停留在旧根会让 restoreReplacements 按错误的开关恢复。
+            // 归属停留在迁移前的根会让 restoreReplacements 按错误的开关恢复。
             previous.keyguard = scope.isKeyguardIcon(view)
             return
         }
@@ -303,7 +303,7 @@ internal class NotificationIconMonoViewProcessor(
 
     /**
      * 主状态栏通知图标颜色兜底：个别图标只绑了图、还没收到 setDecorColor（或走的是
-     * 未挂钩的颜色入口）时，沿用最近一次主状态栏下发的图标色，保证仍能替换成单色。
+     * 未挂钩的颜色入口）时，使用最近一次主状态栏下发的图标色，保证仍能替换成单色。
      * 锁屏 / 息屏显示保持「只认自身字段 / 纯白」的语义，不借用状态栏颜色。
      */
     private fun mainStatusBarFallbackColor(view: View): Int? {

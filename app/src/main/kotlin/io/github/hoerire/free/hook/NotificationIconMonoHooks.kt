@@ -16,7 +16,7 @@ import java.lang.reflect.Method
  *
  * 挂钩分组：
  * - StatusBarIconView.setDecorColor：状态栏图标色的来源，触发对应视图重新处理；
- * - ImageView 的 setColorFilter / setImageTintList：已替换的图标不再接收系统的滤镜与 tint；
+ * - ImageView 的 setColorFilter / setImageTintList：已替换的图标不接收系统的滤镜与 tint；
  * - ImageView 的 setImageDrawable / setImageResource：设图后触发处理；
  * - StatusBarIconView.setNotification：捕获通知对象并延迟补刷；
  * - StatusBarIconView 的 setIconColor / setStaticDrawableColor：息屏显示的图标色来源。

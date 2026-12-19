@@ -25,7 +25,7 @@ import io.github.libxposed.api.XposedModule
  *      原样保留白底 / 脸部 / 黑发 / 灰围巾与透明背景，不上 tint）；资源不可用时回退头像细节
  *      单色（doubaoDetailMask）再走通用链路；
  *    - 王者荣耀 com.tencent.tmgp.sgame / 穿越火线 com.tencent.tmgp.cf /
- *      和平精英 com.tencent.tmgp.pubgmhd（及旧包名 com.tencent.tmgp.pubgm）/
+ *      和平精英 com.tencent.tmgp.pubgmhd（及另一包名 com.tencent.tmgp.pubgm）/
  *      火影忍者 com.tencent.KiHan / QQ飞车 com.tencent.tmgp.speedmobile /
  *      使命召唤 com.tencent.tmgp.cod / 地下城与勇士 com.tencent.tmgp.dnf /
  *      金铲铲之战 com.tencent.jkchess / 英雄联盟手游 com.tencent.lolm：优先把内置的
