@@ -15,6 +15,8 @@ import io.github.hoerire.free.gesture.GesturePoint
 import io.github.hoerire.free.gesture.RadialLayout
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.logic.RadialBackdropCurve
+import io.github.hoerire.free.logic.RadialExitMode
+import io.github.hoerire.free.logic.RadialExitPolicy
 import io.github.hoerire.free.logic.RadialHitRules
 import io.github.hoerire.free.logic.RadialMorePlateScale
 import io.github.hoerire.free.logic.RadialSelectionTracker
@@ -146,7 +148,19 @@ internal class CornerRadialOverlayState(debug: (String) -> Unit) {
     /** 系统动画开关的缓存（组合里写入），供非组合上下文的收起判定读取。 */
     var exitAnimationsEnabled = true
 
+    /** 组合内容是否已经挂载：未挂载时退场动画与完成回调都不存在。 */
+    var contentComposed = false
+
     var disposed = false
+
+    /** 当前收起按内容与系统动画状态走哪条收场路径；判断见 [RadialExitPolicy]。 */
+    val exitMode: RadialExitMode
+        get() =
+            RadialExitPolicy.exitMode(
+                hasDrawableContent = metricsState.value != null,
+                contentComposed = contentComposed,
+                animationsEnabled = exitAnimationsEnabled,
+            )
 
     /**
      * 开始一次新的呼出：写入本次的设置与目录，并把会话状态逐项复位。
@@ -208,6 +222,7 @@ internal class CornerRadialOverlayState(debug: (String) -> Unit) {
         dismissing = false
         dismissNotified = false
         retracting.value = false
+        contentComposed = false
     }
 
     companion object {

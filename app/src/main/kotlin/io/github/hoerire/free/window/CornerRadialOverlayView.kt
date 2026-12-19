@@ -20,6 +20,7 @@ import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.config.RadialShimmer
 import io.github.hoerire.free.gesture.CornerSide
 import io.github.hoerire.free.log.ModuleLog
+import io.github.hoerire.free.logic.RadialExitMode
 import io.github.hoerire.free.logic.RadialHitRules
 import io.github.hoerire.free.logic.RadialReleaseTarget
 import io.github.hoerire.free.platform.coloros.AppCatalogSnapshot
@@ -182,8 +183,11 @@ internal class CornerRadialOverlayView(
      */
     fun retractAnimated() {
         if (state.disposed || state.retracting.value) return
-        if (!state.exitAnimationsEnabled) return
-        state.retracting.value = true
+        when (state.exitMode) {
+            RadialExitMode.Animated -> state.retracting.value = true
+            RadialExitMode.ImmediateNoContent -> debug("SYSTEM_OVERLAY_RETRACT_IMMEDIATE_NO_CONTENT")
+            RadialExitMode.ImmediateNoAnimation -> debug("SYSTEM_OVERLAY_RETRACT_IMMEDIATE_NO_ANIM")
+        }
     }
 
     fun updateGesture(x: Float, y: Float): Int? {
@@ -513,15 +517,21 @@ internal class CornerRadialOverlayView(
             if (!state.retracting.value) completeRadialExit()
             return
         }
-        if (state.exitAnimationsEnabled) {
-            // 取消：播一段原路缩回的动画，播完在组合层通知宿主移除窗口。
-            // 先让宿主把窗口级效果（背景模糊）挂到同一条时间线上。
-            listener.onBackdropExitStarted()
-            state.retracting.value = true
-            return
+        when (state.exitMode) {
+            RadialExitMode.Animated -> {
+                // 取消：播原路缩回动画，播完由组合层通知宿主移除；先让宿主挂上模糊淡出。
+                listener.onBackdropExitStarted()
+                state.retracting.value = true
+            }
+            RadialExitMode.ImmediateNoContent -> {
+                debug("SYSTEM_OVERLAY_DISMISS_IMMEDIATE_NO_CONTENT")
+                completeRadialExit()
+            }
+            RadialExitMode.ImmediateNoAnimation -> {
+                debug("SYSTEM_OVERLAY_DISMISS_IMMEDIATE_NO_ANIM")
+                completeRadialExit()
+            }
         }
-        // 系统关闭动画：直接收场（窗口由宿主在回调里立刻移除）。
-        completeRadialExit()
     }
 
     /** 执行抬手或点选得到的动作；保持挂起时停掉手势超时，并清掉入场放行之前扫过的选中格。 */

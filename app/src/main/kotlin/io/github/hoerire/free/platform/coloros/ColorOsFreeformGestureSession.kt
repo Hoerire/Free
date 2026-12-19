@@ -258,7 +258,11 @@ internal class ColorOsFreeformGestureSession(
                 "SYSTEM_GESTURE_ACTIVATE_INSTANT_" + pendingSide.name + "_" +
                     pilferActivateX.toInt() + "_" + pilferActivateY.toInt(),
             )
-            overlayHost.showOverlay(side = pendingSide, x = pilferActivateX, y = pilferActivateY)
+            val shown = overlayHost.showOverlay(side = pendingSide, x = pilferActivateX, y = pilferActivateY)
+            if (!shown) {
+                state.endPilferSession()
+                gestureEngine.cancel()
+            }
         } else {
             pilferActivateSide = null
         }
@@ -314,11 +318,17 @@ internal class ColorOsFreeformGestureSession(
                     trace("SYSTEM_GESTURE_ACTIVATE_IGNORED_PINNED")
                     gestureEngine.cancel()
                 } else {
-                    overlayHost.showOverlay(
-                        side = action.side,
-                        x = action.x,
-                        y = action.y,
-                    )
+                    val shown =
+                        overlayHost.showOverlay(
+                            side = action.side,
+                            x = action.x,
+                            y = action.y,
+                        )
+                    if (!shown) {
+                        // 空菜单跳过或浮层创建失败：结束本轮抢流会话，不留下等待浮层收场的状态。
+                        state.endPilferSession()
+                        gestureEngine.cancel()
+                    }
                 }
             }
             is GestureAction.Update -> {

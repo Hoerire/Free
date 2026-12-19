@@ -13,6 +13,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
@@ -104,6 +105,10 @@ internal fun CornerRadialOverlayContent(
             animationSpec = spring(dampingRatio = DOCK_DAMPING_RATIO, stiffness = DOCK_STIFFNESS),
             label = "dockY",
         )
+    DisposableEffect(Unit) {
+        state.contentComposed = true
+        onDispose { state.contentComposed = false }
+    }
     SideEffect { state.exitAnimationsEnabled = animationsEnabled }
     // 诊断（诊断模式）：入场动画是否可用。
     remember(animationsEnabled, motionScale) {

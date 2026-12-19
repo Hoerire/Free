@@ -16,6 +16,14 @@ internal object RadialSlots {
     fun isEmpty(slotCount: Int, backdropOnly: Boolean): Boolean = slotCount <= 0 && !backdropOnly
 
     /**
+     * 菜单浮层是否有可画的格子：没有时不得创建菜单窗口与全屏触摸层。
+     *
+     * 应用格为 0 且隐藏「更多」入口时为 0 格；此时若建窗，Compose 不组合内容、收场回调不会到来，
+     * 透明触摸层会拦住整机输入。0 格的背景层由 [isEmpty] 单独放行。
+     */
+    fun hasMenuSlot(appCount: Int, hideMore: Boolean): Boolean = count(appCount, hideMore) > 0
+
+    /**
      * 交给几何计算的格数：至少 1 格、至多 [MAX_RADIAL_SLOTS]。
      *
      * 空目录的 0 格会让 RadialIconGeometry.fit 的参数校验失败，超过上限则超出几何的支持范围。
