@@ -104,7 +104,7 @@ internal class CornerRadialOverlayState(debug: (String) -> Unit) {
     /** 浮层显示时刻：呼出手势的抬手会作为 tap 落到这里，必须忽略。 */
     var shownAtUptime = 0L
 
-    /** 「保持挂起」：松手未选中时保留浮层，并允许直接点选条目。 */
+    /** 「保持挂起」：松手后保留浮层等用户点选；入场放行之前松手时即使扫过格子也不提交。 */
     var keepOpen = false
 
     /** 隐藏「更多」入口：圆盘只保留应用格。 */

@@ -2,7 +2,10 @@ package io.github.hoerire.free.logic
 
 /** 抬手或点选之后浮层要执行的动作。 */
 internal sealed interface RadialReleaseTarget {
-    /** 保持挂起：松手时没有选中格，菜单留在屏幕上，只停掉手势超时。 */
+    /**
+     * 保持挂起：松手后菜单留在屏幕上等用户点选，只停掉手势超时。
+     * 入场放行之前松手时扫过的格子不算挑定，由执行方清掉选中格（判定见 [RadialHitRules.gestureReleaseTarget]）。
+     */
     data object KeepOpen : RadialReleaseTarget
 
     /** 没有选中任何一格：收起菜单。 */
@@ -43,6 +46,28 @@ internal object RadialHitRules {
             selection == null -> RadialReleaseTarget.Dismiss
             selection < appCount -> RadialReleaseTarget.Commit(selection)
             else -> RadialReleaseTarget.MorePanel
+        }
+
+    /**
+     * 抬手的处置：保持挂起时，入场放行之前的抬手一律保持挂起，不提交任何格子。
+     *
+     * 入场放行之前命中圈跟着还挤在底角的图标走，快速一划扫过的格子不是挑定的一格，但选中格跟踪仍会记下它；
+     * 此时照常提交，菜单还没展开完就会打开应用。保持挂起要让菜单留在屏幕上等用户点选，
+     * 所以这一段内的抬手只保留菜单，选中格由执行方清掉。
+     * 未保持挂起时入场状态不参与判断，结果与 [releaseTarget] 相同。
+     *
+     * @param entrySettled 入场动画是否已经放行提交；只在保持挂起时参与判断。
+     */
+    fun gestureReleaseTarget(
+        selection: Int?,
+        appCount: Int,
+        keepOpen: Boolean,
+        entrySettled: Boolean,
+    ): RadialReleaseTarget =
+        if (keepOpen && !entrySettled) {
+            RadialReleaseTarget.KeepOpen
+        } else {
+            releaseTarget(selection, appCount, keepOpen)
         }
 
     /** 抬手日志里的选中格名称；[label] 只在选中应用格时读取。 */
