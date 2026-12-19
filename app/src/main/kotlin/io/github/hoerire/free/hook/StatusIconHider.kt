@@ -792,7 +792,8 @@ internal class StatusIconHider(
      *
      * - 通知中心：`OplusPanelAnimationExImpl$PanelExpandedFraction` 构造时注册
      *   `PanelAnimationEx$ExpandedFractionChangeListener`，回调里拿 0..1；
-     * - 控制中心：`OplusSeparateNotificationAndQSExImpl.updateQSExpandFraction(F,F,F,Z)` 的参数 0；
+     * - 控制中心：`OplusSeparateNotificationAndQSExImpl.updateQSExpandFraction(F,F,Z)` 的参数 0
+     *   （ColorOS 17 为 3 参；ColorOS 15/16 为 4 参 F,F,F,Z，按方法名 + 首参 Float 兼容两种）；
      * - 两者取最大值，任一 >0 就视为「已下拉 → 显示」。
      */
     private fun hookOplusFraction(classLoader: ClassLoader) {
@@ -855,26 +856,29 @@ internal class StatusIconHider(
                 classLoader.loadClass(
                     "com.oplus.systemui.separate.OplusSeparateNotificationAndQSExImpl",
                 )
-            val method =
-                separateType.getMethod(
-                    "updateQSExpandFraction",
-                    Float::class.javaPrimitiveType,
-                    Float::class.javaPrimitiveType,
-                    Float::class.javaPrimitiveType,
-                    Boolean::class.javaPrimitiveType,
-                )
-            method.apply { isAccessible = true }
-            module
-                .hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .setId("free.hide_icons.fraction_controls")
-                .intercept { hookCall ->
-                    val proceeded = hookCall.proceed()
-                    (hookCall.args?.getOrNull(0) as? Float)?.let {
-                        updateFraction(SOURCE_CONTROLS, it)
+            // ColorOS 17 的方法签名是 (F,F,Z)，旧版是 (F,F,F,Z)。此前按固定 4 参 getMethod，
+            // 在 17 上直接 NoSuchMethodException：控制中心比例从未上报，展开控制中心时
+            // 主状态栏仍按收起态隐藏。改为按方法名 + 首参 Float 匹配全部重载。
+            val methods = findQsFractionMethods(separateType)
+            methods.forEach { method ->
+                method.apply { isAccessible = true }
+                module
+                    .hook(method)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId("free.hide_icons.fraction_controls")
+                    .intercept { hookCall ->
+                        val proceeded = hookCall.proceed()
+                        (hookCall.args?.getOrNull(0) as? Float)?.let {
+                            updateFraction(SOURCE_CONTROLS, it)
+                        }
+                        proceeded
                     }
-                    proceeded
-                }
+            }
+            if (methods.isEmpty()) {
+                ModuleLog.warn("HIDE_ICON_FRACTION_CONTROLS_MISSING", null)
+            } else {
+                ModuleLog.info("HIDE_ICON_FRACTION_CONTROLS_HOOKED_" + methods.size)
+            }
         }.onFailure { ModuleLog.warn("HIDE_ICON_FRACTION_CONTROLS_FAILED", it) }
 
         // 3) 锁屏下拉通知中心的过渡比例（只用于显示判断，锁屏本身已经强制显示）
@@ -1123,8 +1127,13 @@ internal class StatusIconHider(
                 runCatching { isTrackingMethod?.invoke(interactor) as? Boolean }.getOrNull()
             val collapsed =
                 runCatching { isFullyCollapsedMethod?.invoke(interactor) as? Boolean }.getOrNull()
-            if (tracking == true) return true
-            if (collapsed != null) return !collapsed
+            panelExpandedByInteractor(
+                tracking,
+                collapsed,
+                hasFraction,
+                shadeFraction,
+                SHADE_THRESHOLD,
+            )?.let { return it }
         }
         if (hasFraction) return shadeFraction > SHADE_THRESHOLD
         return shadeFraction > SHADE_THRESHOLD || shadeOpen
@@ -1139,14 +1148,22 @@ internal class StatusIconHider(
     private fun isShadeOpen(): Boolean {
         if (isKeyguardLocked()) return true
         // 面板交互对象最可信：手指拖动 / 展开都会反映在 isTracking / isFullyCollapsed 上。
+        // 但 ColorOS 17 的通知中心 / 控制中心是分离面板，交互对象只反映通知中心；
+        // 控制中心展开时 isFullyCollapsed 仍为 true，必须与 Oplus 比例取并集，
+        // 否则 collapsed 仍为 true，alpha/可见性隐藏不会恢复。
         val interactor = expansionInteractor
         if (interactor != null) {
             val tracking =
                 runCatching { isTrackingMethod?.invoke(interactor) as? Boolean }.getOrNull()
             val collapsed =
                 runCatching { isFullyCollapsedMethod?.invoke(interactor) as? Boolean }.getOrNull()
-            if (tracking == true) return true
-            if (collapsed != null) return !collapsed
+            panelExpandedByInteractor(
+                tracking,
+                collapsed,
+                hasFraction,
+                shadeFraction,
+                SHADE_THRESHOLD,
+            )?.let { return it }
         }
         // 没有交互对象时才退回 Oplus 的下拉比例（它可能停在 0，不能当唯一依据）。
         if (hasFraction) return shadeFraction > SHADE_THRESHOLD
@@ -2233,3 +2250,39 @@ internal class StatusIconHider(
 internal fun isBindableStatusIconWrapper(className: String): Boolean =
     className.contains("BindableStatusBarIconView") ||
         className.contains("ModernStatusBarWifiView")
+
+/**
+ * 从宿主类里找出控制中心下拉比例回调方法。
+ *
+ * ColorOS 17 为 `updateQSExpandFraction(float, float, boolean)`（3 参），
+ * ColorOS 15/16 为 `updateQSExpandFraction(float, float, float, boolean)`（4 参）；
+ * 按方法名 + 首参 Float 匹配全部重载，避免固定签名导致 17 上 NoSuchMethodException。
+ */
+internal fun findQsFractionMethods(type: Class<*>): List<java.lang.reflect.Method> =
+    type.declaredMethods.filter {
+        it.name == "updateQSExpandFraction" &&
+            it.parameterCount >= 1 &&
+            it.parameterTypes[0] == Float::class.javaPrimitiveType
+    }
+
+/**
+ * 合并面板交互对象与 Oplus 下拉比例对「已展开」的判定。
+ *
+ * 分离式面板下交互对象（PanelExpansionInteractor）可能只反映通知中心，
+ * 控制中心展开时 isFullyCollapsed 仍返回 true；此时只要 Oplus 比例大于阈值，
+ * 也应视为已展开（安全方向：宁可显示，不可永久隐藏）。返回 null 表示交互对象
+ * 未给出有效结论，调用方继续按比例兜底。
+ */
+internal fun panelExpandedByInteractor(
+    tracking: Boolean?,
+    fullyCollapsed: Boolean?,
+    hasFraction: Boolean,
+    fraction: Float,
+    threshold: Float,
+): Boolean? =
+    when {
+        tracking == true -> true
+        fullyCollapsed != null ->
+            !fullyCollapsed || (hasFraction && fraction > threshold)
+        else -> null
+    }
