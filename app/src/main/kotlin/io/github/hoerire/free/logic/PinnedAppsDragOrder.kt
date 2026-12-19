@@ -10,7 +10,7 @@ internal data class PinnedAppsDragMove(val order: List<PinnedTarget>, val offset
  *
  * 每越过一项，偏移回退一个行高：被拖动的行停留在它让出的位置附近，不会随手指一路漂移到列表之外。
  * 偏移超过半行才换位：换位后偏移落在正负半行之内，行不会在两行的交界处来回跳动。
- * 换位只改顺序的副本，行高不大于零时不换位（此时行高尚未测得），由调用方决定是否采纳结果。
+ * 调用方须在行高大于零时才调用：行高尚未测得时按偏移换位，会把被拖动的条目直接推到列表末端。
  */
 internal object PinnedAppsDragOrder {
     /**

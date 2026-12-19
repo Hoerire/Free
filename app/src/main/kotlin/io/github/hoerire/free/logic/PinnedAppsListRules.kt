@@ -13,7 +13,7 @@ internal enum class PinnedAppsGroup { Tools, Shortcuts, ClonedApps, Apps }
  */
 internal object PinnedAppsListRules {
     /**
-     * 条目能否进入菜单。应用项必须带启动入口，侧栏的工具、快捷入口与分身应用始终可以。
+     * 条目能否进入菜单。应用项必须带启动入口，侧边栏的工具、快捷入口与分身应用始终可以。
      *
      * 应用列表包含全部已安装应用（「排除列表」要按包名选到没有图标的组件），其中一部分没有启动入口
      * （例如系统服务），菜单无法启动它们；不拦截会出现点击后没有反应的菜单项。
