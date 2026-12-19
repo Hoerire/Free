@@ -9,10 +9,10 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.SystemClock
 import io.github.hoerire.free.config.ModulePreferences
-import io.github.hoerire.free.hook.FileUriLaunch
 import io.github.hoerire.free.logic.ImmediateSuggestionFileSaveDedupe
 import io.github.hoerire.free.logic.ImmediateSuggestionTriggerRules
 import io.github.hoerire.free.logic.ImmediateSuggestionTypes
+import io.github.hoerire.free.runtime.FileUriLaunch
 import java.io.File
 
 /**

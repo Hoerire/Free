@@ -38,13 +38,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.hoerire.free.R
-import io.github.hoerire.free.ui.component.FreeCard
-import io.github.hoerire.free.ui.component.FreeCategoryTitle
-import io.github.hoerire.free.ui.component.FreeIconButton
-import io.github.hoerire.free.ui.component.FreeListChoiceRow
-import io.github.hoerire.free.ui.component.FreeRow
-import io.github.hoerire.free.ui.component.FreeSliderRow
-import io.github.hoerire.free.ui.component.FreeSwitch
 import io.github.hoerire.free.ui.shell.LocalFreeTabBarVisibility
 import io.github.hoerire.free.theme.FreeTokens
 import io.github.hoerire.free.theme.FreeUI

@@ -9,6 +9,8 @@ import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.logic.MonoIconLogic
 import io.github.hoerire.free.platform.coloros.ColorOsPlatform
 import io.github.libxposed.api.XposedModule
+import io.github.hoerire.free.runtime.NotificationIconMonoAccess
+import io.github.hoerire.free.runtime.NotificationIconMonoBridge
 import io.github.hoerire.free.runtime.ProcessConfiguration
 
 /**
@@ -31,13 +33,13 @@ import io.github.hoerire.free.runtime.ProcessConfiguration
  *    通用系统图标，不代表通知身份，改用通知自带的 smallIcon 走同一套单色提取链路；
  * 3. 已登记包名适配的包（手绘字形表、内置 logo 等）各走自己的链路。
  *
- * 滚动通知（状态栏文字滚动）在同一个 SystemUI 进程里通过 [shared] 复用 [renderMonoIcon]，
- * 但不依赖「通知图标」的开关：只共享取图实现，不共享开关。
+ * 滚动通知（状态栏文字滚动）在同一个 SystemUI 进程里经 [NotificationIconMonoBridge] 复用
+ * [renderMonoIcon]，但不依赖「通知图标」的开关：只共享取图实现，不共享开关。
  */
 internal class NotificationIconMonoHook(
     module: XposedModule,
     private val configuration: ProcessConfiguration,
-) {
+) : NotificationIconMonoAccess {
     private val looper = Looper.getMainLooper()
     private val handler = Handler(looper)
     private val state = NotificationIconMonoState()
@@ -52,7 +54,7 @@ internal class NotificationIconMonoHook(
     private val hooks = NotificationIconMonoHooks(module, looper, handler, state, scope, views)
 
     /** 状态栏最近一次下发的通知图标色；尚未下发时为 [io.github.hoerire.free.logic.MonoIconViewRules.COLOR_UNSET]。 */
-    val lastStatusBarColor: Int
+    override val lastStatusBarColor: Int
         get() = state.lastStatusBarColor
 
     fun install(classLoader: ClassLoader) {
@@ -61,7 +63,7 @@ internal class NotificationIconMonoHook(
             ModuleLog.info("NOTIFICATION_ICON_MONO_SKIPPED_UNSUPPORTED_ROM")
             return
         }
-        shared = this
+        NotificationIconMonoBridge.register(this)
         val viewClass =
             runCatching {
                 Class.forName("com.android.systemui.statusbar.StatusBarIconView", false, classLoader)
@@ -101,16 +103,16 @@ internal class NotificationIconMonoHook(
 
     /**
      * 单色图标的唯一渲染入口，参数与委托说明见 [NotificationIconMonoRenderer.renderMonoIcon]。
-     * 滚动通知经 [shared] 调用它，与「通知图标」的开关无关。
+     * 滚动通知经 [NotificationIconMonoBridge] 调用它，与「通知图标」的开关无关。
      */
-    fun renderMonoIcon(
+    override fun renderMonoIcon(
         context: android.content.Context,
         source: Drawable?,
         pkg: String?,
         color: Int,
         canvas: Int,
-        targetHeight: Int = 0,
-        notification: Any? = null,
+        targetHeight: Int,
+        notification: Any?,
     ): Bitmap? =
         renderer.renderMonoIcon(
             context = context,
@@ -121,16 +123,4 @@ internal class NotificationIconMonoHook(
             targetHeight = targetHeight,
             notification = notification,
         )
-
-    internal companion object {
-        /**
-         * 当前进程里的实例。
-         *
-         * 滚动通知（状态栏文字滚动）在同一个 SystemUI 进程里，需要复用这里的取图逻辑，
-         * 但不能依赖「通知图标」的开关——所以只共享这份实现，不共享 enabled。
-         */
-        @Volatile
-        var shared: NotificationIconMonoHook? = null
-            private set
-    }
 }
