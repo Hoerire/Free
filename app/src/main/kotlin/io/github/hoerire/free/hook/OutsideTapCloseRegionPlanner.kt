@@ -184,7 +184,7 @@ internal class OutsideTapCloseRegionPlanner(
         state.captionForTask(task) { caption -> host.captionTask(caption) }
 
     /**
-     * 重新触发 caption 的触摸区计算：宿主会再次回调模块侧的写入点，以相同的原始触摸区重算。
+     * 重新触发一次 caption 的触摸区计算：宿主会再次回调模块侧的写入点，由模块重新并入窗外区域。
      * 没有记录过原始触摸区时无从重算。
      */
     private fun recallRegion(caption: Any) {

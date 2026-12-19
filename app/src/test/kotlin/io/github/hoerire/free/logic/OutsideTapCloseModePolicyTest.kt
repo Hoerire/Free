@@ -10,17 +10,38 @@ class OutsideTapCloseModePolicyTest {
 
     @Test
     fun `档位只在总闸与环境闸门都放行时生效`() {
-        assertEquals(OutsideTapCloseMode.SingleTap, OutsideTapCloseModePolicy.activeMode(true, true, OutsideTapCloseMode.SingleTap))
-        assertEquals(OutsideTapCloseMode.DoubleTap, OutsideTapCloseModePolicy.activeMode(true, true, OutsideTapCloseMode.DoubleTap))
-        assertEquals(OutsideTapCloseMode.BottomTap, OutsideTapCloseModePolicy.activeMode(true, true, OutsideTapCloseMode.BottomTap))
+        assertEquals(
+            OutsideTapCloseMode.SingleTap,
+            OutsideTapCloseModePolicy.activeMode(true, true, OutsideTapCloseMode.SingleTap),
+        )
+        assertEquals(
+            OutsideTapCloseMode.DoubleTap,
+            OutsideTapCloseModePolicy.activeMode(true, true, OutsideTapCloseMode.DoubleTap),
+        )
+        assertEquals(
+            OutsideTapCloseMode.BottomTap,
+            OutsideTapCloseModePolicy.activeMode(true, true, OutsideTapCloseMode.BottomTap),
+        )
     }
 
     @Test
     fun `任一闸门关闭时档位为未启用`() {
-        assertEquals(OutsideTapCloseMode.Disabled, OutsideTapCloseModePolicy.activeMode(false, true, OutsideTapCloseMode.SingleTap))
-        assertEquals(OutsideTapCloseMode.Disabled, OutsideTapCloseModePolicy.activeMode(true, false, OutsideTapCloseMode.DoubleTap))
-        assertEquals(OutsideTapCloseMode.Disabled, OutsideTapCloseModePolicy.activeMode(false, false, OutsideTapCloseMode.BottomTap))
-        assertEquals(OutsideTapCloseMode.Disabled, OutsideTapCloseModePolicy.activeMode(true, true, OutsideTapCloseMode.Disabled))
+        assertEquals(
+            OutsideTapCloseMode.Disabled,
+            OutsideTapCloseModePolicy.activeMode(false, true, OutsideTapCloseMode.SingleTap),
+        )
+        assertEquals(
+            OutsideTapCloseMode.Disabled,
+            OutsideTapCloseModePolicy.activeMode(true, false, OutsideTapCloseMode.DoubleTap),
+        )
+        assertEquals(
+            OutsideTapCloseMode.Disabled,
+            OutsideTapCloseModePolicy.activeMode(false, false, OutsideTapCloseMode.BottomTap),
+        )
+        assertEquals(
+            OutsideTapCloseMode.Disabled,
+            OutsideTapCloseModePolicy.activeMode(true, true, OutsideTapCloseMode.Disabled),
+        )
     }
 
     @Test
@@ -44,7 +65,8 @@ class OutsideTapCloseModePolicyTest {
         for (zoom in listOf(true, false)) {
             for (environment in listOf(true, false)) {
                 for (mode in OutsideTapCloseMode.entries) {
-                    val active = OutsideTapCloseModePolicy.activeMode(zoom, environment, mode) != OutsideTapCloseMode.Disabled
+                    val active =
+                        OutsideTapCloseModePolicy.activeMode(zoom, environment, mode) != OutsideTapCloseMode.Disabled
                     assertEquals(active, OutsideTapCloseModePolicy.protectionWanted(environment, zoom, mode))
                 }
             }

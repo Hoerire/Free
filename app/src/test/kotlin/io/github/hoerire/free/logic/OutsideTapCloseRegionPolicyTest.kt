@@ -70,7 +70,8 @@ class OutsideTapCloseRegionPolicyTest {
     @Test
     fun `缩放比按可见边界与 caption 尺寸之比计算`() {
         val probe = Probe(captionValue = OutsideTapCloseRegionPolicy.CaptionSize(300, 400))
-        val window = (OutsideTapCloseRegionPolicy.evaluate(OutsideTapCloseMode.SingleTap, probe.reads) as OutsideTapCloseRegionPolicy.Verdict.Expand).window
+        val verdict = OutsideTapCloseRegionPolicy.evaluate(OutsideTapCloseMode.SingleTap, probe.reads)
+        val window = (verdict as OutsideTapCloseRegionPolicy.Verdict.Expand).window
         assertEquals(2f, window.scaleX, 0f)
         assertEquals(2f, window.scaleY, 0f)
     }
@@ -80,15 +81,18 @@ class OutsideTapCloseRegionPolicyTest {
         val probe = Probe()
         OutsideTapCloseRegionPolicy.evaluate(OutsideTapCloseMode.SingleTap, probe.reads)
         assertEquals(
-            listOf("task", "controller", "ordinary", "menu", "displayContent", "ignore", "caption", "visible", "display"),
+            listOf(
+                "task", "controller", "ordinary", "menu", "displayContent", "ignore", "caption", "visible", "display",
+            ),
             probe.calls,
         )
     }
 
     @Test
     fun `每道闸门挡下后不再发生后继读取`() {
-        fun skipReason(probe: Probe, mode: OutsideTapCloseMode = OutsideTapCloseMode.SingleTap): OutsideTapCloseRegionPolicy.Reason {
-            val verdict = OutsideTapCloseRegionPolicy.evaluate(mode, probe.reads)
+        fun skipReason(probe: Probe): OutsideTapCloseRegionPolicy.Reason {
+            val verdict =
+                OutsideTapCloseRegionPolicy.evaluate(OutsideTapCloseMode.SingleTap, probe.reads)
             return (verdict as OutsideTapCloseRegionPolicy.Verdict.Skip).reason
         }
 
@@ -115,36 +119,58 @@ class OutsideTapCloseRegionPolicyTest {
 
     @Test
     fun `按窗口形态与宿主状态放行`() {
-        fun skipReason(probe: Probe): OutsideTapCloseRegionPolicy.Reason =
-            (OutsideTapCloseRegionPolicy.evaluate(OutsideTapCloseMode.SingleTap, probe.reads) as OutsideTapCloseRegionPolicy.Verdict.Skip).reason
+        fun skipReason(probe: Probe): OutsideTapCloseRegionPolicy.Reason {
+            val verdict = OutsideTapCloseRegionPolicy.evaluate(OutsideTapCloseMode.SingleTap, probe.reads)
+            return (verdict as OutsideTapCloseRegionPolicy.Verdict.Skip).reason
+        }
 
         assertEquals(OutsideTapCloseRegionPolicy.Reason.NOT_ZOOM, skipReason(Probe(ordinary = false)))
         assertEquals(OutsideTapCloseRegionPolicy.Reason.MENU_SHOWING, skipReason(Probe(menu = true)))
         assertEquals(OutsideTapCloseRegionPolicy.Reason.IGNORE_REGION, skipReason(Probe(ignoreRegion = true)))
         assertEquals(OutsideTapCloseRegionPolicy.Reason.NOT_VIEW, skipReason(Probe(captionValue = null)))
-        assertEquals(OutsideTapCloseRegionPolicy.Reason.CAPTION_ZERO, skipReason(Probe(captionValue = OutsideTapCloseRegionPolicy.CaptionSize(0, 800))))
-        assertEquals(OutsideTapCloseRegionPolicy.Reason.CAPTION_ZERO, skipReason(Probe(captionValue = OutsideTapCloseRegionPolicy.CaptionSize(600, -1))))
-        assertEquals(OutsideTapCloseRegionPolicy.Reason.BOUNDS_EMPTY, skipReason(Probe(visibleValue = ScreenRect(700, 300, 100, 1100))))
-        assertEquals(OutsideTapCloseRegionPolicy.Reason.BOUNDS_EMPTY, skipReason(Probe(displayValue = ScreenRect(0, 0, 0, 2400))))
+        assertEquals(
+            OutsideTapCloseRegionPolicy.Reason.CAPTION_ZERO,
+            skipReason(Probe(captionValue = OutsideTapCloseRegionPolicy.CaptionSize(0, 800))),
+        )
+        assertEquals(
+            OutsideTapCloseRegionPolicy.Reason.CAPTION_ZERO,
+            skipReason(Probe(captionValue = OutsideTapCloseRegionPolicy.CaptionSize(600, -1))),
+        )
+        assertEquals(
+            OutsideTapCloseRegionPolicy.Reason.BOUNDS_EMPTY,
+            skipReason(Probe(visibleValue = ScreenRect(700, 300, 100, 1100))),
+        )
+        assertEquals(
+            OutsideTapCloseRegionPolicy.Reason.BOUNDS_EMPTY,
+            skipReason(Probe(displayValue = ScreenRect(0, 0, 0, 2400))),
+        )
     }
 
     @Test
     fun `档位未启用或为底部横条时不改写且不读取宿主状态`() {
         val disabled = Probe()
         val disabledVerdict = OutsideTapCloseRegionPolicy.evaluate(OutsideTapCloseMode.Disabled, disabled.reads)
-        assertEquals(OutsideTapCloseRegionPolicy.Reason.MODE_OFF, (disabledVerdict as OutsideTapCloseRegionPolicy.Verdict.Skip).reason)
+        assertEquals(
+            OutsideTapCloseRegionPolicy.Reason.MODE_OFF,
+            (disabledVerdict as OutsideTapCloseRegionPolicy.Verdict.Skip).reason,
+        )
         assertEquals(listOf("task", "controller"), disabled.calls)
 
         val bottom = Probe()
         val bottomVerdict = OutsideTapCloseRegionPolicy.evaluate(OutsideTapCloseMode.BottomTap, bottom.reads)
-        assertEquals(OutsideTapCloseRegionPolicy.Reason.BOTTOM_TAP_NO_GUARD, (bottomVerdict as OutsideTapCloseRegionPolicy.Verdict.Skip).reason)
+        assertEquals(
+            OutsideTapCloseRegionPolicy.Reason.BOTTOM_TAP_NO_GUARD,
+            (bottomVerdict as OutsideTapCloseRegionPolicy.Verdict.Skip).reason,
+        )
         assertEquals(listOf("task", "controller"), bottom.calls)
     }
 
     @Test
     fun `缩放比横纵不一致时放弃换算并带上比例`() {
         val probe = Probe(captionValue = OutsideTapCloseRegionPolicy.CaptionSize(500, 800))
-        val verdict = OutsideTapCloseRegionPolicy.evaluate(OutsideTapCloseMode.SingleTap, probe.reads) as OutsideTapCloseRegionPolicy.Verdict.Skip
+        val verdict =
+            OutsideTapCloseRegionPolicy.evaluate(OutsideTapCloseMode.SingleTap, probe.reads)
+                as OutsideTapCloseRegionPolicy.Verdict.Skip
         assertEquals(OutsideTapCloseRegionPolicy.Reason.SCALE_MISMATCH, verdict.reason)
         assertEquals("1.2_1.0", verdict.detail)
     }

@@ -49,7 +49,8 @@ class OutsideTapCloseReflectionTest {
         assertEquals(String::class.java, outsideTapMethod(Derived::class.java, "launch", 1)!!.parameterTypes[0])
         assertEquals(
             Int::class.javaPrimitiveType,
-            outsideTapMethod(Derived::class.java, "launch", listOf<Class<*>>(Int::class.javaPrimitiveType!!))!!.parameterTypes[0],
+            outsideTapMethod(Derived::class.java, "launch", listOf<Class<*>>(Int::class.javaPrimitiveType!!))!!
+                .parameterTypes[0],
         )
         assertEquals(0, outsideTapMethod(Derived::class.java, "launch", 0)!!.parameterCount)
         assertNull(outsideTapMethod(Derived::class.java, "launch", 3))
@@ -85,7 +86,9 @@ class OutsideTapCloseReflectionTest {
     @Test
     fun `调用时还原宿主抛出的目标异常`() {
         val launch =
-            checkNotNull(outsideTapMethod(Derived::class.java, "launch", listOf<Class<*>>(Int::class.javaPrimitiveType!!)))
+            checkNotNull(
+                outsideTapMethod(Derived::class.java, "launch", listOf<Class<*>>(Int::class.javaPrimitiveType!!))
+            )
         assertEquals(5, launch.invokeOutsideTap(Derived(), 5))
         try {
             outsideTapMethod(Derived::class.java, "boom", 0)!!.invokeOutsideTap(Derived())
