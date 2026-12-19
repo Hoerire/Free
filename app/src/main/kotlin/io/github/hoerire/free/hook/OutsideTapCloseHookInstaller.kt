@@ -1,9 +1,7 @@
 package io.github.hoerire.free.hook
 
 import android.annotation.SuppressLint
-import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
 import android.graphics.Rect
 import android.graphics.Region
 import android.graphics.RegionIterator
@@ -21,23 +19,10 @@ import io.github.hoerire.free.gesture.OutsideTapGestureEngine
 import io.github.hoerire.free.gesture.ScreenRect
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.log.VerboseLog
-import io.github.hoerire.free.logic.CloseDecision
-import io.github.hoerire.free.logic.ClosePolicy
-import io.github.hoerire.free.platform.coloros.BubbleDemotionGuard
-import io.github.hoerire.free.platform.coloros.ColorOsDisplayContentImeAccess
-import io.github.hoerire.free.platform.coloros.ColorOsFlexibleWindowState
-import io.github.hoerire.free.platform.coloros.ColorOsImeInsetsAccess
-import io.github.hoerire.free.platform.coloros.ColorOsTaskImeBoundsAccess
-import io.github.hoerire.free.platform.coloros.WindowMuteEvents
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
-import java.lang.reflect.Constructor
-import java.lang.reflect.Field
-import java.lang.reflect.InvocationTargetException
-import java.lang.reflect.Method
 import java.util.IdentityHashMap
 import java.util.WeakHashMap
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -53,10 +38,6 @@ private const val REGION_SETTLE_MS = 900L
 
 /** 提交关闭后多久复核；略长于一次退场动画即可。 */
 private const val CLOSE_RECHECK_DELAY_MS = 500L
-
-/** 反射失败的日志最小间隔，避免热路径刷屏。 */
-private const val FAILURE_LOG_GAP_MS = 10_000L
-
 /** 底部横条命中区：高 32dp，两侧各让出 15% 再放宽 6dp。 */
 private const val STRIP_HEIGHT_DP = 32f
 private const val STRIP_SIDE_SLACK_DP = 6f
@@ -74,28 +55,8 @@ private const val CAPTION_SCALE_TOLERANCE = 0.02f
 
 /** 普通小窗在系统里的柔性状态值；其余状态由系统自己管。 */
 private const val ORDINARY_ZOOM_STATE = 1
-
-/** 拦截初期的配置重读配额，用完后只认内存快照。 */
-private const val CONFIG_RELOAD_BUDGET = 3
-
-/** TouchListener 是内部类，只能按二进制名加载。 */
-private const val TOUCH_LISTENER_CLASS =
-    "com.android.server.wm.FlexibleTaskController\$TouchListener"
-
 /** 小窗创建后重新触发触摸区计算的时刻。 */
 private val REGION_REFRESH_DELAYS = longArrayOf(500L, 1000L, 1600L, 2600L)
-
-/** 系统「该谁退出」裁决可能出现的两个 determineFlexibleTaskToExit 参数个数。 */
-private val DETERMINE_EXIT_ARITIES = intArrayOf(5, 4)
-
-/** 系统裁决入口的方法名前缀：超限路径与统一裁决路径各一组。 */
-private val VERDICT_ENTRIES = arrayOf(
-    "updateTaskMaxNum",
-    "handleFlexibleExChange",
-    "determineFlexibleTaskToExit",
-    "setLastFlexibleTaskToExit",
-)
-
 /** 当前配置快照的来源；安装时注入，运行时无需持有安装器。 */
 @Volatile
 private var captionSettingsSource: (() -> ModuleSettingsSnapshot?)? = null
@@ -116,13 +77,8 @@ internal class OutsideTapCloseHookInstaller(
     private val configuration: ProcessConfiguration,
     private val environment: ModuleEnvironmentState,
 ) {
-    /** 上一条失败日志的时间；初值取负，保证第一条一定打得出来。 */
-    @Volatile
-    private var failureLogStamp = -FAILURE_LOG_GAP_MS
-
-    /** 前几次拦截里允许强制重读磁盘配置的次数。 */
-    @Volatile
-    private var configReloadsLeft = CONFIG_RELOAD_BUDGET
+    /** 失败日志节流：同一个反射失败会在热路径上反复触发。 */
+    private val failures = OutsideTapCloseFailureLog()
 
     /** 上一次真正执行关闭的时刻。 */
     @Volatile
@@ -135,20 +91,13 @@ internal class OutsideTapCloseHookInstaller(
     @Volatile
     private var lastAddedAt = 0L
 
-    /** 系统「退场入口」与「退出到后台策略」的构造器，留给后续扩展使用。 */
-    @Volatile
-    private var exitInnerLocked: Method? = null
-
-    @Volatile
-    private var exitBackConstructor: Constructor<*>? = null
-
     fun install(classLoader: ClassLoader) {
         try {
-            val entries = SystemEntries.load(classLoader)
+            val entries = OutsideTapCloseSystemEntries.load(classLoader)
             val runtime =
                 OutsideTapRuntime(
-                    members = CaptionReflection.from(entries),
-                    onFailure = ::logFailure,
+                    members = OutsideTapCloseMembers.from(entries),
+                    onFailure = failures::log,
                     environmentActive = ::environmentActive,
                 )
             captionSettingsSource = { configuration.snapshot }
@@ -165,7 +114,7 @@ internal class OutsideTapCloseHookInstaller(
             ModuleLog.warn("OUTSIDE_TAP_TARGET_LINKAGE_FAILED", caught)
         }
         // 「收浮标改关闭」单独安装：它的失败不能连累窗外关闭。
-        runCatching { installReplaceToClose(classLoader) }
+        runCatching { OutsideTapCloseExitHook(module, configuration).install(classLoader) }
             .onFailure { failure ->
                 ModuleLog.warn(
                     "ZOOM_REPLACE_TO_CLOSE_FAILED_" + failure.javaClass.simpleName + "_" + failure.message,
@@ -173,7 +122,6 @@ internal class OutsideTapCloseHookInstaller(
                 )
             }
     }
-
     /**
      * 环境总开关：锁屏、息屏以及被排除的前台应用都不参与。
      *
@@ -191,9 +139,9 @@ internal class OutsideTapCloseHookInstaller(
      * 不能改挂 View#onTouchEvent：那是所有控件共用的方法，等于给整机每个 View
      * 的触摸分发插一层，system_server 会被拖垮。
      */
-    private fun installCaptionTouchHook(entries: SystemEntries, runtime: OutsideTapRuntime) {
+    private fun installCaptionTouchHook(entries: OutsideTapCloseSystemEntries, runtime: OutsideTapRuntime) {
         runCatching {
-            val dispatch = entries.captionClass.requireMethod("dispatchTouchEvent", MotionEvent::class.java)
+            val dispatch = entries.captionClass.requireOutsideTapMethod("dispatchTouchEvent", MotionEvent::class.java)
             module
                 .hook(dispatch)
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
@@ -207,7 +155,7 @@ internal class OutsideTapCloseHookInstaller(
                     hookCall.proceed()
                 }
             ModuleLog.info("BOTTOM_CLOSE_TOUCH_HOOK_INSTALLED")
-        }.onFailure { failure -> logFailure("BOTTOM_CLOSE_TOUCH_HOOK_FAILED", failure) }
+        }.onFailure { failure -> failures.log("BOTTOM_CLOSE_TOUCH_HOOK_FAILED", failure) }
     }
 
     // ---- 窗外点击关闭 ----
@@ -216,7 +164,7 @@ internal class OutsideTapCloseHookInstaller(
      * 改写窗口的触摸区：把「窗口之外、显示区之内的区域」并进触摸区，
      * 这样点在窗外的事件也会先送到标题输入层，模块才有机会判定要不要关窗。
      */
-    private fun installProtectedRegionHook(entries: SystemEntries, runtime: OutsideTapRuntime) {
+    private fun installProtectedRegionHook(entries: OutsideTapCloseSystemEntries, runtime: OutsideTapRuntime) {
         module
             .hook(entries.regionEntry)
             .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
@@ -234,11 +182,11 @@ internal class OutsideTapCloseHookInstaller(
                         runtime.planRegion(caption, incoming, configuration.snapshot)
                     } catch (caught: ReflectiveOperationException) {
                         runtime.dropProtection(caption)
-                        logFailure("OUTSIDE_TAP_REGION_REFLECTION_FAILED", caught)
+                        failures.log("OUTSIDE_TAP_REGION_REFLECTION_FAILED", caught)
                         null
                     } catch (caught: RuntimeException) {
                         runtime.dropProtection(caption)
-                        logFailure("OUTSIDE_TAP_REGION_FAILED", caught)
+                        failures.log("OUTSIDE_TAP_REGION_FAILED", caught)
                         null
                     }
                 if (plan == null) return@intercept hookCall.proceed()
@@ -254,9 +202,9 @@ internal class OutsideTapCloseHookInstaller(
      * 顺带记下刚创建的任务：驱逐排序要保证它不会被系统从尾部踢掉，
      * 否则会出现「新窗开出来立刻被自己关掉」。
      */
-    private fun installCaptionRefreshHook(entries: SystemEntries, runtime: OutsideTapRuntime) {
+    private fun installCaptionRefreshHook(entries: OutsideTapCloseSystemEntries, runtime: OutsideTapRuntime) {
         runCatching {
-            val addTask = entries.controllerClass.requireMethod("addFlexibleTask", entries.taskClass)
+            val addTask = entries.controllerClass.requireOutsideTapMethod("addFlexibleTask", entries.taskClass)
             val scheduler = Handler(Looper.getMainLooper())
             module
                 .hook(addTask)
@@ -277,7 +225,7 @@ internal class OutsideTapCloseHookInstaller(
                     }
                     proceeded
                 }
-        }.onFailure { failure -> logFailure("OUTSIDE_TAP_REFRESH_HOOK_FAILED", failure) }
+        }.onFailure { failure -> failures.log("OUTSIDE_TAP_REFRESH_HOOK_FAILED", failure) }
     }
 
     /**
@@ -287,18 +235,18 @@ internal class OutsideTapCloseHookInstaller(
      * 复用小窗任务时不再走 calcLaunchBounds，这行是「窗口最终摆在哪」的唯一现场证据。
      */
     private fun rememberFreshTask(task: Any) {
-        lastAddedTaskId = taskIdOf(task)
+        lastAddedTaskId = OutsideTapCloseTaskAccess.taskIdOf(task)
         lastAddedAt = SystemClock.uptimeMillis()
         if (!VerboseLog.enabled) return
         val bounds = OemReflection.callNoArg(task, "getBounds") as? Rect
         ModuleLog.debug {
-            "ZOOM_ADD_task" + lastAddedTaskId + "_" + (packageOfTask(task) ?: "-") + "_" +
+            "ZOOM_ADD_task" + lastAddedTaskId + "_" + (OutsideTapCloseTaskAccess.packageOfTask(task) ?: "-") + "_" +
                 (bounds?.flattenToString() ?: "-")
         }
     }
 
     /** 全局指针监听：窗外短点击的判定入口。 */
-    private fun installPointerHook(entries: SystemEntries, runtime: OutsideTapRuntime) {
+    private fun installPointerHook(entries: OutsideTapCloseSystemEntries, runtime: OutsideTapRuntime) {
         module
             .hook(entries.pointerEntry)
             .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
@@ -322,11 +270,11 @@ internal class OutsideTapCloseHookInstaller(
             runtime.handleBeforePointer(listener, event, configuration.snapshot)
         } catch (caught: ReflectiveOperationException) {
             runtime.interrupt(listener)
-            logFailure("OUTSIDE_TAP_RUNTIME_REFLECTION_FAILED", caught)
+            failures.log("OUTSIDE_TAP_RUNTIME_REFLECTION_FAILED", caught)
             null
         } catch (caught: RuntimeException) {
             runtime.interrupt(listener)
-            logFailure("OUTSIDE_TAP_RUNTIME_FAILED", caught)
+            failures.log("OUTSIDE_TAP_RUNTIME_FAILED", caught)
             null
         }
     }
@@ -345,307 +293,28 @@ internal class OutsideTapCloseHookInstaller(
         try {
             runtime.handleOutsideTapClose(listener, task)
         } catch (caught: ReflectiveOperationException) {
-            logFailure("OUTSIDE_TAP_CLOSE_REFLECTION_FAILED", caught)
+            failures.log("OUTSIDE_TAP_CLOSE_REFLECTION_FAILED", caught)
         } catch (caught: RuntimeException) {
-            logFailure("OUTSIDE_TAP_CLOSE_FAILED", caught)
+            failures.log("OUTSIDE_TAP_CLOSE_FAILED", caught)
         }
     }
+}
 
-    // ---- 收浮标改关闭 ----
+/** 反射失败的日志最小间隔，避免热路径刷屏。 */
+private const val FAILURE_LOG_GAP_MS = 10_000L
 
-    /**
-     * 把「因窗口超过上限被收成浮标」改成「直接关闭」。
-     *
-     * 判据是调用栈：系统的超限/统一裁决固定经过 updateTaskMaxNum*、handleFlexibleExChange、
-     * determineFlexibleTaskToExit、setLastFlexibleTaskToExit 这几处入口；用户手动拖到边缘
-     * 走的是拖拽入口，不经过它们，因此不会被误伤。命中时把 ToFloat（exitTo:5）换成
-     * ToBack（exitTo:6）。
-     */
-    private fun installReplaceToClose(loader: ClassLoader) {
-        val controllerClass = loader.loadClass(OemClasses.FLEXIBLE_TASK_CONTROLLER)
-        // 基类的存在性先确认：拿不到它，下面的构造器与退场入口都无从校验。
-        loader.loadClass(OemClasses.ABS_FLEXIBLE_TASK_EXIT_STRATEGY)
-        val floatStrategyClass = loader.loadClass(OemClasses.EXIT_FLEXIBLE_TASK_TO_FLOAT_STRATEGY)
-        val backStrategyClass = loader.loadClass(OemClasses.EXIT_FLEXIBLE_TASK_TO_BACK_STRATEGY)
-        val exitEntry =
-            methodWithArity(controllerClass, "exitFlexibleTaskWindowInnerLocked", 1)
-                ?: run {
-                    ModuleLog.warn("ZOOM_REPLACE_TO_CLOSE_NO_METHOD")
-                    return
-                }
-        val taskClass = loader.loadClass(OemClasses.TASK)
-        val backConstructor =
-            backStrategyClass.declaredConstructors
-                .firstOrNull { candidate ->
-                    candidate.parameterTypes.size == 2 &&
-                        candidate.parameterTypes[0].isAssignableFrom(taskClass) &&
-                        candidate.parameterTypes[1] == Boolean::class.javaPrimitiveType
-                }
-                ?.apply { isAccessible = true }
-                ?: run {
-                    ModuleLog.warn("ZOOM_REPLACE_TO_CLOSE_NO_CTOR")
-                    return
-                }
-        // 台账超限时要用同一个退场入口关掉最旧的窗口。
-        exitInnerLocked = exitEntry
-        exitBackConstructor = backConstructor
-        installVictimOrderHook(controllerClass)
-        module
-            .hook(exitEntry)
-            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-            .setId("free.system.replace_to_close")
-            .intercept { hookCall ->
-                val settings = configuration.snapshot
-                if (!settings.enabled) return@intercept hookCall.proceed()
-                val strategy = hookCall.args.getOrNull(0)
-                val floatExit = strategy != null && floatStrategyClass.isInstance(strategy)
-                // 气泡启动前刚把旧窗口退成迷你窗：只放行系统数量裁决针对本次相关窗口的
-                // 浮动退场，且总闸须生效；用户关窗（ToBack）与其它窗口的退场照常执行。
-                if (floatExit && settings.zoomInteractionActive &&
-                    BubbleDemotionGuard.windowActive() &&
-                    calledFromSystemVerdict() &&
-                    BubbleDemotionGuard.consumeFor(taskIdOfStrategy(strategy), packageOfStrategy(strategy))
-                ) {
-                    ModuleLog.debug { "ZOOM_BUBBLE_EXIT_SKIPPED" }
-                    return@intercept null
-                }
-                // 标题栏 ×、系统自己的关闭入口也走这里。用户明确关窗时必须先挂「正在关窗」，
-                // 否则贴边挂机会挡下这轮的隐藏动作：任务回后台了，窗口却还留在屏幕上。
-                if (strategy != null && backStrategyClass.isInstance(strategy)) {
-                    markUserClosing(strategy)
-                }
-                // 长按静音的回收：退成浮标的窗口还有效，静音保持；其余退场就是窗口没了。
-                if (!floatExit) {
-                    WindowMuteEvents.windowClosed(taskIdOfStrategy(strategy))
-                }
-                // ColorOS 17 收贴边时交来的策略类偶尔不是浮动策略，只在诊断模式里留痕。
-                if (strategy != null && !floatExit && VerboseLog.enabled) {
-                    ModuleLog.debug { "ZOOM_EXIT_NOT_FLOAT_" + strategy.javaClass.simpleName }
-                }
-                if (floatExit) reloadSettingsWhenStale()
-                if (floatExit && configuration.snapshot.autoCloseWindowEffective) {
-                    // 系统的「谁该退出」有两条入口：超出数量上限与统一裁决。冷启动新窗口
-                    // 走的是后者，只认前者时判据不成立，旧窗口就会被原样收成浮标。
-                    val fromSystemVerdict = calledFromSystemVerdict()
-                    // 应用自己变小窗时，裁决收到的浮动条数不会超过设置值，闸门已经把它
-                    // 挡在退场之前；能走到这里的都是真超限的驱逐。
-                    val decision =
-                        ClosePolicy.decide(
-                            autoCloseEnabled = true,
-                            isFloatExitStrategy = floatExit,
-                            fromSystemVerdict = fromSystemVerdict,
-                        )
-                    if (VerboseLog.enabled) {
-                        ModuleLog.debug {
-                            "ZOOM_CLOSE_POLICY_" + decision.name + "_limit" +
-                                (if (fromSystemVerdict) 1 else 0)
-                        }
-                    }
-                    if (decision == CloseDecision.ReplaceWithToBack) {
-                        val replacement = closeReplacementFor(strategy, backConstructor)
-                        if (replacement != null) {
-                            val closeId = taskIdOf(replacement.task)
-                            // 替换成 to-back 这条同样要挂标记：否则浮标保活会挡住隐藏，
-                            // 表现为关不掉、窗口一直压在最上层。
-                            if (closeId > 0) TaskCloseGuard.begin(closeId)
-                            TaskCloseGuard.markClosingPackage(packageOfTask(replacement.task))
-                            if (VerboseLog.enabled) {
-                                ModuleLog.debug { "ZOOM_REPLACE_TO_CLOSE_task" + closeId }
-                            }
-                            // 退场变成了真关窗：窗口确实没了，静音要回收。
-                            WindowMuteEvents.windowClosed(closeId)
-                            // 同帧换成 ToBack；退场动画仍交给系统照常播完。
-                            return@intercept hookCall.proceed(arrayOf(replacement.strategy))
-                        }
-                    }
-                }
-                hookCall.proceed()
-            }
-        ModuleLog.info("ZOOM_REPLACE_TO_CLOSE_INSTALLED")
-    }
+/**
+ * 失败日志节流：同一个反射失败会在热路径上反复触发，按固定间隔只输出一条。
+ */
+private class OutsideTapCloseFailureLog {
+    /** 上一条失败日志的时间；初值取负，保证第一条一定打得出来。 */
+    @Volatile
+    private var lastAt = -FAILURE_LOG_GAP_MS
 
-    /** 快照里「自动收窗」还没打开时，用一次配额重读磁盘（可能刚在设置里拨开）。 */
-    private fun reloadSettingsWhenStale() {
-        if (configuration.snapshot.autoCloseWindowEffective) return
-        if (configReloadsLeft <= 0) return
-        configReloadsLeft--
-        configuration.forceReload()
-    }
-
-    /** 调用栈里是否出现系统的「谁该退出」裁决入口。 */
-    private fun calledFromSystemVerdict(): Boolean {
-        val frames = Throwable().stackTrace
-        return frames.any { frame ->
-            VERDICT_ENTRIES.any { marker -> frame.methodName.contains(marker) }
-        }
-    }
-
-    /** 用同一个退场入口构造「退出到后台」策略；构造不出来时返回 null。 */
-    private fun closeReplacementFor(strategy: Any?, constructor: Constructor<*>): CloseReplacement? {
-        val source = strategy ?: return null
-        val task =
-            runCatching { fieldInHierarchy(source.javaClass, "mTask")?.get(source) }
-                .getOrNull()
-                ?: return null
-        val replacement =
-            runCatching { constructor.newInstance(task, true) }.getOrNull()
-                ?: return null
-        return CloseReplacement(task, replacement)
-    }
-
-    /** 用户明确关窗：先挂「正在关窗」，再按包名挡住自动贴边的误判。 */
-    private fun markUserClosing(strategy: Any) {
-        val closingId = taskIdOfStrategy(strategy)
-        if (closingId > 0) TaskCloseGuard.begin(closingId)
-        TaskCloseGuard.markClosingPackage(packageOfStrategy(strategy))
-    }
-
-    // ---- 驱逐顺序 ----
-
-    /**
-     * 决定「超限时先踢谁」。
-     *
-     * 系统的超限判定把浮动窗口排成一个列表（头部是最新创建的），再从尾部往前踢，
-     * 于是最新的反而最先被收掉。这里只做一件事：把列表重排成「最旧在尾部」；
-     * 踢谁、怎么踢、动画怎么播，全部交回系统，关闭与创建仍落在同一次超限处理里。
-     */
-    private fun installVictimOrderHook(controllerClass: Class<*>) {
-        val budgetEntry = methodWithArity(controllerClass, "handleExceedLimitFlexibleTask", 6)
-        if (budgetEntry == null) {
-            ModuleLog.warn("ZOOM_VICTIM_ORDER_NO_METHOD")
-        } else {
-            hookEvictionOrder(budgetEntry, "free.system.victim_order.budget", listArgument = 1)
-        }
-        // 另一条限制驱动入口（非 panoramic 的焦点重算走这里）。尚未观察到调用，
-        // 但入口存在，排序必须一致；这里只排序、不拦截，判定与时机完全不动。
-        for (arity in DETERMINE_EXIT_ARITIES) {
-            val entry = methodWithArity(controllerClass, "determineFlexibleTaskToExit", arity) ?: continue
-            hookEvictionOrder(
-                entry,
-                "free.system.victim_order.determine_" + entry.parameterCount,
-                listArgument = 2,
-            )
-        }
-    }
-
-    /** 只把列表重排成「最旧在尾部」的 hook，不改变任何判定。 */
-    private fun hookEvictionOrder(entry: Method, hookId: String, listArgument: Int) {
-        module
-            .hook(entry)
-            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-            .setId(hookId)
-            .intercept { hookCall ->
-                // 只服务「自动收窗」：不关窗时保持系统原生的驱逐顺序。
-                if (configuration.snapshot.autoCloseWindowEffective) {
-                    val tasks = hookCall.args.getOrNull(listArgument) as? MutableList<Any?>
-                    // 排序失败不得影响系统自身的驱逐流程，因此整段捕获异常。
-                    if (tasks != null) runCatching { reorderForEviction(tasks) }
-                }
-                hookCall.proceed()
-            }
-    }
-
-    /**
-     * 把列表排成「最久没被激活的在最后」。
-     *
-     * 系统的驱逐循环是从尾部往前取元素的，所以「最旧」必须排到最后。
-     * 排序键依次是：迷你窗永远靠前；然后按最近活跃时间降序；最后用任务号兜底。
-     *
-     * 不要用「上一次 addFlexibleTask 记录」来做保护：驱逐发生在 addFlexibleTask 之前，
-     * 那时记录里还是上一个窗口，反而会把新窗推到尾部被判驱逐。
-     * 也正因为最近活跃时间取不到（新任务还是 0）时按「最新」处理，
-     * 刚打开的窗口自然排在最前。
-     */
-    private fun reorderForEviction(tasks: MutableList<Any?>) {
-        val verbose = VerboseLog.enabled && tasks.isNotEmpty()
-        if (verbose) ModuleLog.debug { "ZOOM_VICTIM_BEFORE_" + joinTaskIds(tasks) }
-        if (tasks.size > 1) {
-            val oldestLast =
-                tasks.sortedWith(
-                    compareByDescending<Any?> { if (isMiniZoomTask(it)) 1 else 0 }
-                        .thenByDescending<Any?> { activeKeyOf(it) }
-                        .thenByDescending<Any?> { taskIdOf(it) },
-                )
-            val untouched = oldestLast.indices.all { oldestLast[it] === tasks[it] }
-            if (!untouched) {
-                oldestLast.forEachIndexed { index, task -> tasks[index] = task }
-                if (verbose) ModuleLog.debug { "ZOOM_VICTIM_ORDER_OLDEST_LAST" }
-            }
-        }
-        if (verbose) ModuleLog.debug { "ZOOM_VICTIM_AFTER_" + joinTaskIds(tasks) }
-    }
-
-    /** 列表内容转成任务号，仅用于诊断。 */
-    private fun joinTaskIds(tasks: List<Any?>): String =
-        buildString {
-            tasks.forEachIndexed { index, task ->
-                if (index > 0) append(',')
-                append(taskIdOf(task))
-            }
-        }
-
-    /** 迷你窗是收起态，额度裁决不该把它踢掉。 */
-    private fun isMiniZoomTask(task: Any?): Boolean =
-        task != null &&
-            ColorOsFlexibleWindowState.zoomStateOf(task) == ColorOsFlexibleWindowState.MINI
-
-    /**
-     * 最近活跃时间键：系统的 Task.touchActiveTime 写的是 elapsedRealtime。
-     *
-     * 这是判断「哪个窗口最旧」的正确依据：任务号只是创建顺序，而 ColorOS 会复用
-     * 同应用已有的 task——被复用的窗口编号很旧但刚刚才被激活，按编号排会认错。
-     * 字段缺失或值还是 0 时按「最新」处理，避免新窗口被判成最旧。
-     */
-    private fun activeKeyOf(task: Any?): Long {
-        val type = task?.javaClass ?: return Long.MAX_VALUE
-        val stamp = fieldInHierarchy(type, "lastActiveTime") ?: return Long.MAX_VALUE
-        val value = runCatching { stamp.getLong(task) }.getOrDefault(0L)
-        return if (value > 0L) value else Long.MAX_VALUE
-    }
-
-    // ---- 反射取数 ----
-
-    /** 系统任务号；取不到为 -1。 */
-    private fun taskIdOf(task: Any?): Int {
-        val type = task?.javaClass ?: return -1
-        val field = fieldInHierarchy(type, "mTaskId") ?: return -1
-        return runCatching { field.getInt(task) }.getOrDefault(-1)
-    }
-
-    /** 浮动任务所属包名；取不到为 null。 */
-    private fun packageOfTask(task: Any): String? =
-        runCatching {
-            (fieldInHierarchy(task.javaClass, "realActivity")?.get(task) as? ComponentName)
-                ?.packageName
-        }.getOrNull()
-
-    /** 退出策略持有的 Task。 */
-    private fun taskOfStrategy(strategy: Any?): Any? {
-        val source = strategy ?: return null
-        return runCatching { fieldInHierarchy(source.javaClass, "mTask")?.get(source) }.getOrNull()
-    }
-
-    /** 退出策略里的任务号；取不到为 -1。 */
-    private fun taskIdOfStrategy(strategy: Any?): Int = taskIdOf(taskOfStrategy(strategy))
-
-    /** 退出策略里的任务包名，用于关窗后挡住自动贴边的误判。 */
-    private fun packageOfStrategy(strategy: Any?): String? {
-        val task = taskOfStrategy(strategy) ?: return null
-        val intent =
-            runCatching {
-                task.javaClass.methods
-                    .firstOrNull { it.name == "getBaseIntent" && it.parameterCount == 0 }
-                    ?.apply { isAccessible = true }
-                    ?.invoke(task)
-            }.getOrNull() as? Intent
-        return intent?.component?.packageName
-    }
-
-    /** 失败日志按间隔节流：同一个反射失败会在热路径上反复触发。 */
-    private fun logFailure(code: String, throwable: Throwable) {
+    fun log(code: String, throwable: Throwable) {
         val timestamp = SystemClock.uptimeMillis()
-        if (timestamp - failureLogStamp < FAILURE_LOG_GAP_MS) return
-        failureLogStamp = timestamp
+        if (timestamp - lastAt < FAILURE_LOG_GAP_MS) return
+        lastAt = timestamp
         ModuleLog.warn(code, throwable)
     }
 }
@@ -657,7 +326,7 @@ internal class OutsideTapCloseHookInstaller(
  * 所有操作都在系统输入线程或主线程上，跨线程的部分用容器自身的锁保护。
  */
 private class OutsideTapRuntime(
-    private val members: CaptionReflection,
+    private val members: OutsideTapCloseMembers,
     private val onFailure: (String, Throwable) -> Unit,
     private val environmentActive: () -> Boolean,
 ) {
@@ -696,7 +365,7 @@ private class OutsideTapRuntime(
             }
             handler.post {
                 try {
-                    members.refreshTouchRegion.invokeUnchecked(caption)
+                    members.refreshTouchRegion.invokeOutsideTap(caption)
                 } catch (caught: ReflectiveOperationException) {
                     abandon(caption)
                     onFailure("OUTSIDE_TAP_REGION_REFRESH_REFLECTION_FAILED", caught)
@@ -727,7 +396,7 @@ private class OutsideTapRuntime(
         caption: Any,
         incoming: Region,
         settings: ModuleSettingsSnapshot,
-    ): TouchPlan? {
+    ): OutsideTapCloseTouchPlan? {
         synchronized(captions) { captions[caption] = Unit }
         val task = members.captionTask.get(caption) ?: return abandon(caption, "NO_TASK")
         val controller = members.captionController.get(caption) ?: return abandon(caption, "NO_CONTROLLER")
@@ -767,11 +436,11 @@ private class OutsideTapRuntime(
         val combined = Region(incoming)
         combined.op(local, Region.Op.UNION)
         diag { "REGION_OK" }
-        return TouchPlan(task, combined)
+        return OutsideTapCloseTouchPlan(task, combined)
     }
 
     /** 放弃这次保护：清掉任务标记，并留下放弃原因（仅诊断模式）。 */
-    private fun abandon(caption: Any, reason: String = ""): TouchPlan? {
+    private fun abandon(caption: Any, reason: String = ""): OutsideTapCloseTouchPlan? {
         if (reason.isNotEmpty()) diag { "REGION_FAIL_" + reason }
         val task = members.captionTask.get(caption)
         if (task != null) {
@@ -815,8 +484,8 @@ private class OutsideTapRuntime(
 
     /** getFlexibleCaptionView 需要一个 tag 参数，实际常返回 null；两种参数都试一次。 */
     private fun captionViewFallback(controller: Any, task: Any): Any? =
-        runCatching { members.flexibleCaptionView.invokeUnchecked(controller, task, null) }.getOrNull()
-            ?: runCatching { members.flexibleCaptionView.invokeUnchecked(controller, task, "") }.getOrNull()
+        runCatching { members.flexibleCaptionView.invokeOutsideTap(controller, task, null) }.getOrNull()
+            ?: runCatching { members.flexibleCaptionView.invokeOutsideTap(controller, task, "") }.getOrNull()
 
     /** 按任务反查已记录的 caption。 */
     private fun captionForTask(task: Any): Any? {
@@ -829,7 +498,7 @@ private class OutsideTapRuntime(
         val saved = synchronized(captionRegions) { captionRegions[caption]?.let(::Region) }
         diag { "REFRESH_region_" + (if (saved == null) "null" else "ok") }
         if (saved == null) return
-        runCatching { members.refreshTouchRegion.invokeUnchecked(caption) }
+        runCatching { members.refreshTouchRegion.invokeOutsideTap(caption) }
             .onFailure { failure -> onFailure("OUTSIDE_TAP_REFRESH_FAILED", failure) }
     }
 
@@ -1258,28 +927,28 @@ private class OutsideTapRuntime(
 
     /** 普通小窗：只有状态 1 的窗口参与窗外关闭，游戏助手的悬浮窗由系统自己管。 */
     private fun isOrdinaryZoom(controller: Any, task: Any): Boolean =
-        members.taskFlexibleState.invokeUnchecked(controller, task, ORDINARY_ZOOM_STATE) == true
+        members.taskFlexibleState.invokeOutsideTap(controller, task, ORDINARY_ZOOM_STATE) == true
 
     private fun menuShowing(controller: Any): Boolean =
-        members.menuShowing.invokeUnchecked(controller) == true
+        members.menuShowing.invokeOutsideTap(controller) == true
 
     private fun ignoreExpandRegion(controller: Any, displayContent: Any): Boolean =
-        members.ignoreExpandRegion.invokeUnchecked(controller, displayContent) == true
+        members.ignoreExpandRegion.invokeOutsideTap(controller, displayContent) == true
 
     private fun canRespondEvent(controller: Any): Boolean =
-        members.canRespondEvent.invokeUnchecked(controller) == true
+        members.canRespondEvent.invokeOutsideTap(controller) == true
 
     private fun topZoomTask(controller: Any): Any? =
-        members.topZoomTask.invokeUnchecked(controller)
+        members.topZoomTask.invokeOutsideTap(controller)
 
     private fun displayContentOf(task: Any): Any? =
-        members.taskDisplayContent.invokeUnchecked(task)
+        members.taskDisplayContent.invokeOutsideTap(task)
 
     private fun displayBoundsOf(displayContent: Any): Rect? =
-        members.displayBounds.invokeUnchecked(displayContent) as? Rect
+        members.displayBounds.invokeOutsideTap(displayContent) as? Rect
 
     private fun tapExcludedRegion(controller: Any, displayContent: Any): Region? =
-        members.tapExcludeRegion.invokeUnchecked(controller, displayContent, null) as? Region
+        members.tapExcludeRegion.invokeOutsideTap(controller, displayContent, null) as? Region
 
     /**
      * 落点本身是否属于「窗外」：状态栏以下的显示区内，且既不在菜单/输入法/其他小窗
@@ -1296,7 +965,7 @@ private class OutsideTapRuntime(
         if (imeBlocksPoint(displayContent, task, pointX, pointY)) return false
         val excluded = tapExcludedRegion(controller, displayContent)
         if (excluded?.contains(pointX, pointY) == true) return false
-        if (members.touchableRegionHit.invokeUnchecked(controller, pointX, pointY) == true) return false
+        if (members.touchableRegionHit.invokeOutsideTap(controller, pointX, pointY) == true) return false
         val visible = visibleTaskBounds(controller, task) ?: return false
         return !visible.isEmpty && !visible.contains(pointX, pointY)
     }
@@ -1305,7 +974,7 @@ private class OutsideTapRuntime(
     private fun visibleTaskBounds(controller: Any, task: Any): Rect? {
         val imeAdjusted = (members.imeTaskBounds.get(task) as? Rect)?.let(::Rect)
         if (imeAdjusted != null && !imeAdjusted.isEmpty) return imeAdjusted
-        return (members.visibleTaskBoundsGetter.invokeUnchecked(controller, task) as? Rect)?.let(::Rect)
+        return (members.visibleTaskBoundsGetter.invokeOutsideTap(controller, task) as? Rect)?.let(::Rect)
     }
 
     /** 所有浮动窗口的可见边界（用于把它们从「窗外区域」里挖掉）。 */
@@ -1379,10 +1048,10 @@ private class OutsideTapRuntime(
         var visible = false
         var region: Rect? = null
         for (imeWindow in members.imeWindowAccess.getAll(displayContent)) {
-            if (members.windowVisible.invokeUnchecked(imeWindow) != true) continue
+            if (members.windowVisible.invokeOutsideTap(imeWindow) != true) continue
             visible = true
             val touchRegion = Region()
-            members.windowTouchableRegion.invokeUnchecked(imeWindow, touchRegion)
+            members.windowTouchableRegion.invokeOutsideTap(imeWindow, touchRegion)
             if (!touchRegion.isEmpty) {
                 val bounds = touchRegion.bounds
                 region = region?.let { unionRects(it, bounds) } ?: Rect(bounds)
@@ -1449,208 +1118,8 @@ private class OutsideTapRuntime(
     private fun captionSnapshot(): List<Any> = synchronized(captions) { captions.keys.toList() }
 }
 
-/**
- * 系统侧反射成员的集中缓存。
- *
- * 字段与方法一律沿继承链向上找（厂商常把访问器放在父类），找不到直接抛异常：
- * 缺任何一项这套 hook 都失去意义，早失败比半残好排查。
- */
-private class CaptionReflection(
-    listenerClass: Class<*>,
-    controllerClass: Class<*>,
-    taskClass: Class<*>,
-    taskExtClass: Class<*>,
-    displayContentClass: Class<*>,
-    windowStateClass: Class<*>,
-    captionClass: Class<*>,
-) {
-    /** 监听器的外部字段，指向 FlexibleTaskController。 */
-    val listenerController: Field = listenerClass.requireField("this$0")
-
-    val controllerContext: Field = controllerClass.requireField("mContext")
-    val flexibleTasks: Field = controllerClass.requireField("mFlexibleTasks")
-    val captionTask: Field = captionClass.requireField("mTask")
-    val captionController: Field = captionClass.requireField("mFlexibleTaskController")
-
-    /** caption 自己重算触摸区；以「同样的原始参数」再触发一次，走到模块侧的写入点。 */
-    val refreshTouchRegion: Method = captionClass.requireMethod("updateTouchRegion")
-
-    val flexibleCaptionView: Method =
-        controllerClass.requireMethod("getFlexibleCaptionView", taskClass, String::class.java)
-    val topZoomTask: Method = controllerClass.requireMethod("getTopZoomTask")
-    val canRespondEvent: Method = controllerClass.requireMethod("isCanRespondEvent")
-    val taskFlexibleState: Method = controllerClass.requireArity("isTaskInFlexibleState", 2)
-    val visibleTaskBoundsGetter: Method =
-        controllerClass.requireMethod("getFlexibleTaskVisibleBounds", taskClass)
-    val touchableRegionHit: Method =
-        controllerClass.requireArity("hasFlexibleTaskInTouchableRegion", 2)
-    val menuShowing: Method = controllerClass.requireMethod("hasFlexibleTaskMenuShow")
-    val tapExcludeRegion: Method =
-        controllerClass.requireMethod(
-            "updateWindowTapExcludeRegion",
-            displayContentClass,
-            Region::class.java,
-        )
-    val ignoreExpandRegion: Method = controllerClass.requireArity("isIgnoreExpandRegion", 1)
-
-    val taskDisplayContent: Method = taskClass.requireMethod("getDisplayContent")
-    val displayBounds: Method = displayContentClass.requireMethod("getBounds")
-    val windowVisible: Method = windowStateClass.requireMethod("isVisible")
-    val windowTouchableRegion: Method =
-        windowStateClass.requireMethod("getTouchableRegion", Region::class.java)
-
-    /** 输入法窗口、输入法 Insets 与任务避让边界的专用访问器。 */
-    val imeWindowAccess = ColorOsDisplayContentImeAccess(displayContentClass, windowStateClass)
-    val imeInsetsAccess = ColorOsImeInsetsAccess(displayContentClass)
-    val imeTaskBounds = ColorOsTaskImeBoundsAccess(taskClass, taskExtClass, Rect::class.java)
-
-    companion object {
-        fun from(entries: SystemEntries): CaptionReflection =
-            CaptionReflection(
-                listenerClass = entries.listenerClass,
-                controllerClass = entries.controllerClass,
-                taskClass = entries.taskClass,
-                taskExtClass = entries.taskExtClass,
-                displayContentClass = entries.displayContentClass,
-                windowStateClass = entries.windowStateClass,
-                captionClass = entries.captionClass,
-            )
-    }
-}
-
-/** 安装这套 hook 需要的系统类，以及两个必须「只在本类声明」的入口方法。 */
-private class SystemEntries(
-    val listenerClass: Class<*>,
-    val controllerClass: Class<*>,
-    val taskClass: Class<*>,
-    val taskExtClass: Class<*>,
-    val displayContentClass: Class<*>,
-    val windowStateClass: Class<*>,
-    val captionClass: Class<*>,
-    val pointerEntry: Method,
-    val regionEntry: Method,
-) {
-    companion object {
-        /**
-         * 两个入口用 getDeclaredMethod 取：它们必须挂在 TouchListener / FlexibleCaptionView
-         * 自己身上；沿继承链回退会落到全机共用的方法上（等于给每个 View 插一层）。
-         */
-        fun load(loader: ClassLoader): SystemEntries {
-            val listenerClass = loader.loadClass(TOUCH_LISTENER_CLASS)
-            val controllerClass = loader.loadClass(OemClasses.FLEXIBLE_TASK_CONTROLLER)
-            val taskClass = loader.loadClass(OemClasses.TASK)
-            val displayContentClass = loader.loadClass(OemClasses.DISPLAY_CONTENT)
-            val windowStateClass = loader.loadClass(OemClasses.WINDOW_STATE)
-            val captionClass = loader.loadClass(OemClasses.FLEXIBLE_CAPTION_VIEW)
-            return SystemEntries(
-                listenerClass = listenerClass,
-                controllerClass = controllerClass,
-                taskClass = taskClass,
-                taskExtClass = loader.loadClass(OemClasses.TASK_EXT_IMPL),
-                displayContentClass = displayContentClass,
-                windowStateClass = windowStateClass,
-                captionClass = captionClass,
-                pointerEntry = listenerClass.getDeclaredMethod("onPointerEvent", MotionEvent::class.java),
-                regionEntry = captionClass.getDeclaredMethod("updateTouchableRegion", Region::class.java),
-            )
-        }
-    }
-}
-
-/** 一次「窗外区域已并入」的结果：目标任务与要交给系统的触摸区。 */
-private class TouchPlan(val task: Any, val region: Region)
-
-/** 一次「收浮标 → 关窗」替换：要关闭的任务与交给系统的退场策略。 */
-private class CloseReplacement(val task: Any, val strategy: Any)
-
 private fun Rect.toScreenRect(): ScreenRect = ScreenRect(left, top, right, bottom)
 
 private fun ScreenRect.toRect(): Rect = Rect(left, top, right, bottom)
 
 private fun unionRects(first: Rect, second: Rect): Rect = Rect(first).apply { union(second) }
-
-// ---- 反射工具 ----
-
-/** 字段查找缓存：键是「类名#字段名」，只缓存命中结果。 */
-private val hierarchyFieldCache = ConcurrentHashMap<String, Field>()
-
-/** 沿继承链找字段；找不到为 null。 */
-private fun fieldInHierarchy(start: Class<*>, name: String): Field? {
-    val cacheKey = start.name + "#" + name
-    hierarchyFieldCache[cacheKey]?.let { return it }
-    var cursor: Class<*>? = start
-    while (cursor != null) {
-        val current: Class<*> = cursor
-        val declared =
-            try {
-                current.getDeclaredField(name)
-            } catch (_: NoSuchFieldException) {
-                null
-            }
-        if (declared != null) {
-            declared.apply { isAccessible = true }
-            hierarchyFieldCache[cacheKey] = declared
-            return declared
-        }
-        cursor = current.superclass
-    }
-    return null
-}
-
-/** 沿继承链按参数个数找方法；找不到为 null。 */
-private fun methodWithArity(start: Class<*>, name: String, parameterCount: Int): Method? {
-    var cursor: Class<*>? = start
-    while (cursor != null) {
-        val current: Class<*> = cursor
-        val declared =
-            current.declaredMethods.firstOrNull {
-                it.name == name && it.parameterCount == parameterCount
-            }
-        if (declared != null) {
-            declared.apply { isAccessible = true }
-            return declared
-        }
-        cursor = current.superclass
-    }
-    return null
-}
-
-/** 沿继承链按精确参数类型找方法；找不到为 null。 */
-private fun methodWithParameters(start: Class<*>, name: String, types: List<Class<*>>): Method? {
-    val arguments = types.toTypedArray()
-    var cursor: Class<*>? = start
-    while (cursor != null) {
-        val current: Class<*> = cursor
-        val declared =
-            try {
-                current.getDeclaredMethod(name, *arguments)
-            } catch (_: NoSuchMethodException) {
-                null
-            }
-        if (declared != null) {
-            declared.apply { isAccessible = true }
-            return declared
-        }
-        cursor = current.superclass
-    }
-    return null
-}
-
-private fun Class<*>.requireField(name: String): Field =
-    fieldInHierarchy(this, name) ?: throw NoSuchFieldException(name)
-
-private fun Class<*>.requireMethod(name: String, vararg parameterTypes: Class<*>): Method =
-    methodWithParameters(this, name, parameterTypes.toList())
-        ?: throw NoSuchMethodException(name)
-
-private fun Class<*>.requireArity(name: String, parameterCount: Int): Method =
-    methodWithArity(this, name, parameterCount)
-        ?: throw NoSuchMethodException(name + "/" + parameterCount)
-
-/** 调用反射方法并还原目标异常：上层才能按真实异常类型分别处理。 */
-private fun Method.invokeUnchecked(receiver: Any?, vararg arguments: Any?): Any? =
-    try {
-        invoke(receiver, *arguments)
-    } catch (caught: InvocationTargetException) {
-        throw caught.targetException
-    }
