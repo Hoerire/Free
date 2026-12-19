@@ -9,7 +9,7 @@ import io.github.hoerire.free.logic.StatusScrollTextLayout
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.runtime.ShadePanelState
 
-/** 旋转/宿主尺寸变化后，等布局动画落定再重开滚动条（毫秒）。 */
+/** 旋转/宿主尺寸变化后，等布局动画落定再重开滚动通知（毫秒）。 */
 private const val HOST_RELAYOUT_RESTART_MS = 320L
 
 /** 保活间隔（毫秒）。 */
@@ -21,7 +21,7 @@ private const val KEEP_ALIVE_FULL_VERIFY_TICKS = 4
 /** 挂载后补布局的延时（毫秒）：SystemUI 可能晚一帧才量完状态栏宿主，届时用真实宿主边界再布局一次。 */
 private val RELAYOUT_SETTLE_DELAYS_MS = longArrayOf(90L, 260L)
 
-/** 一条滚动通知的显示参数；宿主尺寸变化后重启滚动条时原样再交给显示会话。 */
+/** 一条滚动通知的显示参数；宿主尺寸变化后重启滚动通知时原样再交给显示会话。 */
 internal data class StatusScrollContent(
     val text: String,
     val icon: StatusScrollIconSlot.Source,
@@ -30,10 +30,10 @@ internal data class StatusScrollContent(
 )
 
 /**
- * 滚动条的显示会话：宿主挂载器经此接口读写「当前显示的是什么」。
+ * 滚动通知的显示会话：宿主挂载器经此接口读写「当前显示的是什么」。
  *
  * 挂载、重排与保活由 [StatusScrollHostAnchor] 负责，它不持有通知内容；
- * 通知内容、面板暂停与收场都在实现这一接口的滚动条容器里。
+ * 通知内容、面板暂停与收场都在实现这一接口的滚动通知容器里。
  */
 internal interface StatusScrollSession {
     /** 当前是否有一条通知在显示。 */
@@ -75,20 +75,20 @@ internal interface StatusScrollSession {
     /** 可视宽度变化后：按新边界重算文本宽度并在原进度上继续滚动。 */
     fun onViewportChanged()
 
-    /** 挂载完成后注册「时钟可见 ⇔ 滚动条不可见」的逐帧复核。 */
+    /** 挂载完成后注册「时钟可见 ⇔ 滚动通知不可见」的逐帧复核。 */
     fun registerExclusivityListener()
 }
 
 /**
- * 把滚动条挂到状态栏宿主上并维持它的位置：挂载、按时钟几何重排、周期保活、宿主尺寸变化后重启。
+ * 把滚动通知挂到状态栏宿主上并维持它的位置：挂载、按时钟几何重排、周期保活、宿主尺寸变化后重启。
  *
- * 滚动条不建独立窗口，而是加入宿主的 ViewGroupOverlay，画在时钟与图标子视图之上。
- * 宿主与时钟实例都可能被 SystemUI 重建：保活循环只在滚动条真的掉出宿主时补挂，
+ * 滚动通知不建独立窗口，而是加入宿主的 ViewGroupOverlay，画在时钟与图标子视图之上。
+ * 宿主与时钟实例都可能被 SystemUI 重建：保活循环只在滚动通知真的掉出宿主时补挂，
  * 其余时间只核对邻居与时钟，不做周期性重排。位置与尺寸由 [StatusScrollHostGeometry] 换算。
  *
  * 时钟、邻居与行几何这三样都依附在宿主上，由本类创建并持有。
  *
- * @param overlay 滚动条容器本身。
+ * @param overlay 滚动通知容器本身。
  * @param session 当前显示会话；挂载器只经它读写通知内容与显示状态。
  * @param isStyleSyncNeeded 每帧绘制前是否需要同步时钟样式，见 [StatusScrollClockTracker]。
  * @param onIconRefresh 单色图标可能需要按当前前景色重新上色时回调。
@@ -103,7 +103,7 @@ internal class StatusScrollHostAnchor(
     onIconRefresh: () -> Unit,
     onStyleApplied: () -> Unit,
 ) {
-    /** 滚动条这一行的几何换算。 */
+    /** 滚动通知这一行的几何换算。 */
     val geometry: StatusScrollHostGeometry =
         StatusScrollHostGeometry(
             resources = overlay.resources,
@@ -124,11 +124,11 @@ internal class StatusScrollHostAnchor(
     /** 状态栏邻居的隐藏与恢复。 */
     val peers: StatusScrollPeerHider = StatusScrollPeerHider(overlay = overlay, clock = clock)
 
-    /** 滚动条所在的宿主容器。 */
+    /** 滚动通知所在的宿主容器。 */
     var host: ViewGroup? = null
         private set
 
-    /** 滚动条是否已加入宿主的 overlay。 */
+    /** 滚动通知是否已加入宿主的 overlay。 */
     var isAttached = false
         private set
 
@@ -136,7 +136,7 @@ internal class StatusScrollHostAnchor(
     var contentWidth = 0
         private set
 
-    /** 滚动条的视口尺寸（像素），即滚动条容器自身的尺寸。 */
+    /** 滚动通知的视口尺寸（像素），即滚动通知容器自身的尺寸。 */
     var viewportWidth = 1
         private set
     var viewportHeight = 1
@@ -163,7 +163,7 @@ internal class StatusScrollHostAnchor(
     private val overlayKeepAliveAction = Runnable { keepOverlayAlive() }
 
     /**
-     * 把滚动条插入状态栏容器，定位到状态栏时钟所在位置。
+     * 把滚动通知插入状态栏容器，定位到状态栏时钟所在位置。
      *
      * 面板展开期间不挂载：此时状态栏本身在动画，挂载与隐藏邻居只会和它抢帧；
      * 收起后不会凭旧状态重现，新通知会经显示会话重新挂载。
@@ -222,12 +222,12 @@ internal class StatusScrollHostAnchor(
         }
         if (session.hasText) {
             // 淡入动画可能在撤下时被取消，alpha 停在 0：重挂后先补满，
-            // 否则邻居被藏了起来、滚动条却画不出来，状态栏就是一片空白。
+            // 否则邻居被藏了起来、滚动通知却画不出来，状态栏就是一片空白。
             ticker.animate().cancel()
             ticker.alpha = 1f
             // 重新挂到新的状态栏宿主后，旧时钟引用可能已经失效：立刻按新树
             // 重新隐藏邻居，不等下一次保活核对；那段时间正是
-            // 「时钟和滚动条叠在一起」的可见窗口。
+            // 「时钟和滚动通知叠在一起」的可见窗口。
             peers.hide(parent, verify = true)
             clock.copyClockStyle()
             scheduleKeepAlive()
@@ -278,7 +278,7 @@ internal class StatusScrollHostAnchor(
         scheduleKeepAlive()
     }
 
-    /** 按当前时钟与宿主几何重排滚动条；返回 false 表示宿主还没量好。 */
+    /** 按当前时钟与宿主几何重排滚动通知；返回 false 表示宿主还没量好。 */
     fun applyTickerBounds(): Boolean {
         if (!isAttached) return false
         val currentHost = host ?: return false
@@ -327,7 +327,7 @@ internal class StatusScrollHostAnchor(
     /**
      * 只在几何真的变化时重排。
      *
-     * 保活循环若每 180ms 无条件重排，滚动条静止不动也会触发一次 measure/layout 与邻居遍历，
+     * 保活循环若每 180ms 无条件重排，滚动通知静止不动也会触发一次 measure/layout 与邻居遍历，
      * 和面板、滚动动画争用主线程。
      */
     private fun relayoutIfGeometryChanged() {
@@ -341,7 +341,7 @@ internal class StatusScrollHostAnchor(
     }
 
     /**
-     * 滚动条被宿主重新摆放后同步可视宽度；返回 true 表示可视宽度变了。
+     * 滚动通知被宿主重新摆放后同步可视宽度；返回 true 表示可视宽度变了。
      *
      * 宿主 ViewGroupOverlay 的布局坐标可能不同于按时钟计算的位置：这里只同步可视宽度，
      * 位置由 [applyLayout] 负责。不在布局回调里再调用 layout() 或修改 LayoutParams，
@@ -413,14 +413,14 @@ internal class StatusScrollHostAnchor(
     }
 
     /**
-     * 宿主宽高变了（旋转/分辨率）：滚动条还按旧方向的宽度画，右侧会被屏幕边缘裁掉。
+     * 宿主宽高变了（旋转/分辨率）：滚动通知还按旧方向的宽度画，右侧会被屏幕边缘裁掉。
      * 时钟此刻处于隐藏状态、量不到新位置，所以先收起、等宿主完成布局，再按新几何重开这一条。
      */
     private fun onHostGeometryChanged() {
         if (!session.hasText) return
         if (ShadePanelState.isExpanded) {
             // 面板展开时宿主经常跟着重建：这时重启滚动只会和面板动画抢帧，
-            // 而且收起后会出现「旧滚动条压在时钟上」。
+            // 而且收起后会出现「按旧方向绘制的滚动通知压在时钟上」。
             session.suspendForPanel()
             return
         }
@@ -451,14 +451,14 @@ internal class StatusScrollHostAnchor(
         handler.removeCallbacks(overlayKeepAliveAction)
     }
 
-    /** 停止保活并撤下宿主尺寸监听与延迟重启；滚动条仍留在宿主上。 */
+    /** 停止保活并撤下宿主尺寸监听与延迟重启；滚动通知仍留在宿主上。 */
     fun releaseHostListeners() {
         handler.removeCallbacks(overlayKeepAliveAction)
         cancelPendingRestart()
         removeHostLayoutListener()
     }
 
-    /** 把滚动条从宿主的 overlay 中移除。 */
+    /** 把滚动通知从宿主的 overlay 中移除。 */
     fun removeFromHost() {
         val currentHost = host
         if (currentHost != null && isAttached) {

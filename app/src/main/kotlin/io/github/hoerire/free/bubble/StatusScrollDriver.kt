@@ -17,13 +17,13 @@ import io.github.hoerire.free.log.ModuleLog
  * 位移推进与轮数结算的规则分别是 HorizontalTickerMotion 与 logic/ 的 StatusScrollMotion。
  * 帧回调与延时都落在 [handler] 所在的主线程。
  *
- * @param ticker 被驱动的滚动条视图。
+ * @param ticker 被驱动的滚动通知视图。
  * @param hasText 容器当前是否有一条通知在显示。
  * @param textEmpty 当前文案是否为空；没有文字在显示时不读取。
  * @param panelBlocked 面板（通知中心/控制中心）展开或滚动被暂停期间为 true；没有文字或文案为空时不读取。
  * @param textNeedsScroll 文本是否超出可视宽度或被流体云胶囊盖住；只在可以起滚时读取。
  * @param contentWidth 文字的可视宽度。
- * @param viewportWidth 滚动条的视口宽度：决定懒测量的宽度表要补到哪里。
+ * @param viewportWidth 滚动通知的视口宽度：决定懒测量的宽度表要补到哪里。
  * @param onShortDwell 短消息不滚动时安排停留与移除。
  * @param onAllRoundsFinished 显示轮数全部滚完：容器立即收回。
  */
@@ -45,7 +45,7 @@ internal class StatusScrollDriver(
     private var scrollPxPerSecond = ModulePreferences.DEFAULT_STATUS_SCROLL_SPEED.toFloat()
     private var lastScrollStepAt = 0L
 
-    /** 本轮滚动的帧间隔统计：用来确认卡顿是滚动条自己绘制慢，还是宿主主线程被别处占住。 */
+    /** 本轮滚动的帧间隔统计：用来确认卡顿是滚动通知自己绘制慢，还是宿主主线程被别处占住。 */
     private val frameStats = StatusScrollFrameStats()
 
     private var displayRounds = 1
@@ -64,7 +64,7 @@ internal class StatusScrollDriver(
     /** 滚动速度（像素/秒）。 */
     val pxPerSecond: Float get() = scrollPxPerSecond
 
-    /** 整条文本的测量宽度（含滚动条视图的左右留白）；没有文字时为 0。 */
+    /** 整条文本的测量宽度（含滚动通知视图的左右留白）；没有文字时为 0。 */
     val measuredTextWidth: Float get() = measuredWidth
 
     /**
@@ -75,8 +75,8 @@ internal class StatusScrollDriver(
      */
     fun remeasure() {
         if (!hasText() || textEmpty()) return
-        // 文本宽度以 paint 的测量值为准，并带上滚动条视图自身的左右留白：
-        // 这个值同时是「滚动距离」和「滚动条视图的布局宽度」，两者必须一致，
+        // 文本宽度以 paint 的测量值为准，并带上滚动通知视图自身的左右留白：
+        // 这个值同时是「滚动距离」和「滚动通知视图的布局宽度」，两者必须一致，
         // 否则要么末尾断字，要么滚过头留白。
         // 不经过 TextView 的测量，就不会被上一条通知的宽度带偏。
         measuredWidth = if (contentWidth() <= 0) {
@@ -123,7 +123,7 @@ internal class StatusScrollDriver(
     }
 
     /**
-     * 把位移夹回合法区间，并同步到滚动条视图。
+     * 把位移夹回合法区间，并同步到滚动通知视图。
      *
      * 懒测量模式下整条宽度还没量完时不能拿「已量的前缀」当终点（会把长通知提前判成滚完），
      * 此时终点按「未知」处理。
@@ -154,7 +154,7 @@ internal class StatusScrollDriver(
         }
     }
 
-    /** 开始或继续逐帧推进：位移从滚动条视图当前的位置接着走。 */
+    /** 开始或继续逐帧推进：位移从滚动通知视图当前的位置接着走。 */
     private fun beginFrames() {
         if (!scrollActive) {
             scrollActive = true
@@ -183,7 +183,7 @@ internal class StatusScrollDriver(
     /**
      * 本轮滚动的帧间隔统计（诊断模式开启时输出）。
      *
-     * 用来区分「滚动条自己画得慢」和「宿主主线程被别处占住」：
+     * 用来区分「滚动通知自己画得慢」和「宿主主线程被别处占住」：
      * 平均值与最大值都接近 vsync 间隔时，卡顿不在滚动链路里。
      */
     private fun logScrollFrameStats() {

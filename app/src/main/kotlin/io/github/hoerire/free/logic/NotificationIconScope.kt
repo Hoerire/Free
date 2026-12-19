@@ -25,7 +25,7 @@ internal object NotificationIconScope {
             "ControlCenter",
             "QsPanel",
             "OplusPanel",
-            // 注意：不能把 "HeadsUp" 当面板标记——ColorOS 17 主状态栏通知区的祖先链里
+            // 不能把 "HeadsUp" 当面板标记——ColorOS 17 主状态栏通知区的祖先链里
             // 有 com.oplus.systemui.statusbar.widget.StartSideExceptHeadsUpLayout
             // （status_bar_left_side），会把整个主状态栏通知图标误排除。
             "Keyguard",

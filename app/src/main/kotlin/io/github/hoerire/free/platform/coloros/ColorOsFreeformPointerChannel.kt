@@ -55,8 +55,8 @@ internal class ColorOsFreeformPointerChannel(
         // 抢流（system_server InputMonitor）**只在 ColorOS 17+ 启用**：
         // 该路径在 Android 16 / ColorOS 16（API 36）上会导致系统界面崩溃，
         // 而 16 的原厂输入分发不需要这层抢流补偿。旧代一律走 WMS 旁观者，
-        // 与已发布版本行为一致（代价是旧代的左滑穿透问题依然存在：
-        // 宁可保留该问题也不能让 16 用户的系统界面崩）。
+        // 行为保持不变（代价是旧代的左滑穿透问题依然存在：
+        // 宁可保留该问题也不能让 16 的系统界面崩溃）。
         //
         // ColorOS 17 的 SystemUI 侧 monitor 通道收不到事件（CORNER_TRACK 恒为 0），
         // 抢流环节缺失会让触发范围内的左滑穿透到下层应用。
@@ -127,7 +127,7 @@ internal class ColorOsFreeformPointerChannel(
         } else {
             pointerStreamGate.current()
         }
-        // DOWN 仍用于取消待执行动作；主线程排除角落手势后才停止复制该流的后续事件。
+        // DOWN 仍用于取消待执行动作；主线程排除底角手势后才停止复制该流的后续事件。
         if (event.actionMasked != MotionEvent.ACTION_DOWN && !pointerStreamGate.shouldForward(stream)) return
         val copy = QueuedPointerEvent(MotionEvent.obtain(event), generation, stream)
         if (event.actionMasked != MotionEvent.ACTION_MOVE) {
@@ -202,7 +202,7 @@ internal class ColorOsFreeformPointerChannel(
     /** 这条排队事件是否仍属于当前注册代次。 */
     internal fun isCurrent(generation: Long): Boolean = generation == pointerGeneration && pointerRegistered
 
-    /** 主线程排除角落手势后，后续事件是否还要继续复制给引擎。 */
+    /** 主线程排除底角手势后，后续事件是否还要继续复制给引擎。 */
     internal fun shouldForward(stream: Long): Boolean = pointerStreamGate.shouldForward(stream)
 
     /** 这条指针流不再转发。 */

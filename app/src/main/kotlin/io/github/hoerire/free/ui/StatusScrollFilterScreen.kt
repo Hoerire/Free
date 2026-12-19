@@ -36,7 +36,7 @@ import io.github.hoerire.free.ui.component.FreeIcons
 import io.github.hoerire.free.theme.FreeText
 
 /**
- * 滚动通知的过滤列表：表内应用的通知不在状态栏滚动。
+ * 滚动通知的过滤列表：表内应用的通知不在滚动通知。
  *
  * 与「面板过滤」共用同一套列表节奏（一个入口行 + 一张名单），但键是气泡白名单那一套
  * （主应用 `包名`、分身 `包名#userId`），所以主应用与分身各占一行、各筛各的：

@@ -411,7 +411,7 @@ internal class ColorOsAllAppsEndpoint(
             if (!stale) return reject(reply, id)
             finish(existing, SidebarProtocol.CLEANED)
         }
-        // 视觉目标缺失不再在这里立刻回退：侧栏进程冷启动时视觉/模糊链路由后台异步解析，
+        // 视觉目标缺失时不在这里立刻回退：侧栏进程冷启动时视觉/模糊链路由后台异步解析，
         // 在 Loading 阶段由 promote() 在期限内轮询等待（就绪就走原生窗口，确定不可用再
         // CLEANED 回退），避免首次或偶发失败导致面板在原生与自绘之间来回切换。
         val next = Session(id, deadline, reply)

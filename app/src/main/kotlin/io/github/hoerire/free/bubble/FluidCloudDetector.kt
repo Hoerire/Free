@@ -14,11 +14,11 @@ import java.util.Locale
  * 名字里带 capsule / fluid / seedling，因此用它们的真实屏幕边界，
  * 而不是写死一个刘海高度；隐藏或过小的辅助视图一律忽略。
  *
- * 注意：状态栏里常驻的 `CapsulePluginContainer`（tag=status_bar_capsule_container）
+ * 状态栏里常驻的 `CapsulePluginContainer`（tag=status_bar_capsule_container）
  * 是铺满整条状态栏的容器，不是流体云本体；具体候选规则见 [FluidCloudRules]，
  * 容器会被跳过但继续向下遍历其子视图。
  *
- * 状态栏滚动条（判断短消息是否被流体云盖住）与通知内容卡避让共用这一份检测。
+ * 滚动通知（判断短消息是否被流体云盖住）与通知内容卡避让共用这一份检测。
  */
 internal object FluidCloudDetector {
     private const val MAX_CAPSULE_HEIGHT_DP = 180f

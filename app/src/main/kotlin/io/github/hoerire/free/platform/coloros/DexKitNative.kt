@@ -15,8 +15,8 @@ import java.util.zip.ZipFile
  *
  * ## 为什么不能只写 System.loadLibrary
  *
- * 模块被 LSPosed 注入到**别人的进程**后，System.loadLibrary("dexkit") 走的是宿主进程的
- * native 搜索路径；我们的 so 在模块 APK 里，压缩存放时这条路读不到。所以按顺序尝试：
+ * 模块被 LSPosed 注入到**宿主进程**后，System.loadLibrary("dexkit") 走的是宿主进程的
+ * native 搜索路径；模块侧的 so 在模块 APK 里，压缩存放时这条路读不到。所以按顺序尝试：
  *
  * 1. System.loadLibrary：so 已在模块自身的 native 路径上时直接命中；
  * 2. 模块的 ApplicationInfo.nativeLibraryDir 里的 libdexkit.so（`extractNativeLibs=true`
@@ -26,8 +26,8 @@ import java.util.zip.ZipFile
  * ## 不能依赖 Context
  *
  * 桌面进程里这个函数在**应用还没创建**时就被调用（LSPosed 在 Application 之前装钩子），
- * 那一刻 ActivityThread.currentApplication() 是 null。4.1.7 的第一版就是因为只认 Context，
- * 在桌面进程直接抛 UnsatisfiedLinkError，角区抢流装不上、菜单呼出不灵敏（用户实测日志：
+ * 那一刻 ActivityThread.currentApplication() 是 null：只认 Context 的加载方式
+ * 在桌面进程会直接抛 UnsatisfiedLinkError，角区抢流装不上、菜单呼出不灵敏（日志：
  * `LAUNCHER_CORNER_INPUT_TARGET_LINKAGE_FAILED_UnsatisfiedLinkError_dexkit: current application unavailable`）。
  *
  * 所以这里先用 [applicationInfo] 拿模块自己的 ApplicationInfo——它走 AppGlobals 的

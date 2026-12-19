@@ -194,7 +194,7 @@ internal class ColorOsFreeformMonitorDispatch(
                         // 诊断：抢流这一刻手指已经移动了多远。数值大说明应用在抢流前就收到了足够的位移。
                         gestureSession.logFirstPilfer(decision.movedPx)
                         // 抢流即激活：记下角侧与原始落点，系统重发的按下到达时直接呼出菜单，
-                        // 不再等后续 MOVE 攒位移；等移动攒够激活阈值对快速轻扫来不及。
+                        // 不等后续 MOVE 攒位移；等移动攒够激活阈值对快速轻扫来不及。
                         gestureSession.markPilferTaken(
                             side = if (decision.leftSide) CornerSide.Left else CornerSide.Right,
                             x = decision.originX,

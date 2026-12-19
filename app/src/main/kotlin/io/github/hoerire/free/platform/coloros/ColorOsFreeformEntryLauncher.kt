@@ -69,8 +69,8 @@ internal class ColorOsFreeformEntryLauncher(
             // 只有取屏类工具要求浮层彻底消失；应用/快捷方式在浮层淡出的同时就放行。
             val requiresHiddenOverlay = target.kind == PinnedTarget.Kind.Tool
             // removeViewImmediate 之后要等两个合成帧，才能把执行权交给取屏工具。
-            // removeViewImmediate 后等待两次合成帧再执行。这里不再自己判"浮层是否已消失"：
-            // 那一判只在调用前做一次，时机稍差就静默不启动（连日志都没有）。
+            // removeViewImmediate 后等待两次合成帧再执行。这里不自行判断「浮层是否已消失」：
+            // 自行判断只在调用前做一次，时机稍差就静默不启动（连日志都没有）。
             // 交给目录侧的守卫按 30ms 重试，浮层真正消失后才执行 handle()。
             android.view.Choreographer.getInstance().postFrameCallback {
                 android.view.Choreographer.getInstance().postFrameCallback {
@@ -109,7 +109,7 @@ internal class ColorOsFreeformEntryLauncher(
      * 普通应用：按目标包的窗口形态依次尝试系统入口，都没有执行时经启动器以小窗启动。
      */
     private fun launchAppEntry(target: PinnedTarget.App) {
-        // 就地切换、迷你窗/浮标恢复和启动判定共用一次窗口树快照，避免重复遍历。
+        // 就地切换、迷你窗/贴边浮标恢复和启动判定共用一次窗口树快照，避免重复遍历。
         val startedAt = SystemClock.uptimeMillis()
         val tasks = taskReader.taskSnapshot()
         // 「前台全屏 → 小窗」就地切换：走系统的 switchFocusedTaskToZoom，不启动 Activity、
@@ -162,7 +162,7 @@ internal class ColorOsFreeformEntryLauncher(
             "SYSTEM_DECISION_" + target.packageName + "_form" + entries.form +
                 "_restorable" + restorable.size,
         )
-        // 迷你窗/浮标都不该"新建任务"（每点一次多一个任务，任务栈会持续累积）。
+        // 迷你窗/贴边浮标都不该"新建任务"（每点一次多一个任务，任务栈会持续累积）。
         // 系统自己点迷你窗走的是 FlexibleTaskCaptionView.onSingleTapConfirmed →
         //   原厂调用 windowController.switchState(task, 1, "onSingleTapConfirmed")
         // 这里调同一个方法、同一个目标状态，动画与状态机完全一致。
@@ -176,10 +176,10 @@ internal class ColorOsFreeformEntryLauncher(
                 return
             }
         }
-        // 贴边浮标里的任务：手指点浮标走的是 FloatHandleView.onSingleTapUp →
+        // 贴边浮标里的任务：手指点贴边浮标走的是 FloatHandleView.onSingleTapUp →
         // 原厂入口 FloatHandleController.startActivityByFloatInfo(info, "onSingleTapUp")，
-        // 由它把任务从浮标展开成小窗（SurfaceControl 动画 + startActivityFromRecents）。
-        // 这里直接调同一个入口：走"提到前台"对浮标无效——保活让这个任务在 AMS 里
+        // 由它把任务从贴边浮标展开成小窗（SurfaceControl 动画 + startActivityFromRecents）。
+        // 这里直接调同一个入口：走"提到前台"对贴边浮标无效——保活让这个任务在 AMS 里
         // 仍然是"已恢复/聚焦"状态，系统会判定无需处理，表现就是点了没有任何反应。
         val ballTaskId = balls.ballTaskIdOf(tasks, target.packageName)
         if (ballTaskId != null && balls.openBallTask(ballTaskId)) {

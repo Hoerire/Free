@@ -350,7 +350,7 @@ internal class ColorOsFreeformOverlayHost(
      * 某一侧实际要显示的菜单条目。
      *
      * 分组选择只在这里解析一次：浮层、命中判定与启动路径拿到的仍然是「一组条目」，
-     * 不需要知道分组的存在，打开逻辑与原来完全一致。
+     * 不需要知道分组的存在，打开逻辑与不分组的条目集完全一致。
      */
     private fun radialCatalogFor(side: CornerSide, snapshot: AppCatalogSnapshot): AppCatalogSnapshot =
         snapshot.forGroup(lastSettings.groupForSide(left = side == CornerSide.Left))

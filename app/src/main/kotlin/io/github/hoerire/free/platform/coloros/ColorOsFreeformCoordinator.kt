@@ -378,7 +378,7 @@ internal class ColorOsFreeformCoordinator(
             unregisterPointerListener()
         }
         // 目录同时供菜单与内建「更多」面板使用，跟着「面板是否可能被打开」走，
-        // 不再只看底角：关掉底角后返回手势下拉仍要有内容可显示。
+        // 不只看底角：关掉底角后返回手势下拉仍要有内容可显示。
         if (settings.morePanelTriggerActive) {
             if (plan.refreshSidebarEntries) sidebarEntries.refresh()
             if (plan.refreshCatalog) {
@@ -437,7 +437,7 @@ internal class ColorOsFreeformCoordinator(
             overlayHost.removeOverlay()
         } else {
             // 选中应用/快捷方式：模糊在 200ms 内淡出，不跟满缩回动画。
-            // 启动是并行发起的，小窗一出现就该是清晰的；但也不要"啪"一下跳过去。
+            // 启动是并行发起的，小窗一出现就该是清晰的；但也不应瞬间跳变。
             overlayHost.fadeBlurAfterCommit()
             overlay?.retractAnimated() ?: overlayHost.removeOverlay()
         }

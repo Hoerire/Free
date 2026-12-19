@@ -190,7 +190,7 @@ internal class ColorOsFreeformTaskReader(
      * 任务所属包。
      *
      * 依次尝试 baseIntent 的组件、realActivity、顶层/根 Activity 的 packageName：
-     * 被收成浮标的任务前两者可能为空，只认 baseIntent 会导致匹配不到、判定整体失效。
+     * 被收成贴边浮标的任务前两者可能为空，只认 baseIntent 会导致匹配不到、判定整体失效。
      */
     internal fun packageOfTask(task: Any): String? {
         runCatching {

@@ -13,7 +13,7 @@ import io.github.hoerire.free.config.KnownPackages
  * - 不同 OEM 服务还有各自的冷启动契约：`colordirectservice` 要求
  *   `skip_gesture_check=true` / `StartUpType` / 来源字段；屏幕翻译要求 AI_APP 权限且需先退出旧实例。
  *
- * 因此抓取层不再按工具 alias 白名单维护，而是在统一的启动出口截下原始 Intent：
+ * 因此抓取层不按工具 alias 白名单维护，而是在统一的启动出口截下原始 Intent：
  * 1. 所有工具 Intent 统一由 [ToolLaunchDispatcher] 从 system_server 代发（翻译走 SystemUI 专用中继），
  *    发送前盖上随机的工具启动 token，并给 OEM 自启动管理放行（见 ToolStartupGateHook）；
  * 2. 已知目标契约按 action/package 补全，未知工具原样转发并仅补来源字段与 token；

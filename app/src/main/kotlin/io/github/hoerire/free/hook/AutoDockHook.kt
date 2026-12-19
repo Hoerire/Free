@@ -243,7 +243,7 @@ internal class AutoDockHook(
         val previousEntry = lastReal ?: return
         val previous = previousEntry.packageName
         val (packageName, taskId) = focused
-        // 分身与主应用包名相同：任务号一样才是「焦点还是原来那个应用」。
+        // 分身与主应用包名相同：任务号一样才算「焦点仍是同一个应用」。
         if (isSameInstance(previous, previousEntry.taskId, packageName, taskId)) {
             flexibleForegroundSeen = false
             return

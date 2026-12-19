@@ -69,7 +69,7 @@ internal class ColorOsFreeformEnvironmentGate(
         (OemReflection.readField(service, "mImeWindowVis") as? Int)?.let { return (it and IME_VISIBLE_BIT) != 0 }
         val height =
             OemReflection.call(service, "getInputMethodWindowVisibleHeight") as? Int
-                // 带 userId 的重载：系统进程按用户 0（主用户）查询；多用户不是本模块的目标场景。
+                // 带 userId 的重载：系统进程按用户 0（主用户）查询；多用户不属于模块侧的目标场景。
                 ?: OemReflection.call(service, "getInputMethodWindowVisibleHeight", 0) as? Int
                 ?: return false
         return height > 0

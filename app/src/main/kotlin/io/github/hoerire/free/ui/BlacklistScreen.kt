@@ -107,7 +107,7 @@ internal fun PackageListScreen(
     }
 }
 
-/** 排除列表：这些应用在前台时，角落手势不会呼出菜单。 */
+/** 排除列表：这些应用在前台时，底角手势不会呼出菜单。 */
 @Composable
 internal fun BlacklistScreen(
     state: FrameworkConnectionState,
@@ -136,7 +136,7 @@ internal fun BlacklistScreen(
 /**
  * 「禁用浮窗」：这些应用不会被以任何形式的自由浮窗打开。
  *
- * 与黑名单共用列表骨架，但数据独立——黑名单暂停的是模块增强，这份只关启动改写。
+ * 与排除列表共用列表骨架，但数据独立——排除列表暂停的是模块增强，这份只关启动改写。
  */
 @Composable
 internal fun ZoomExcludedScreen(

@@ -13,7 +13,7 @@ import java.util.Locale
  *
  * 只在媒体存储进程（com.android.providers.media.module）里启动：该进程拥有 Android/data
  * 访问权限，由调用方传入各用户公共保存目录与私有下载目录（Download、Documents、
- * QQ/微信手动保存、QQ 文件接收目录等）；SystemUI 不再启动本监听，只接收广播渲染气泡。
+ * QQ/微信手动保存、QQ 文件接收目录等）；SystemUI 不启动本监听，只接收广播渲染气泡。
  * 不递归整个根目录，也不监听 DCIM、Pictures 下的各类应用缓存目录；过滤隐藏文件、临时文件
  * 后缀和常见缓存子目录，并把短时间内的多次文件写入合并为一条气泡。
  */
@@ -90,7 +90,7 @@ internal class FileSaveWatcher(
     private fun markPending(file: File) {
         pendingFile = file
         // 事件到达时先记下当前大小/修改时间：写完的文件 700ms 后一次判定就能稳定，
-        // 不必再额外多等一轮（原来最短 1.4s，现在最短 0.7s）。
+        // 不多等一轮：最短等待为 0.7 秒。
         pendingLength = file.length()
         pendingModified = file.lastModified()
         pendingAttempts = 0

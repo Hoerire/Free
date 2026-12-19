@@ -217,7 +217,7 @@ private fun versionInfo(): VersionInfo =
  * 内核版本。
  *
  * 优先取系统属性 `os.version`（等价于 `uname -r`）：应用进程读 `/proc/version`
- * 在部分 SELinux 策略下会被拒绝；此前显示为空即源于这条兜底路径。
+ * 在部分 SELinux 策略下会被拒绝；显示为空即源于这条兜底路径被拒绝。
  */
 private fun kernelVersion(): String {
     System.getProperty("os.version")?.takeIf { it.isNotBlank() }?.let { return it }
@@ -462,7 +462,7 @@ internal fun ControlScreen(
             },
         ) {
             // 首页整页只有一张卡：模块状态、排除列表与版本信息合入同一张卡片；
-            // 不再拆成两张卡：两张卡之间的间距在浅色主题下显得突兀。
+            // 不拆成两张卡：两张卡之间的间距在浅色主题下显得突兀。
             // 连接状态在「框架服务」行内显示。
             item(key = "home") {
                 val info = remember { versionInfo() }

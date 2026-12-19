@@ -62,7 +62,7 @@ internal object FluidCloudRules {
         if (height > maxHeightPx) return false
         val text = identity.lowercase(Locale.ROOT)
         if (text.isBlank()) return false
-        // 模块自己的滚动条/内容卡/预览视图永不参与流体云判定。
+        // 模块自己的滚动通知/内容卡/预览视图永不参与流体云判定。
         if (text.contains(OWN_PACKAGE)) return false
         if (CONTAINER_KEYWORDS.any { text.contains(it) }) return false
         // 真正的胶囊是紧凑视图；在宽窗口里铺满整窗宽度的只能是容器或状态栏本身。

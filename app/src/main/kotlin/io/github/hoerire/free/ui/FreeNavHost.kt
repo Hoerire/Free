@@ -136,7 +136,7 @@ internal sealed interface AppRoute {
     object PanelHidden : AppRoute { override val key = "panel_hidden" }
     object PanelHiddenPicker : AppRoute { override val key = "panel_hidden_picker" }
 
-    /** 滚动通知的过滤列表：表内应用的通知不进状态栏滚动。 */
+    /** 滚动通知的过滤列表：表内应用的通知不进滚动通知。 */
     object StatusScrollFilter : AppRoute { override val key = "status_scroll_filter" }
     object StatusScrollFilterPicker : AppRoute { override val key = "status_scroll_filter_picker" }
 
@@ -243,7 +243,7 @@ internal fun FreeNavHost(
     onNotificationIconStyleChange: (StatusTickerIconMode) -> Unit,
     // 息屏显示（系统相关 → 状态图标）：AOD 图标行的显示方式。
     onAodIconStyleChange: (StatusTickerIconMode) -> Unit,
-    // 隐藏解锁（系统相关）：锁屏顶部的锁标识。
+    // 锁定标识（系统相关）：锁屏顶部的锁标识。
     onHideLockIconChange: (Boolean) -> Unit,
     // 隐藏状态（系统相关）：锁屏页面下隐藏整条状态栏。
     onHideKeyguardStatusBarChange: (Boolean) -> Unit,
@@ -293,7 +293,7 @@ internal fun FreeNavHost(
     var tabIndex by rememberSaveable { mutableIntStateOf(0) }
     val tab = FreeTab.of(tabIndex)
     // 标签内容的可保存状态（滚动位置等）统一由外壳持有：pager 会把远处页面移出组合，
-    // holder 留在外壳里，切回来时才能恢复各标签原来的滚动位置。
+    // holder 留在外壳里，切回来时才能恢复各标签离开时的滚动位置。
     val tabStates = rememberSaveableStateHolder()
     // 每条标签各自持有栈与转场：pager 会同时组合相邻页，必须按页取自己那一份。
     val stacks = listOf(homeStack, gestureStack, zoomStack, notificationsStack, enhanceStack)
@@ -417,7 +417,7 @@ internal fun FreeNavHost(
             }
         }
     // 切标签：**先**把 tabIndex 写成目标页（底栏配色、页面状态立刻跟上），再让 pager 播动画。
-    // 之前只在 settledPage 回写，选中色需等整段翻页动画结束才变化，表现为「更新很慢」。
+    // 只在 settledPage 回写的话，选中色需等整段翻页动画结束才变化，表现为「更新很慢」。
     // recordHistory=false 是返回键路径：那条路自己出栈，不该再记一笔。
     val switchTab: (FreeTab, Boolean) -> Unit =
         remember(pagerScope, pagerState, pushTabHistory, launchPagerAnimation) {
@@ -572,7 +572,7 @@ internal fun FreeNavHost(
         remember(pushRoute) { { pushRoute(AppRoute.ZoomExcludedPicker) } }
 
     val route = stack.lastOrNull() ?: tab.root
-    // 设置页可能以浮窗形式显示，此时生命周期不一定是 RESUMED：状态直接跟随组合收集，
+    // 设置页可能以小窗形式显示，此时生命周期不一定是 RESUMED：状态直接跟随组合收集，
     // 避免界面永远停在初始值。
     val state = stateFlow.collectAsState().value
     // 诊断开关的独立门禁：仓库只在框架服务可用且必需作用域齐全时接受该开关的写入
@@ -632,8 +632,8 @@ internal fun FreeNavHost(
                         forward = false,
                     )
                 }
-                // 标签过渡只交给 pager 做横向滑动，不再给页面叠加缩放/透明度。
-                // 之前对每页做 0.96 缩小与 0.80 淡出，会让相邻两页各自的边缘向中心收缩，
+                // 标签过渡只交给 pager 做横向滑动，不给页面叠加缩放/透明度。
+                // 对每页做 0.96 缩小与 0.80 淡出会让相邻两页各自的边缘向中心收缩，
                 // 拖动时在页间露出一条透出窗口底色的竖缝/灰线；纯位移时两页边缘始终贴合，
                 // 手指跟手、无空白帧，也不需要额外的绘制层。
                 val pageTransitionModifier = Modifier.fillMaxSize()
@@ -725,7 +725,7 @@ internal fun FreeNavHost(
                                 onNavigateToPanelHidden = navigateToPanelHidden,
                                 onPanelDataSourceChange = onPanelDataSourceChange,
                                 onDesktopSwipePanelChange = onDesktopSwipePanelChange,
-                                // 贴边浮标整组已从「灵动小窗」迁入本页，回调与路由一并接续。
+                                // 贴边浮标整组属于本页（不在「灵动小窗」页），回调与路由一并接续。
                                 onFloatKeepAliveChange = onFloatKeepAliveChange,
                                 onFloatHandleWhiteBarChange = onFloatHandleWhiteBarChange,
                                 onFloatHandleWhiteBarAlphaChange = onFloatHandleWhiteBarAlphaChange,

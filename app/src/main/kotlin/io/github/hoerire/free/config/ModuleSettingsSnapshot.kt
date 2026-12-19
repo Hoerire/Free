@@ -131,7 +131,7 @@ internal data class ModuleSettingsSnapshot(
     val autoDockPackages: List<String> = emptyList(),
     /** 菜单呼出后未选择任何条目时保持显示，不自动收起。 */
     val radialKeepOpen: Boolean = ModulePreferences.DEFAULT_RADIAL_KEEP_OPEN,
-    /** 底角圆盘不再显示「更多」入口，只保留应用格。 */
+    /** 底角圆盘不显示「更多」入口，只保留应用格。 */
     val radialHideMore: Boolean = ModulePreferences.DEFAULT_RADIAL_HIDE_MORE,
     /** 底角手势总开关：关闭后底角不再呼出菜单，其余配置保留。 */
     val radialInteractionEnabled: Boolean = ModulePreferences.DEFAULT_RADIAL_INTERACTION_ENABLED,

@@ -16,12 +16,12 @@ import io.github.hoerire.free.runtime.OemReflection
  * 入口是「名单应用被另一个真实界面盖住」这一次前台切换（由 AutoDockHook 判定）：
  * 回桌面、进最近任务、切到别的应用都算；权限/分享/文件选择/应用锁/锁屏这类
  * 流程性临时界面不算。这一刻应用任务还在任务树里、bounds 仍是全屏，
- * 可据此计算浮标锚点，并为失败兜底保留动画起点。
+ * 可据此计算贴边浮标锚点，并为失败兜底保留动画起点。
  *
  * 主路径先 addFloatHandle(info, 1, true) 入列，再 exitFlexibleTask(task, true, 16, 1) 迁移任务。
- * FlexibleTaskInfo.launchBounds 留空，使系统在点开浮标时重算普通小窗的尺寸。
+ * FlexibleTaskInfo.launchBounds 留空，使系统在点开贴边浮标时重算普通小窗的尺寸。
  *
- * 只有直建失败才回退为「全屏 → 小窗 → 浮标」：转换入口在 switchFocusedTaskToZoom 与
+ * 只有直建失败才回退为「全屏 → 小窗 → 贴边浮标」：转换入口在 switchFocusedTaskToZoom 与
  * fullscreenToZoom 之间重试，前者要求任务仍聚焦，后者按任务处理。
  * 切换转场期间的动画标志不能作为放弃转换的条件，否则正常的切换转场也会阻断兜底。
  * 早退和失败分支均保留诊断码。
@@ -44,7 +44,7 @@ internal class ColorOsAutoDock(
     private var rememberedAt = 0L
 
     /**
-     * 安装时记录直建浮标所需的控制器、方法和信息类是否可用。
+     * 安装时记录直建贴边浮标所需的控制器、方法和信息类是否可用。
      * system_server 启动后即可从诊断码定位缺失项，无需等待手势触发。
      */
     fun logApiState() {
@@ -74,7 +74,7 @@ internal class ColorOsAutoDock(
     }
 
     /**
-     * 回到后台后调用（主线程）：找到那个应用的全屏任务并收成浮标。
+     * 回到后台后调用（主线程）：找到那个应用的全屏任务并收成贴边浮标。
      *
      * [taskId] 是前台记录里的任务号：主应用与分身包名相同，只按包名会收到另一个实例，
      * 传了任务号就优先精确匹配；取不到时退回到按包名找。
@@ -103,7 +103,7 @@ internal class ColorOsAutoDock(
                 }
         if (task == null) return
         // 目标自己不在全屏形态（分屏 / 画中画 / 自由窗）时不接管：它没有真正回到后台，
-        // 收成浮标会把用户正在看的那块窗口抽走。
+        // 收成贴边浮标会把用户正在看的那块窗口抽走。
         if (isPartialWindow(task)) {
             logger("AUTO_DOCK_SKIP_PARTIAL_SELF_" + packageName, null)
             return
@@ -156,12 +156,12 @@ internal class ColorOsAutoDock(
             return
         }
         logger("AUTO_DOCK_DOCKING_" + packageName, null)
-        // 主路径：跳过小窗，直接建浮标（见 directToFloat 的注释）。
+        // 主路径：跳过小窗，直接建贴边浮标（见 directToFloat 的注释）。
         if (directToFloat(task, packageName, startBounds, orientation)) {
             logger("AUTO_DOCKED_" + packageName, null)
             return
         }
-        // 兜底：直建失败时退回「全屏 → 小窗 → 浮标」两步转换。
+        // 兜底：直建失败时退回「全屏 → 小窗 → 贴边浮标」两步转换。
         logger("AUTO_DOCK_DIRECT_FAILED_" + packageName, null)
         convert(task, packageName, startBounds, waited = 0L, invoked = 0)
     }
@@ -279,7 +279,7 @@ internal class ColorOsAutoDock(
                     candidate.parameterTypes[2] == Rect::class.java
             } ?: return false
         constructor.apply { isAccessible = true }
-        // 恢复尺寸取窗口此刻的 bounds：用户点浮标展开时按它还原。
+        // 恢复尺寸取窗口此刻的 bounds：用户点贴边浮标展开时按它还原。
         val bounds =
             runCatching {
                 OemReflection.requireMethod(task.javaClass, "getBounds", 0).invoke(task) as? Rect
@@ -302,7 +302,7 @@ internal class ColorOsAutoDock(
             }
         // **不要** setNoAnimation(true)：无动画分支在任务还没进浮动列表时走的是
         // resetFlexibleTaskToFullScreen（FlexibleTaskController#exitFlexibleTask 的
-        // flexibleCustomTransition == 16 分支），根本不会生成浮标；真正建浮标的是
+        // flexibleCustomTransition == 16 分支），并不会生成贴边浮标；真正建贴边浮标的是
         // 动画分支里的 FloatHandleController.addFloatHandle。
         val baseClass = Class.forName(OemClasses.ABS_FLEXIBLE_TASK_EXIT_STRATEGY, false, loader)
         val inner = controller.javaClass.getMethod("exitFlexibleTaskWindowInnerLocked", baseClass)
@@ -312,18 +312,18 @@ internal class ColorOsAutoDock(
     }
 
     /**
-     * 直建浮标：跳过小窗形态，把全屏任务直接收成贴边浮标。
+     * 直建贴边浮标：跳过小窗形态，把全屏任务直接收成贴边浮标。
      *
-     * 原厂收浮标的链路（ExitFlexibleTaskToFloatStrategy）在收窗动画结束时还会调用
-     * exitFlexibleTask(task, …, 16, sourceFrom)，把任务迁进浮标态、隐藏窗口并移回后台。
+     * 原厂收贴边浮标的链路（ExitFlexibleTaskToFloatStrategy）在收窗动画结束时还会调用
+     * exitFlexibleTask(task, …, 16, sourceFrom)，把任务迁进贴边浮标态、隐藏窗口并移回后台。
      * 仅调用 FloatHandleController#addFloatHandle 只会多出一个图标，任务本身仍为全屏态，
      * 缺少任务状态迁移会使恢复后的窗口尺寸和关闭行为异常，因此必须保持以下顺序：
      *
-     * 1. 先 addFloatHandle：exitFlexibleTask 里有一句「不在浮标列表就
+     * 1. 先 addFloatHandle：exitFlexibleTask 里有一句「不在贴边浮标列表就
      *    resetFlexibleTaskToFullScreen(task)」，先入列才能跳过它；
-     * 2. 再 exitFlexibleTask(task, true, 16, 1)：迁移到浮标态、隐藏窗口。
+     * 2. 再 exitFlexibleTask(task, true, 16, 1)：迁移到贴边浮标态、隐藏窗口。
      *
-     * FlexibleTaskInfo 的 launchBounds 故意留空：点浮标时 startActivityByFloatInfo 会走
+     * FlexibleTaskInfo 的 launchBounds 故意留空：点贴边浮标时 startActivityByFloatInfo 会走
      * 「按屏幕比例重算默认 bounds」的分支，得到一个普通小窗；如果填 calcFlexibleInfo 的结果，
      * 拿到的是迷你窗尺寸——那正是「点开极小窗」的根因。
      */
@@ -357,7 +357,7 @@ internal class ColorOsAutoDock(
         val bounds = startBounds ?: runCatching {
             OemReflection.requireMethod(task.javaClass, "getBounds", 0).invoke(task) as? Rect
         }.getOrNull()
-        // 竖向下锚点：全屏 bounds 的 top 是 0，直接传会让浮标落在屏幕最上角；
+        // 竖向下锚点：全屏 bounds 的 top 是 0，直接传会让贴边浮标落在屏幕最上角；
         // 取 60% 高度，落在右侧中部，和手动收窗的观感也接近。
         val centerX = bounds?.centerX() ?: 0
         val anchorY =
@@ -376,7 +376,7 @@ internal class ColorOsAutoDock(
                 ?: return@runCatching false
             add.apply { isAccessible = true }
             // flag 1 = FLAG_ADD_FLOAT；第三参 needGrowthAnim 必须传 true：
-            // 传 false 时窗口建出来但停在不可见状态（mViewVisibility=0x4），用户看不到浮标。
+            // 传 false 时窗口建出来但停在不可见状态（mViewVisibility=0x4），用户看不到贴边浮标。
             if (add.parameterCount == 3) {
                 add.invoke(handle, info, FLOAT_FLAG_ADD, true)
             } else {
@@ -415,9 +415,9 @@ internal class ColorOsAutoDock(
             .getOrDefault(false)
         if (!moved) {
             // 迁移失败分两种：
-            // - 任务仍可见：撤掉浮标，回退旧的两步链路，避免「窗口与浮标同时存在」；
-            // - 任务已经不可见：说明迁移只做了一半（surface 已隐藏），这时浮标是用户回到
-            //   该应用的唯一入口，撤掉后应用将无法再次进入。保留浮标并返回成功。
+            // - 任务仍可见：撤掉贴边浮标，回退两步链路，避免「窗口与贴边浮标同时存在」；
+            // - 任务已经不可见：说明迁移只做了一半（surface 已隐藏），这时贴边浮标是用户回到
+            //   该应用的唯一入口，撤掉后应用将无法再次进入。保留贴边浮标并返回成功。
             if (isTaskVisible(task)) {
                 runCatching {
                     OemReflection.findMethodByArity(handle.javaClass, "removeFloatHandle", 4)
@@ -472,8 +472,8 @@ internal class ColorOsAutoDock(
             }
             val info = runCatching { method.invoke(handle, *filled.toTypedArray()) }.getOrNull()
                 ?: continue
-            // 点开浮标时 startActivityByFloatInfo 会拿 info.appOrientation 调
-            // calcDefaultLaunchBounds（反编译确认）。我们自己造的信息默认 -2（未指定），
+            // 点开贴边浮标时 startActivityByFloatInfo 会拿 info.appOrientation 调
+            // calcDefaultLaunchBounds（反编译确认）。模块侧构造的信息默认 -2（未指定），
             // 横屏应用会被算成竖屏小窗——这里补上收窗时定下的屏幕方向。
             if (orientation >= 0) {
                 runCatching { OemReflection.writeField(info, "appOrientation", orientation) }
@@ -501,7 +501,7 @@ internal class ColorOsAutoDock(
     }
 
     /**
-     * 空的 FlexibleTaskInfo：launchBounds 留空（点浮标时系统自己算普通小窗的 bounds），
+     * 空的 FlexibleTaskInfo：launchBounds 留空（点贴边浮标时系统自己算普通小窗的 bounds），
      * flexibleState 标成普通小窗，resizeMode 1 = 可缩放。
      */
     private fun buildBareFlexibleTaskInfo(loader: ClassLoader?): Any? {
@@ -548,8 +548,8 @@ internal class ColorOsAutoDock(
     /**
      * 在「目标应用刚回到后台」这一刻记下它的方向。
      *
-     * 切走时系统会先把显示转回新前台的方向：实测回桌面时 CF 的 `ROTATION_90 → ROTATION_0` 发生在
-     * 01:37:55.002，而收窗在 :55.142——等转场结束再读任务 bounds / configuration 已经是竖屏，
+     * 切走时系统会先把显示转回新前台的方向：日志显示回桌面时 CF 的 `ROTATION_90 → ROTATION_0` 发生在
+     * 收窗之前（相隔约 0.14 秒）——等转场结束再读任务 bounds / configuration 已经是竖屏，
      * 方向必然补错。所以要在应用任务仍是横屏全屏的这一刻先记一份。
      */
     fun rememberOrientation(packageName: String) {
@@ -596,7 +596,7 @@ internal class ColorOsAutoDock(
     /**
      * 任务此刻的方向。
      *
-     * 游戏常用 `SCREEN_ORIENTATION_UNSPECIFIED`（实测 CF），声明值永远拿不到，
+     * 游戏常用 `SCREEN_ORIENTATION_UNSPECIFIED`（日志显示 CF 即如此），声明值永远拿不到，
      * 只能看它当前实际是横还是竖（configuration → bounds）。
      */
     private fun taskOrientationOf(task: Any): Int {
@@ -775,16 +775,16 @@ internal class ColorOsAutoDock(
     }
 
     private companion object {
-        /** FloatHandleController.FLAG_ADD_FLOAT：新加一个浮标。 */
+        /** FloatHandleController.FLAG_ADD_FLOAT：新加一个贴边浮标。 */
         const val FLOAT_FLAG_ADD = 1
 
-        /** exitFlexibleTask 的 flexibleCustomTransition：16 = 收到浮标（原厂 ToFloat 用的值）。 */
+        /** exitFlexibleTask 的 flexibleCustomTransition：16 = 收到贴边浮标（原厂 ToFloat 用的值）。 */
         const val FLOAT_EXIT_TO = 16
 
-        /** 收窗来源：沿用原厂手势收窗的 1（与旧实现 setSourceFrom(1) 一致），不另造取值。 */
+        /** 收窗来源：沿用原厂手势收窗的 1（即 setSourceFrom(1) 的取值），不另造取值。 */
         const val FLOAT_SOURCE_FROM = 1
 
-        /** 浮标竖向锚点占窗口高度的比例。 */
+        /** 贴边浮标竖向锚点占窗口高度的比例。 */
         const val BALL_ANCHOR_FRACTION = 0.6f
 
         /** 取不到任务方向时的占位值，沿用系统的「未指定」。 */

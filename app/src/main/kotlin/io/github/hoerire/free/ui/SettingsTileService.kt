@@ -7,7 +7,7 @@ import android.service.quicksettings.TileService
 import io.github.hoerire.free.MainActivity
 
 /**
- * 快捷设置里的「Free 设置」磁贴。
+ * 控制中心里的「Free 设置」磁贴。
  *
  * 隐藏桌面图标时禁用的是唯一带 LAUNCHER 的组件，LSPosed 管理器按桌面入口解析模块设置，
  * 因此会一起消失；这个磁贴不依赖桌面组件，是隐藏状态下稳定的设置入口（用户需自己添加一次）。

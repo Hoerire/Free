@@ -18,9 +18,9 @@ import io.github.libxposed.api.XposedModule
 import io.github.hoerire.free.config.KnownPackages
 
 /**
- * 状态栏滚动：在状态栏时钟位置滚动显示最新通知的「应用·标题 正文」。
+ * 滚动通知：在状态栏时钟位置滚动显示最新通知的「应用·标题 正文」。
  *
- * 与气泡共用同一条通知管线，但**不共用白名单**：状态栏滚动默认对全部应用生效，
+ * 与气泡共用同一条通知管线，但**不共用白名单**：滚动通知默认对全部应用生效，
  * 这样即使某个应用没开气泡，也能只看状态栏摘要。不显示图标：文字本身以应用名开头。
  *
  * 显示由 [StatusScrollOverlay] 及其协作类完成，这里只负责：
@@ -41,7 +41,7 @@ internal class StatusTickerController(
     private val previewGate = PreviewTickerGate()
     private var pending: PendingTicker? = null
 
-    /** 上一次生效的图标样式：设置变更时据此判断是否需要即时刷新滚动条图标。 */
+    /** 上一次生效的图标样式：设置变更时据此判断是否需要即时刷新滚动通知图标。 */
     private var lastIconMode: StatusTickerIconMode? = null
 
     /** 面板展开期间新通知一律不滚；同一轮只记一行日志，避免逐条输出。 */
@@ -96,7 +96,7 @@ internal class StatusTickerController(
     private val scanAction = Runnable { scanRoots() }
 
     fun install(classLoader: ClassLoader) {
-        // 面板一展开即停止：既避免与面板动画争用帧，也避免收起后旧滚动条覆盖时钟。
+        // 面板一展开即停止：既避免与面板动画争用帧，也避免收起后先前的滚动通知覆盖时钟。
         ShadePanelState.addListener(panelListener)
         runCatching { installFragmentHooks(classLoader) }
             .onFailure { logger("STATUS_TICKER_FRAGMENT_HOOK_FAILED", it) }
@@ -230,7 +230,7 @@ internal class StatusTickerController(
             return
         }
         if (iconModeChanged) {
-            // 图标样式切换要实时生效：排队项换模式，当前滚动条立即按新样式重出图标。
+            // 图标样式切换要实时生效：排队项换模式，当前滚动通知立即按新样式重出图标。
             pending = pending?.copy(iconMode = iconMode)
             runCatching { overlay?.updateIconMode(iconMode) }
         }
@@ -246,7 +246,7 @@ internal class StatusTickerController(
     }
 
     /**
-     * 用户已经看过/打开了这条通知：立刻停掉对应的状态栏滚动。
+     * 用户已经看过/打开了这条通知：立刻停掉对应的滚动通知。
      *
      * 只匹配同一个 key；如果当前滚的是别的通知，则不受影响。key 为 null 时不做任何清理
      *（调用方取不到 key 时允许其自然结束，避免误停其它通知的滚动）。
@@ -301,7 +301,7 @@ internal class StatusTickerController(
     /**
      * 面板（通知中心 / 控制中心）开始展开或已经收起。
      *
-     * 展开时必须让本轮滚动彻底结束：排队项、身份和滚动条一起清掉；
+     * 展开时必须让本轮滚动彻底结束：排队项、身份和滚动通知一起清掉；
      * 收起后不做任何恢复——旧文案不重新出现，新通知等下一次 onPosted。
      */
     private fun onPanelExpansion(expanded: Boolean) {
@@ -362,7 +362,7 @@ internal class StatusTickerController(
         runCatching { view.attachTo(host) }
             .onFailure { logger("STATUS_TICKER_ATTACH_FAILED", it) }
         // 应用身份用左侧固定的图标表示；文字只滚标题和正文（见 buildText）。
-        // 图标风格由「通知图标」选项决定：单色复用「单色通知」的取图，即使该开关关闭也照此取图。
+        // 图标风格由「通知图标」选项决定：单色复用「通知图标」的取图，即使该开关关闭也照此取图。
         runCatching {
             view.show(
                 text = text,
@@ -460,7 +460,7 @@ internal class StatusTickerController(
         val start = startId.takeIf { it != 0 }?.let { candidate.findViewById<View>(it) }
         val content = contentId.takeIf { it != 0 }?.let { candidate.findViewById<View>(it) }
         // 左侧 start-side 会随时钟/通知图标显隐改变宽度，不能因为某一帧
-        // 超过 120dp 就把滚动条长期挂在它上面。Overlay 同样受宿主边界裁剪。
+        // 超过 120dp 就把滚动通知长期挂在它上面。Overlay 同样受宿主边界裁剪。
         // 优先用完整状态栏内容区；右界固定为屏幕顶部正中间，不避让胶囊/挖孔/图标。
         // 首次 inflate 尚未测量时也保留这一选择，后续布局会补齐尺寸。
         val contentGroup = content as? ViewGroup

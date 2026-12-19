@@ -60,7 +60,7 @@ internal data class AppCatalogSnapshot(
     /**
      * 目录是否需要重算。
      *
-     * 菜单条目数由固定项决定，不再有上限设置，因此只需比对固定项本身。
+     * 菜单条目数由固定项决定（没有上限设置），因此只需比对固定项本身。
      */
     fun matches(settings: ModuleSettingsSnapshot): Boolean =
         this.settings.pinsSaved == settings.pinsSaved &&

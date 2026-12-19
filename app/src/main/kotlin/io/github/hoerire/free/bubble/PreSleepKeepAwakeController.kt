@@ -177,7 +177,7 @@ internal class PreSleepKeepAwakeController(
      * 进入变暗阶段：弹出一条「保持常亮」气泡等待用户点击。
      *
      * 只提醒，不替用户把屏幕点亮——用户不点就照常熄灭，这是他们自己的选择。
-     * 气泡的停留时间跟随「气泡停留」设置（多久消失由用户决定），模块不再主动撤回。
+     * 气泡的停留时间跟随「气泡停留」设置（多久消失由用户决定），模块不主动撤回。
      *
      * 用户点击过一次之后，本轮亮屏周期内不再自动弹出：表示本轮已使用，而非每次变暗都提醒。
      * 灭屏（[screenOffReceiver]）即视为本轮结束，下次点亮后再变暗会重新提醒一次。
@@ -188,7 +188,7 @@ internal class PreSleepKeepAwakeController(
         if (!suggestionAllowed(consumedThisProcess, lastSuggestionAt, now)) return
         lastSuggestionAt = now
         // 不要清 armed 标志：它由 system_server 侧按真实状态维护。
-        // 早先在这里清一次，下一次轮询会认为「变暗信号消失」而撤掉刚弹出的气泡，
+        // 此处不清信号：清掉后下一次轮询会认为「变暗信号消失」而撤掉刚弹出的气泡，
         // 表现为气泡瞬即消失、用户来不及点击。
         host.log("PRE_SLEEP_DIM_DETECTED", null)
         if (!host.isEnabled()) return
@@ -219,7 +219,7 @@ internal class PreSleepKeepAwakeController(
      * 屏幕常亮最硬的一层：直接拿一把「屏幕常亮」锁。
      *
      * 窗口那条路要靠 WMS 把带 `FLAG_KEEP_SCREEN_ON` 的窗口选成 hold-screen 窗口，
-     * 一个 1×1 的辅助窗口并不总被识别（实测经常不生效）。锁是 PowerManagerService
+     * 一个 1×1 的辅助窗口并不总被识别（日志显示经常不生效）。锁是 PowerManagerService
      * 自己的语义：亮屏期间屏不会自己变暗/休眠；用户按电源键仍然正常灭屏，
      * 灭屏后由 [screenOffReceiver] 与 [poll] 立刻释放。
      */
@@ -375,7 +375,7 @@ internal class PreSleepKeepAwakeController(
         /**
          * 变暗要连续保持这么久才弹建议（毫秒）。
          *
-         * 视频播放期间系统会反复短暂进入 DIMMED（实测 0.04~0.6 秒一次，数秒内多次），
+         * 视频播放期间系统会反复短暂进入 DIMMED（日志显示约 0.04 至 0.6 秒一次，数秒内多次），
          * 这是播放器常亮与系统超时相互冲突所致，并非「即将息屏」；真正的变暗会持续到息屏。
          */
         const val DIM_CONFIRM_MS = 250L

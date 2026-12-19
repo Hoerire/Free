@@ -27,7 +27,7 @@ import android.os.Bundle
 internal class ColorOsFreeformLauncher(
     private val context: Context,
     /**
-     * 该包是否禁止以浮窗打开。
+     * 该包是否命中「禁用浮窗」（不以任何形式的小窗打开）。
      *
      * 菜单走厂商 zoom 入口，不经过 ActivityStarter，那边的三道闸门管不到这里，
      * 所以启动源头必须自己判一次；命中就退化成普通全屏启动。
@@ -189,7 +189,7 @@ internal class ColorOsFreeformLauncher(
         try {
             val info = context.packageManager
                 .getActivityInfo(component, PackageManager.ComponentInfoFlags.of(0))
-            // 不再要求 exported：本模块在 system_server（uid 1000）内启动，
+            // 不要求 exported：模块侧在 system_server（uid 1000）内启动，
             // 具备 START_ANY_ACTIVITY，系统应用把启动 Activity 标成 exported=false 也能拉起；
             // 按 exported 拦截会把这类应用一律判成"目标不可用"而根本不去启动。
             when {
@@ -209,7 +209,7 @@ internal class ColorOsFreeformLauncher(
      * `extra_window_mode=100`、`start_zoom_at_other_side`（13 左 / 14 右）。
      *
      * 关键：原生**不传** `android.activity.windowingMode`。多传这一项时，
-     * 系统不走"替换已有窗口"的分支，会多出一个窗口并被收成浮标。
+     * 系统不走"替换已有窗口"的分支，会多出一个窗口并被收成贴边浮标。
      * 另外 splashScreenStyle 必须放在平台 options 之后写，否则会被覆盖成 -1。
      */
     private fun createLaunchOptions(atLeft: Boolean): Bundle =

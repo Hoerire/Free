@@ -51,7 +51,7 @@ internal data class BubbleSettings(
     /**
      * 滚动通知左侧图标：直接跟随「系统相关 → 状态图标 → 通知图标」。
      *
-     * 滚动通知自己不再有独立的图标样式开关（那一项连同设置项一起移除）。
+     * 滚动通知没有独立的图标样式开关。
      */
     val notificationIconStyle: StatusTickerIconMode =
         ModulePreferences.DEFAULT_NOTIFICATION_ICON_STYLE,
@@ -114,7 +114,7 @@ internal data class BubbleSettings(
         return if (userId > 0) cloneWhitelist.contains(key) else whitelist.contains(packageName)
     }
 
-    /** 滚动通知是否接管这个身份：过滤列表里的键不进状态栏滚动。 */
+    /** 滚动通知是否接管这个身份：过滤列表里的键不进滚动通知。 */
     fun statusScrollAccepts(identity: BubbleIdentity): Boolean =
         StatusScrollFilter.accepts(statusScrollExcluded, identity.whitelistKey)
 

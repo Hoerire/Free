@@ -134,7 +134,7 @@ internal class ColorOsFreeformWindowActions(
     }
 
     /**
-     * 和"手指点迷你窗/浮标"完全相同的一次调用。
+     * 和"手指点迷你窗/贴边浮标"完全相同的一次调用。
      *
      * FlexibleTaskCaptionView.onSingleTapConfirmed 在全局锁内执行：
      *     原厂调用 mFlexibleTaskController.switchState(mTask, 1, "onSingleTapConfirmed")
