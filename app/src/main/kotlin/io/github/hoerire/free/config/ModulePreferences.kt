@@ -551,7 +551,7 @@ internal object ModulePreferences {
      * 分身通知的 `contentIntent` 是不透明的 PendingIntent，直接发送只会按它的签发用户
      * 落到主应用；要进分身的聊天页，必须拿到原始 Intent 后在目标用户上下文里重建再发送。
      * 记录由 system_server 在通知入库时捕获、SystemUI 在点气泡时读取，
-     * 格式见 `bubble/CloneDeepLinkStore.kt`。
+     * 格式见 `bubble/CloneCatalog.kt`。
      */
     const val KEY_CLONE_DEEP_LINK = "free_bubble_clone_deep_link"
 

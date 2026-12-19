@@ -351,7 +351,7 @@ internal fun rememberFreeNavRouteContentParams(
     }
 
 /**
- * 路由到页面的分发：每条路由只在这里登记一次，页面内容在各路由的页面函数（FreeNavRoutePages.kt）中装配。
+ * 路由到页面的分发：每条路由只在这里登记一次，页面内容在各路由的页面函数（FreeNavRoute.kt）中装配。
  *
  * 分支不设 else：新增路由而未在此登记时编译不通过，不会出现没有内容的页面。
  */

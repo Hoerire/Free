@@ -34,6 +34,25 @@ import androidx.compose.ui.unit.dp
 import io.github.hoerire.free.theme.FreeTokens
 import io.github.hoerire.free.theme.FreeUI
 import kotlin.math.abs
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import io.github.hoerire.free.theme.FreeIcon
+import io.github.hoerire.free.theme.FreeText
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.staticCompositionLocalOf
 
 /** 悬浮底栏：圆角、离屏幕边缘的留白、以及抬起的高度。 */
 private val TabBarCorner = 28.dp
@@ -341,3 +360,144 @@ internal fun FreeTabBar(
         }
     }
 }
+
+/** 底栏图标边长：图形尺寸，不是页面间距，所以不进 FreeTokens。 */
+private val TabIconSize = 22.dp
+
+/** 图标与文字之间的间距。 */
+private val TabIconTextGap = 2.dp
+
+/**
+ * 底部标签栏的单个标签项：图标在上、文字在下，整项按「标签」角色响应点击。
+ *
+ * 点击只在切到别的标签时触发系统触感，点击已选中的标签不震动。按压反馈由按压状态驱动的背景色实现，
+ * indication 传 null，不绘制系统水波纹。
+ *
+ * @param tabBounds 底栏全部标签项的边界（父坐标系 = 底栏可见内容区域）；本项测得的边界原地写入其中，
+ *   拖动手势据此把指针 x 映射到标签区域。
+ * @param onTabBoundsChanged 本项边界变化后的回调，参数为写入后的边界数组副本。界面状态按数组引用判断
+ *   是否变化，原地改写不会触发重组，所以回传副本而不回传共享数组。
+ * @param hapticTick 系统触感回调，与拖动切标签共用同一个实例。
+ * @param onSelect 点击标签后的回调。
+ */
+@Composable
+internal fun RowScope.FreeTabBarItem(
+    tab: FreeTab,
+    selected: FreeTab,
+    tabBounds: Array<Rect>,
+    onTabBoundsChanged: (Array<Rect>) -> Unit,
+    hapticTick: () -> Unit,
+    onSelect: (FreeTab) -> Unit,
+) {
+    val active = tab == selected
+    // 未选中使用黑色而非灰色：灰色在悬浮底栏上显得浑浊；选中时变为蓝色。
+    val tint =
+        if (active) {
+            FreeUI.colors.primary
+        } else {
+            FreeUI.colors.labelPrimary
+        }
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressColor by animateColorAsState(
+        targetValue =
+            if (pressed) {
+                FreeUI.colors.primary.copy(alpha = 0.08f)
+            } else {
+                Color.Transparent
+            },
+        label = "tab-press",
+    )
+    Column(
+        modifier =
+            Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .onGloballyPositioned { coordinates ->
+                    val rect = coordinates.boundsInParent()
+                    val index = tab.ordinal
+                    if (tabBounds[index] != rect) {
+                        tabBounds[index] = rect
+                        onTabBoundsChanged(tabBounds.copyOf())
+                    }
+                }
+                .clip(RoundedCornerShape(14.dp))
+                .background(pressColor)
+                .selectable(
+                    selected = active,
+                    interactionSource = interaction,
+                    indication = null,
+                    role = Role.Tab,
+                    onClick = {
+                        // 点已选中的标签不震动；只有真正切到别的标签才触发系统触感。
+                        if (tab != selected) hapticTick()
+                        onSelect(tab)
+                    },
+                ),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        FreeIcon(
+            spec = tab.icon,
+            contentDescription = null,
+            modifier = Modifier.size(TabIconSize),
+            tint = tint,
+        )
+        Spacer(Modifier.height(TabIconTextGap))
+        FreeText(
+            text = stringResource(tab.labelRes),
+            style = FreeUI.textStyles.bodyS,
+            color = tint,
+        )
+    }
+}
+
+/**
+ * 底栏的两类收起状态。
+ *
+ * 1. **滚动收起**：页面列表向上滚动（查看后面的内容）时，悬浮底栏会遮挡列表靠近底部的一段；
+ *    此时将其收起；往回滚动（查看前面的内容）或回到列表顶部时再放出。
+ * 2. **页面声明收起**：标签页内部还有自己的 pageStack（例如系统页的「状态图标」、
+ *    通知页的气泡细节）。这些页面不经 [io.github.hoerire.free.ui.FreeNavHost] 的顶层栈，
+ *    由对应标签页在离开根页时调用 [pushImmersive]、回到根页时调用 [popImmersive] 登记；
+ *    栈里只要还有一层二级页，底栏就不出现。
+ *
+ * 状态由 [io.github.hoerire.free.ui.FreeNavHost] 持有、经 CompositionLocal 往下发：
+ * 页面骨架只负责报告自身是否为二级页，显示时机由外壳统一决定。
+ */
+internal class FreeTabBarVisibility {
+    /** 滚动收起。 */
+    var hidden by mutableStateOf(false)
+        private set
+
+    /** 当前组合里声明了「二级页」的层数（弹栈时逐层减）。 */
+    var immersivePages by mutableIntStateOf(0)
+        private set
+
+    /** 是否有页面把自己的二级页压在了标签根页之上。 */
+    val immersive: Boolean
+        get() = immersivePages > 0
+
+    fun hide() {
+        hidden = true
+    }
+
+    fun show() {
+        hidden = false
+    }
+
+    /** 压入一层内部二级页：底栏让位。 */
+    fun pushImmersive() {
+        immersivePages += 1
+    }
+
+    /** 弹出内部二级页；回到标签根页时把滚动收起也一起复位。 */
+    fun popImmersive() {
+        immersivePages = (immersivePages - 1).coerceAtLeast(0)
+        if (immersivePages == 0) show()
+    }
+}
+
+/** 页面骨架从这里拿底栏状态；没有外壳（预览、弹窗）时为 null，保持不动。 */
+internal val LocalFreeTabBarVisibility =
+    staticCompositionLocalOf<FreeTabBarVisibility?> { null }

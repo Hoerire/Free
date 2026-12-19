@@ -41,6 +41,19 @@ import io.github.hoerire.free.ui.shell.rememberFreeRouteStack
 import io.github.hoerire.free.update.UpdateState
 import androidx.compose.runtime.mutableStateListOf
 import io.github.hoerire.free.logic.TabSwitchSpec
+import androidx.compose.animation.core.Animatable
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import io.github.hoerire.free.ui.shell.FreeTabBar
+import androidx.compose.foundation.pager.PagerState
+import kotlinx.coroutines.Job
+import io.github.hoerire.free.logic.TabScrubRules
 
 /**
  * 底部五个标签的外壳（首页、底角、小窗、通知、系统）：每个标签一条独立返回栈，内容仍由 [PageStackHost] 渲染。
@@ -575,4 +588,193 @@ internal fun FreeNavHost(
             )
         }
     }
+}
+
+/**
+ * 页面栈的渲染与转场，一处实现、顶层路由与二级页共用。
+ *
+ * 关键点：**栈里的每一页都常驻组合**，只做压栈/弹栈，不销毁页面。
+ * 滚动位置、列表状态这些随组合存活，返回时不需要「保存/恢复」，
+ * 也就不存在恢复失败导致的「回到顶部」；动画期间上级页早已渲染好，直接露出来。
+ *
+ * 动画只动两页：
+ * - 推入：新页从右侧滑入，被覆盖的那一页按 [PageTransitionSpec.PARALLAX_RATIO] 轻微左移；
+ * - 返回：被弹出的页向右滑出，上级页原地不动。
+ */
+@Composable
+internal fun <T> PageStackHost(
+    stack: List<T>,
+    state: RouteTransitionState<T>,
+    modifier: Modifier = Modifier,
+    stateKey: (T) -> Any,
+    content: @Composable (T) -> Unit,
+) {
+    val pageStates = rememberSaveableStateHolder()
+    // key 用 generation：切页当帧就换成从 0 起步的新 Animatable，
+    // 不会出现「先画在终点、下一帧又跳回起点」的闪动。
+    val progress =
+        remember(state.generation) {
+            Animatable(if (state.leaving == null) 1f else 0f)
+        }
+    LaunchedEffect(state.generation) {
+        if (state.leaving != null) {
+            progress.animateTo(1f, tween(PageTransitionSpec.SLIDE_MS))
+            state.leaving = null
+        }
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        stack.forEachIndexed { index, page ->
+            val top = index == stack.lastIndex
+            // 推入时，退场的是栈内上一页：直接令其轻微左移即可，无需另行绘制一层。
+            val leavingInPlace = state.leaving != null && page == state.leaving && !top
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .zIndex(index.toFloat())
+                        .graphicsLayer {
+                            val p = progress.value
+                            translationX =
+                                when {
+                                    top && state.forward -> size.width * (1f - p)
+                                    leavingInPlace && state.forward ->
+                                        -size.width * PageTransitionSpec.PARALLAX_RATIO * p
+                                    else -> 0f
+                                }
+                        },
+            ) {
+                pageStates.SaveableStateProvider(stateKey(page)) { content(page) }
+            }
+        }
+        // 返回时，被弹出栈的页已经不在 stack 里：单独渲染在最上层做退场动画。
+        state.leaving?.takeIf { leaving -> !stack.contains(leaving) }?.let { leaving ->
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .zIndex(stack.size + 1f)
+                        .graphicsLayer {
+                            translationX = size.width * progress.value
+                        },
+            ) {
+                pageStates.SaveableStateProvider(stateKey(leaving)) { content(leaving) }
+            }
+        }
+    }
+}
+
+/**
+ * 页面转场的统一参数。
+ *
+ * 所有页面（顶层路由与二级页）都读这一份：调整转场只需改这里，无需逐页修改。
+ */
+internal object PageTransitionSpec {
+    /** 滑动转场时长（毫秒）。纯时间动画：被打断仅重新开始，退出页不会留在组合树上。 */
+    const val SLIDE_MS = 300
+
+    /** 退场页与目标页的视差比例：目标页只退到屏幕外的 1/3 处。 */
+    const val PARALLAX_RATIO = 1f / 3f
+}
+
+/**
+ * 页面转场状态：当前页 + 正在退场的上一页 + 方向。
+ *
+ * 只由导航动作（[switchTo]）写，不依赖组合期的推断，所以切页那一帧就能拿到
+ * 「新页 + 旧页」的正确组合，不会先闪一下再开始动画。
+ */
+internal class RouteTransitionState<T>(initial: T) {
+    /** 当前显示的页。 */
+    var displayed by mutableStateOf(initial)
+        private set
+
+    /** 正在退场的页；`null` 表示没有进行中的转场。 */
+    var leaving by mutableStateOf<T?>(null)
+
+    /** true = 进入（新页从右侧盖入）；false = 返回（当前页整页向右滑出）。 */
+    var forward by mutableStateOf(true)
+        private set
+
+    /** 每次切换自增，作为动画的 key。 */
+    var generation by mutableIntStateOf(0)
+        private set
+
+    fun switchTo(target: T, forward: Boolean) {
+        if (target == displayed) return
+        leaving = displayed
+        this.forward = forward
+        displayed = target
+        generation++
+    }
+}
+
+/**
+ * 悬浮底栏及其进出场：底栏只在标签根页出现，二级页占满整屏，回到标签根页再放出来。
+ *
+ * 显示条件由导航宿主算出（当前栈停在标签根页，且底栏未被页面滚动收起、未处于沉浸隐藏）；
+ * 这里只按 [visible] 播放进出场：淡入淡出加纵向位移。
+ */
+@Composable
+internal fun FreeNavTabBarOverlay(
+    visible: Boolean,
+    selected: FreeTab,
+    onSelect: (FreeTab) -> Unit,
+    onScrubStart: () -> Unit,
+    onScrubTarget: (Int) -> Unit,
+    onScrubProgress: (Float) -> Unit,
+    onScrubEnd: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn() + slideInVertically { it },
+        exit = fadeOut() + slideOutVertically { it },
+        modifier = modifier,
+    ) {
+        FreeTabBar(
+            selected = selected,
+            onSelect = onSelect,
+            onScrubStart = onScrubStart,
+            onScrubTarget = onScrubTarget,
+            onScrubProgress = onScrubProgress,
+            onScrubEnd = onScrubEnd,
+        )
+    }
+}
+
+/**
+ * 把拖动进度（0..last 的连续小数页码）同步到 pager。
+ *
+ * 用 [PagerState.scrollToPage] 直接设置分数位置，而不是 animateScrollToPage：
+ * 手指移动距离与页面位移一一对应，不会按区域逐个重启整页缓动动画。
+ * 松手后由导航宿主里唯一的落定动画收尾。
+ */
+internal suspend fun scrollPagerToProgress(pagerState: PagerState, position: Float) {
+    val last = FreeTab.entries.lastIndex
+    if (last <= 0) return
+    val target = TabScrubRules.position(progress = position, lastPage = last)
+    pagerState.scrollToPage(
+        page = target.page,
+        pageOffsetFraction = target.offsetFraction,
+    )
+}
+
+/**
+ * 底栏拖动切换的会话状态。
+ *
+ * 同一时间只允许一个 pager 驱动协程（单次切页 / 区域切换 / 松手落定共用同一个动画入口）：
+ * 新操作会递增 [generation] 并取消 [pagerJob]，旧协程发现代数不匹配就不再回写状态。
+ * [scrubActive] 在拖动开始到松手提交之间为 true，期间 settledPage 收集器不记历史、
+ * 不改 tabIndex；区域切换只更新选中态，页面位置由 [progressChannel] + [driveJob]
+ * 按手指连续进度直接驱动（合流通道只保留最新进度，不会积压滞后）。
+ * 历史等松手后按「起点 -> 落点」记一次。
+ * [scrubOrigin] 是本次拖动开始时的逻辑标签序号，用来在松手时只记一次返回历史。
+ */
+internal class TabScrubController {
+    var generation = 0
+    var pagerJob: Job? = null
+    var scrubActive = false
+    var scrubOrigin = -1
+    var progressChannel: Channel<Float>? = null
+    var driveJob: Job? = null
 }

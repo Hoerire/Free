@@ -4,7 +4,7 @@ package io.github.hoerire.free.config
  * 关于页「更新记录」的内容：只保留 4.2 及之后的版本。
  *
  * 只放**已发布**的版本：发版时在 [ENTRIES] 顶部加一条 [Entry]，条目文案与仓库根目录的
- * CHANGELOG.md 保持一致（未发布的改动先只写进 CHANGELOG.md）。界面见 `ui/ChangelogScreen.kt`。
+ * CHANGELOG.md 保持一致（未发布的改动先只写进 CHANGELOG.md）。界面见 `ui/LegalScreens.kt`。
  */
 internal object Changelog {
     data class Entry(val version: String, val groups: List<Group>)

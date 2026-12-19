@@ -10,13 +10,109 @@ import android.content.pm.ResolveInfo
 import android.net.Uri
 import android.os.Handler
 import android.os.SystemClock
+import io.github.hoerire.free.logic.ClipboardClassifyRules
+import io.github.hoerire.free.logic.ClipboardKinds
+import io.github.hoerire.free.logic.ClipboardLinkRules
+import io.github.hoerire.free.logic.ClipboardPayloadRules
+import io.github.hoerire.free.logic.ImmediateSuggestionClipItem
 import io.github.hoerire.free.logic.ImmediateSuggestionClipboardDedupe
 import io.github.hoerire.free.logic.ImmediateSuggestionClipboardRules
-import io.github.hoerire.free.logic.ImmediateSuggestionClipItem
 import io.github.hoerire.free.logic.ImmediateSuggestionTriggerRules
 import io.github.hoerire.free.logic.ImmediateSuggestionTypes
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+
+/**
+ * 剪贴板建议的入口：类别常量、结果类型，以及对分类规则与剪贴板读取的转发。
+ *
+ * 注入在 SystemUI 的进程（负责弹出气泡通知）与 system_server 的剪贴板钩子共用这一处入口，
+ * 两条来路对同一段剪贴板文本得到相同的分类结果；钩子只转发分类出的可执行条目，不转发整段剪贴板文本。
+ *
+ * 本对象不含判断：分类规则、正则与阈值在 logic/ 的 Clipboard* 规则文件里，入口是 [ClipboardClassifyRules]；
+ * 读取 ClipData 在 [ClipboardClipReader]。类别常量与 [Result] 的名称、数值保持不变，
+ * 气泡通知一侧与跨进程广播都按它们工作。
+ */
+internal object ClipboardClassifier {
+    const val KIND_PHONE = ClipboardKinds.PHONE
+    const val KIND_EXPRESS = ClipboardKinds.EXPRESS
+    const val KIND_LINK = ClipboardKinds.LINK
+    const val KIND_SHOPPING = ClipboardKinds.SHOPPING
+    const val KIND_APP_LINK = ClipboardKinds.APP_LINK
+    const val KIND_ADDRESS = ClipboardKinds.ADDRESS
+    const val KIND_COORDINATES = ClipboardKinds.COORDINATES
+    const val KIND_SEARCH = ClipboardKinds.SEARCH
+
+    /** 一次复制最多给出这么多条建议气泡。 */
+    const val MAX_RESULTS = ClipboardKinds.MAX_RESULTS
+
+    /** 建议类型的稳定标签，用于建议 id 与日志（如 `clipboard:phone`）。 */
+    fun kindTag(kind: Int): String = ClipboardKinds.tagOf(kind)
+
+    data class Result(
+        val kind: Int,
+        /** 规整后的载荷：可拨号码、URL、app 深链、快递单号或地址。 */
+        val value: String,
+        /** 原始剪贴板文本（已截短），用作气泡正文。 */
+        val display: String,
+        /** 按域名或 scheme 猜出的包名，可能为空。 */
+        val appPackage: String?,
+    )
+
+    /**
+     * 文件 / 图片 / URI 的复制不是可执行文本；判定见 [ClipboardPayloadRules.isFileOrUriPayload]。
+     * system_server 钩子与 SystemUI 监听共用这一处判定。
+     */
+    fun isFileOrUriPayload(text: String?): Boolean =
+        ClipboardPayloadRules.isFileOrUriPayload(text)
+
+    /** 剪贴板里参与分类的文本；读取见 [ClipboardClipReader.textOf]。 */
+    fun textOf(clip: ClipData?, context: Context): String =
+        ClipboardClipReader.textOf(clip, context)
+
+    /** 剪贴板条目本身就是一条 URI（复制文件 / 图片）时为真。 */
+    fun isUriClip(clip: ClipData?): Boolean = ClipboardClipReader.isUriClip(clip)
+
+    /** 文本里所有可执行条目，按优先级排序且不重复；判定见 [ClipboardClassifyRules.classifyAll]。 */
+    fun classifyAll(text: String?): List<Result> =
+        ClipboardClassifyRules.classifyAll(text).map {
+            Result(it.kind, it.value, it.display, it.appPackage)
+        }
+
+    /** URL 的域名：转小写并去掉 scheme、端口、路径与查询串；为空时返回 null。 */
+    internal fun hostOf(url: String?): String? = ClipboardLinkRules.hostOf(url)
+}
+
+/**
+ * 剪贴板内容的读取：判断条目是否为 URI，并把各条目转成参与分类的文本。
+ *
+ * 本对象只读取 ClipData，不做分类判断：条目的合并规则在 logic/ClipboardPayloadRules，
+ * 分类规则经 [ClipboardClassifier] 调用。system_server 的剪贴板钩子与 SystemUI 的即时建议监听
+ * 共用这一处读取。
+ */
+internal object ClipboardClipReader {
+    /** 任一条目本身是 URI（复制文件 / 图片）时返回 true：这类内容不是可执行文本，调用方直接忽略。 */
+    fun isUriClip(clip: ClipData?): Boolean {
+        if (clip == null || clip.itemCount == 0) return false
+        for (index in 0 until clip.itemCount) {
+            if (clip.getItemAt(index).uri != null) return true
+        }
+        return false
+    }
+
+    /**
+     * 剪贴板里参与分类的文本。
+     *
+     * 每个条目经 `coerceToText` 转成文本，单个条目读取失败时按空文本处理；
+     * 条目的合并规则见 [ClipboardPayloadRules.textOf]。
+     */
+    fun textOf(clip: ClipData?, context: Context): String {
+        if (clip == null || clip.itemCount == 0) return ""
+        return ClipboardPayloadRules.textOf(clip.itemCount) { index ->
+            runCatching { clip.getItemAt(index).coerceToText(context)?.toString() }
+                .getOrNull()
+        }
+    }
+}
 
 /**
  * 「复制内容」场景：读取剪贴板文本、整批去重，并按类目逐条生成建议气泡。
@@ -360,5 +456,108 @@ internal class ImmediateSuggestionClipboard(
     private companion object {
         /** 主剪贴板条目让位给原生剪贴板浮层的时长（毫秒）。 */
         const val NATIVE_CLIPBOARD_GRACE_MS = 1_800L
+    }
+}
+
+/**
+ * 「复制内容」链接类目的打开目标解析：决定一条链接用哪个应用、哪个 URI 打开。
+ *
+ * 三层优先级在 logic/ImmediateSuggestionClipboardRules.linkTarget；本类只查询宿主的应用信息：
+ * 在归属应用内解析链接、改写成 applink 域名、查找默认浏览器，并维护浏览器包名缓存。
+ *
+ * @param packageManager 与控制器共用同一个实例。
+ * @param apps 应用是否已安装的查询入口。
+ */
+internal class ImmediateSuggestionLinkTargets(
+    private val packageManager: PackageManager,
+    private val apps: ImmediateSuggestionAppLaunch,
+) {
+    /** 浏览器包名集合：进程内缓存，链接解析时用来区分「应用」与「浏览器」。 */
+    private var browsers: Set<String>? = null
+
+    /** 一条链接最终用哪个应用、哪个 URI 打开（URI 可能被改写成该应用声明的域名）。 */
+    data class LinkTarget(val info: ResolveInfo, val uri: Uri)
+
+    /**
+     * 用哪个应用打开这条链接。
+     *
+     * 国内分享短链多是网页域名，应用只在自己的 applink 域名上注册了入口，因此归属应用处理不了
+     * 原链接时还要试 applink 域名。三层都只命中浏览器时返回 null，由调用方退回浏览器。
+     */
+    fun appTargetFor(uri: Uri, appPackage: String?): LinkTarget? =
+        ImmediateSuggestionClipboardRules.linkTarget(
+            appPackage = appPackage,
+            isInstalled = { apps.isInstalled(it) },
+            resolveInApp = { packageName ->
+                resolveInPackage(uri, packageName)?.let { LinkTarget(it, uri) }
+            },
+            resolveAppLinkInApp = { packageName ->
+                appLinkUri(uri)?.let { rewritten ->
+                    resolveInPackage(rewritten, packageName)?.let { LinkTarget(it, rewritten) }
+                }
+            },
+            firstNonBrowser = { firstNonBrowserTarget(uri)?.let { LinkTarget(it, uri) } },
+        )
+
+    /** 系统列出的第一个非浏览器应用；只有浏览器或查询失败时返回 null。 */
+    private fun firstNonBrowserTarget(uri: Uri): ResolveInfo? {
+        val targets =
+            runCatching {
+                packageManager.queryIntentActivities(
+                    Intent(Intent.ACTION_VIEW, uri),
+                    PackageManager.MATCH_DEFAULT_ONLY,
+                )
+            }.getOrNull().orEmpty()
+        return targets.firstOrNull {
+            val info = it.activityInfo ?: return@firstOrNull false
+            !isBrowserPackage(info.packageName)
+        }
+    }
+
+    /** 在指定应用内解析链接；该应用是浏览器或解析不到时返回 null。 */
+    private fun resolveInPackage(uri: Uri, packageName: String): ResolveInfo? = runCatching {
+        packageManager.resolveActivity(
+            Intent(Intent.ACTION_VIEW, uri).setPackage(packageName),
+            PackageManager.MATCH_DEFAULT_ONLY,
+        )
+    }.getOrNull()?.takeIf { !isBrowserPackage(it.activityInfo?.packageName) }
+
+    /** 网页分享域名 → 应用注册的 applink 域名；已经带前缀或没有域名时返回 null。 */
+    private fun appLinkUri(uri: Uri): Uri? {
+        val host = ImmediateSuggestionClipboardRules.appLinkHost(uri.host) ?: return null
+        return runCatching { uri.buildUpon().authority(host).build() }.getOrNull()
+    }
+
+    /** 默认浏览器：认不出应用时用它兜底。 */
+    fun browserTargetFor(uri: Uri): ResolveInfo? =
+        runCatching {
+            packageManager.resolveActivity(
+                Intent(Intent.ACTION_VIEW, uri),
+                PackageManager.MATCH_DEFAULT_ONLY,
+            )
+        }.getOrNull()?.takeIf { !it.activityInfo?.packageName.isNullOrEmpty() }
+
+    /**
+     * 浏览器包名集合：按 Android 的「浏览器」分类查，而不是猜包名。
+     * 包名判断只作为补充：国内浏览器（Via、夸克、UC 等）不一定带 browser 字样。
+     */
+    private fun browserPackages(): Set<String> {
+        browsers?.let { return it }
+        val found = HashSet<String>()
+        runCatching {
+            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER)
+            packageManager.queryIntentActivities(intent, 0).forEach { target ->
+                target.activityInfo?.packageName?.let(found::add)
+            }
+        }
+        browsers = found
+        return found
+    }
+
+    /** 包名是否为浏览器：先查浏览器分类，分类里没有再按包名判断。 */
+    fun isBrowserPackage(packageName: String?): Boolean {
+        val name = packageName ?: return false
+        if (name in browserPackages()) return true
+        return ImmediateSuggestionClipboardRules.isBrowserPackageName(name)
     }
 }

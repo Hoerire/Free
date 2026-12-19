@@ -45,6 +45,14 @@ import io.github.hoerire.free.theme.FreeText
 import io.github.hoerire.free.theme.FreeIconSpec
 import io.github.hoerire.free.theme.FreeIcon
 import io.github.hoerire.free.theme.FreeVectorIcon
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.remember
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import io.github.hoerire.free.apps.SelectableEntry
+import io.github.hoerire.free.theme.AppEntryIconShape
 
 /**
  * 设置界面的公共部件，全部落在自研组件（FreeKit）与主题令牌（[FreeUI]）的语义上。
@@ -502,4 +510,141 @@ internal fun <T> ListChoicePreference(
         onSelected = { index -> values.getOrNull(index)?.let(onSelected) },
         enabled = enabled,
     )
+}
+
+/**
+ * 应用行的统一外观：图标 + 名称 + 包名，尾部由调用方决定（已添加勾 / 移除横杠）。
+ *
+ * 「排除列表」「禁用浮窗」「自动贴边」「状态滚动过滤」「气泡通知」「小窗场景排除」
+ * 这些页面的应用列表都走这一套，避免每处各画一种图标尺寸或标记样式。
+ */
+@Composable
+internal fun AppEntryRow(
+    title: String,
+    packageName: String,
+    entry: SelectableEntry? = null,
+    /** 没有 SelectableEntry 时（例如分身）直接给图标。 */
+    icon: (@Composable () -> Unit)? = null,
+    onClick: (() -> Unit)? = null,
+    enabled: Boolean = true,
+    added: Boolean = false,
+    /** 已选中时的尾部标记：默认一个蓝色对勾；选中列表需显示「移除」时传 false 并给 [trailing]。 */
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    BasicComponent(
+        title = title,
+        summary = packageName,
+        startAction = icon ?: { AppEntryIcon(entry) },
+        endActions =
+            when {
+                trailing != null -> {
+                    { trailing() }
+                }
+                added -> {
+                    { AppEntryAddedMark() }
+                }
+                else -> null
+            },
+        onClick = onClick,
+        enabled = enabled,
+    )
+}
+
+
+/** 应用图标：列表里统一 32dp，右侧留 6dp 与文字隔开。 */
+@Composable
+internal fun AppEntryIcon(entry: SelectableEntry?) {
+    if (entry == null) return
+    Image(
+        bitmap = entry.glyph.asImageBitmap(),
+        contentDescription = null,
+        modifier = Modifier.padding(end = 6.dp).size(32.dp).clip(AppEntryIconShape),
+    )
+}
+
+/** 位图图标（分身等场景）：与 [AppEntryIcon] 同一尺寸、留白与圆角。 */
+@Composable
+internal fun AppEntryBitmapIcon(bitmap: android.graphics.Bitmap?) {
+    if (bitmap == null) return
+    Image(
+        bitmap = bitmap.asImageBitmap(),
+        contentDescription = null,
+        modifier = Modifier.padding(end = 6.dp).size(32.dp).clip(AppEntryIconShape),
+    )
+}
+
+/** 已经加入名单的标记：蓝色对勾，所有选择列表共用。 */
+@Composable
+internal fun AppEntryAddedMark() {
+    FreeIcon(
+        spec = FreeIcons.Check,
+        contentDescription = null,
+        modifier = Modifier.size(20.dp),
+        tint = FreeUI.colors.primary,
+    )
+}
+
+/**
+ * 名单里的「移除」按钮：统一为 32dp 点击区 + 20dp 灰色横杠，不用红底圆钮。
+ *
+ * 排除列表、滚动通知的过滤列表、气泡通知、底角应用这批页面的移除按钮全部走这一处。
+ */
+@Composable
+internal fun AppEntryRemoveButton(
+    contentDescription: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier =
+            Modifier
+                .size(32.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    enabled = enabled,
+                    onClick = onClick,
+                ),
+        contentAlignment = Alignment.Center,
+    ) {
+        FreeIcon(
+            spec = FreeIcons.Remove,
+            contentDescription = contentDescription,
+            modifier = Modifier.size(20.dp),
+            tint = FreeUI.colors.labelSecondary,
+        )
+    }
+}
+
+/**
+ * 系统 / 版本不支持提示行：沿用设置行的图标 + 标题 + 说明布局，标题用错误色突出。
+ * 直接放在所在 SettingsGroup 的最前面，跟着分组一起滚动。
+ */
+@Composable
+internal fun SupportNoticeRow(
+    title: String,
+    summary: String,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        FreeIcon(
+            spec = FreeIcons.Info,
+            contentDescription = null,
+            modifier = Modifier.size(22.dp),
+            tint = FreeUI.colors.error,
+        )
+        Spacer(Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            FreeText(text = title, style = FreeUI.textStyles.rowTitle, color = FreeUI.colors.error)
+            Spacer(Modifier.height(2.dp))
+            FreeText(
+                text = summary,
+                style = FreeUI.textStyles.bodyS,
+                color = FreeUI.colors.labelSecondary,
+            )
+        }
+    }
 }

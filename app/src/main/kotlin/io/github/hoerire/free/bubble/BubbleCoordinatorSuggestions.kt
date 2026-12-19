@@ -8,6 +8,11 @@ import android.os.Handler
 import android.os.Process
 import io.github.hoerire.free.config.KnownPackages
 import io.github.hoerire.free.config.ModulePreferences
+import android.media.AudioManager
+import io.github.hoerire.free.logic.BubbleCallAudioTracker
+import android.database.ContentObserver
+import io.github.hoerire.free.config.ModuleSettingsSnapshot
+import io.github.hoerire.free.logic.BubbleSettingsRules
 
 /**
  * 即时建议的接收与入队。
@@ -210,5 +215,217 @@ internal class BubbleCoordinatorSuggestions(
         /** 文件保存建议的合法来源包：媒体存储主包与 legacy 包。 */
         val MEDIA_PROVIDER_PACKAGES =
             listOf(KnownPackages.MEDIA_PROVIDER, KnownPackages.MEDIA_PROVIDER_LEGACY)
+    }
+}
+
+/**
+ * 前台应用轮询：应用一到前台就收回它的通知气泡。
+ *
+ * 只在队列里存在通知气泡时运行。即时建议与前台无关，不触发轮询。
+ *
+ * @param access 协调器提供的共享状态与动作入口。
+ */
+internal class BubbleCoordinatorForegroundWatch(private val access: BubbleCoordinatorAccess) {
+    private var polling = false
+    private var lastForeground: BubbleEnvironmentGate.ForegroundApp? = null
+
+    private val handler: Handler get() = access.handler
+
+    private val pollAction: Runnable =
+        Runnable {
+            runCatching {
+                val current = access.environment.foreground()
+                if (current.packageName != null && current != lastForeground) {
+                    lastForeground = current
+                    dropBubblesFor(current)
+                }
+            }
+            if (polling) handler.postDelayed(pollAction, FOREGROUND_POLL_MS)
+        }
+
+    /** 按队列里是否有通知气泡启动或停止轮询。 */
+    fun syncForegroundPolling(): Unit {
+        val needed = access.queue.snapshot().any { item -> item.suggestionId == null }
+        if (needed && !polling) {
+            polling = true
+            // 先记下当前前台：开始轮询这一刻不应该把它当成「刚打开」。
+            lastForeground = access.environment.foreground()
+            handler.post(pollAction)
+        } else if (!needed && polling) {
+            polling = false
+            handler.removeCallbacks(pollAction)
+            lastForeground = null
+        }
+    }
+
+    /** 该条目是否是 [foreground] 的普通通知气泡：排除即时建议与来电，按包名与用户精确匹配。 */
+    private fun isForegroundTarget(
+        item: BubbleItem,
+        foreground: BubbleEnvironmentGate.ForegroundApp,
+    ): Boolean =
+        item.suggestionId == null &&
+            !item.isCall &&
+            BubbleEnvironmentGate.matchesForeground(foreground, item.packageName, item.userId)
+
+    /**
+     * 收回某个前台应用（包名与用户）的通知气泡。
+     *
+     * 应用已经到前台，气泡没有继续占位的意义；同一用户的同应用多条一起收。
+     * 只收通知气泡：即时建议（手电筒、保持常亮等）与前台无关，响铃中的来电通知气泡
+     * 不能被一并清除，主应用与分身同包名不同用户也互不误伤。
+     */
+    private fun dropBubblesFor(foreground: BubbleEnvironmentGate.ForegroundApp): Unit {
+        val packageName = foreground.packageName ?: return
+        val queue = access.queue
+        val targets = queue.snapshot().filter { isForegroundTarget(it, foreground) }
+        if (targets.isEmpty()) return
+        val headBefore = queue.head
+        targets.forEach { item ->
+            access.statusTicker?.stopFor(item.notificationKey)
+            queue.remove(item.notificationKey)
+            syncForegroundPolling()
+        }
+        access.log("BUBBLE_APP_OPENED_" + packageName, null)
+        if (headBefore?.let { isForegroundTarget(it, foreground) } != true) {
+            access.updateChildren()
+            syncForegroundPolling()
+            return
+        }
+        access.showNextHead()
+        syncForegroundPolling()
+    }
+
+    private companion object {
+        /** 前台轮询间隔：只在有通知气泡时运行。 */
+        const val FOREGROUND_POLL_MS = 700L
+    }
+}
+
+/**
+ * 来电挂断检测：队列里有通话气泡时，每 [POLL_INTERVAL_MS] 毫秒采样一次音频模式。
+ *
+ * 微信挂断后不撤销 VoIP 通知（日志显示其标志位一直为 ONGOING|INSISTENT、category=call），
+ * 只依赖通知移除会让气泡一直留在屏幕上。是否判定挂断由 [BubbleCallAudioTracker] 决定。
+ *
+ * @param access 协调器提供的共享状态与动作入口。
+ */
+internal class BubbleCoordinatorCallWatch(
+    private val context: Context,
+    private val access: BubbleCoordinatorAccess,
+) {
+    private val audioManager by lazy {
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
+    private var pollScheduled = false
+    private val callAudio = BubbleCallAudioTracker()
+    private val pollAction = Runnable { pollCallAudio() }
+
+    /** 有通话气泡时开始采样；已经在采样时不重复安排。 */
+    fun scheduleCallPoll() {
+        if (pollScheduled) return
+        pollScheduled = true
+        access.handler.postDelayed(pollAction, POLL_INTERVAL_MS)
+    }
+
+    private fun pollCallAudio() {
+        pollScheduled = false
+        if (access.queue.snapshot().none { it.isCall }) {
+            callAudio.reset()
+            return
+        }
+        val mode = runCatching { audioManager?.mode }.getOrNull()
+        val inCallAudio =
+            mode == AudioManager.MODE_IN_COMMUNICATION ||
+                mode == AudioManager.MODE_IN_CALL
+        if (callAudio.sample(inCallAudio)) {
+            access.endCallBubbles("audio_idle")
+            return
+        }
+        pollScheduled = true
+        access.handler.postDelayed(pollAction, POLL_INTERVAL_MS)
+    }
+
+    private companion object {
+        /** 音频模式的采样间隔。 */
+        const val POLL_INTERVAL_MS = 1_000L
+    }
+}
+
+/**
+ * 设置与免打扰变化后的同步：设置快照变更、游戏模式开关变更。
+ *
+ * 设置实时生效：快照一变就重新计算哪些条目应保留，并把不再符合设置的气泡与内容卡收回；
+ * 进入游戏模式时收回屏幕上已有的气泡，退出游戏后新通知照常出气泡。
+ *
+ * @param context 被注入进程（SystemUI）的上下文，用于注册游戏模式观察者。
+ * @param handler 主线程 Handler；游戏模式观察者与延迟任务都经它投递。
+ * @param access 协调器提供的共享状态与动作入口。
+ */
+internal class BubbleCoordinatorSettingsSync(
+    private val context: Context,
+    private val handler: Handler,
+    private val access: BubbleCoordinatorAccess,
+) {
+    /** 游戏模式开关变化时清掉环境缓存的判定，并在开启「游戏」免打扰时收回气泡。 */
+    private val gameModeObserver =
+        object : ContentObserver(handler) {
+            override fun onChange(selfChange: Boolean) {
+                handler.post {
+                    access.environment.invalidateGameCache()
+                    if (!access.currentSettings.skipGame) return@post
+                    if (access.environment.isGameMode()) {
+                        access.dismissAll(keepCalls = true)
+                        access.statusTicker?.removeAll()
+                        access.log("BUBBLE_DISMISSED_GAME_MODE", null)
+                    }
+                }
+            }
+        }
+
+    /** 注册游戏模式开关的观察者。 */
+    fun registerGameModeObserver() {
+        runCatching {
+            context.contentResolver.registerContentObserver(
+                BubbleEnvironmentGate.gameModeUri(context),
+                false,
+                gameModeObserver,
+            )
+        }.onFailure { access.log("BUBBLE_GAME_OBSERVER_FAILED", it) }
+    }
+
+    /**
+     * 设置快照变更后的同步。
+     *
+     * 队列按条目类型剪枝：通话只认「来电通知」接管，即时建议只认建议总开关与对应类型开关，
+     * 普通通知才受「应用范围」名单约束（[BubbleSettings.accepts] 已含气泡通知总闸）。
+     */
+    fun applySettings(next: ModuleSettingsSnapshot) {
+        val updated = BubbleSettings.from(next)
+        val previous = access.replaceSettings(updated)
+        if (updated.active != previous.active) {
+            access.log(if (updated.active) "BUBBLE_FEATURE_ON" else "BUBBLE_FEATURE_OFF", null)
+        }
+        access.statusTicker?.applySettings(updated)
+        access.windows.preview?.setScrollSpeed(updated.statusScrollSpeed)
+        // 保持常亮建议的轮询跟随开关：关闭后立即停止，并释放已经取得的常亮。
+        access.suggestionController?.onSettingsChanged()
+        val queue = access.queue
+        queue.prune { item ->
+            BubbleSettingsRules.keepsAfterSettingsChange(
+                isCall = item.isCall,
+                suggestionType = item.suggestionId?.substringBefore(":"),
+                takeoverApplies = updated.takeoverFullscreen,
+                suggestionsActive = updated.suggestionsActive,
+                suggestionEnabled = { type -> updated.isSuggestionEnabled(type) },
+                bubbleAccepts = { updated.accepts(item.identity) },
+            )
+        }
+        if (!updated.active && queue.head == null) {
+            // 队列已空但窗口可能仍在（例如刚切换开关时），一并收回，避免留下孤儿气泡。
+            if (previous.active || access.windows.bubble != null) access.dismissAll(keepCalls = false)
+            return
+        }
+        if (access.retireShownHeadIfReplaced()) return
+        access.refreshShownHeadForSettings(previous, updated)
     }
 }

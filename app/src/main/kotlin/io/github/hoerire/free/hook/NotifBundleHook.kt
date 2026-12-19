@@ -13,6 +13,15 @@ import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.platform.coloros.OplusZoomWindow
 import io.github.hoerire.free.runtime.OemReflection
 import io.github.hoerire.free.runtime.ProcessConfiguration
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.service.notification.StatusBarNotification
+import io.github.hoerire.free.bubble.CloneDeepLinkStore
+import io.github.hoerire.free.config.ModulePreferences
+import android.app.Notification
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 通知点击小窗：ColorOS 在 SystemUI 侧用 setNotificationTypeStarterLog(Bundle, NotificationEntry)
@@ -339,4 +348,314 @@ internal class NotifBundleHook(
             "com.oplus.systemui.statusbar.phone.StatusBarNotificationActivityStarterExImpl",
         )
     }
+}
+
+/**
+ * 分身通知深链的**捕获端**（system_server）。
+ *
+ * 要解决的问题：分身通知的 `contentIntent` 由分身实例签发，SystemUI 拿到的只是一个
+ * 不透明的 `PendingIntent`；直接 `send()` 会按 `PendingIntentRecord.key.userId` 落到主用户，
+ * 无法取得会话参数。唯一可靠路径是读出记录中的原始 Intent，
+ * 在目标用户上下文重建 PendingIntent 后再发送；这需要把 Intent 送到 SystemUI。
+ *
+ * 捕获点选在**通知入库**（`NotificationRecord` 构造），而非发送时：
+ * 发送时捕获必须先发出原始 `contentIntent`（落到主应用），再通过「压掉那次启动」
+ * 纠正，代价是一次错误启动。入库时捕获完全不改变启动行为，点击气泡时直接发送正确的那一个。
+ *
+ * 死锁约束（曾出现一次死锁）：本钩子处于 NotificationManagerService
+ * 的持锁路径上，函数内**仅读取对象字段**，不调用任何跨进程方法；`Parcel.marshall` 与
+ * `Settings.Global` 写入全部延迟到主线程下一轮执行，此时锁已释放。
+ */
+internal class NotificationCloneCaptureHook(
+    private val module: XposedModule,
+    private val configuration: ProcessConfiguration,
+) {
+    private val handler = Handler(Looper.getMainLooper())
+    private var installedHooks = 0
+
+    fun install(classLoader: ClassLoader) {
+        val record =
+            runCatching { Class.forName(RECORD_CLASS, false, classLoader) }.getOrNull()
+                ?: run {
+                    ModuleLog.warn("CLONE_DEEPLINK_CLASS_MISSING", null)
+                    return
+                }
+        // 构造函数签名随版本变更（渠道参数增删数次），仅按「是否含 SBN 参数」筛选，
+        // 不硬编码参数表；取得 SBN 即取得通知 key 与 contentIntent。
+        val targets =
+            record.declaredConstructors.filter { constructor ->
+                constructor.parameterTypes.any { StatusBarNotification::class.java.isAssignableFrom(it) }
+            }
+        if (targets.isEmpty()) {
+            ModuleLog.warn("CLONE_DEEPLINK_CTOR_MISSING", null)
+            return
+        }
+        targets.forEachIndexed { index, constructor ->
+            constructor.apply { isAccessible = true }
+            module
+                .hook(constructor)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId("free.clone.deeplink." + index)
+                .intercept { hookCall ->
+                    runCatching { capture(hookCall.args) }
+                    hookCall.proceed()
+                }
+            installedHooks++
+        }
+        ModuleLog.info("CLONE_DEEPLINK_HOOKS_INSTALLED")
+    }
+
+    /** 持锁钩子内：只读字段、只取引用，不做任何序列化或设置写入。 */
+    private fun capture(args: List<Any?>?) {
+        val sbn = args?.firstOrNull { it is StatusBarNotification } as? StatusBarNotification
+            ?: return
+        // 通话通知不参与深链捕获：通话页的启动走系统自己的接听链路。
+        if (CallNotificationGuard.isCallNotification(sbn.notification)) return
+        // 主用户的通知不需要这条通道：直接发送 contentIntent 本来就在正确的用户里。
+        val userId = sbn.userId
+        if (userId <= 0) return
+        val packageName = sbn.packageName ?: return
+        if (!configuration.snapshot.acceptsBubble(packageName, userId)) {
+            // 仅「气泡应用范围」内的分身需要该通道：其余分身通知按原样放行，
+            // 不写设置也不占用设置项。诊断模式下保留一行日志，便于确认是闸门拦截还是钩子未安装。
+            ModuleLog.debug(TAG) { "CLONE_DEEPLINK_SKIP_GATE_" + packageName + "_u" + userId }
+            return
+        }
+        val notification = sbn.notification ?: return
+        val contentIntent = notification.contentIntent ?: run {
+            ModuleLog.debug(TAG) { "CLONE_DEEPLINK_SKIP_NO_CONTENT_" + packageName + "_u" + userId }
+            return
+        }
+        // 系统进程里这个 PendingIntent 的 mTarget 就是本进程的 PendingIntentRecord（本地 binder
+        // 反序列化回来还是同一个对象），因此可以纯反射读字段；若是跨进程代理则字段读不到，则放弃。
+        val record = OemReflection.readField(contentIntent, "mTarget")
+        if (record == null) {
+            ModuleLog.info("CLONE_DEEPLINK_NO_RECORD")
+            return
+        }
+        val key = OemReflection.readField(record, "key")
+        if (key == null) {
+            ModuleLog.info("CLONE_DEEPLINK_NO_KEY")
+            return
+        }
+        val requestIntent = OemReflection.readField(key, "requestIntent") as? Intent
+        if (requestIntent == null) {
+            ModuleLog.info("CLONE_DEEPLINK_NO_INTENT")
+            return
+        }
+        val ownerUserId = OemReflection.readField(key, "userId") as? Int ?: userId
+        if (ownerUserId <= 0) return
+        val notificationKey = sbn.key ?: return
+        // 拷贝一份再交出去：原对象仍归 NotificationManagerService 所有。
+        val snapshot = Intent(requestIntent)
+        handler.post { publish(notificationKey, packageName, ownerUserId, snapshot) }
+    }
+
+    /** 主线程下一轮：此时 NMS 的锁已释放，可以序列化并写设置。 */
+    private fun publish(
+        notificationKey: String,
+        packageName: String,
+        userId: Int,
+        intent: Intent,
+    ) {
+        val resolver = systemContext()?.contentResolver ?: return
+        val now = System.currentTimeMillis()
+        val line = CloneDeepLinkStore.encodeLine(notificationKey, intent, userId, now) ?: run {
+            ModuleLog.debug(TAG) { "CLONE_DEEPLINK_PACK_SKIPPED_" + packageName + "_u" + userId }
+            return
+        }
+        val raw = runCatching {
+            Settings.Global.getString(resolver, ModulePreferences.KEY_CLONE_DEEP_LINK)
+        }.getOrNull()
+        if (CloneDeepLinkStore.containsIdentical(raw, line, now)) return
+        runCatching {
+            val merged = CloneDeepLinkStore.merge(raw, line, now)
+            Settings.Global.putString(
+                resolver,
+                ModulePreferences.KEY_CLONE_DEEP_LINK,
+                merged,
+            )
+            ModuleLog.info("CLONE_DEEPLINK_CAPTURED_" + packageName + "_u" + userId)
+            ModuleLog.debug(TAG) {
+                "CLONE_DEEPLINK_CAPTURED_DETAIL_" + packageName +
+                    "_u" + userId +
+                    "_c" + (intent.component?.className ?: "-") +
+                    "_ac" + intent.action.orEmpty() +
+                    "_l" + line.length +
+                    "_n" + (merged.count { it == '\n' } + 1)
+            }
+        }.onFailure { ModuleLog.warn("CLONE_DEEPLINK_WRITE_FAILED", it) }
+    }
+
+    /** system_server 里没有现成 Context，ActivityThread 的系统上下文是唯一稳定来源。 */
+    private fun systemContext(): Context? = OemReflection.systemContext()
+
+    private companion object {
+        const val TAG = ModuleLog.TAG
+        const val RECORD_CLASS = "com.android.server.notification.NotificationRecord"
+    }
+}
+
+/**
+ * 「全屏通知」拦截（灵动通知 → 全屏通知）。
+ *
+ * 在 SystemUI 里拦住**全屏来电通知**的拉起，通知本身不动：
+ * - 解锁时：所有应用的全屏来电通知都不再弹出全屏界面，一律改用气泡呈现；
+ *   点气泡走通知自己的 contentIntent 进入应用。**不受「应用范围」约束**。
+ * - 只处理通话类通知（category=call 或 voip 通道），其它全屏通知不碰；
+ *   **只接管第三方应用**：系统来电（telecom/dialer/incallui）与系统应用一律放行，
+ *   保持系统原样的全屏来电界面。
+ * - 锁屏时：**一律放行**，保持系统原样（用户要能直接在锁屏上处理来电）。
+ *
+ * 不改 AppOp 的原因：`USE_FULL_SCREEN_INTENT` 为常驻状态，无法做到「仅在解锁时限制」；
+ * 且应用发现权限被关闭后会自行拉起系统权限页（日志显示微信每次来电均跳转该页面）。
+ *
+ * 两个入口都挂：
+ * 1. AOSP 管线 `LaunchFullScreenIntentProvider#launchFullScreenIntent(NotificationEntry)`；
+ * 2. ColorOS 自己的全屏横幅 `FullScreenBannerHelper#showBanner(NotificationEntry)`。
+ * 哪个先命中由日志 `FULLSCREEN_BLOCKED_<来源>_<包>` 给出，便于换版本时确认。
+ *
+ * 只读配置与锁屏状态，不做跨进程调用；任何异常都 PROTECTIVE 兜底，不影响通知本身。
+ */
+internal class FullScreenNotificationHook(
+    private val module: XposedModule,
+    private val configuration: ProcessConfiguration,
+    private val context: Context,
+) {
+    private val logged = ConcurrentHashMap.newKeySet<String>()
+
+    private val keyguard: KeyguardManager? =
+        runCatching {
+            context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        }.getOrNull()
+
+    fun install(classLoader: ClassLoader) {
+        var hooked = 0
+        hooked += hookLaunchProvider(classLoader)
+        hooked += hookColorOsBanner(classLoader)
+        if (hooked > 0) {
+            ModuleLog.install("FULLSCREEN_HOOK_INSTALLED_" + hooked)
+        } else {
+            ModuleLog.warn("FULLSCREEN_HOOK_NO_TARGET")
+        }
+    }
+
+    private fun hookLaunchProvider(classLoader: ClassLoader): Int {
+        val type =
+            runCatching {
+                classLoader.loadClass("com.android.systemui.statusbar.notification.collection.provider.LaunchFullScreenIntentProvider")
+            }.getOrNull() ?: return 0
+        val entryClass =
+            runCatching {
+                classLoader.loadClass("com.android.systemui.statusbar.notification.collection.NotificationEntry")
+            }.getOrNull() ?: return 0
+        val method =
+            runCatching { type.getDeclaredMethod("launchFullScreenIntent", entryClass) }
+                .getOrNull() ?: return 0
+        method.apply { isAccessible = true }
+        return runCatching {
+            module
+                .hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId("free.fullscreen.launch_provider")
+                .intercept { hookCall ->
+                    val entry = hookCall.args?.firstOrNull()
+                    if (shouldBlock(entry)) {
+                        note("launch", entry)
+                        null
+                    } else {
+                        hookCall.proceed()
+                    }
+                }
+            1
+        }.getOrElse {
+            ModuleLog.warn("FULLSCREEN_HOOK_LAUNCH_FAILED", it)
+            0
+        }
+    }
+
+    private fun hookColorOsBanner(classLoader: ClassLoader): Int {
+        val type =
+            runCatching {
+                classLoader.loadClass("com.oplus.systemui.notification.interruption.fullscreenbanner.FullScreenBannerHelper")
+            }.getOrNull() ?: return 0
+        val entryClass =
+            runCatching {
+                classLoader.loadClass("com.android.systemui.statusbar.notification.collection.NotificationEntry")
+            }.getOrNull() ?: return 0
+        val method =
+            runCatching { type.getDeclaredMethod("showBanner", entryClass) }.getOrNull()
+                ?: return 0
+        method.apply { isAccessible = true }
+        return runCatching {
+            module
+                .hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId("free.fullscreen.oplus_banner")
+                .intercept { hookCall ->
+                    val entry = hookCall.args?.firstOrNull()
+                    if (shouldBlock(entry)) {
+                        note("banner", entry)
+                        null
+                    } else {
+                        hookCall.proceed()
+                    }
+                }
+            1
+        }.getOrElse {
+            ModuleLog.warn("FULLSCREEN_HOOK_BANNER_FAILED", it)
+            0
+        }
+    }
+
+    /**
+     * 是否拦截本次全屏拉起。
+     *
+     * 锁屏 → 放行；系统通话/闹钟/设置 → 放行；其余第三方应用 → 拦。
+     */
+    private fun shouldBlock(entry: Any?): Boolean {
+        if (entry == null) return false
+        val snapshot = configuration.snapshot
+        // 独立选项：只看模块总开关与「来电通知」，气泡/滚动开关都不影响。
+        if (!snapshot.takeoverFullscreenActive) return false
+        // 锁屏时保持系统原样：来电须能直接在全屏界面接听。
+        if (runCatching { keyguard?.isKeyguardLocked == true }.getOrDefault(false)) return false
+        // 只接管第三方应用：系统来电与系统应用保持原样。
+        val pkg = packageOf(entry) ?: return false
+        if (!CallNotificationGuard.shouldTakeOver(context, pkg)) return false
+        // 只拦通话类通知：其它全屏通知（提醒、验证等）保持系统原样。
+        val notification = notificationOf(entry) ?: return false
+        if (!CallNotificationGuard.isCallNotification(notification)) return false
+        return true
+    }
+
+    private fun notificationOf(entry: Any?): Notification? {
+        val target = entry ?: return null
+        val sbn =
+            runCatching { target.javaClass.getMethod("getSbn").invoke(target) }.getOrNull()
+                ?: runCatching { target.javaClass.getMethod("getSBN").invoke(target) }.getOrNull()
+                ?: return null
+        return runCatching {
+            sbn.javaClass.getMethod("getNotification").invoke(sbn) as? Notification
+        }.getOrNull()
+    }
+
+    private fun packageOf(entry: Any?): String? {
+        val target = entry ?: return null
+        val sbn =
+            runCatching { target.javaClass.getMethod("getSbn").invoke(target) }.getOrNull()
+                ?: runCatching { target.javaClass.getMethod("getSBN").invoke(target) }.getOrNull()
+                ?: return null
+        return runCatching {
+            sbn.javaClass.getMethod("getPackageName").invoke(sbn) as? String
+        }.getOrNull()
+    }
+
+    private fun note(source: String, entry: Any?) {
+        val pkg = packageOf(entry) ?: "?"
+        if (logged.add(source + "/" + pkg)) {
+            ModuleLog.info("FULLSCREEN_BLOCKED_" + source + "_" + pkg)
+        }
+    }
+
 }

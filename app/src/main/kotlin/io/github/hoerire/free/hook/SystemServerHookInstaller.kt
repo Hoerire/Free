@@ -10,6 +10,25 @@ import io.github.hoerire.free.runtime.ProcessConfiguration
 import io.github.hoerire.free.runtime.ModuleEnvironmentState
 import io.github.hoerire.free.runtime.OemReflection
 import io.github.hoerire.free.runtime.OemClasses
+import android.content.Context
+import android.content.Intent
+import android.util.Log
+import io.github.hoerire.free.platform.coloros.OplusZoomWindow
+import io.github.hoerire.free.platform.coloros.ToolLaunchDispatcher
+import io.github.hoerire.free.platform.coloros.ToolLaunchPolicy
+import io.github.hoerire.free.platform.coloros.ToolLaunchRelay
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import android.net.Uri
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
+import android.provider.DocumentsContract
+import io.github.hoerire.free.config.KnownPackages
+import io.github.hoerire.free.config.ModulePreferences
+import java.io.File
+import io.github.hoerire.free.runtime.FileUriLaunch
 
 internal class SystemServerHookInstaller(
     private val module: XposedModule,
@@ -302,5 +321,338 @@ internal class SystemServerHookInstaller(
         const val SETTINGS_RECEIVER_RETRY_MIN_INTERVAL_MS = 2_000L
         const val SETTINGS_RECEIVER_RETRY_MAX_INTERVAL_MS = 15_000L
         const val FLEXIBLE_TASK_CONTROLLER_CLASS = OemClasses.FLEXIBLE_TASK_CONTROLLER
+    }
+}
+
+/**
+ * system_server 内的统一工具启动抓取层。
+ *
+ * 模块面板 / 自绘兜底 / 底角菜单在 system_server 里以侧边栏的 packageContext 执行工具 handle()，
+ * 工具最终都会走 ContextImpl 的 startForegroundService / startService / startActivity 或
+ * 平台小窗入口。这里只抓包名为侧边栏的 Context（不碰 system_server 自己的启动），
+ * 统一交给 [ToolLaunchDispatcher]；无法处理或模块关闭时 proceed 原厂路径。
+ */
+internal class ToolLaunchSystemServerHook(
+    private val module: XposedModule,
+    private val configuration: ProcessConfiguration,
+) {
+    fun install(classLoader: ClassLoader) {
+        val contextImpl =
+            runCatching { classLoader.loadClass("android.app.ContextImpl") }
+                .recoverCatching { Class.forName("android.app.ContextImpl") }
+                .getOrNull()
+        if (contextImpl == null) {
+            ModuleLog.warn("TOOL_LAUNCH_SYS_CONTEXT_IMPL_UNAVAILABLE", null)
+        } else {
+            hookContext(contextImpl, "startForegroundService", ToolLaunchPolicy.Kind.FOREGROUND_SERVICE)
+            hookContext(contextImpl, "startService", ToolLaunchPolicy.Kind.SERVICE)
+            hookContext(contextImpl, "startActivity", ToolLaunchPolicy.Kind.ACTIVITY)
+            hookContext(contextImpl, "startActivity", ToolLaunchPolicy.Kind.ACTIVITY, android.os.Bundle::class.java)
+        }
+        hookZoomManager(classLoader)
+    }
+
+    private fun hookContext(
+        contextImpl: Class<*>,
+        methodName: String,
+        kind: ToolLaunchPolicy.Kind,
+        vararg extraParams: Class<*>,
+    ) {
+        val params = arrayOf<Class<*>>(Intent::class.java) + extraParams
+        val method =
+            runCatching { contextImpl.getDeclaredMethod(methodName, *params) }.getOrNull() ?: run {
+                ModuleLog.warn("TOOL_LAUNCH_SYS_METHOD_MISSING_" + methodName + "_" + params.size, null)
+                return
+            }
+        module
+            .hook(method)
+            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .setId("free.tool.launch.server." + methodName + "." + params.size)
+            .intercept { hookCall ->
+                if (!configuration.snapshot.morePanelBridgeActive ||
+                    ToolLaunchDispatcher.isDispatching()
+                ) {
+                    return@intercept hookCall.proceed()
+                }
+                val context = hookCall.thisObject as? Context
+                val intent = hookCall.getArg(0) as? Intent
+                if (context == null ||
+                    intent == null ||
+                    !ToolLaunchPolicy.isToolContextPackage(context.packageName)
+                ) {
+                    return@intercept hookCall.proceed()
+                }
+                val facts = ToolLaunchRelay.facts(intent, kind)
+                if (!ToolLaunchPolicy.shouldCapture(facts)) {
+                    return@intercept hookCall.proceed()
+                }
+                val handled = runCatching {
+                    ToolLaunchDispatcher.dispatch(kind, intent)
+                }.getOrDefault(false)
+                if (handled) {
+                    null
+                } else {
+                    hookCall.proceed()
+                }
+            }
+    }
+
+    /**
+     * 小窗入口（BreenoAssistant / 清理 / 便签）不走 Context：直接调平台
+     * OplusZoomWindowManager.startZoomWindow(Intent, Bundle, userId, pkg)。
+     * 为 Intent 附加同一个 token/来源补丁，避免其在 AMS 中被厂商自启动管理拦截；
+     * 取不到类或方法时只是少一层保护，工具失败后仍会回退到 AppPlatformUtils 的统一通道。
+     */
+    private fun hookZoomManager(classLoader: ClassLoader) {
+        val zoom =
+            runCatching { classLoader.loadClass(ZOOM_MANAGER_CLASS) }
+                .recoverCatching { Class.forName(ZOOM_MANAGER_CLASS) }
+                .getOrNull() ?: return
+        val method =
+            zoom.declaredMethods.firstOrNull { m ->
+                m.name == "startZoomWindow" &&
+                    m.parameterCount == 4 &&
+                    m.parameterTypes[0] == Intent::class.java
+            } ?: return
+        val intentIndex = method.parameterTypes.indexOfFirst { it == Intent::class.java }
+        method.apply { isAccessible = true }
+        runCatching {
+            module
+                .hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId("free.tool.launch.server.zoom")
+                .intercept { hookCall ->
+                    if (configuration.snapshot.morePanelBridgeActive &&
+                        !ToolLaunchDispatcher.isDispatching()
+                    ) {
+                        val intent = hookCall.getArg(intentIndex) as? Intent
+                        if (intent != null) {
+                            runCatching {
+                                ToolLaunchDispatcher.stampIntent(ToolLaunchPolicy.Kind.ACTIVITY, intent)
+                            }
+                        }
+                    }
+                    hookCall.proceed()
+                }
+            ModuleLog.debug(ModuleLog.TAG) { "TOOL_LAUNCH_SYS_ZOOM_HOOKED" }
+        }.onFailure {
+            ModuleLog.warn("TOOL_LAUNCH_SYS_ZOOM_HOOK_FAILED", it)
+        }
+    }
+
+    private companion object {
+        const val ZOOM_MANAGER_CLASS = OplusZoomWindow.MANAGER_CLASS
+    }
+}
+
+/**
+ * ColorOS 自启动管理（`com.android.server.am.OplusAppStartupManager`）的统一工具放行。
+ *
+ * 系统在 AMS 中挂有一层自启动/后台启动拦截；原生侧边栏在厂商白名单内，故能启动工具，
+ * 但模块面板由 system_server 代发或由 SystemUI 兜底代发时，调用方不在白名单内，
+ * 多数服务/应用会被当作自启动拦截。
+ *
+ * 统一启动器在 Intent 中附带仅本次开机有效的随机 token（[ToolLaunchPolicy.EXTRA_TOKEN]）；
+ * 此处仅对携带正确 token 的 Intent 返回放行，不清空全局策略，也不影响其它应用的启动。
+ * 屏幕翻译另按 action 放行（SystemUI 的 TranslationRelay 会重建 Intent）。
+ */
+internal class ToolStartupGateHook(
+    private val module: XposedModule,
+    private val logger: (Int, String, Throwable?) -> Unit,
+) {
+    fun install(classLoader: ClassLoader) {
+        val manager = runCatching { classLoader.loadClass(MANAGER_CLASS) }.getOrNull() ?: run {
+            logger(Log.WARN, "TOOL_LAUNCH_GATE_CLASS_MISSING", null)
+            return
+        }
+        var installed = 0
+        var index = 0
+        for (method in manager.declaredMethods) {
+            val currentIndex = index++
+            val verdict =
+                when (method.name) {
+                    "shouldPreventStartService",
+                    "shouldPreventStartActivity",
+                    -> false
+                    "isAllowStartFromService",
+                    "isAllowStartFromStartService",
+                    "isAllowStartFromBindService",
+                    -> true
+                    else -> continue
+                }
+            val intentIndex = method.parameterTypes.indexOfFirst { it == Intent::class.java }
+            if (intentIndex < 0) continue
+            method.apply { isAccessible = true }
+            runCatching {
+                module
+                    .hook(method)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId("free.tool.launch.gate." + method.name + "." + method.parameterCount + "." + currentIndex)
+                    .intercept { hookCall ->
+                        val intent = hookCall.getArg(intentIndex) as? Intent
+                        if (intent != null && allows(intent)) {
+                            verbose("TOOL_LAUNCH_GATE_ALLOW_" + method.name)
+                            verdict
+                        } else {
+                            hookCall.proceed()
+                        }
+                    }
+                installed++
+            }.onFailure { logger(Log.WARN, "TOOL_LAUNCH_GATE_HOOK_FAILED_" + method.name, it) }
+        }
+        if (installed > 0) {
+            verbose("TOOL_LAUNCH_GATE_INSTALLED_" + installed)
+        } else {
+            logger(Log.WARN, "TOOL_LAUNCH_GATE_NONE", null)
+        }
+    }
+
+    private fun allows(intent: Intent): Boolean {
+        if (intent.action == TRANSLATION_ACTION) return true
+        val token = intent.getStringExtra(ToolLaunchPolicy.EXTRA_TOKEN)
+        return ToolLaunchPolicy.isTrustedToken(token, ToolLaunchDispatcher.currentToken())
+    }
+
+    private fun verbose(code: String) {
+        if (io.github.hoerire.free.log.VerboseLog.enabled) logger(Log.DEBUG, code, null)
+    }
+
+    private companion object {
+        const val MANAGER_CLASS = "com.android.server.am.OplusAppStartupManager"
+        const val TRANSLATION_ACTION = ToolLaunchPolicy.ACTION_GLOBAL_TRANSLATION
+    }
+}
+
+/**
+ * system_server 侧代发 MT 路径跳转。
+ *
+ * SystemUI 直接发送 file:// Intent 会被 StrictMode 的 FileUriExposedException 拦截；
+ * MT 仅在收到 file:// 时才跳转并高亮选中目标文件。system_server 进程不启用
+ * 该应用级限制，由其代发可使 MT 定位并选中文件；失败时退回目录 tree URI。
+ */
+internal class MtPathLaunchRelay {
+    private val handler = Handler(Looper.getMainLooper())
+
+    fun install() {
+        handler.post { register(0) }
+    }
+
+    private fun register(attempt: Int) {
+        val context = OemReflection.systemContext()
+        if (context == null) {
+            if (attempt < MAX_REGISTER_ATTEMPTS) {
+                handler.postDelayed({ register(attempt + 1) }, REGISTER_RETRY_MS)
+            }
+            return
+        }
+        val receiver =
+            object : BroadcastReceiver() {
+                override fun onReceive(receiverContext: Context?, intent: Intent?) {
+                    if (intent?.action != ModulePreferences.ACTION_MT_OPEN_PATH) return
+                    if (!isTrustedSender(context, this)) {
+                        ModuleLog.info(
+                            "MT_PATH_RELAY_UNTRUSTED_uid" +
+                                runCatching { sentFromUid }.getOrDefault(Int.MIN_VALUE),
+                        )
+                        return
+                    }
+                    val packageName =
+                        intent.getStringExtra(ModulePreferences.EXTRA_MT_PACKAGE)
+                            ?.takeIf { it.isNotBlank() } ?: return
+                    val path =
+                        intent.getStringExtra(ModulePreferences.EXTRA_MT_FILE_PATH)
+                            ?.takeIf { it.isNotBlank() } ?: return
+                    handler.post { launch(context, packageName, path) }
+                }
+            }
+        try {
+            context.registerReceiver(
+                receiver,
+                IntentFilter(ModulePreferences.ACTION_MT_OPEN_PATH),
+                Context.RECEIVER_EXPORTED,
+            )
+            ModuleLog.info("MT_PATH_RELAY_READY")
+        } catch (error: Throwable) {
+            ModuleLog.warn("MT_PATH_RELAY_REGISTER_FAILED", error)
+        }
+    }
+
+    private fun isTrustedSender(context: Context, receiver: BroadcastReceiver): Boolean {
+        val uid = runCatching { receiver.sentFromUid }.getOrNull() ?: return false
+        if (uid == Process.SYSTEM_UID) return true
+        val packages =
+            runCatching { context.packageManager.getPackagesForUid(uid) }.getOrNull()
+                ?: return false
+        return packages.any { it == KnownPackages.SYSTEM_UI || it == KnownPackages.MODULE }
+    }
+
+    private fun launch(context: Context, packageName: String, path: String) {
+        val file = File(path)
+        val fileIntent =
+            Intent(Intent.ACTION_VIEW).apply {
+                setClassName(packageName, MT_MAIN_ACTIVITY)
+                setData(Uri.fromFile(file))
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        if (tryStartFileUri(context, fileIntent, "file " + path)) return
+
+        val directory = file.parentFile ?: file
+        val directoryIntent =
+            Intent(Intent.ACTION_VIEW).apply {
+                setClassName(packageName, MT_MAIN_ACTIVITY)
+                setData(directoryTreeUri(directory))
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        if (tryStart(context, directoryIntent, "dir " + directory.absolutePath)) return
+
+        try {
+            val launch = context.packageManager.getLaunchIntentForPackage(packageName) ?: return
+            context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (error: Throwable) {
+            ModuleLog.warn("MT_PATH_RELAY_MAIN_FAILED", error)
+        }
+    }
+
+    /** system_server 自身 startActivity(file://) 同样会被 StrictMode 拦截，交由 [FileUriLaunch] 绕开。 */
+    private fun tryStartFileUri(context: Context, intent: Intent, label: String): Boolean =
+        try {
+            FileUriLaunch.start(context, intent)
+            ModuleLog.info("MT_PATH_RELAY_OK_" + label)
+            true
+        } catch (error: Throwable) {
+            ModuleLog.warn("MT_PATH_RELAY_FAILED_" + label, error)
+            false
+        }
+
+    private fun tryStart(context: Context, intent: Intent, label: String): Boolean =
+        try {
+            context.startActivity(intent)
+            ModuleLog.info("MT_PATH_RELAY_OK_" + label)
+            true
+        } catch (error: Throwable) {
+            ModuleLog.warn("MT_PATH_RELAY_FAILED_" + label, error)
+            false
+        }
+
+    private fun directoryTreeUri(directory: File): Uri {
+        val root = runCatching { Environment.getExternalStorageDirectory() }.getOrNull()
+        if (root != null) {
+            val relative = runCatching { directory.relativeTo(root) }.getOrNull()
+            if (relative != null && !relative.path.startsWith("..")) {
+                val path = relative.invariantSeparatorsPath.ifEmpty { "." }
+                return DocumentsContract.buildTreeDocumentUri(
+                    EXTERNAL_STORAGE_AUTHORITY,
+                    "primary:" + path,
+                )
+            }
+        }
+        return Uri.fromFile(directory)
+    }
+
+    private companion object {
+        const val MT_MAIN_ACTIVITY = "bin.mt.plus.Main"
+        const val EXTERNAL_STORAGE_AUTHORITY = "com.android.externalstorage.documents"
+        const val REGISTER_RETRY_MS = 200L
+        const val MAX_REGISTER_ATTEMPTS = 100
     }
 }

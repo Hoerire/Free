@@ -4,7 +4,7 @@ package io.github.hoerire.free.config
  * 「隐藏图标」里可选的图标项，列表与 ColorOS 自带的「状态栏图标」页对齐。
  *
  * key 会写进 [ModulePreferences.KEY_HIDDEN_STATUS_ICONS]；key 一旦发布就不能改，
- * 否则已保存的选择会失效。状态栏视图归属到哪个选项，由 `logic/StatusIconSlotMatch.kt` 按 slot 关键字匹配。
+ * 否则已保存的选择会失效。状态栏视图归属到哪个选项，由 `logic/StatusIconRules.kt` 按 slot 关键字匹配。
  */
 internal enum class StatusIconOption(val key: String) {
     StatusBar("statusbar"),
