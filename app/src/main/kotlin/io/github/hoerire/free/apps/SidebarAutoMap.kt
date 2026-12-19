@@ -3,11 +3,19 @@ package io.github.hoerire.free.apps
 import android.content.Context
 import android.content.pm.PackageManager
 import android.util.Log
+import io.github.hoerire.free.config.KnownPackages
+import io.github.hoerire.free.logic.SidebarAutoMapCode
+import io.github.hoerire.free.logic.SidebarAutoMapDex
+import io.github.hoerire.free.logic.SidebarAutoMapDex.AutoMapException
+import io.github.hoerire.free.logic.SidebarAutoMapDexFormat
+import io.github.hoerire.free.logic.SidebarAutoMapStructure
+import io.github.hoerire.free.logic.SidebarDexBody
+import io.github.hoerire.free.logic.SidebarDexClass
+import io.github.hoerire.free.logic.SidebarDexMethodInfo
+import io.github.hoerire.free.logic.SidebarStructure
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.nio.charset.StandardCharsets
 import java.util.zip.ZipFile
-import io.github.hoerire.free.config.KnownPackages
 
 /**
  * 侧边栏 APK 的运行时自动解析（纯 Kotlin 解析 dex，不依赖 Android / DexKit）。
@@ -111,10 +119,7 @@ internal object SidebarAutoMap {
     private const val MAX_DEX_FILES = DexAutoMapConstants.MAX_DEX_FILES
 
     private const val DESC_CONTEXT = DexAutoMapConstants.DESC_CONTEXT
-    private const val DESC_PARCEL = "Landroid/os/Parcel;"
     private const val DESC_STRING = DexAutoMapConstants.DESC_STRING
-    private const val DESC_INTENT = "Landroid/content/Intent;"
-    private const val DESC_OBJECT_TYPE = DexAutoMapConstants.DESC_OBJECT
     private const val SCREEN_IDENTIFY_MARK = "full_screen_ocr"
 
     /** 集合写入/清空调用（结构判定，不依赖方法名或日志串）。 */
@@ -123,8 +128,16 @@ internal object SidebarAutoMap {
     private val CLEARING_COLLECTION_CALLS =
         setOf("clear", "remove", "removeAll", "retainAll", "removeIf")
 
-    private val COLLECTION_TYPES = DexAutoMapConstants.COLLECTION_TYPES
-    private val INSN_WIDTH = DexAutoMapConstants.INSN_WIDTH
+    /** dex 格式常量：指令宽度表、描述符与集合类型和「更多」面板解析共用，统一取自 DexAutoMapConstants。 */
+    private val format =
+        SidebarAutoMapDexFormat(
+            insnWidth = DexAutoMapConstants.INSN_WIDTH,
+            stringDescriptor = DexAutoMapConstants.DESC_STRING,
+            objectDescriptor = DexAutoMapConstants.DESC_OBJECT,
+            contextDescriptor = DexAutoMapConstants.DESC_CONTEXT,
+            collectionTypes = DexAutoMapConstants.COLLECTION_TYPES,
+            parcelSemanticsFor = { types -> DexAutoMapConstants.parcelSchemaFor(types)?.semantics },
+        )
 
     @Volatile
     private var cached: SidebarAutoMapResult? = null
@@ -216,155 +229,21 @@ internal object SidebarAutoMap {
         moduleWarn(code)
     }
 
-    private class AutoMapException(val reason: String) : Exception(reason)
 
-    private class Cursor(val data: ByteArray, var pos: Int, val limit: Int) {
-        fun u8(): Int {
-            if (pos < 0 || pos >= limit) throw AutoMapException("BAD_DEX")
-            return data[pos++].toInt() and 0xff
-        }
+    /** 方法体解码与结构判断的转调：实现在 logic/SidebarAutoMap*，格式常量经 [format] 传入。 */
+    private fun decodeBody(cls: SidebarDexClass, method: SidebarDexMethodInfo): SidebarDexBody =
+        SidebarAutoMapCode.decodeBody(cls, method, format)
 
-        fun uleb(): Int {
-            var result = 0
-            var shift = 0
-            while (true) {
-                val b = u8()
-                result = result or ((b and 0x7f) shl shift)
-                if (b and 0x80 == 0) return result
-                shift += 7
-                if (shift > 28) throw AutoMapException("BAD_ULEB")
-            }
-        }
-    }
+    private fun isCollectionType(type: String): Boolean =
+        SidebarAutoMapStructure.isCollectionType(type, format)
 
-    private class Dex(
-        val data: ByteArray,
-        val strings: Array<String>,
-        val types: Array<String>,
-        val fieldClassIdx: IntArray,
-        val fieldTypeIdx: IntArray,
-        val fieldNameIdx: IntArray,
-        val protoRetTypeIdx: IntArray,
-        val protoParams: Array<IntArray>,
-        val methodClassIdx: IntArray,
-        val methodProtoIdx: IntArray,
-        val methodNameIdx: IntArray,
-        val classDefs: List<DexClass>,
-    ) {
-        fun u16(offset: Int): Int {
-            if (offset < 0 || offset + 2 > data.size) throw AutoMapException("BAD_BOUNDS")
-            val d = data
-            return (d[offset].toInt() and 0xff) or ((d[offset + 1].toInt() and 0xff) shl 8)
-        }
+    private fun isCtor(name: String): Boolean = SidebarAutoMapStructure.isCtor(name)
 
-        fun u32(offset: Int): Long {
-            if (offset < 0 || offset + 4 > data.size) throw AutoMapException("BAD_BOUNDS")
-            val d = data
-            return (d[offset].toLong() and 0xffL) or
-                ((d[offset + 1].toLong() and 0xffL) shl 8) or
-                ((d[offset + 2].toLong() and 0xffL) shl 16) or
-                ((d[offset + 3].toLong() and 0xffL) shl 24)
-        }
-
-        fun string(index: Int): String? = strings.getOrNull(index)
-
-        fun type(index: Int): String? = types.getOrNull(index)
-
-        fun field(index: Int): FieldRef? {
-            if (index < 0 || index >= fieldClassIdx.size) return null
-            val owner = type(fieldClassIdx[index]) ?: return null
-            val fieldType = type(fieldTypeIdx[index]) ?: return null
-            val name = string(fieldNameIdx[index]) ?: return null
-            return FieldRef(owner, fieldType, name)
-        }
-
-        fun method(index: Int): MethodRef? {
-            if (index < 0 || index >= methodClassIdx.size) return null
-            val owner = type(methodClassIdx[index]) ?: return null
-            val protoIndex = methodProtoIdx[index]
-            if (protoIndex < 0 || protoIndex >= protoRetTypeIdx.size) return null
-            val ret = type(protoRetTypeIdx[protoIndex]) ?: return null
-            val paramIndexes = protoParams.getOrNull(protoIndex) ?: return null
-            val params = ArrayList<String>(paramIndexes.size)
-            for (typeIndex in paramIndexes) {
-                params.add(type(typeIndex) ?: return null)
-            }
-            val name = string(methodNameIdx[index]) ?: return null
-            return MethodRef(owner, name, params, ret)
-        }
-    }
-
-    private class FieldRef(val owner: String, val type: String, val name: String)
-
-    private class MethodRef(
-        val owner: String,
-        val name: String,
-        val params: List<String>,
-        val ret: String,
-    )
-
-    private class FieldInfo(
-        val name: String,
-        val type: String,
-        val isStatic: Boolean,
-    )
-
-    private class MethodInfo(
-        val name: String,
-        val params: List<String>,
-        val ret: String,
-        val isStatic: Boolean,
-        val flags: Int,
-        val codeOff: Long,
-    ) {
-        val isAbstract: Boolean get() = (flags and 0x400) != 0
-    }
-
-    private class ClassData(val fields: List<FieldInfo>, val methods: List<MethodInfo>)
-
-    private class DexClass(
-        val name: String,
-        val superName: String?,
-        val dex: Dex,
-        private val classDataOff: Long,
-    ) {
-        private var loaded = false
-        private var classData: ClassData? = null
-
-        fun data(): ClassData? {
-            if (!loaded) {
-                loaded = true
-                classData =
-                    if (classDataOff > 0 && classDataOff <= Int.MAX_VALUE.toLong()) {
-                        parseClassData(dex, classDataOff.toInt())
-                    } else {
-                        ClassData(emptyList(), emptyList())
-                    }
-            }
-            return classData
-        }
-    }
-
-    private class FieldAccess(
-        val read: Boolean,
-        val isStatic: Boolean,
-        val owner: String,
-        val name: String,
-        val type: String,
-    )
-
-    private class Body(
-        val fields: List<FieldAccess> = emptyList(),
-        val calls: List<MethodRef> = emptyList(),
-        val news: List<String> = emptyList(),
-        val constStrings: List<String> = emptyList(),
-    ) {
-        val isEmpty: Boolean
-            get() = fields.isEmpty() && calls.isEmpty() && news.isEmpty() && constStrings.isEmpty()
-    }
+    private fun isSubclass(candidate: SidebarDexClass, ancestor: String, classes: Map<String, SidebarDexClass>): Boolean =
+        SidebarAutoMapStructure.isSubclass(candidate, ancestor, classes)
 
     private fun parseApks(paths: List<String>): SidebarAutoMapResult? {
-        val classes = LinkedHashMap<String, DexClass>(4096)
+        val classes = LinkedHashMap<String, SidebarDexClass>(4096)
         var lastError: Throwable? = null
         for (path in paths) {
             val dexBytesList =
@@ -377,7 +256,7 @@ internal object SidebarAutoMap {
                 }
             for (bytes in dexBytesList) {
                 try {
-                    val dex = parseDex(bytes)
+                    val dex = SidebarAutoMapDex.parse(bytes)
                     for (def in dex.classDefs) {
                         if (!classes.containsKey(def.name)) classes[def.name] = def
                     }
@@ -390,7 +269,7 @@ internal object SidebarAutoMap {
         if (classes.isEmpty()) {
             throw AutoMapException(lastError?.let { it.javaClass.simpleName.ifBlank { "NO_DEX" } } ?: "NO_DEX")
         }
-        val structure = resolveStructure(classes) ?: throw AutoMapException("NO_HELPER")
+        val structure = SidebarAutoMapStructure.resolve(classes, format) ?: throw AutoMapException("NO_HELPER")
         val base = buildResult(classes, structure)
         val panel = runCatching { PanelAutoMap.resolvePaths(paths) }.getOrNull()
         return base.copy(
@@ -429,588 +308,7 @@ internal object SidebarAutoMap {
         return result
     }
 
-    private fun parseDex(data: ByteArray): Dex {
-        if (data.size < 112) throw AutoMapException("BAD_DEX")
-        if (data[0] != 'd'.code.toByte() || data[1] != 'e'.code.toByte() ||
-            data[2] != 'x'.code.toByte() || data[3] != '\n'.code.toByte()
-        ) throw AutoMapException("BAD_MAGIC")
-        fun u32(offset: Int): Long {
-            if (offset < 0 || offset + 4 > data.size) throw AutoMapException("BAD_BOUNDS")
-            return (data[offset].toLong() and 0xffL) or
-                ((data[offset + 1].toLong() and 0xffL) shl 8) or
-                ((data[offset + 2].toLong() and 0xffL) shl 16) or
-                ((data[offset + 3].toLong() and 0xffL) shl 24)
-        }
-        fun u16(offset: Int): Int {
-            if (offset < 0 || offset + 2 > data.size) throw AutoMapException("BAD_BOUNDS")
-            return (data[offset].toInt() and 0xff) or ((data[offset + 1].toInt() and 0xff) shl 8)
-        }
-        fun checkRange(offset: Long, count: Long, unit: Long, label: String) {
-            if (offset < 0 || count < 0 || unit <= 0) throw AutoMapException("BAD_" + label)
-            val size = count.toLong() * unit
-            if (size < 0 || offset > data.size.toLong() || size > data.size.toLong() - offset) {
-                throw AutoMapException("BAD_" + label)
-            }
-        }
-
-        val stringsSize = u32(56)
-        val stringsOff = u32(60)
-        checkRange(stringsOff, stringsSize, 4, "STRINGS")
-        if (stringsSize > 2_000_000L) throw AutoMapException("TOO_MANY_STRINGS")
-        val strings = Array(stringsSize.toInt()) { index ->
-            val itemOff = u32(stringsOff.toInt() + index * 4).toInt()
-            if (itemOff < 0 || itemOff >= data.size) throw AutoMapException("BAD_STRING_OFF")
-            var p = itemOff
-            while (p < data.size && (data[p].toInt() and 0x80) != 0) p++
-            if (p >= data.size) throw AutoMapException("BAD_STRING_ULEB")
-            p++
-            val start = p
-            while (p < data.size && data[p].toInt() != 0) p++
-            if (p >= data.size) throw AutoMapException("BAD_STRING_END")
-            String(data, start, p - start, StandardCharsets.UTF_8)
-        }
-
-        val typesSize = u32(64)
-        val typesOff = u32(68)
-        checkRange(typesOff, typesSize, 4, "TYPES")
-        val types = Array(typesSize.toInt()) { index ->
-            val stringIndex = u32(typesOff.toInt() + index * 4).toInt()
-            strings.getOrNull(stringIndex) ?: throw AutoMapException("BAD_TYPE")
-        }
-
-        val protosSize = u32(72)
-        val protosOff = u32(76)
-        checkRange(protosOff, protosSize, 12, "PROTOS")
-        val protoRet = IntArray(protosSize.toInt())
-        val protoParams = Array(protosSize.toInt()) { IntArray(0) }
-        for (index in 0 until protosSize.toInt()) {
-            val itemOff = protosOff.toInt() + index * 12
-            val retType = u32(itemOff + 4).toInt()
-            if (retType < 0 || retType >= types.size) throw AutoMapException("BAD_PROTO_RET")
-            protoRet[index] = retType
-            val parametersOff = u32(itemOff + 8)
-            if (parametersOff != 0L) {
-                if (parametersOff > Int.MAX_VALUE) throw AutoMapException("BAD_PROTO_PARAM")
-                val p = parametersOff.toInt()
-                val count = u32(p)
-                if (count > 65535L) throw AutoMapException("BAD_PROTO_PARAM")
-                checkRange(p + 4L, count, 2, "PROTO_PARAM")
-                val params = IntArray(count.toInt()) { k ->
-                    val typeIndex = u16(p + 4 + k * 2)
-                    if (typeIndex < 0 || typeIndex >= types.size) throw AutoMapException("BAD_PROTO_PARAM")
-                    typeIndex
-                }
-                protoParams[index] = params
-            }
-        }
-
-        val fieldsSize = u32(80)
-        val fieldsOff = u32(84)
-        checkRange(fieldsOff, fieldsSize, 8, "FIELDS")
-        val fieldClassIdx = IntArray(fieldsSize.toInt())
-        val fieldTypeIdx = IntArray(fieldsSize.toInt())
-        val fieldNameIdx = IntArray(fieldsSize.toInt())
-        for (index in 0 until fieldsSize.toInt()) {
-            val itemOff = fieldsOff.toInt() + index * 8
-            fieldClassIdx[index] = u16(itemOff)
-            fieldTypeIdx[index] = u16(itemOff + 2)
-            fieldNameIdx[index] = u32(itemOff + 4).toInt()
-            if (fieldClassIdx[index] >= types.size || fieldTypeIdx[index] >= types.size ||
-                fieldNameIdx[index] >= strings.size
-            ) throw AutoMapException("BAD_FIELD")
-        }
-
-        val methodsSize = u32(88)
-        val methodsOff = u32(92)
-        checkRange(methodsOff, methodsSize, 8, "METHODS")
-        val methodClassIdx = IntArray(methodsSize.toInt())
-        val methodProtoIdx = IntArray(methodsSize.toInt())
-        val methodNameIdx = IntArray(methodsSize.toInt())
-        for (index in 0 until methodsSize.toInt()) {
-            val itemOff = methodsOff.toInt() + index * 8
-            methodClassIdx[index] = u16(itemOff)
-            methodProtoIdx[index] = u16(itemOff + 2)
-            methodNameIdx[index] = u32(itemOff + 4).toInt()
-            if (methodClassIdx[index] >= types.size || methodProtoIdx[index] >= protosSize ||
-                methodNameIdx[index] >= strings.size
-            ) throw AutoMapException("BAD_METHOD")
-        }
-
-        val classDefsSize = u32(96)
-        val classDefsOff = u32(100)
-        checkRange(classDefsOff, classDefsSize, 32, "CLASS_DEFS")
-        val classDefs = ArrayList<DexClass>(classDefsSize.toInt())
-        // 先建 Dex（classDefs 反向引用），字段在下面填充。
-        val dex = Dex(
-            data = data,
-            strings = strings,
-            types = types,
-            fieldClassIdx = fieldClassIdx,
-            fieldTypeIdx = fieldTypeIdx,
-            fieldNameIdx = fieldNameIdx,
-            protoRetTypeIdx = protoRet,
-            protoParams = protoParams,
-            methodClassIdx = methodClassIdx,
-            methodProtoIdx = methodProtoIdx,
-            methodNameIdx = methodNameIdx,
-            classDefs = classDefs,
-        )
-        for (index in 0 until classDefsSize.toInt()) {
-            val itemOff = classDefsOff.toInt() + index * 32
-            val classIndex = u32(itemOff).toInt()
-            if (classIndex < 0 || classIndex >= types.size) throw AutoMapException("BAD_CLASS_DEF")
-            val superIndex = u32(itemOff + 8)
-            val superName =
-                if (superIndex == 0xffffffffL) null
-                else types.getOrNull(superIndex.toInt()) ?: throw AutoMapException("BAD_SUPER")
-            val classDataOff = u32(itemOff + 24)
-            classDefs.add(DexClass(types[classIndex], superName, dex, classDataOff))
-        }
-        return dex
-    }
-
-    private fun parseClassData(dex: Dex, classDataOff: Int): ClassData {
-        if (classDataOff < 0 || classDataOff >= dex.data.size) throw AutoMapException("BAD_CLASS_DATA")
-        val cursor = Cursor(dex.data, classDataOff, dex.data.size)
-        val staticFields = cursor.uleb()
-        val instanceFields = cursor.uleb()
-        val directMethods = cursor.uleb()
-        val virtualMethods = cursor.uleb()
-        if (staticFields > 1_000_000 || instanceFields > 1_000_000 ||
-            directMethods > 1_000_000 || virtualMethods > 1_000_000
-        ) throw AutoMapException("BAD_CLASS_DATA_COUNTS")
-        val fields = ArrayList<FieldInfo>(staticFields + instanceFields)
-        fun readFields(count: Int, isStatic: Boolean) {
-            var index = 0
-            repeat(count) {
-                index += cursor.uleb()
-                cursor.uleb() // 访问标志：当前不使用，但必须消费以推进游标。
-                val ref = dex.field(index) ?: throw AutoMapException("BAD_FIELD_REF")
-                fields.add(FieldInfo(ref.name, ref.type, isStatic))
-            }
-        }
-        readFields(staticFields, true)
-        readFields(instanceFields, false)
-        val methods = ArrayList<MethodInfo>(directMethods + virtualMethods)
-        fun readMethods(count: Int) {
-            var index = 0
-            repeat(count) {
-                index += cursor.uleb()
-                val flags = cursor.uleb()
-                val codeOff = cursor.uleb().toLong() and 0xffffffffL
-                val ref = dex.method(index) ?: throw AutoMapException("BAD_METHOD_REF")
-                methods.add(
-                    MethodInfo(
-                        name = ref.name,
-                        params = ref.params,
-                        ret = ref.ret,
-                        isStatic = (flags and 0x8) != 0,
-                        flags = flags,
-                        codeOff = codeOff,
-                    ),
-                )
-            }
-        }
-        readMethods(directMethods)
-        readMethods(virtualMethods)
-        return ClassData(fields, methods)
-    }
-
-    private fun isCollectionType(type: String): Boolean {
-        if (type in COLLECTION_TYPES) return true
-        if (type.startsWith("Ljava/util/") &&
-            (type.endsWith("List;") || type.endsWith("Collection;") || type.endsWith("Set;") ||
-                type.endsWith("Queue;") || type.endsWith("Deque;"))
-        ) return true
-        if (type.startsWith("Ljava/util/concurrent/") &&
-            (type.endsWith("List;") || type.endsWith("Set;") || type.endsWith("Queue;") ||
-                type.contains("CopyOnWrite"))
-        ) return true
-        if (type.startsWith("Landroid/util/") &&
-            (type.endsWith("ArrayList;") || type.endsWith("ArraySet;") || type.endsWith("SparseArray;"))
-        ) return true
-        return false
-    }
-
-    private fun findSuffix(classes: Map<String, DexClass>, suffix: String): DexClass? =
-        classes.values.firstOrNull { it.name.endsWith(suffix) }
-
-    private fun isCtor(name: String): Boolean = name == "<init>" || name == "<clinit>"
-
-    private fun decodeBody(cls: DexClass, method: MethodInfo): Body {
-        val codeOff = method.codeOff
-        if (codeOff <= 0 || codeOff > 0x7fffffffL) return Body()
-        val off = codeOff.toInt()
-        val dex = cls.dex
-        val dataSize = dex.data.size
-        if (off + 16 > dataSize) return Body()
-        val insnsSize = dex.u32(off + 12)
-        if (insnsSize <= 0) return Body()
-        val insnsOff = off + 16
-        if (insnsSize > (dataSize - insnsOff).toLong() / 2L) return Body()
-        val size = insnsSize.toInt()
-        val fields = ArrayList<FieldAccess>()
-        val calls = ArrayList<MethodRef>()
-        val news = ArrayList<String>()
-        val constStrings = ArrayList<String>()
-        var u = 0
-        while (u < size) {
-            val unit = dex.u16(insnsOff + u * 2)
-            // switch / fill-array-data payload：不是可执行指令，按 payload 结构跳过。
-            if (unit == 0x0100 || unit == 0x0200 || unit == 0x0300) {
-                if (unit == 0x0100) {
-                    if (u + 1 >= size) break
-                    val count = dex.u16(insnsOff + (u + 1) * 2)
-                    u += 4 + count * 2
-                } else if (unit == 0x0200) {
-                    if (u + 1 >= size) break
-                    val count = dex.u16(insnsOff + (u + 1) * 2)
-                    u += 2 + count * 4
-                } else {
-                    if (u + 3 >= size) break
-                    val width = dex.u16(insnsOff + (u + 1) * 2)
-                    val count =
-                        (dex.u32(insnsOff + (u + 2) * 2) and 0xffffffffL)
-                    val units = ((width.toLong() * count + 1L) / 2L)
-                    if (units < 0 || units > Int.MAX_VALUE) break
-                    u += 4 + units.toInt()
-                }
-                continue
-            }
-            val op = unit and 0xff
-            when {
-                op in 0x52..0x58 || op in 0x59..0x5f -> {
-                    if (u + 1 >= size) break
-                    val field = dex.field(dex.u16(insnsOff + (u + 1) * 2))
-                    if (field != null) {
-                        fields.add(
-                            FieldAccess(
-                                read = op <= 0x58,
-                                isStatic = false,
-                                owner = field.owner,
-                                name = field.name,
-                                type = field.type,
-                            ),
-                        )
-                    }
-                }
-
-                op in 0x60..0x66 || op in 0x67..0x6d -> {
-                    if (u + 1 >= size) break
-                    val field = dex.field(dex.u16(insnsOff + (u + 1) * 2))
-                    if (field != null) {
-                        fields.add(
-                            FieldAccess(
-                                read = op <= 0x66,
-                                isStatic = true,
-                                owner = field.owner,
-                                name = field.name,
-                                type = field.type,
-                            ),
-                        )
-                    }
-                }
-
-                op in 0x6e..0x72 || op in 0x74..0x78 -> {
-                    if (u + 1 >= size) break
-                    val methodRef = dex.method(dex.u16(insnsOff + (u + 1) * 2))
-                    if (methodRef != null) calls.add(methodRef)
-                }
-
-                op == 0x22 -> {
-                    if (u + 1 >= size) break
-                    val type = dex.type(dex.u16(insnsOff + (u + 1) * 2))
-                    if (type != null) news.add(type)
-                }
-
-                op == 0x1a -> {
-                    if (u + 1 >= size) break
-                    dex.string(dex.u16(insnsOff + (u + 1) * 2))?.let(constStrings::add)
-                }
-
-                op == 0x1b -> {
-                    if (u + 2 >= size) break
-                    val index = dex.u32(insnsOff + (u + 1) * 2)
-                    if (index in 0..Int.MAX_VALUE.toLong()) {
-                        dex.string(index.toInt())?.let(constStrings::add)
-                    }
-                }
-            }
-            val width = INSN_WIDTH[op]
-            if (width <= 0) break
-            u += width
-        }
-        return Body(fields, calls, news, constStrings)
-    }
-
-    private class EntryStructure(
-        val bean: DexClass,
-        val item: DexClass?,
-        val reads: List<FieldAccess>,
-        val semantics: List<String>,
-    )
-
-    private class Structure(
-        val helper: DexClass,
-        val dataProxy: DexClass,
-        val entry: EntryStructure?,
-        val launcherProxy: DexClass?,
-        val toolProxy: DexClass?,
-        val shortcutProxy: DexClass?,
-        val toolHelper: DexClass?,
-        val absTool: DexClass?,
-        val shortcutHelper: DexClass?,
-        val shortcut: DexClass?,
-        val appPlatformClass: String?,
-        val appPlatformLaunch: String?,
-        val appContextClass: String?,
-        val appContextField: String?,
-    )
-
-    private fun resolveStructure(classes: LinkedHashMap<String, DexClass>): Structure? {
-        val helperPair = findHelperAndDataProxy(classes) ?: return null
-        val helper = helperPair.first
-        val dataProxy = helperPair.second
-        val entry = findEntryStructure(classes)
-        val toolPair = findToolHelperAndAbsTool(classes)
-        val shortcutPair = findShortcutHelperAndShortcut(classes)
-        val appPlatform = findAppPlatform(classes)
-        val appContext = findAppContextField(classes, helper)
-        val proxySubs =
-            classes.values.filter { c -> c.name != dataProxy.name && isSubclass(c, dataProxy.name, classes) }
-        val entryName = entry?.bean?.name
-        val toolProxy =
-            entryName?.let { name ->
-                proxyMatching(proxySubs) { m ->
-                    m.params == listOf(DESC_STRING) && m.ret == name
-                }
-            }
-        val launcherProxy =
-            entryName?.let { name ->
-                proxyMatching(proxySubs) { m ->
-                    // 17：查询/创建带 (String, String, int userId)；ColorOS 15：第三参为 boolean isCloned。
-                    m.params.size == 3 &&
-                        m.params.count { it == DESC_STRING } == 2 &&
-                        (m.params.count { it == "I" } == 1 || m.params.count { it == "Z" } == 1) &&
-                        m.ret == name
-                }
-            }
-        val shortcutProxy =
-            entryName?.let { name ->
-                proxyMatching(proxySubs) { m ->
-                    m.params == listOf(DESC_STRING, "Z") && m.ret == name
-                }
-            }
-        return Structure(
-            helper = helper,
-            dataProxy = dataProxy,
-            entry = entry,
-            launcherProxy = launcherProxy,
-            toolProxy = toolProxy,
-            shortcutProxy = shortcutProxy,
-            toolHelper = toolPair?.first,
-            absTool = toolPair?.second,
-            shortcutHelper = shortcutPair?.first,
-            shortcut = shortcutPair?.second,
-            appPlatformClass = appPlatform?.first,
-            appPlatformLaunch = appPlatform?.second,
-            appContextClass = appContext?.first,
-            appContextField = appContext?.second,
-        )
-    }
-
-    private fun proxyMatching(subclasses: List<DexClass>, predicate: (MethodInfo) -> Boolean): DexClass? =
-        subclasses.filter { c ->
-            val data = runCatching { c.data() }.getOrNull() ?: return@filter false
-            data.methods.any { m ->
-                !m.isStatic && !m.isAbstract && !isCtor(m.name) && m.codeOff > 0 && predicate(m)
-            }
-        }.singleOrNull()
-
-    /** 助手类根：静态自身单例 + 实例集合字段 + init(Context)，且引用多个共享同一集合型父类的 Proxy 子类。 */
-    private fun findHelperAndDataProxy(classes: LinkedHashMap<String, DexClass>): Pair<DexClass, DexClass>? {
-        val resolved = ArrayList<Pair<DexClass, DexClass>>()
-        for (candidate in classes.values) {
-            val data = runCatching { candidate.data() }.getOrNull() ?: continue
-            if (data.fields.none { it.isStatic && it.type == candidate.name }) continue
-            if (data.fields.none { !it.isStatic && isCollectionType(it.type) }) continue
-            if (data.methods.none { m ->
-                    !m.isStatic && !m.isAbstract && !isCtor(m.name) && m.params.size == 1 &&
-                        m.params[0] == DESC_CONTEXT && m.ret == "V"
-                }
-            ) continue
-            val refs = HashSet<String>()
-            for (m in data.methods) {
-                if (m.codeOff <= 0 || m.isAbstract) continue
-                val body = runCatching { decodeBody(candidate, m) }.getOrNull() ?: continue
-                body.fields.forEach { f -> refs.add(f.owner) }
-                body.calls.forEach { call -> refs.add(call.owner) }
-                body.news.forEach { type -> refs.add(type) }
-            }
-            val groups = HashMap<String, LinkedHashSet<String>>()
-            for (ref in refs) {
-                val rc = classes[ref] ?: continue
-                val superName = rc.superName ?: continue
-                if (superName == DESC_OBJECT_TYPE || !classes.containsKey(superName)) continue
-                groups.getOrPut(superName) { LinkedHashSet() }.add(ref)
-            }
-            val proxySupers =
-                groups.filter { (superName, members) ->
-                    members.size >= 2 &&
-                        runCatching {
-                            classes[superName]?.data()?.fields?.any { !it.isStatic && isCollectionType(it.type) } == true
-                        }.getOrDefault(false)
-                }
-            if (proxySupers.size != 1) continue
-            val superName = proxySupers.keys.first()
-            val proxy = classes[superName] ?: continue
-            resolved.add(candidate to proxy)
-        }
-        return resolved.distinctBy { it.first.name + "->" + it.second.name }.singleOrNull()
-    }
-
-    /** EntryBean：Parcelable 写方法 (Parcel,I)V 按固定字段类型序列读取 17 个实例字段的唯一类。 */
-    private fun findEntryStructure(classes: LinkedHashMap<String, DexClass>): EntryStructure? {
-        val found = ArrayList<EntryStructure>()
-        for (candidate in classes.values) {
-            val data = runCatching { candidate.data() }.getOrNull() ?: continue
-            val hierarchy = HashSet<String>()
-            var cur: DexClass? = candidate
-            var guard = 0
-            while (cur != null && guard++ < 64) {
-                hierarchy.add(cur.name)
-                cur = cur.superName?.let { classes[it] }
-            }
-            for (m in data.methods) {
-                if (m.isStatic || m.isAbstract || isCtor(m.name)) continue
-                if (m.params != listOf(DESC_PARCEL, "I") || m.ret != "V" || m.codeOff <= 0) continue
-                val reads =
-                    runCatching { decodeBody(candidate, m) }.getOrNull()?.fields?.filter { access ->
-                        access.read && !access.isStatic && access.owner in hierarchy
-                    } ?: continue
-                val schema = DexAutoMapConstants.parcelSchemaFor(reads.map { access -> access.type })
-                if (schema != null) {
-                    val item = candidate.superName?.let { classes[it] }
-                    found.add(EntryStructure(candidate, item, reads, schema.semantics))
-                }
-            }
-        }
-        return found.distinctBy { it.bean.name }.singleOrNull()
-    }
-
-    /** 工具助手 + 工具基类：静态单例助手返回的 (String)→X，X 是多个工具类的公共父类且存在高频被覆盖的无参 void 方法。 */
-    private fun findToolHelperAndAbsTool(classes: LinkedHashMap<String, DexClass>): Pair<DexClass, DexClass>? {
-        val children = HashMap<String, MutableList<DexClass>>()
-        for (c in classes.values) {
-            val superName = c.superName ?: continue
-            children.getOrPut(superName) { ArrayList() }.add(c)
-        }
-        val descendantCache = HashMap<String, List<DexClass>>()
-        fun descendants(name: String): List<DexClass> =
-            descendantCache.getOrPut(name) {
-                val out = ArrayList<DexClass>()
-                val seen = HashSet<String>()
-                val queue = java.util.ArrayDeque<DexClass>()
-                children[name]?.let { queue.addAll(it) }
-                while (queue.isNotEmpty()) {
-                    val next = queue.removeFirst()
-                    if (seen.add(next.name)) {
-                        out.add(next)
-                        children[next.name]?.let { queue.addAll(it) }
-                    }
-                }
-                out
-            }
-        val found = ArrayList<Pair<DexClass, DexClass>>()
-        for (candidate in classes.values) {
-            val data = runCatching { candidate.data() }.getOrNull() ?: continue
-            if (data.fields.none { it.isStatic && it.type == candidate.name }) continue
-            for (m in data.methods) {
-                if (m.isStatic || m.isAbstract || isCtor(m.name)) continue
-                if (m.params != listOf(DESC_STRING) || !m.ret.startsWith("L") || !m.ret.endsWith(";")) continue
-                val abs = classes[m.ret] ?: continue
-                val absData = runCatching { abs.data() }.getOrNull() ?: continue
-                if (absData.fields.none { !it.isStatic && it.type == DESC_CONTEXT }) continue
-                val subs = descendants(abs.name)
-                if (subs.size < 8) continue
-                var best = 0
-                for (declared in absData.methods) {
-                    if (declared.isStatic || isCtor(declared.name) || declared.params.isNotEmpty() || declared.ret != "V") continue
-                    var count = 0
-                    for (sub in subs) {
-                        val subData = runCatching { sub.data() }.getOrNull() ?: continue
-                        if (subData.methods.any { over ->
-                                !over.isStatic && !over.isAbstract && !isCtor(over.name) &&
-                                    over.name == declared.name && over.params.isEmpty() && over.ret == "V" && over.codeOff > 0
-                            }
-                        ) count++
-                    }
-                    if (count > best) best = count
-                }
-                if (best >= 8) found.add(candidate to abs)
-            }
-        }
-        return found.distinctBy { it.first.name + "->" + it.second.name }.singleOrNull()
-    }
-
-    /** 快捷方式助手 + 快捷方式模型：静态单例助手的 (String)→X，X 只有唯一的 byte[] 实例字段和 Intent 字段。 */
-    private fun findShortcutHelperAndShortcut(classes: LinkedHashMap<String, DexClass>): Pair<DexClass, DexClass>? {
-        val found = ArrayList<Pair<DexClass, DexClass>>()
-        for (candidate in classes.values) {
-            val data = runCatching { candidate.data() }.getOrNull() ?: continue
-            if (data.fields.none { it.isStatic && it.type == candidate.name }) continue
-            for (m in data.methods) {
-                if (m.isStatic || m.isAbstract || isCtor(m.name)) continue
-                if (m.params != listOf(DESC_STRING) || !m.ret.startsWith("L")) continue
-                val shortcut = classes[m.ret] ?: continue
-                val shortcutData = runCatching { shortcut.data() }.getOrNull() ?: continue
-                val byteFields = shortcutData.fields.filter { !it.isStatic && it.type == "[B" }
-                val intentFields = shortcutData.fields.filter { !it.isStatic && it.type == DESC_INTENT }
-                if (byteFields.size == 1 && intentFields.isNotEmpty()) found.add(candidate to shortcut)
-            }
-        }
-        return found.distinctBy { it.first.name + "->" + it.second.name }.singleOrNull()
-    }
-
-    /** 平台启动入口：静态 (Intent)V 且体内调用其它类的 Intent 参数方法（startActivity 等）。 */
-    private fun findAppPlatform(classes: LinkedHashMap<String, DexClass>): Pair<String, String>? {
-        val found = ArrayList<Pair<String, String>>()
-        for (candidate in classes.values) {
-            val data = runCatching { candidate.data() }.getOrNull() ?: continue
-            for (m in data.methods) {
-                if (!m.isStatic || m.isAbstract || isCtor(m.name) || m.codeOff <= 0) continue
-                if (m.params != listOf(DESC_INTENT) || m.ret != "V") continue
-                val body = runCatching { decodeBody(candidate, m) }.getOrNull() ?: continue
-                if (body.calls.any { call -> call.owner != candidate.name && call.params.contains(DESC_INTENT) }) {
-                    found.add(candidate.name to m.name)
-                }
-            }
-        }
-        return found.distinct().singleOrNull()
-    }
-
-    /** 助手类方法体引用的静态 Context 字段（唯一 owner+field）。 */
-    private fun findAppContextField(
-        classes: LinkedHashMap<String, DexClass>,
-        helper: DexClass,
-    ): Pair<String, String>? {
-        val data = runCatching { helper.data() }.getOrNull() ?: return null
-        val refs = LinkedHashSet<String>()
-        for (m in data.methods) {
-            if (m.codeOff <= 0 || m.isAbstract) continue
-            val body = runCatching { decodeBody(helper, m) }.getOrNull() ?: continue
-            for (f in body.fields) {
-                if (f.isStatic && f.type == DESC_CONTEXT) refs.add(f.owner + "\u0000" + f.name)
-            }
-        }
-        if (refs.size != 1) return null
-        val parts = refs.first().split("\u0000", limit = 2)
-        if (parts.size != 2) return null
-        if (!classes.containsKey(parts[0])) return null
-        return parts[0] to parts[1]
-    }
-
-    private fun buildResult(classes: LinkedHashMap<String, DexClass>, structure: Structure): SidebarAutoMapResult {
+    private fun buildResult(classes: LinkedHashMap<String, SidebarDexClass>, structure: SidebarStructure): SidebarAutoMapResult {
         val helper = structure.helper
         var initName: String? = null
         var proxiesField: String? = null
@@ -1084,14 +382,14 @@ internal object SidebarAutoMap {
                     !m.isStatic && !isCtor(m.name) && m.params.isEmpty() && m.ret == "V"
                 }
             val concrete = voidNoArg.filter { !it.isAbstract && it.codeOff > 0 }
-            val bodies = HashMap<String, Body>()
+            val bodies = HashMap<String, SidebarDexBody>()
             for (m in concrete) {
                 bodies[m.name] =
-                    runCatching { decodeBody(proxy, m) }.getOrDefault(Body())
+                    runCatching { decodeBody(proxy, m) }.getOrDefault(SidebarDexBody())
             }
-            fun touchesData(body: Body): Boolean =
+            fun touchesData(body: SidebarDexBody): Boolean =
                 body.fields.any { it.owner == proxy.name && it.name == fieldName }
-            fun isClearOrDestroy(body: Body): Boolean {
+            fun isClearOrDestroy(body: SidebarDexBody): Boolean {
                 if (!touchesData(body)) return false
                 if (body.fields.any { f ->
                         !f.read && !f.isStatic && f.owner == proxy.name && f.name == fieldName
@@ -1101,7 +399,7 @@ internal object SidebarAutoMap {
                     isCollectionType(call.owner) && call.name in CLEARING_COLLECTION_CALLS
                 }
             }
-            fun isPrintOrDump(body: Body): Boolean =
+            fun isPrintOrDump(body: SidebarDexBody): Boolean =
                 body.calls.any { call ->
                     call.name == "forEach" || call.name == "iterator" ||
                         call.name == "stream" || call.name == "parallelStream"
@@ -1109,12 +407,12 @@ internal object SidebarAutoMap {
                     field.read && !field.isStatic && field.name == fieldName
                 }
             clearLike =
-                concrete.filter { m -> isClearOrDestroy(bodies[m.name] ?: Body()) }
+                concrete.filter { m -> isClearOrDestroy(bodies[m.name] ?: SidebarDexBody()) }
                     .map { it.name }.distinct()
             val clearSet = clearLike.toSet()
             val concretePreload =
                 concrete.firstOrNull { m ->
-                    val body = bodies[m.name] ?: Body()
+                    val body = bodies[m.name] ?: SidebarDexBody()
                     m.name != dataAccessor && m.name !in clearSet &&
                         !body.isEmpty && !isClearOrDestroy(body) && !isPrintOrDump(body)
                 }
@@ -1172,16 +470,16 @@ internal object SidebarAutoMap {
             val fieldName = dataField ?: return@runCatching
             val clearSet = clearLike.toSet()
             val preloadName = preload
-            fun readsData(body: Body): Boolean =
+            fun readsData(body: SidebarDexBody): Boolean =
                 body.fields.any { it.owner == proxyName && it.name == fieldName && it.read }
-            fun mutatesCollection(body: Body): Boolean =
+            fun mutatesCollection(body: SidebarDexBody): Boolean =
                 body.calls.any { call -> isCollectionType(call.owner) && call.name in MUTATING_COLLECTION_CALLS }
             val candidates =
                 data.methods.filter { m ->
                     if (m.isStatic || m.isAbstract || isCtor(m.name)) return@filter false
                     if (m.params.isNotEmpty() || m.ret != "V" || m.codeOff <= 0) return@filter false
                     if (m.name in clearSet || m.name == preloadName) return@filter false
-                    val body = runCatching { decodeBody(launcher, m) }.getOrDefault(Body())
+                    val body = runCatching { decodeBody(launcher, m) }.getOrDefault(SidebarDexBody())
                     if (!readsData(body)) return@filter false
                     val writesLoaderFlag =
                         body.fields.any { f -> !f.read && f.isStatic && f.owner == launcher.name && f.type == "Z" }
@@ -1286,7 +584,7 @@ internal object SidebarAutoMap {
                 absData.methods.filter { m ->
                     !m.isStatic && !isCtor(m.name) && m.params.isEmpty() && m.ret == "V"
                 }.filter { m ->
-                    val body = runCatching { decodeBody(absTool, m) }.getOrDefault(Body())
+                    val body = runCatching { decodeBody(absTool, m) }.getOrDefault(SidebarDexBody())
                     if (body.calls.any { call ->
                             isCollectionType(call.owner) && call.name in CLEARING_COLLECTION_CALLS
                         }
@@ -1389,15 +687,4 @@ internal object SidebarAutoMap {
             appContextField = appContextField,
         )
     }
-
-    private fun isSubclass(candidate: DexClass, ancestor: String, classes: Map<String, DexClass>): Boolean {
-        var current = candidate.superName
-        var guard = 0
-        while (current != null && guard++ < 64) {
-            if (current == ancestor) return true
-            current = classes[current]?.superName
-        }
-        return false
-    }
-
 }
