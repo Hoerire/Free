@@ -34,34 +34,28 @@ import io.github.hoerire.free.config.RadialGroup
 import io.github.hoerire.free.config.RadialGroupSide
 import io.github.hoerire.free.framework.FrameworkConnectionState
 import io.github.hoerire.free.ui.shell.FreeTab
-import io.github.hoerire.free.ui.shell.FreeTabBar
 import io.github.hoerire.free.ui.shell.FreeTabBarVisibility
 import io.github.hoerire.free.ui.shell.FreeTabContent
 import io.github.hoerire.free.ui.shell.LocalFreeTabBarVisibility
 import io.github.hoerire.free.ui.shell.rememberFreeRouteStack
 import io.github.hoerire.free.update.UpdateState
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.runtime.mutableStateListOf
 import io.github.hoerire.free.logic.TabSwitchSpec
 
 /**
- * 底部四标签外壳：每个标签一条独立返回栈，内容仍由 [PageStackHost] 渲染。
+ * 底部五个标签的外壳（首页、底角、小窗、通知、系统）：每个标签一条独立返回栈，内容仍由 [PageStackHost] 渲染。
  *
- * 标签栈底是标签根页（控制 / 增强 / 通知 / 关于），根页永远不弹出；返回键只弹当前
- * 标签栈里的二级页，弹到底交给系统处理。切标签只换显示，四条栈原样保留。
+ * 标签栈底是标签根页，根页永远不弹出；返回键只弹当前标签栈里的二级页。栈在根页时返回键退回上一个访问过的
+ * 标签，停在首页且没有标签历史时交给系统处理。切标签只换显示，五条栈原样保留。
  *
- * **不要换回第三方导航组件。** 这类组件的过场会为每条 entry 挂一层全屏
+ * 不使用第三方导航组件：这类组件的过场会为每条 entry 挂一层全屏
  * `pointerInput` 输入阻断，条件是
  * `blockInputDuringTransition && !isSettled && targetScene != transition.targetState`，
  * 而 settled 由内部 `SeekableTransitionState` 的 animateTo 协程推动。从二级页返回时
- * 该协程未走到位，退出的那一页就永远留在组合树里，视觉上已经透明（停留在设置页），
+ * 该协程未走到位，退出的那一页就永远留在组合树里，视觉上已经透明（画面停留在上级页），
  * 但它的阻断层会拦截后续所有点击——表现为「返回后界面卡住、仅有输入事件、路由不变」。
- * 因此按路由直接切页，转场交给 [PageStackHost] 用 graphicsLayer 实现：
- * 没有可拖动的转场状态机、没有残留组合、没有输入阻断，也不逐帧重排页面。
+ * 按路由直接切页、转场交给 [PageStackHost] 用 graphicsLayer 实现，则没有可拖动的转场状态机、
+ * 没有残留组合、没有输入阻断，也不逐帧重排页面。
  */
 @Composable
 internal fun FreeNavHost(
@@ -552,7 +546,7 @@ internal fun FreeNavHost(
                     stack = stacks[page],
                     state = transitions[page],
                     modifier = Modifier.fillMaxSize(),
-                    // 每一页常驻组合，按路由类名区分状态；返回时上级页的滚动位置天然保留。
+                    // 每一页常驻组合，按路由 key 区分状态；返回时上级页的滚动位置天然保留。
                     stateKey = { keyedRoute -> keyedRoute.key },
                 ) { pageRoute ->
                     FreeNavRouteContent(
@@ -563,25 +557,19 @@ internal fun FreeNavHost(
                 }
             }
             }
-            // 底栏只在标签根页出现：二级页占满整屏，回到标签根页再放出来。
-            AnimatedVisibility(
+            FreeNavTabBarOverlay(
                 visible =
                     stack.size == 1 &&
                         !tabBarVisibility.hidden &&
                         !tabBarVisibility.immersive,
-                enter = fadeIn() + slideInVertically { it },
-                exit = fadeOut() + slideOutVertically { it },
+                selected = FreeTab.of(tabBarIndex),
+                onSelect = selectTab,
+                onScrubStart = onTabScrubStart,
+                onScrubTarget = onTabScrubTarget,
+                onScrubProgress = onTabScrubProgress,
+                onScrubEnd = onTabScrubEnd,
                 modifier = Modifier.align(Alignment.BottomCenter),
-            ) {
-                FreeTabBar(
-                    selected = FreeTab.of(tabBarIndex),
-                    onSelect = selectTab,
-                    onScrubStart = onTabScrubStart,
-                    onScrubTarget = onTabScrubTarget,
-                    onScrubProgress = onTabScrubProgress,
-                    onScrubEnd = onTabScrubEnd,
-                )
-            }
+            )
         }
     }
 }
