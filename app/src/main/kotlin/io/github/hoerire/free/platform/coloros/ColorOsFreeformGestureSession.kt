@@ -19,6 +19,9 @@ import io.github.hoerire.free.logic.FreeformGestureSessionState
 import io.github.hoerire.free.logic.FreeformOverlayGeometry
 import io.github.hoerire.free.logic.FreeformPointerAction
 import io.github.hoerire.free.logic.FreeformPointerSample
+import io.github.hoerire.free.logic.RadialHitRules
+import io.github.hoerire.free.logic.RadialReleaseTarget
+import io.github.hoerire.free.logic.RadialTouchRegionAction
 import io.github.hoerire.free.platform.coloros.ColorOsFreeformPointerChannel.QueuedPointerEvent
 import io.github.hoerire.free.runtime.ModuleEnvironmentState
 import io.github.hoerire.free.window.CornerRadialOverlayView
@@ -444,8 +447,12 @@ internal class ColorOsFreeformGestureSession(
     /**
      * 触摸窗口收到的事件转成屏幕坐标，交给菜单做命中判定。
      *
-     * 这条路径只在菜单已经显示时使用：手势进行中的选格走输入监视器，
-     * 这里是触摸窗口上的点选（含「保持挂起」后的单击）。
+     * 事件来自 [CornerTouchRegionView]：窗口贴屏幕顶部（offsetY 恒为 0），eventY 已经是屏幕坐标。
+     * 这条路径只在菜单已经显示时使用：手势进行中的选格走输入监视器，这里是触摸窗口上的点选
+     * （含「保持挂起」后的单击），也可能是系统把呼出手势抬手补成的一次 tap。
+     * 静默窗口按事件自身的时间戳相对菜单显示时刻判定（[RadialHitRules.isTapInGraceAt]）：
+     * 窗口内的 DOWN/MOVE 不更新选中，UP 不提交也不关闭、CANCEL 不收起；
+     * 入场放行前的点选交给 [RadialHitRules.touchRegionReleaseAction] 决定保持还是按误触取消。
      */
     internal fun handleTouchRegionEvent(event: MotionEvent, offsetY: Int) {
         val view = overlay ?: return
@@ -453,24 +460,58 @@ internal class ColorOsFreeformGestureSession(
         if (view.isPanelMode()) return
         val x = event.x
         val y = event.y + offsetY
+        val inGrace = RadialHitRules.isTapInGraceAt(event.eventTime, view.shownAtUptime())
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                if (inGrace) {
+                    trace(
+                        "SYSTEM_TOUCH_REGION_GRACE_" +
+                            if (event.actionMasked == MotionEvent.ACTION_DOWN) "DOWN" else "MOVE",
+                    )
+                    return
+                }
                 val selected = view.updateGesture(x, y)
                 gestureEngine.setSelection(selected)
             }
             MotionEvent.ACTION_UP -> {
-                val selected = view.updateGesture(x, y)
-                if (selected == null) {
-                    // 点在菜单之外：即点空白关闭。缺少这一分支时，
-                    // 主窗口又不可触摸，菜单会一直挂在屏幕上无法关闭。
-                    trace("SYSTEM_OVERLAY_TOUCH_BLANK_CLOSE")
-                    cancelActiveGesture()
-                } else {
-                    trace("SYSTEM_HIT_RELEASE_TOUCH_REGION")
-                    view.finishGesture()
+                val action =
+                    RadialHitRules.touchRegionReleaseAction(
+                        keepOpen = view.isKeepOpen(),
+                        entrySettled = view.isSettled(),
+                        inGrace = inGrace,
+                        selection = { view.updateGesture(x, y) },
+                    )
+                when (action) {
+                    RadialTouchRegionAction.IgnoreGrace -> {
+                        debug("SYSTEM_HIT_RELEASE_TOUCH_REGION_GRACE")
+                    }
+                    RadialTouchRegionAction.KeepOpenEarly -> {
+                        debug("SYSTEM_HIT_RELEASE_TOUCH_REGION_EARLY_KEEP_OPEN")
+                        view.commit(RadialReleaseTarget.KeepOpen)
+                    }
+                    RadialTouchRegionAction.CancelEarly -> {
+                        debug("SYSTEM_HIT_RELEASE_TOUCH_REGION_TOO_EARLY")
+                        cancelActiveGesture()
+                    }
+                    RadialTouchRegionAction.CloseBlank -> {
+                        // 点在菜单之外：即点空白关闭。缺少这一分支时，
+                        // 主窗口又不可触摸，菜单会一直挂在屏幕上无法关闭。
+                        trace("SYSTEM_OVERLAY_TOUCH_BLANK_CLOSE")
+                        cancelActiveGesture()
+                    }
+                    RadialTouchRegionAction.Release -> {
+                        trace("SYSTEM_HIT_RELEASE_TOUCH_REGION")
+                        view.finishGesture()
+                    }
                 }
             }
-            MotionEvent.ACTION_CANCEL -> view.cancelGesture()
+            MotionEvent.ACTION_CANCEL -> {
+                if (inGrace) {
+                    trace("SYSTEM_TOUCH_REGION_GRACE_CANCEL")
+                    return
+                }
+                view.cancelGesture()
+            }
         }
     }
 

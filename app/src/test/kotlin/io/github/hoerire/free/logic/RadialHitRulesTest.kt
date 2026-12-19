@@ -147,6 +147,120 @@ class RadialHitRulesTest {
     }
 
     @Test
+    fun `静默窗口按事件时间相对菜单显示时刻判定`() {
+        // 触摸窗口晚于菜单显示才挂上，系统补成的 tap 可能保留更早的事件时间戳，差值为负同样在窗口内。
+        assertTrue(RadialHitRules.isTapInGraceAt(999, 1000))
+        assertTrue(RadialHitRules.isTapInGraceAt(1000, 1000))
+        assertTrue(RadialHitRules.isTapInGraceAt(1179, 1000))
+        assertFalse(RadialHitRules.isTapInGraceAt(1180, 1000))
+        assertFalse(RadialHitRules.isTapInGraceAt(2000, 1000))
+    }
+
+    @Test
+    fun `触摸窗口入场放行前的抬手按保持挂起决定保留还是取消`() {
+        for (inGrace in listOf(false, true)) {
+            var reads = 0
+            val selection: () -> Int? = {
+                reads++
+                0
+            }
+            assertEquals(
+                RadialTouchRegionAction.KeepOpenEarly,
+                RadialHitRules.touchRegionReleaseAction(
+                    keepOpen = true,
+                    entrySettled = false,
+                    inGrace = inGrace,
+                    selection = selection,
+                ),
+            )
+            assertEquals(
+                RadialTouchRegionAction.CancelEarly,
+                RadialHitRules.touchRegionReleaseAction(
+                    keepOpen = false,
+                    entrySettled = false,
+                    inGrace = inGrace,
+                    selection = selection,
+                ),
+            )
+            // 入场未放行时选中格一律不参与处置，也不应触发浮层的命中更新。
+            assertEquals(0, reads)
+        }
+    }
+
+    @Test
+    fun `触摸窗口静默窗口内的抬手被忽略且不读取选中格`() {
+        for (keepOpen in listOf(false, true)) {
+            var reads = 0
+            val selection: () -> Int? = {
+                reads++
+                2
+            }
+            assertEquals(
+                RadialTouchRegionAction.IgnoreGrace,
+                RadialHitRules.touchRegionReleaseAction(
+                    keepOpen = keepOpen,
+                    entrySettled = true,
+                    inGrace = true,
+                    selection = selection,
+                ),
+            )
+            assertEquals(0, reads)
+        }
+    }
+
+    @Test
+    fun `触摸窗口放行后的点选按是否选中决定关闭空白或提交`() {
+        var reads = 0
+        val app: () -> Int? = {
+            reads++
+            0
+        }
+        assertEquals(
+            RadialTouchRegionAction.Release,
+            RadialHitRules.touchRegionReleaseAction(
+                keepOpen = true,
+                entrySettled = true,
+                inGrace = false,
+                selection = app,
+            ),
+        )
+        assertEquals(1, reads)
+        assertEquals(
+            RadialTouchRegionAction.Release,
+            RadialHitRules.touchRegionReleaseAction(
+                keepOpen = false,
+                entrySettled = true,
+                inGrace = false,
+                selection = { 3 },
+            ),
+        )
+        var blankReads = 0
+        val blank: () -> Int? = {
+            blankReads++
+            null
+        }
+        assertEquals(
+            RadialTouchRegionAction.CloseBlank,
+            RadialHitRules.touchRegionReleaseAction(
+                keepOpen = true,
+                entrySettled = true,
+                inGrace = false,
+                selection = blank,
+            ),
+        )
+        assertEquals(
+            RadialTouchRegionAction.CloseBlank,
+            RadialHitRules.touchRegionReleaseAction(
+                keepOpen = false,
+                entrySettled = true,
+                inGrace = false,
+                selection = blank,
+            ),
+        )
+        assertEquals(2, blankReads)
+    }
+
+    @Test
     fun `点选命中半径按屏幕 dp 直算`() {
         assertEquals(350f, RadialHitRules.tapEnterRadius(100, 3.5f), 0f)
     }

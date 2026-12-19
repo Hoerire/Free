@@ -203,6 +203,9 @@ internal class CornerRadialOverlayView(
     /** 入场动画是否已经播完；没播完就抬手说明是误触，不该启动应用。 */
     fun isSettled(): Boolean = state.entrySettled
 
+    /** 菜单显示时刻（uptimeMillis）；触摸窗口的静默窗口从这一刻起算。 */
+    fun shownAtUptime(): Long = state.shownAtUptime
+
     /** 「保持挂起」：菜单停在屏幕上、等用户点选，而不是随抬手收起。 */
     fun isKeepOpen(): Boolean =
         RadialHitRules.isKeepOpen(state.keepOpen, state.panelModeState.value, state.dismissing)
