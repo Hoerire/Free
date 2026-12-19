@@ -52,6 +52,9 @@ import io.github.hoerire.free.config.PinnedTargetCodec
 import io.github.hoerire.free.config.RadialGroup
 import io.github.hoerire.free.config.RadialGroupSide
 import io.github.hoerire.free.framework.FrameworkConnectionState
+import io.github.hoerire.free.logic.PinnedAppsDragOrder
+import io.github.hoerire.free.logic.PinnedAppsGroup
+import io.github.hoerire.free.logic.PinnedAppsListRules
 import io.github.hoerire.free.theme.AppEntryIconShape
 import io.github.hoerire.free.ui.component.AppEntryRemoveButton
 import io.github.hoerire.free.ui.component.AppEntryRow
@@ -89,14 +92,11 @@ internal fun PinnedAppsScreen(
         }
         onPauseOrDispose { cancelCatalog() }
     }
-    // 应用列表现在包含全部已安装应用（排除列表要按包名选到没有图标的组件），
-    // 但菜单只能启动有启动入口的应用：这里把没有入口的条目挡在添加列表之外。
+    // 应用列表包含全部已安装应用（「排除列表」要按包名选到没有图标的组件），
+    // 而菜单只能启动有启动入口的应用：没有启动入口的条目不进入「添加应用」的候选。
     val launchableApps =
         remember(apps) {
-            apps.filter { entry ->
-                val target = entry.pinned
-                target !is PinnedTarget.App || target.className.isNotEmpty()
-            }
+            apps.filter { PinnedAppsListRules.hasLaunchEntry(it.pinned) }
         }
     val context = LocalContext.current
     val allEntries = remember(launchableApps, sidebarCatalog.entries, clones, context) {
@@ -238,26 +238,15 @@ internal fun PinnedAppsScreen(
                                 onDrag = { deltaY ->
                                     if (rowHeightPx > 0f) {
                                         dragOffsetY += deltaY
-                                        val order =
-                                            (localOrder ?: displayed).toMutableList()
-                                        var current = order.indexOf(component)
-                                        while (current >= 0 &&
-                                            dragOffsetY > rowHeightPx / 2 &&
-                                            current < order.size - 1
-                                        ) {
-                                            order.add(current + 1, order.removeAt(current))
-                                            dragOffsetY -= rowHeightPx
-                                            current++
-                                        }
-                                        while (current >= 0 &&
-                                            dragOffsetY < -rowHeightPx / 2 &&
-                                            current > 0
-                                        ) {
-                                            order.add(current - 1, order.removeAt(current))
-                                            dragOffsetY += rowHeightPx
-                                            current--
-                                        }
-                                        localOrder = order
+                                        val move =
+                                            PinnedAppsDragOrder.move(
+                                                localOrder ?: displayed,
+                                                component,
+                                                dragOffsetY,
+                                                rowHeightPx,
+                                            )
+                                        dragOffsetY = move.offset
+                                        localOrder = move.order
                                     }
                                 },
                                 onDragEnd = {
@@ -289,42 +278,13 @@ internal fun PinnedAppsScreen(
         val addedSet = remember(displayed) { displayed.toSet() }
         val candidates =
             remember(allEntries, pickerQuery) {
-                if (pickerQuery.isBlank()) {
-                    allEntries
-                } else {
-                    allEntries.filter {
-                        it.title.contains(pickerQuery, ignoreCase = true) ||
-                            it.pkg.contains(pickerQuery, ignoreCase = true)
-                    }
-                }
+                PinnedAppsListRules.candidates(allEntries, pickerQuery, SelectableEntry::pkg, SelectableEntry::title)
             }
-        val groups = remember(candidates, addedSet) {
-            // 已选中的排在本组最前：弹层打开即可见已选条目，无需向下翻找。
-            fun List<SelectableEntry>.selectedFirst(): List<SelectableEntry> =
-                sortedBy { it.pinned !in addedSet }
-            listOf(
-                R.string.entry_group_tools to
-                    candidates
-                        .filter { (it.pinned as? PinnedTarget.Sidebar)?.kind == PinnedTarget.Kind.Tool }
-                        .selectedFirst(),
-                R.string.entry_group_shortcuts to
-                    candidates
-                        .filter {
-                            val kind = (it.pinned as? PinnedTarget.Sidebar)?.kind
-                            kind == PinnedTarget.Kind.Shortcut || kind == PinnedTarget.Kind.AppEntry
-                        }
-                        .selectedFirst(),
-                R.string.entry_group_cloned_apps to
-                    candidates
-                        .filter { (it.pinned as? PinnedTarget.Sidebar)?.kind == PinnedTarget.Kind.CloneApp }
-                        .selectedFirst(),
-                // 只列可启动的应用：系统服务在豁免/排除列表里可选，但没有启动入口，不能进菜单。
-                R.string.entry_group_apps to
-                    candidates
-                        .filter { (it.pinned as? PinnedTarget.App)?.className?.isNotEmpty() == true }
-                        .selectedFirst(),
-            ).filter { it.second.isNotEmpty() }
-        }
+        val groups =
+            remember(candidates, addedSet) {
+                PinnedAppsListRules.groups(candidates, addedSet) { it.pinned }
+                    .map { (group, entries) -> pinnedAppsGroupTitle(group) to entries }
+            }
         val sheetTitle = stringResource(R.string.select_apps_action)
         FreeBottomSheet(
             show = pickerOpen,
@@ -578,6 +538,15 @@ internal fun radialGroupSideLabel(side: RadialGroupSide): String =
             RadialGroupSide.Right -> R.string.radial_side_right
         },
     )
+
+/** 弹层里各分组标题的文案资源，与 [PinnedAppsGroup] 的顺序一一对应。 */
+private fun pinnedAppsGroupTitle(group: PinnedAppsGroup): Int =
+    when (group) {
+        PinnedAppsGroup.Tools -> R.string.entry_group_tools
+        PinnedAppsGroup.Shortcuts -> R.string.entry_group_shortcuts
+        PinnedAppsGroup.ClonedApps -> R.string.entry_group_cloned_apps
+        PinnedAppsGroup.Apps -> R.string.entry_group_apps
+    }
 
 /**
  * 应用分身条目。
