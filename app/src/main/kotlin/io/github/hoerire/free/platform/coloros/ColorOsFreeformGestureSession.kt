@@ -80,7 +80,7 @@ internal class ColorOsFreeformGestureSession(
     /** 抢流后的取消观察窗。 */
     private val cancelWatch = FreeformCancelWatch()
 
-    /** 抢流即激活：抢流成功那刻的角侧与原始落点，重发的按下达时消费。监视器线程写，主线程读。 */
+    /** 抢流即激活：抢流成功那刻的角侧与原始落点，系统重发的按下到达时消费。监视器线程写，主线程读。 */
     private var pilferActivateSide: CornerSide? = null
 
     private var pilferActivateX = 0f
@@ -119,7 +119,7 @@ internal class ColorOsFreeformGestureSession(
     private fun shouldKeepPointerStream(): Boolean =
         FreeformGestureEventPolicy.keepsPointerStream(state.environmentApproved, gestureEngine.phase)
 
-    /** 监视线程：抢流成功，记下角侧与原始落点，系统重发的按下达时直接呼出菜单。 */
+    /** 监视线程：抢流成功，记下角侧与原始落点，系统重发的按下到达时直接呼出菜单。 */
     internal fun markPilferTaken(side: CornerSide, x: Float, y: Float) {
         pilferActivateSide = side
         pilferActivateX = x
