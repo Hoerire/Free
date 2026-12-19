@@ -188,6 +188,14 @@ class StatusIconPanelPolicyTest {
     }
 
     @Test
+    fun `锁屏由锁定变为解锁才触发槽位重算`() {
+        assertTrue(StatusIconPanelPolicy.isUnlockTransition(previousLocked = true, keyguardLocked = false))
+        assertFalse(StatusIconPanelPolicy.isUnlockTransition(previousLocked = true, keyguardLocked = true))
+        assertFalse(StatusIconPanelPolicy.isUnlockTransition(previousLocked = false, keyguardLocked = true))
+        assertFalse(StatusIconPanelPolicy.isUnlockTransition(previousLocked = false, keyguardLocked = false))
+    }
+
+    @Test
     fun `变化不足最小变化量时不更新`() {
         // 逐帧回调里重复的目标值是常态，每次都更新会无谓地标脏重绘。
         assertNull(StatusIconPanelPolicy.revealChange(0.5f, 0.5f))

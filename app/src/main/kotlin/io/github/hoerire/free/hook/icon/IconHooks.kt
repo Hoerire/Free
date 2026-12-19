@@ -3274,7 +3274,11 @@ internal class StatusIconHider(
      * 收到过比例即只信比例，会使图标永久隐藏、下拉也不恢复。
      */
     internal fun refreshReveal() {
+        val wasKeyguardLocked = keyguardLocked
         keyguardLocked = isKeyguardLocked()
+        if (StatusIconPanelPolicy.isUnlockTransition(wasKeyguardLocked, keyguardLocked)) {
+            shift.resetAfterUnlock()
+        }
         val target =
             StatusIconPanelPolicy.revealTarget(
                 keyguardLocked = keyguardLocked,
@@ -4927,6 +4931,33 @@ internal class StatusIconLayoutShift(
         }.onFailure { ModuleLog.warn("HIDE_ICON_SHIFT_RESET_FAILED", it) }
         group.requestLayout()
         (group.parent as? View)?.requestLayout()
+    }
+
+    /**
+     * 解锁后宿主可能只改写槽位 translationX 而宽度签名不变：作废旧基准与补位记录，
+     * 刷新签名并强制重算一次宿主槽位，随后重新采集基准。
+     */
+    fun resetAfterUnlock() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            owner.handler.post { runCatching { resetAfterUnlock() } }
+            return
+        }
+        val groups =
+            synchronized(iconContainers) {
+                iconContainers.keys.filterIsInstance<android.view.ViewGroup>()
+            }.filter { isMainStatusBar(it) }
+        if (groups.isEmpty()) return
+        synchronized(baseTranslations) { baseTranslations.clear() }
+        synchronized(appliedTargets) { appliedTargets.clear() }
+        for (group in groups) {
+            lastGroupSignature = groupSignature(group)
+            resetHostSlots(group)
+            captureBaseTranslations(group)
+        }
+        ModuleLog.debug(ModuleLog.TAG) {
+            "HIDE_ICON_SHIFT_UNLOCK_RESET_w" + groups.first().width +
+                "_n" + groups.first().childCount
+        }
     }
 
     /** 诊断：宿主重排时把容器几何输出一行，定位叠位用（每次重排一行，量很小）。 */

@@ -2864,6 +2864,10 @@ internal object StatusIconPanelPolicy {
         val bounded = target.coerceIn(0f, 1f)
         return if (kotlin.math.abs(bounded - current) < REVEAL_EPSILON) null else bounded
     }
+
+    /** 锁屏由锁定变为解锁：补位基准须失效并重算一次宿主槽位。 */
+    fun isUnlockTransition(previousLocked: Boolean, keyguardLocked: Boolean): Boolean =
+        previousLocked && !keyguardLocked
 }
 
 /**
