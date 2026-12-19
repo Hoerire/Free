@@ -197,7 +197,7 @@ internal class CornerGestureEngine {
          * 挡的是"几乎水平"的内向拖动 —— 视频进度条、横向列表就在触发范围内，
          * 拖动时 upward≈0，若当成斜推去抢流，表现为进度条拖不动。
          *
-         * ⚠️ 抢流判定（`ColorOsFreeformCoordinator.shouldStartPilfer`、
+         * 抢流判定（`logic/FreeformPilferGate`，经 `FreeformPilferTracker` 调用；
          * `CornerInputPilferMonitor`）用的是**同一个常量**：两处必须一致，
          * 否则会出现「菜单激活了但流没被抢」的穿透。
          */

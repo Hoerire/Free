@@ -23,7 +23,7 @@ import io.github.hoerire.free.config.KnownPackages
  * 与气泡共用同一条通知管线，但**不共用白名单**：状态栏滚动默认对全部应用生效，
  * 这样即使某个应用没开气泡，也能只看状态栏摘要。不显示图标：文字本身以应用名开头。
  *
- * 视图本体是 [StatusScrollOverlay]（逐行转写），这里只负责：
+ * 显示由 [StatusScrollOverlay] 及其协作类完成，这里只负责：
  * 找到状态栏容器、装钩子、把通知内容整理成一行、结束后轮下一条。
  */
 internal class StatusTickerController(

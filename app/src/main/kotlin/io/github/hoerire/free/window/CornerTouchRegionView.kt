@@ -56,7 +56,7 @@ internal class CornerTouchRegionView(
          *
          * 菜单一旦激活就等于进入模态：屏幕上的触摸先由模块接住，
          *   - 落在菜单上 → 选格；
-         *   - 落在菜单之外 → 关闭菜单（见 [ColorOsFreeformCoordinator.handleTouchRegionEvent]），
+         *   - 落在菜单之外 → 关闭菜单（见 [ColorOsFreeformGestureSession.handleTouchRegionEvent]），
          *     **不再落到下层应用**（只盖下半屏时，点上半屏会把点击/tap 送给应用）。
          * 底部手势条仍然让给系统，从底部上滑回桌面/进多任务照常可用。
          */

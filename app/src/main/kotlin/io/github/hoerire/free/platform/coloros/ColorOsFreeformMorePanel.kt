@@ -225,7 +225,7 @@ internal class ColorOsFreeformMorePanel(
      * 面板打开期间让出屏幕。
      *
      * 「更多」面板是系统的独立窗口，模块这层必须彻底退到它后面：
-     * - 主窗口在面板模式下不画遮罩（见 [CornerRadialOverlayView] 的 backdropOnlyState），
+     * - 主窗口在面板模式下不画遮罩（见 CornerRadialOverlayState 的 backdropOnlyState），
      *   否则会把面板整体压暗；
      * - 摘掉 [CornerTouchRegionView]：它覆盖屏幕下半部分且可触摸，保留会丢弃
      *   面板与工具的点击（现象：面板无法点击）。
