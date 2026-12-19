@@ -34,12 +34,11 @@ import io.github.hoerire.free.ui.component.FreeIcons
 /**
  * 灵动通知：按域分为「滚动通知」与「气泡通知」两组，直接在本页展开，不经过中间入口。
  *
- * 气泡的细分设置（接管横幅 / 外观 / 停留 / 内容浮层 / 即时建议）为本页二级页，
- * 「应用范围」入口位于「接管横幅」页内；本页常驻组合，故 BackHandler 必须同时判 [active]（本路由是顶层）。
+ * 气泡的细分设置（应用范围 / 外观 / 停留 / 通知模式 / 内容浮层 / 即时建议）为本页二级页；
+ * 本页常驻组合，故 BackHandler 必须同时判 [active]（本路由是顶层）。
  */
 private enum class NotificationsPage {
     Overview,
-    BubbleTakeover,
     BubbleApps,
     BubbleAppearance,
     BubbleTiming,
@@ -200,12 +199,16 @@ internal fun NotificationsScreen(
                     // 与来电通知、即时建议独立，互不连带。
                     item(key = "bubble") {
                         SettingsSection(title = stringResource(R.string.bubble_feature_title)) {
-                            // 接管横幅：入口进入二级页，页内依次是「启用接管」开关与「应用范围」入口；
-                            // 开关与入口都不在本页展开，入口摘要只报「启用接管」的开关状态。
-                            ArrowPreference(
+                            // 接管横幅：气泡通知总闸；开启时白名单应用不再弹出系统横幅，改用气泡呈现。
+                            SwitchPreference(
+                                checked = state.settings.bubblePreviewSuppressBanner,
+                                onCheckedChange = { value ->
+                                    onBubbleSettingsChange {
+                                        it.copy(bubblePreviewSuppressBanner = value)
+                                    }
+                                },
                                 title = stringResource(R.string.bubble_suppress_banner_title),
-                                summary = bubbleTakeoverEntrySummary(state.settings),
-                                onClick = { navigateTo(NotificationsPage.BubbleTakeover) },
+                                summary = stringResource(R.string.bubble_suppress_banner_summary),
                                 enabled = masterEditable,
                                 startAction = { PreferenceIcon(FreeIcons.Banner, masterEditable) },
                             )
@@ -240,6 +243,19 @@ internal fun NotificationsScreen(
                                 startAction = {
                                     PreferenceIcon(FreeIcons.Lightbulb, masterEditable)
                                 },
+                            )
+                            ArrowPreference(
+                                title = stringResource(R.string.bubble_group_apps),
+                                summary =
+                                    stringResource(
+                                        R.string.bubble_apps_summary,
+                                        state.settings.bubbleWhitelist.size,
+                                        state.settings.bubbleCloneWhitelist.size,
+                                    ),
+                                onClick = { navigateTo(NotificationsPage.BubbleApps) },
+                                // 应用范围只决定哪些应用的通知以气泡呈现（受「接管横幅」总闸约束），不约束来电通知与即时建议。
+                                enabled = masterEditable,
+                                startAction = { PreferenceIcon(FreeIcons.Widgets, masterEditable) },
                             )
                             ArrowPreference(
                                 title = stringResource(R.string.bubble_group_appearance),
@@ -289,13 +305,6 @@ internal fun NotificationsScreen(
                         }
                     }
                 }
-            NotificationsPage.BubbleTakeover ->
-                BubbleTakeoverPage(
-                    state = state,
-                    onBack = goBack,
-                    onOpenApps = { navigateTo(NotificationsPage.BubbleApps) },
-                    onSettingsChange = onBubbleSettingsChange,
-                )
             NotificationsPage.BubbleApps ->
                 BubbleAppsPage(
                     state = state,
