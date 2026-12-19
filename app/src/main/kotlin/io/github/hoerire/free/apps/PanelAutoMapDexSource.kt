@@ -8,8 +8,8 @@ import java.util.zip.ZipFile
 /**
  * 更多面板的侧边栏 dex 解析的 APK 读取：按 classes.dex、classes2.dex … 的顺序从侧边栏 APK 取出 dex 字节。
  *
- * 读取设数量与字节上限（MAX_DEX_FILES、MAX_DEX_BYTES）：超出即以 DEX_TOO_LARGE 结束本次解析，
- * 异常 APK 不会无界占用侧边栏进程的内存。
+ * 读取设上限：最多读取 MAX_DEX_FILES 个 dex，单个 APK 的 dex 总字节数超过 MAX_DEX_BYTES 时以
+ * DEX_TOO_LARGE 结束本次解析，异常 APK 不会无界占用侧边栏进程的内存。
  */
 internal object PanelAutoMapDexSource {
     private const val MAX_DEX_BYTES = DexAutoMapConstants.MAX_DEX_BYTES

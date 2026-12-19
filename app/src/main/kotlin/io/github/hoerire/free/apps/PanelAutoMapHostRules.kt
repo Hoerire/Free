@@ -95,7 +95,7 @@ internal class PanelAutoMapHostRules(private val graph: PanelAutoMapClassGraph) 
         return HostSites(newAllSite, hostFactory, hostCtor, appDataHandlerDelegateField)
     }
 
-    /** 守卫字段：宿主创建方法写入、其新建的 Runnable 又读取的宿主布尔字段，唯一命中时才产出。 */
+    /** 守卫字段：宿主创建方法写入、且该方法所新建类型的 run() 再读取的宿主布尔字段，唯一命中时才产出。 */
     fun resolveShowGuard(
         core: PanelAutoMapCoreClasses,
         newAllSite: Pair<PanelDexClass, PanelDexMethodInfo>?,

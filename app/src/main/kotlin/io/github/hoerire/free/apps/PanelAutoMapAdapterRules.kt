@@ -179,7 +179,7 @@ internal class PanelAutoMapAdapterRules(private val graph: PanelAutoMapClassGrap
         return itemClickField
     }
 
-    /** 观察者类型及其回调：沿数据通知方法的调用链找到的被调方法所属类型。 */
+    /** 观察者回调：从 notifyDataSetChanged / notifyItemRangeInserted 出发沿调用链找到的、作用在观察者类型上的方法名。 */
     private fun resolveObserver(core: PanelAutoMapCoreClasses): Triple<String?, String?, String?>? {
         val adapterCls = core.adapterCls
         return adapterCls?.let { ac ->

@@ -164,7 +164,10 @@ internal class PanelAutoMapPanelRules(private val graph: PanelAutoMapClassGraph)
         return PanelView(getAllAppAdapter, getSearchHelper, directCtor, showAllPanel)
     }
 
-    /** 数据列表来源：面板的适配器获取方法所调用的、SearchHelper 上的无参 List getter。 */
+    /**
+     * 数据列表来源：面板的适配器获取方法所调用的、SearchHelper 上的无参 List getter；
+     * 该方法不调用 SearchHelper 时（ColorOS 15），回退为被本类 addAll 写入数据的无参 List getter。
+     */
     fun resolveSearchList(core: PanelAutoMapCoreClasses, getAllAppAdapter: PanelSymbol?): SearchList {
         val allPanelCls = core.allPanelCls
         val searchCls = core.searchCls
