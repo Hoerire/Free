@@ -104,7 +104,9 @@ internal class MediaProviderFileWatcherInstaller(
         }
         if (!started.compareAndSet(false, true)) return
         ModuleLog.info("MEDIA_PROVIDER_WATCHER_INIT_" + packageName)
-        installSettingsObserver(context)
+        installStep("MEDIA_PROVIDER_SETTINGS_OBSERVER_INSTALL_FAILED") {
+            installSettingsObserver(context)
+        }
         try {
             val watcher =
                 FileSaveWatcher(

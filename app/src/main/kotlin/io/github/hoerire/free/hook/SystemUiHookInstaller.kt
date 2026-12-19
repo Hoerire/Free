@@ -24,7 +24,9 @@ internal class SystemUiHookInstaller(
     fun install(classLoader: ClassLoader) {
         // SystemUI 主进程不走 ScopeRestartInstaller：若以下主路径目标解析失败或注册抛异常，
         // 设置推送与自重启会整进程缺失；先挂 Application 创建前的兜底入口，保证取得 Context。
-        installFallbackEntry(classLoader)
+        installStep("SYSTEMUI_FALLBACK_ENTRY_INSTALL_FAILED") {
+            installFallbackEntry(classLoader)
+        }
         // 不在 onNotificationClicked / onStartFloatWindow 上接管通知点击。
         //
         // 这两个入口在 ColorOS 17 上回调不稳定：改写后一旦浮窗通道返回空值，原始点击即被丢弃，
