@@ -25,7 +25,7 @@ internal object ZoomLaunchSpec {
     // ---- 通知点击场景的跨进程标记 ------------------------------------------
     //
     // SystemUI 组装通知点击启动参数时**已知**本次是「通知横幅」还是「通知中心」；
-    // 但 system_server 读不到 SystemUI 写入 options 的键（实测 alwaysZoom/ex 均为 0），
+    // 但 system_server 读不到 SystemUI 写入 options 的键（日志显示 alwaysZoom/ex 均为 0），
     // 只能按「两个开关任一开启即接管」判定，表现为：关闭横幅、仅保留通知中心时，
     // 点击横幅仍被改为小窗。
     //

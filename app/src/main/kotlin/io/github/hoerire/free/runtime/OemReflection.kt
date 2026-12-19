@@ -74,7 +74,7 @@ internal object OemReflection {
     /**
      * 写私有字段，返回是否成功。
      *
-     * 仅用于「厂商未提供 public setter、又必须临时修改某个状态位」的场景（例如浮标滑动时的
+     * 仅用于「厂商未提供 public setter、又必须临时修改某个状态位」的场景（例如贴边浮标滑动时的
      * mScrollState）；业务状态仍应优先调用厂商自身方法。
      */
     fun writeField(instance: Any?, name: String, value: Any?): Boolean {

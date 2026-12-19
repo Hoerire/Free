@@ -33,8 +33,8 @@ import io.github.hoerire.free.logic.NotificationIconPackages
  * - 安全隐私（com.oplus.securitypermission）：原图标是蓝底细线盾牌 + 钥匙孔，线宽太细，状态栏几乎不可见，
  *   按原图重画加粗的盾牌 + 钥匙孔线稿。
  *
- * 豆包（com.larus.nova）已不在本表：统一由 [NotificationIconMonoHook] 从原应用图标提取
- * 完整实心剪影（亮/暗页面都填孔），不再使用手绘头像。
+ * 豆包（com.larus.nova）不列入本表：统一由 [NotificationIconMonoHook] 从原应用图标提取
+ * 完整实心剪影（亮/暗页面都填孔），不使用手绘头像。
  *
  * 美团这类"白底 + 彩色图案"的图标**不在这里**：自动链路的浅色底分割就能拿到完整剪影
  * （见 io.github.hoerire.free.logic.MonoIconLogic.extractFlatBackgroundMask），不必按包名写死。
@@ -100,7 +100,7 @@ internal object NotificationIconOverrides {
      */
     /**
      * 京东：各版本推送带的 smallIcon 不统一（有的是狗头、有的是「JD」字），
-     * 统一用 Joy 狗字形：轮廓内填实（原来是细线稿，44px 下太淡），
+     * 统一用 Joy 狗字形：轮廓内填实（细线稿在 44px 下太淡），
      * 眼睛 / 嘴巴 / 鼻子从实心剪影里挖空，放大后五官仍然清楚。
      */
     private val TRACED_GLYPHS: Map<String, String> =
@@ -119,7 +119,7 @@ internal object NotificationIconOverrides {
             // 沿 0.5 等值线做 marching squares 取单条闭合外轮廓，RDP(0.4px) 抽稀成 79 点，
             // 源像素 / 6 换算到 24 网格（bbox 4.73..19.08 × 2.28..16.22，宽高比 1.03）；
             // EVEN_ODD、单环、透明底、随 tint 上色。重新描摹时每段字符串末尾必须保留空格，
-            // 否则相邻坐标会粘成一个 token（旧版解析出 x=52 的畸形包围盒、画成 B 形块就是这么来的）。
+            // 否则相邻坐标会粘成一个 token（解析出 x=52 的畸形包围盒、画成 B 形块即由此而来）。
             NotificationIconPackages.CHINA_TELECOM_PACKAGE to
                 "4.73,7.5 4.78,7 4.98,6.5 5.28,6 6.07,5.17 7.5,4.12 8.83,3.45 9.33,3.31 9.44,3.83 8.33,4.43 " +
                     "7.67,4.92 7.11,5.5 6.8,6.17 6.94,6.83 7.33,7.22 8.17,7.56 8.84,7.67 8.99,7.5 9.47,5.33 9.95,4.17 " +
@@ -175,7 +175,7 @@ internal object NotificationIconOverrides {
             // （bbox 1.50..22.50 × 1.80..22.20，宽高比 1.03，比横排两字的 1.98 接近方形）。
             // 3 条闭合环、95 点，EVEN_ODD 挖空：两个眼睛是通到背景的开口，两颗眼球单独成环，
             // 背鳍的尖角缝和尾巴的缝隙都靠奇偶规则留白，不会被填死。
-            // 注意：源图里吉祥物被图标底边裁切（鱼身一直画到 y=239），字形下沿因此是一条直线，
+            // 源图里吉祥物被图标底边裁切（鱼身一直画到 y=239），字形下沿因此是一条直线，
             // 这是原图如此，不是描摹缺陷。
             // 透明底、随 tint 上色。
             //
@@ -261,7 +261,7 @@ internal object NotificationIconOverrides {
      * 1. 量图：从应用的 APK 里解出 launcher 图（mipmap 里的 png / webp 都行），
      *    量出各图元的外接框，再除以 `图标边长 / 24` 换成 24×24 网格坐标；
      * 2. 画字形：用 `Path` 的圆 / 圆角矩 / 二次贝塞尔拼，单色剪影，颜色只能靠挖空
-     *    （`Path.Op.DIFFERENCE`）表达；坐标系 **y 向下**，注意勿将半圆裁反；
+     *    （`Path.Op.DIFFERENCE`）表达；坐标系 **y 向下**，半圆不可裁反；
      * 3. 登记：在下面加 `包名集合 to ::字形函数`，对象里加一个 `xxxPath` 缓存字段
      *    （写法照 [appStore]）。
      *
@@ -309,7 +309,7 @@ internal object NotificationIconOverrides {
      * 该包名是否走描摹字形（EVEN_ODD 挖空）。
      *
      * 暗色页面下这类字形的内部孔会被 [render] 填实；手绘 GLYPHS（用 Path.Op.DIFFERENCE
-     * 表达眼睛/刻度等细节）不受影响，亮色页面也保持原来的 EVEN_ODD 渲染。
+     * 表达眼睛/刻度等细节）不受影响，亮色页面仍按 EVEN_ODD 渲染。
      */
     fun isTracedGlyph(pkg: String?): Boolean = pkg != null && pkg in TRACED_GLYPHS
 
@@ -551,7 +551,7 @@ internal object NotificationIconOverrides {
      *
      * 原图标是「彩底 + 软件包图形」，自动取图在不同机型上结果差别很大：
      * 有的能把图案抠出来，有的只剩一团杂边，用户根本认不出是更新通知。
-     * 这里不再尝试抠图，按通知本身的含义画版本数字，小尺寸下也一眼能读。
+     * 这里不尝试抠图，按通知本身的含义画版本数字，小尺寸下也一眼能读。
      */
     private fun softwareUpdate(): Path {
         softwareUpdatePath?.let { return it }
@@ -581,7 +581,7 @@ internal object NotificationIconOverrides {
      *
      * 原图标是"绿底 + 拱形提手 + 2×2 四个圆角块"，整体读起来是个手提包。
      * 通知图标走自动抠图只剩一圈碎边，所以这里把整只袋子重画一遍：
-     * 包身按实测比例（上沿 6.0–18.0、下沿 4.8–19.2、圆角 2.4），提手粗 0.96、跨 9.2，
+     * 包身按原图标量取的比例（上沿 6.0–18.0、下沿 4.8–19.2、圆角 2.4），提手粗 0.96、跨 9.2，
      * 四个应用格用挖空表达（缩到 20px 会自然糊掉，不影响袋子轮廓）。
      */
     private fun appStore(): Path {

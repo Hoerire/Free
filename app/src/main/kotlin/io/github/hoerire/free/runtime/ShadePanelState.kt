@@ -4,7 +4,7 @@ import io.github.hoerire.free.logic.PanelExpansionTracker
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * 下拉面板（通知中心 / 控制中心）展开状态的进程内发布点。
+ * 通知中心 / 控制中心展开状态的进程内发布点。
  *
  * 隐藏图标与滚动通知分属不同包，两者都运行在系统界面进程内，经本对象传递面板是否展开：
  * 隐藏图标侧的面板比例钩子写入，滚动通知据此决定暂停或恢复滚动。写入来源有三条通道：

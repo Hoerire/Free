@@ -125,7 +125,7 @@ internal class EdgeDragFullScreenHook(
                     val height = (OemReflection.callNoArg(caption, "getHeight") as? Int) ?: 0
                     // 记录本次拖动所属侧：4/5 = 左，6/7 = 右。
                     // 横屏窗口较小时实际命中的是角部 4/6 而非侧边 5/7；不记录则
-                    // 方向判断只能退回「离屏幕中心」，横屏下响应明显变慢（实测）。
+                    // 方向判断只能退回「离屏幕中心」，日志显示横屏下响应明显变慢。
                     val captionTask = OemReflection.readField(caption, "mTask")
                     val sideTaskId =
                         captionTask?.let { OemReflection.readField(it, "mTaskId") as? Int } ?: -1
@@ -148,7 +148,7 @@ internal class EdgeDragFullScreenHook(
                     val bottom = height - bottomInset
                     if (y > bottom) return@intercept proceeded
                     // 侧边宽度必须按窗口缩放折算：系统自身的区域同样为 `dp * density / scale`。
-                    // 不折算时横屏（scale 较小）实际仅一半宽度，横竖屏手感不一致（实测）。
+                    // 日志显示不折算时横屏（scale 较小）实际仅一半宽度，横竖屏手感因此不一致。
                     val edge = ((EDGE_DP * density) / scale).toInt()
                     if (x <= edge || x >= width - edge) {
                         if (io.github.hoerire.free.log.VerboseLog.enabled) {
@@ -208,7 +208,7 @@ internal class EdgeDragFullScreenHook(
                     lastSeen[taskId] = now
                     val startX = startPoints[taskId] ?: point.x
                     // 仅判断「被拖侧」是否朝屏幕外移动：横屏时左右两端到中心的距离差异很大，
-                    // 用「是否远离屏幕中心」判定会出现单侧失效（实测横屏）。
+                    // 日志显示横屏下用「是否远离屏幕中心」判定会出现单侧失效。
                     val side = sides[taskId] ?: 0
                     val movedOut: Float = when (side) {
                         5 -> (startX - point.x).toFloat()
@@ -219,7 +219,7 @@ internal class EdgeDragFullScreenHook(
                     }
                     // 判定口径：轻微向外拉动即计入（默认 12dp），松手即全屏。
                     var hit = movedOut >= OUTWARD_DP * density
-                    // 兜底：已贴近屏幕左右边缘亦计入（旧行为，竖屏窗口本就靠边）。
+                    // 兜底：已贴近屏幕左右边缘亦计入（竖屏窗口本就靠边）。
                     val margin =
                         (OemReflection.readField(hookCall.thisObject, "mMaxingHotRegionMargin") as? Int)
                             ?: (EDGE_DP * density).toInt()

@@ -11,7 +11,7 @@ import io.github.hoerire.free.runtime.ProcessConfiguration
 import io.github.hoerire.free.runtime.OemReflection
 
 /**
- * 横屏小窗位置：将系统计算出的落点固定到屏幕左侧或右侧。
+ * 小窗位置：横屏时将系统计算出的落点固定到屏幕左侧或右侧。
  *
  * 落点由 OplusFlexibleTaskLayoutPolicy 计算（calcLaunchBounds / layoutLaunchBounds /
  * layoutLaunchBoundsWhenDisplayChanged）；此处仅改写计算完成后 Rect 的横向位置，
@@ -111,7 +111,7 @@ internal class LandscapeZoomSideHook(
         // 与屏幕边缘保留间隙：紧贴物理边缘时，圆角与阴影会被屏幕边缘裁切。
         val margin = (SIDE_MARGIN_DP * density).toInt()
         // Rect 为**布局尺寸**，窗口还会按 scale 缩小显示；右侧落点必须使用可见宽度，
-        // 否则会按布局宽度将窗口推向内侧，距屏幕边缘过远（实测差 500+px）。
+        // 否则会按布局宽度将窗口推向内侧，距屏幕边缘过远（日志显示差 500+px）。
         val scale = taskScale(args)
         val visibleWidth = (target.width() * scale).toInt().coerceAtLeast(1)
         val x =

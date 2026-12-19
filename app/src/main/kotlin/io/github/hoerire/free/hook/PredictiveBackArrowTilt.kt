@@ -139,7 +139,7 @@ internal object PredictiveBackArrowTilt {
             canvas.drawPath(arrowPath, arrowPaint)
             canvas.restore()
 
-            // 原实现在此结束一次延迟统计；省略仅少一条性能数据，不影响画面。
+            // 宿主原方法在此结束一次延迟统计；省略仅少一条性能数据，不影响画面。
             if (OemReflection.readField(view, "trackingBackArrowLatency") == true) {
                 val tracker = OemReflection.readField(view, "latencyTracker")
                 if (tracker != null) {
@@ -184,8 +184,8 @@ internal object PredictiveBackArrowTilt {
             // 屏幕边缘为锚点，且左右互为镜像：
             //   左缘（position=0，局部 x=0 即屏幕边缘）：y' = y + shear * x
             //   右缘（position=1，局部 x=width 即屏幕边缘）：y' = y + shear * (width - x)
-            // 旧写法两侧均使用 y' = y + shear * x：右缘整块被平移 shear*width，且左右箭头的
-            // 斜切方向不互为镜像，倾斜时两侧箭头外观不一致。改为边缘锚定后，
+            // 两侧若均使用 y' = y + shear * x：右缘整块会被平移 shear*width，且左右箭头的
+            // 斜切方向不互为镜像，倾斜时两侧箭头外观不一致。按边缘锚定后，
             // 左右画布变换关于视图中线互为镜像，箭头仅保留指向屏幕内的水平朝向差异。
             val shear = (tilt / 45f) * SHEAR_RATIO
             if (shear != 0f) {

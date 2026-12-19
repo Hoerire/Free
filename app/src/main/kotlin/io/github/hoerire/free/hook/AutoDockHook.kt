@@ -17,7 +17,7 @@ import io.github.hoerire.free.runtime.OemReflection
  *
  * 入口是前台观察钩子（`ActivityTaskManagerService#setLastResumedActivityUncheckLocked`）：
  * 名单内的应用不再是前台、且新前台为另一个真实界面（桌面、最近任务、其它应用均计入）
- * 时接管，不再要求终点必须是桌面。
+ * 时接管，不要求终点必须是桌面。
  *
  * 流程性的临时界面（权限弹窗、分享面板、文件选择、应用锁、锁屏）不算回到后台，
  * 见 [AutoDockPolicy]。因此此处自行记录「上一个真实前台」：临时界面不覆盖它；
@@ -27,9 +27,9 @@ import io.github.hoerire.free.runtime.OemReflection
  * 可见且未回到后台。这类前台同样不覆盖真实前台；待其被拉成全屏时
  * （转场结束、焦点任务已是全屏），由 [promoteFlexibleForeground] 补判一次。
  *
- * **收窗必须等待切换转场结束**：新前台 resume 发生在转场刚开始时（回桌面实测
+ * **收窗必须等待切换转场结束**：新前台 resume 发生在转场刚开始时（日志显示回桌面
  * 约 900ms）。若此刻即 addFloatHandle + exitFlexibleTask，应用会在转场动画
- * 播完前缩成浮标，观感突兀。因此此处仅记录 pending，由
+ * 播完前缩成贴边浮标，观感突兀。因此此处仅记录 pending，由
  * `WindowOrganizerController#finishTransition` 在转场实际结束后执行；
  * 转场钩子缺失或迟迟未触发时以超时兜底，保证功能不会整体失效。
  *
@@ -104,7 +104,7 @@ internal class AutoDockHook(
      * 不跨进程，不涉及锁内逻辑。
      */
     fun install(classLoader: ClassLoader) {
-        // 自动贴边只在 ColorOS 16+ 可用：ColorOS 15 实测不可用，旧名单配置也不接线。
+        // 自动贴边只在 ColorOS 16+ 可用：ColorOS 15 不可用（日志显示），旧名单配置也不接线。
         if (!ColorOsPlatform.isAutoDockSupported) {
             ModuleLog.info("AUTO_DOCK_SKIPPED_UNSUPPORTED_ROM")
             return
@@ -189,20 +189,20 @@ internal class AutoDockHook(
             return
         }
         // 用户刚关闭的小窗同样会使其它应用/桌面成为前台；该情况属于关窗而非回到后台，
-        // 否则会在关窗后重新挂载浮标（残留浮标）。
+        // 否则会在关窗后重新挂载贴边浮标（残留的贴边浮标）。
         if (TaskCloseGuard.closingPackage(previous)) {
             ModuleLog.info("AUTO_DOCK_SKIP_RECENT_CLOSE_" + previous)
             return
         }
         // 切换发生的一刻目标任务仍为原方向；稍晚系统就可能将显示转回。
-        // 因此先记录方向，收窗时用其补 appOrientation（否则横屏游戏点开浮标会变为竖屏小窗）。
+        // 因此先记录方向，收窗时用其补 appOrientation（否则横屏游戏点开贴边浮标会变为竖屏小窗）。
         runCatching { executor?.rememberOrientation(previous) }
             .onFailure { ModuleLog.warn("AUTO_DOCK_ORIENT_RECORD_FAILED", it) }
 
         synchronized(pendingLock) {
             pending[previous] = Pending(SystemClock.uptimeMillis(), ++generationCounter, previousTaskId)
         }
-        // 转场中目标应用会先被暂停/停止；浮标须等转场结束才创建，先挂标记交由保活守卫拦截。
+        // 转场中目标应用会先被暂停/停止；贴边浮标须等转场结束才创建，先挂标记交由保活守卫拦截。
         PendingAutoDock.arm(previous)
         scheduleTimeout()
         ModuleLog.info("AUTO_DOCK_WAIT_TRANSITION_" + switchLabel)
@@ -373,8 +373,8 @@ internal class AutoDockHook(
             docked = executeDock(packageName, entry.taskId)
         } finally {
             if (docked && configuration.snapshot.floatKeepAliveEffective) {
-                // 收窗后浮标列表可能尚未更新，保活守卫先依靠标记多拦截一段时间；
-                // 浮标确认后转为按浮标列表判定，标记过期自然失效。
+                // 收窗后贴边浮标列表可能尚未更新，保活守卫先依靠标记多拦截一段时间；
+                // 贴边浮标确认后转为按贴边浮标列表判定，标记过期自然失效。
                 PendingAutoDock.arm(packageName, POST_DOCK_KEEP_MS)
             } else {
                 // 被跳过或执行失败时未真正收窗，不得续期，否则保活会误拦未收窗的后台应用。
@@ -400,7 +400,7 @@ internal class AutoDockHook(
 
     private fun cancelPending(packageName: String, taskId: Int, reason: String) {
         // 回到前台即清除保活标记：收窗后延长的标记若不清除，保活守卫会把已回到前台的
-        // 应用仍视为浮标，拒绝提升可见性，返回即为黑屏。
+        // 应用仍视为贴边浮标，拒绝提升可见性，返回即为黑屏。
         PendingAutoDock.clear(packageName)
         val cancelled =
             synchronized(pendingLock) {
@@ -453,7 +453,7 @@ internal class AutoDockHook(
         /** finishTransition 迟迟不来时的兜底：足够覆盖常见转场时长，又不会拖太久。 */
         const val TRANSITION_TIMEOUT_MS = 2000L
 
-        /** 收窗后保活标记的延长窗口：覆盖浮标列表跟上之前的停止/可见性收尾。 */
+        /** 收窗后保活标记的延长窗口：覆盖贴边浮标列表跟上之前的停止/可见性收尾。 */
         const val POST_DOCK_KEEP_MS = 15_000L
 
         /** 「还没就绪」只报一次，避免开机阶段刷屏。 */

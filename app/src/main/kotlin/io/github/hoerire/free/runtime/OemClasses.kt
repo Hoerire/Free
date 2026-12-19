@@ -5,7 +5,7 @@ import io.github.hoerire.free.runtime.OemClasses
 /**
  * 厂商（ColorOS/OPlus）系统类的全限定名。
  *
- * 这些字符串原先散落在多个 Hook 中，改名或换机型时容易漏改；
+ * 厂商类名分散在多个 Hook 中时，改名或换机型容易漏改；
  * 集中到此常量后，所有引用点只依赖一处。
  */
 internal object OemClasses {

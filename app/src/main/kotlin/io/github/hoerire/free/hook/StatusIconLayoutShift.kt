@@ -355,7 +355,7 @@ internal class StatusIconLayoutShift(
             // translationX 变化仅使子视图自身脏；无缝镜像帧读取父容器录制的
             // display list，因此此处显式标脏一次，保证下一帧按补位后的位置重录。
             group.invalidate()
-            // reveal 动画期间 notifyPresentation() 每帧已标脏镜像帧，不再重复 post；
+            // reveal 动画期间 notifyPresentation() 每帧已标脏镜像帧，不重复 post；
             // 动画结束后的补位变化（宿主动画覆盖后重补）需额外标脏一次。
             if (!owner.revealAnimating()) scheduleShiftInvalidate()
         }

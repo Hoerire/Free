@@ -17,20 +17,20 @@ import io.github.hoerire.free.runtime.ProcessConfiguration
  * 网速刷新（系统相关）。
  *
  * 原厂网速不准的根因是「仅缩短了重发间隔，未修改差分窗口」：分母忽大忽小，
- * 瞬时抖动被放大，实测 1.2 KB/s 会显示为 7.00。此处不修改原厂定时器，
+ * 瞬时抖动被放大，日志显示 1.2 KB/s 会显示为 7.00。此处不修改原厂定时器，
  * 而是接管**数值来源与刷新频率**：
  *
  * 1. 每秒读取 `/proc/net/dev`，**仅累加物理出口网卡**，按真实时间差计算 B/s；
- * 2. hook `NetworkSpeedIconState.getSpeedText()` 返回本模块的值（原厂返回的即为字节/秒，
+ * 2. hook `NetworkSpeedIconState.getSpeedText()` 返回模块侧的值（原厂返回的即为字节/秒，
  *    单位换算、KB/s ↔ MB/s、小数位、显隐均交由原厂）；
  * 3. 每秒反射调用一次 `NetworkSpeedView.applyNetworkState(mState)`，使显示跟随真实值
  *    （原厂 4 秒才刷新一次 TextView，计算再快也看不出来）。
  *
  * 约束（见 ColorOS-SignalStack 的 CONSTRAINTS.md，均为已遇到的问题）：
- * - **不能使用 TrafficStats**：走 VPN/代理时同一份流量经 `tun0` 与 `wlan0` 被计算两次，实测翻倍；
+ * - **不能使用 TrafficStats**：走 VPN/代理时同一份流量经 `tun0` 与 `wlan0` 被计算两次，日志显示翻倍；
  *   SystemUI 读不到 `/sys/class/net`，只能依赖 `/proc/net/dev` + 名字前缀区分接口；
- * - 多实例表**不能按 isAttachedToWindow() 淘汰**：下拉栏/锁屏的实例收起时本已 detach，
- *   删除后系统再次展开不会重新驱动它（表现为下拉栏网速不动）；此处使用 WeakHashMap 交由 GC；
+ * - 多实例表**不能按 isAttachedToWindow() 淘汰**：通知中心/锁屏的实例收起时本已 detach，
+ *   删除后系统再次展开不会重新驱动它（表现为通知中心网速不动）；此处使用 WeakHashMap 交由 GC；
  * - 原厂以负值表示「隐藏」，此类返回值必须原样放行；
  * - 某些重新挂载路径会将宽度计算为 0，仅 requestLayout 不足，须将 LayoutParams.width 固定回见过的最大值；
  * - 不向 StatusIconContainer 插入 View，不修改 gravity/padding，仅修改数值与宽度。
@@ -150,8 +150,8 @@ internal class NetSpeedRefreshHook(
      * hook NetworkSpeedView.applyNetworkState(state)，把入参换成「带模块速率的新 state」。
      *
      * 必须更换对象的原因：原厂每次更新均 copy() 出新 state 再应用，
-     * 对同一实例反复 apply 不产生可见变化（实测每秒均调用，画面仍为 4 秒一跳）。
-     * 如此连原厂 4 秒一次的 apply 也会显示本模块的值，不会出现两种数值互相覆盖。
+     * 对同一实例反复 apply 不产生可见变化（日志显示每秒均调用，画面仍为 4 秒一跳）。
+     * 如此连原厂 4 秒一次的 apply 也会显示模块侧的值，不会出现两种数值互相覆盖。
      */
     private fun installApplyHook(classLoader: ClassLoader) {
         val viewClass =
@@ -177,7 +177,7 @@ internal class NetSpeedRefreshHook(
                 .setId("free.systemui.netspeed.apply")
                 .intercept { hookCall ->
                     // 原厂每 4 秒必对**真正在屏幕上的**实例调用 apply：
-                    // 顺势登记该实例，比扫描 WindowManagerGlobal 可靠（实测扫到的均为影子实例）。
+                    // 顺势登记该实例，比扫描 WindowManagerGlobal 可靠（日志显示扫到的均为影子实例）。
                     (hookCall.thisObject as? View)?.let { views[it] = true }
                     if (!enabled) return@intercept hookCall.proceed()
                     val state = hookCall.args?.getOrNull(0) ?: return@intercept hookCall.proceed()
@@ -194,7 +194,7 @@ internal class NetSpeedRefreshHook(
     /**
      * 复制一份当前 state 并写入模块的速率；取不到就返回 null（原样放行）。
      *
-     * 原厂以 visible=false / 负值表示隐藏，此类状态必须原样交由原厂处理，不得替换为本模块的值。
+     * 原厂以 visible=false / 负值表示隐藏，此类状态必须原样交由原厂处理，不得替换为模块侧的值。
      */
     private fun patchedState(state: Any): Any? =
         try {
@@ -382,7 +382,7 @@ internal class NetSpeedRefreshHook(
         }.getOrDefault(false)
     }
 
-    /** 真正在屏幕上的实例数（下拉栏/锁屏收起时是 detach 的，不算「可见」）。 */
+    /** 真正在屏幕上的实例数（通知中心/锁屏收起时是 detach 的，不算「可见」）。 */
     private fun visibleCount(): Int = views.keys.count { runCatching { it.isShown }.getOrDefault(false) }
 
     /** 对每个可见实例把当前状态重新 apply 一次，返回成功次数。 */

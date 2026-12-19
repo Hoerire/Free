@@ -69,8 +69,8 @@ internal class NotifBundleHook(
         //
         // 与 system_server 侧抢占路径（ActivityStarterZoomInjector 的 when 第一支
         // isDeviceUnlocked == false → 不接管）口径一致：锁屏下开小窗必须先解锁才能看到
-        // 内容，实际表现为「小窗浮在全屏之上」。该路径此前只检查开关与名单，遗漏锁屏判定，
-        // 导致锁屏下拉通知中心点击通知会开成小窗。
+        // 内容，实际表现为「小窗浮在全屏之上」。该路径只检查开关与名单、不含锁屏判定时，
+        // 锁屏下拉通知中心点击通知会开成小窗。
         if (isKeyguardLocked()) {
             ModuleLog.info("NOTIF_BUNDLE_SKIP_KEYGUARD")
             return
@@ -91,18 +91,18 @@ internal class NotifBundleHook(
         }
         val pkg = packageOf(entry)
         if (pkg != null && pkg in SKIP_PACKAGES) return
-        // 黑名单（暂停增强）与排除列表（禁用浮窗）均保持系统原有启动方式。
-        // 此前通知路径仅检查黑名单，导致「排除列表」中的应用从通知/横幅点开仍被改为小窗。
+        // 排除列表（暂停增强）与「禁用浮窗」名单均保持系统原有启动方式。
+        // 只检查排除列表时，「禁用浮窗」名单中的应用从通知中心或通知横幅点开仍会被改为小窗。
         if (pkg != null && (settings.isBlacklisted(pkg) || settings.isZoomLaunchExcluded(pkg))) {
             ModuleLog.debug(TAG) { "NOTIF_BUNDLE_SKIPPED_EXCLUDED " + pkg }
             return
         }
 
-        // 横幅与通知面板共用此启动组装入口，各自仅受自身开关约束；
+        // 通知横幅与通知中心共用此启动组装入口，各自仅受自身开关约束；
         // 仅判断「通知横幅」会导致关闭「通知中心」后仍从此入口以小窗启动。
         val key = keyOf(entry)
         val headsUp = isHeadsUp(key)
-        // 将该事实同步给 system_server：它读不到写入 options 的键（实测 alwaysZoom 恒为 0），
+        // 将该事实同步给 system_server：它读不到写入 options 的键（日志显示 alwaysZoom 恒为 0），
         // 只能按「两个开关任一开启即接管」判定，因此「关闭横幅、仅保留通知中心」时点击横幅也会被改为小窗。
         // 必须在下方 allowed 判断**之前**发布：开关关闭时本函数会直接返回。
         io.github.hoerire.free.hook.launch.ZoomLaunchSpec.publishScene(
@@ -127,7 +127,7 @@ internal class NotifBundleHook(
         }
 
         // remote 转场按全屏目标计算动画尺寸；与小窗启动同时存在时会先铺满整屏再缩回小窗。
-        // 此处一律剥离，改由模块自行收起通知面板，使窗口直接以最终尺寸出现。
+        // 此处一律剥离，改由模块侧自行收起通知中心，使窗口直接以最终尺寸出现。
         val dismissed = headsUp && dismissHeadsUp(key)
         val dropped = dropRemoteTransition(bundle)
 
@@ -209,7 +209,7 @@ internal class NotifBundleHook(
     }
 
     /**
-     * 收起通知面板。
+     * 收起通知中心。
      *
      * 使用 ShadeController 中与「启动 Activity 时收起」同名的方法，
      * 与系统自身在启动外部界面时的收起路径一致，保留原生收起动画。
@@ -228,8 +228,8 @@ internal class NotifBundleHook(
     /**
      * 条目是否正以横幅显示。
      *
-     * 横幅与通知面板共用同一个启动组装入口，判定结果决定按哪个开关处理。
-     * 管理器或 key 不可用时按通知面板处理，避免「通知横幅」的开关影响面板点击。
+     * 通知横幅与通知中心共用同一个启动组装入口，判定结果决定按哪个开关处理。
+     * 管理器或 key 不可用时按通知中心处理，避免「通知横幅」的开关影响通知中心内的点击。
      */
     private fun isHeadsUp(key: String?): Boolean {
         val manager = headsUpManager
@@ -244,7 +244,7 @@ internal class NotifBundleHook(
         }.getOrDefault(false) == true
     }
 
-    /** 移除正在以横幅显示的条目；条目在通知面板内时返回 false。 */
+    /** 移除正在以横幅显示的条目；条目在通知中心内时返回 false。 */
     private fun dismissHeadsUp(key: String?): Boolean {
         val manager = headsUpManager
         if (manager == null || key == null) {

@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * 上限由 `FloatHandleController#getLimitMaxFloatNum()` 返回，字段 `mLimitMaxFloatNum`
  * 在 `loadResource()` 中按机型硬编码：手机 2 个。该 getter 很可能被内联；因此除改写返回值外，
- * 还在新增浮标入口 `updateInfoMapForAdd` 中先将缓存字段改为设置值，两条路径任一命中即可。
+ * 还在新增贴边浮标入口 `updateInfoMapForAdd` 中先将缓存字段改为设置值，两条路径任一命中即可。
  *
  * 字段改写前记录控制器实例的系统原值：模块关闭、前台被排除或设置关闭时，getter 与新增入口
  * 均将字段还原为原值，配置监听亦在关闭时同步还原，避免残留上限继续生效。
@@ -34,7 +34,7 @@ internal class FloatHandleLimitHook(
     private val patchedOriginals = WeakHashMap<Any, Int>()
 
     fun install(classLoader: ClassLoader) {
-        // 贴边数量只在 ColorOS 16+ 启用：ColorOS 15 不接管系统浮标数量上限。
+        // 贴边数量只在 ColorOS 16+ 启用：ColorOS 15 不接管系统贴边浮标数量上限。
         if (!ColorOsPlatform.isDockingSupported) {
             ModuleLog.info("FLOAT_HANDLE_LIMIT_SKIPPED_UNSUPPORTED_ROM")
             return

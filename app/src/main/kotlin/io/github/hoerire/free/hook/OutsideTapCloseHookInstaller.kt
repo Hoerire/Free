@@ -75,7 +75,7 @@ internal class OutsideTapCloseHookInstaller(
         } catch (caught: LinkageError) {
             ModuleLog.warn("OUTSIDE_TAP_TARGET_LINKAGE_FAILED", caught)
         }
-        // 「收浮标改关闭」单独安装：它的失败不能连累窗外关闭。
+        // 「收成贴边浮标改关闭」单独安装：它的失败不能连累窗外关闭。
         runCatching { OutsideTapCloseExitHook(module, configuration).install(classLoader) }
             .onFailure { failure ->
                 ModuleLog.warn(
@@ -204,7 +204,7 @@ internal class OutsideTapCloseHookInstaller(
      * 记下刚创建的小窗任务。
      *
      * 驱逐排序要保证新窗口不会被宿主从尾部踢掉；同时把加入时的 bounds 打成一行日志——
-     * 复用小窗任务时不再走 calcLaunchBounds，这行是「窗口最终摆在哪」的唯一现场证据。
+     * 复用小窗任务时不走 calcLaunchBounds，这行是「窗口最终摆在哪」的唯一现场证据。
      */
     private fun rememberFreshTask(task: Any) {
         lastAddedTaskId = OutsideTapCloseTaskAccess.taskIdOf(task)

@@ -27,7 +27,7 @@ internal data class SidebarAutoMapResult(
     val helperSingletonField: String? = null,
     /** 旧 ROM 的静态单例工厂（结构解析：无参、返回助手自身、写单例字段并 new 自身）。 */
     val helperSingletonFactory: String? = null,
-    /** 助手类是否有公开无参构造（17.13 不再有静态工厂，只能构造后 init）。 */
+    /** 助手类是否有公开无参构造（17.13 无静态工厂，只能构造后 init）。 */
     val helperNoArgConstructor: Boolean = false,
     val dataAccessor: String? = null,
     val preload: String? = null,

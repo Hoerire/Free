@@ -32,7 +32,7 @@ internal class SystemServerHookInstaller(
             .onFailure { ModuleLog.warn("MT_PATH_RELAY_INSTALL_FAILED", it) }
         installWindowHooks(classLoader)
 
-        // 剪贴板即时建议：实际写剪贴板的进程才能读到内容（Android 10+ 焦点限制）。
+        // 场景提示·剪贴板：实际写剪贴板的进程才能读到内容（Android 10+ 焦点限制）。
         installStep("SYSTEM_CLIPBOARD_SUGGESTION_INSTALL_FAILED") {
             ClipboardSuggestionHook(
                 module = module,
@@ -44,7 +44,7 @@ internal class SystemServerHookInstaller(
             ).install(classLoader)
         }
         // 常亮建议：屏幕进入半暗阶段时向 SystemUI 写入状态（气泡由其弹出）。
-        // 工具区统一启动：厂商自启动管理只放行带工具启动 token 的 Intent（并保留翻译 action 旧口径）。
+        // 工具区统一启动：厂商自启动管理只放行带工具启动 token 的 Intent（屏幕翻译仍按 action 放行）。
         installStep("SYSTEM_TOOL_STARTUP_GATE_INSTALL_FAILED") {
             ToolStartupGateHook(module) { priority, code, throwable ->
                 ModuleLog.forward(priority, code, throwable)
@@ -92,7 +92,7 @@ internal class SystemServerHookInstaller(
         installStep("SYSTEM_FLOAT_KEEP_ALIVE_INSTALL_FAILED") {
             floatKeepAlive.install(classLoader)
         }
-        // 横屏小窗位置：只改系统算出来的落点，不动尺寸与动画。
+        // 小窗位置：横屏时只改系统算出来的落点，不动尺寸与动画。
         installStep("SYSTEM_LANDSCAPE_ZOOM_SIDE_INSTALL_FAILED") {
             LandscapeZoomSideHook(module, configuration).install(classLoader)
         }
@@ -137,11 +137,11 @@ internal class SystemServerHookInstaller(
         // 气泡窗口的方形命中区裁成可见圆形：否则气泡「附近」的点击会被窗口接收。
         runCatching { BubbleTouchRegionHook(module).install(classLoader) }
             .onFailure { ModuleLog.warn("SYSTEMUI_BUBBLE_TOUCH_REGION_FAILED", it) }
-        // 系统相关：小窗拖到左右边缘变全屏（放开系统本来就有的侧边缩放与最大化判定）。
+        // 左右拖动：小窗拖到左右边缘变全屏（放开系统本来就有的侧边缩放与最大化判定）。
         installStep("SYSTEM_EDGE_DRAG_FULL_SCREEN_INSTALL_FAILED") {
             EdgeDragFullScreenHook(module, configuration).install(classLoader)
         }
-        // 贴边白条：只换浮标收起态的外观，展开/点击仍走系统自己的图标列表逻辑。
+        // 贴边白条：只换贴边浮标收起态的外观，展开/点击仍走系统自己的图标列表逻辑。
         installStep("SYSTEM_FLOAT_HANDLE_WHITE_BAR_INSTALL_FAILED") {
             FloatHandleWhiteBarHook(module, configuration).install(classLoader)
         }
@@ -211,13 +211,13 @@ internal class SystemServerHookInstaller(
     /**
      * system_server 自己的设置广播接收器。
      *
-     * 此前仅 [ColorOsFreeformCoordinator] 注册了一个，且需等 flexible_task_controller 就绪才创建；
-     * 在此之前（以及该 hook 在部分系统上无法安装时）本进程完全收不到推送，各开关只能依赖
+     * 仅由 [ColorOsFreeformCoordinator] 注册、且需等 flexible_task_controller 就绪才创建时，
+     * 本进程在其就绪前（以及该 hook 在部分系统上无法安装时）完全收不到推送，各开关只能依赖
      * 各自的兜底重读，而兜底重读得到的是旧值，等同于「修改后需重启系统框架才生效」。
      *
      * system_server 早期没有现成 Context，`ActivityThread.getSystemContext()` 须在
      * ActivityThread.systemMain 之后可用；因此此处轮询等待，取得后注册一次。
-     * 首轮 30 秒内仍未就绪时不放弃：改为指数退避持续重试，避免开机较慢时开关同步
+     * 首轮 30 秒内仍未就绪时不放弃：以指数退避持续重试，避免开机较慢时开关同步
      * 永久停留在启动快照。
      */
     private fun installSettingsObserver() {
@@ -243,9 +243,9 @@ internal class SystemServerHookInstaller(
         val context = OemReflection.systemContext() ?: return false
         // 统一入口：幂等 + 校验发送方 UID + 注册成功后补读一次磁盘。
         SettingsPushRegistrar.install(context, configuration, "SYSTEM")
-        // 环境闸门（前台包名、锁屏、游戏模式）原本须等 flexible 控制器就绪才启动；
-        // 此前 running=false、locked 恒真，所有小窗/手势场景即使开关开启也不生效。
-        // 此处取得 Context 后即启动（ModuleEnvironmentState 自身幂等）。
+        // 环境闸门（前台包名、锁屏、游戏模式）若等 flexible 控制器就绪才启动，
+        // 其间 running=false、locked 恒真，所有小窗/手势场景即使开关开启也不生效。
+        // 因此取得 Context 后即启动（ModuleEnvironmentState 自身幂等）。
         runCatching {
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 runCatching { environment.start(context) }
@@ -277,9 +277,9 @@ internal class SystemServerHookInstaller(
                             (OemReflection.readField(record, "packageName") as? String) ?: component?.packageName
                         environment.updateForeground(foregroundPackage, component?.className)
                         // 自动贴边：名单里的应用回到后台（被桌面/最近任务/别的应用盖住）就收；
-                        // 临时界面与上一个真实前台的判定都在 AutoDockHook 内部。
+                        // 临时界面与上一个真实前台都不在此处判定：前者见 [AutoDockPolicy]，后者由 AutoDockHook 自行记录。
                         autoDock.onForeground(record, foregroundPackage)
-                        // 名单应用不经浮标回前台时，给保活守卫打开可见性放行窗，避免黑屏。
+                        // 名单应用不经贴边浮标回前台时，给保活守卫打开可见性放行窗，避免黑屏。
                         floatKeepAlive.onForeground(record, foregroundPackage)
                     }
                     hookCall.proceed()

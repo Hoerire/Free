@@ -2,7 +2,7 @@ package io.github.hoerire.free.gesture
 
 import java.util.concurrent.atomic.AtomicLong
 
-/** 输入回调只转发仍可能属于角落手势的流；主线程判断后可忽略其余事件。 */
+/** 输入回调只转发仍可能属于底角手势的流；主线程判断后可忽略其余事件。 */
 internal class PointerStreamGate {
     private val currentStream = AtomicLong()
     @Volatile private var ignored = 0L

@@ -104,7 +104,7 @@ internal class LauncherHookInstaller(
                     if (settled.compareAndSet(false, true)) mainHandler.removeCallbacks(deadline)
                 }
             }
-            // 最近任务卡片过滤：与角落手势互不依赖，失败只影响这个开关。
+            // 最近任务卡片过滤：与底角手势互不依赖，失败只影响这个开关。
             runCatching { installRecentsCardFilter(apk, classLoader) }
                 .onFailure { ModuleLog.warn("LAUNCHER_RECENTS_FILTER_FAILED", it as? RuntimeException) }
         }

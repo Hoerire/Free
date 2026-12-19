@@ -22,7 +22,7 @@ import io.github.hoerire.free.runtime.ProcessConfiguration
  * - 锁屏时：**一律放行**，保持系统原样（用户要能直接在锁屏上处理来电）。
  *
  * 不改 AppOp 的原因：`USE_FULL_SCREEN_INTENT` 为常驻状态，无法做到「仅在解锁时限制」；
- * 且应用发现权限被关闭后会自行拉起系统权限页（实测微信每次来电均跳转该页面）。
+ * 且应用发现权限被关闭后会自行拉起系统权限页（日志显示微信每次来电均跳转该页面）。
  *
  * 两个入口都挂：
  * 1. AOSP 管线 `LaunchFullScreenIntentProvider#launchFullScreenIntent(NotificationEntry)`；

@@ -51,12 +51,12 @@ internal object ZoomLaunchMoment {
  *     `left = centerX - visibleWidth/2`；其它机型/屏幕类型走 `left = screenWidth - margin - visibleWidth`，
  *     即**靠右**而非居中。不同机型 screenType 不同，此为「部分机型居中、部分靠右」的来源。
  *   - `getDefaultLaunchBounds`：无 flag 时同样默认靠右。
- *   - `avoidOverlappingAreas`：已有小窗时再推开 rect（由旧 hook 负责还原）。
+ *   - `avoidOverlappingAreas`：已有小窗时再推开 rect（由本类的避让还原步骤复原）。
  *
  * 因此分两层：
  *   1. 新窗落点：在 calcLaunchBounds 之后按系统居中公式改写水平位置
  *      （竖屏、未明确要求靠边时）；
- *   2. 避让：保留原有的「避让后还原」逻辑。
+ *   2. 避让：`avoidOverlappingAreas` 推开后再还原。
  * 两层均仅修改 Rect，不涉及尺寸、动画与视图；layoutLaunchBounds（缩放/显示变化重排）
  * 不接管，避免将用户拖过的位置拉回中间。
  */
@@ -289,7 +289,7 @@ internal class CenterZoomWindowHook(
     /**
      * 竖屏、未明确要求靠左/靠右时，把落点改成水平居中。
      *
-     * 不处理横屏：横屏有单独的「横屏小窗位置」设置与 LandscapeZoomSideHook。
+     * 不处理横屏：横屏有单独的「小窗位置」设置与 LandscapeZoomSideHook。
      */
     private fun centerIfNeeded(
         policy: Any?,
@@ -300,8 +300,8 @@ internal class CenterZoomWindowHook(
     ) {
         if (!centerEnabled()) return
         if (ZoomCenterGeometry.isSideFlag(flag)) {
-            // 明确要求靠边（13/14/22/31）时不接管。该提前返回此前完全静默，
-            // 「通知点击后不居中」排查时无任何痕迹；此处补充诊断模式记录。
+            // 明确要求靠边（13/14/22/31）时不接管。该提前返回须留下诊断模式记录，
+            // 否则「通知点击后不居中」排查时无任何痕迹。
             if (VerboseLog.enabled) {
                 ModuleLog.debug(TAG) { "ZOOM_CENTER_SKIP_SIDE_flag" + flag }
             }

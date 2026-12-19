@@ -173,7 +173,7 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
     /** 息屏显示：息屏时钟下方通知图标的显示方式（跟随系统 / 单色图标）。 */
     fun setAodIconStyle(style: StatusTickerIconMode) = revise { copy(aodIconStyle = style) }
 
-    /** 隐藏解锁：锁屏顶部的锁标识（上锁 / 解锁两种状态）都不显示。 */
+    /** 锁定标识：锁屏顶部的锁标识（上锁 / 解锁两种状态）都不显示。 */
     fun setHideLockIcon(enabled: Boolean) = revise { copy(hideLockIcon = enabled) }
 
     /** 隐藏状态：锁屏页面下隐藏整条状态栏。 */
@@ -261,7 +261,7 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
         copy(statusScrollSpeed = ModulePreferences.coerceStatusScrollSpeed(speed))
     }
 
-    /** 滚动通知的过滤列表：表内应用的通知不进状态栏滚动（键含分身的 `包名#userId`）。 */
+    /** 滚动通知的过滤列表：表内应用的通知不进滚动通知（键含分身的 `包名#userId`）。 */
     fun setStatusScrollExcluded(keys: List<String>) = revise {
         copy(
             statusScrollExcluded =
@@ -300,7 +300,7 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
 
     fun setZoomLaunchClipboard(enabled: Boolean) = revise { copy(zoomLaunchClipboard = enabled) }
 
-    /** 超出并发上限时是否自动关掉旧窗口（默认关闭，保持系统收成浮标的行为）。 */
+    /** 超出并发上限时是否自动关掉旧窗口（默认关闭，保持系统收成贴边浮标的行为）。 */
     fun setAutoCloseWindow(enabled: Boolean) = revise { copy(autoCloseWindow = enabled) }
 
     /** 最近任务里隐藏小窗：开启后小窗任务不再出现在最近任务卡片里。 */
@@ -333,7 +333,7 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
 
     fun setFloatKeepAlive(enabled: Boolean) = revise { copy(floatKeepAlive = enabled) }
 
-    /** 贴边白条：浮标收起时显示为白色竖条；只换外观，展开与打开仍走系统逻辑。 */
+    /** 贴边白条：贴边浮标收起时显示为白色竖条；只换外观，展开与打开仍走系统逻辑。 */
     fun setFloatHandleWhiteBar(enabled: Boolean) = revise { copy(floatHandleWhiteBar = enabled) }
 
     /** 贴边白条的透明程度（0–100，100 完全透明）；只在白条样式下生效。 */
@@ -468,7 +468,7 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
      *
      * 否则模块更新后进程还没重启，连这个开关都写不进去，「更新后可直接改配置」就永远打不开。
      * 这里只放行「关 → 开」那一次；打开之后其余设置走 canChangeSettings 的放宽规则，
-     * 关闭时因为此前诊断模式已开，普通门禁本身就放行。
+     * 关闭时诊断模式处于已开启状态，普通门禁本身就放行。
      */
     private fun diagnosticModeUnlock(
         before: FrameworkConnectionState,

@@ -65,8 +65,8 @@ internal object ModulePreferences {
     /**
      * 菜单展开 / 收回的动画时长（毫秒），由用户自己调。
      *
-     * 默认值展开 380、收回 500。上限 1000 是「再长就等得难受」
-     * 的经验值；下限 100 保证动画仍然可读——再短等于没有动画。
+     * 默认值展开 380、收回 500。上限 1000 是经验值，再长则等待时间过长；
+     * 下限 100 保证动画仍然可读——再短等于没有动画。
      *
      * 这两个时长同时驱动入场/退场的图标动画与背景效果（压暗的淡入淡出、模糊的渐变量）。
      */
@@ -80,7 +80,7 @@ internal object ModulePreferences {
      */
     const val KEY_BACKDROP_LEVEL = "backdrop_level"
 
-    /** 分项时代的遮罩浓度与布尔模糊开关，合并后只用于迁移。 */
+    /** 旧分项的遮罩浓度与布尔模糊开关：只用于迁移。 */
     const val LEGACY_KEY_SHADE_PERCENT = "shade_percent"
     const val LEGACY_KEY_RADIAL_BLUR_ENABLED = "radial_blur_enabled"
 
@@ -124,7 +124,7 @@ internal object ModulePreferences {
     /**
      * 通知图标（状态栏小图标）：跟随系统 / 单色图标。
      *
-     * 滚动通知左侧的图标也跟随这一项——滚动通知自己不再有独立的图标样式设置。
+     * 滚动通知左侧的图标也跟随这一项——滚动通知没有独立的图标样式设置。
      */
     const val KEY_NOTIFICATION_ICON_STYLE = "notification_icon_style_v1"
 
@@ -137,7 +137,7 @@ internal object ModulePreferences {
     const val KEY_AOD_ICON_STYLE = "aod_icon_style_v1"
 
     /**
-     * 隐藏解锁：锁屏顶部的锁标识（上锁 / 解锁两种状态）都不显示。
+     * 锁定标识：锁屏顶部的锁标识（上锁 / 解锁两种状态）都不显示。
      *
      * 只改可见性（INVISIBLE，保留布局），不撤布局参数、不改位置。
      */
@@ -149,7 +149,7 @@ internal object ModulePreferences {
     /**
      * 隐藏状态栏图标：逗号分隔的图标键（见 [StatusIconOption]）。
      *
-     * 状态栏收起时隐藏选中的图标，下拉面板一展开就全部恢复；空串 = 全部显示。
+     * 状态栏收起时隐藏选中的图标，通知中心 / 控制中心一展开就全部恢复；空串 = 全部显示。
      */
     const val KEY_HIDDEN_STATUS_ICONS = "hidden_status_icons_v1"
 
@@ -164,7 +164,7 @@ internal object ModulePreferences {
     /**
      * 「禁用浮窗」：这些应用不会被以任何形式的自由浮窗打开。
      *
-     * 与 [KEY_BLACKLIST_PACKAGES] 不是同一个语义，键必须分开：黑名单管的是「暂停模块增强」
+     * 与 [KEY_BLACKLIST_PACKAGES] 不是同一个语义，键必须分开：排除列表管的是「暂停模块增强」
      * （菜单、窗外关闭等），这份只影响启动改写。
      */
     const val KEY_ZOOM_EXCLUDED_PACKAGES = "zoom_launch_excluded_v1"
@@ -183,8 +183,8 @@ internal object ModulePreferences {
     /**
      * 已退役的两个启动场景：登录授权（带回传的跨应用跳转）与应用分享（分享中转页）。
      *
-     * 官方自己就会把这两类流程放进浮窗，模块再改写反而会打断回传链路；代码已删，
-     * 只保留键名，用来在升级后清掉残留值。
+     * 官方自己就会把这两类流程放进小窗，模块再改写反而会打断回传链路；
+     * 这两个键只用于在升级后清掉残留值。
      */
     const val LEGACY_KEY_ZOOM_LAUNCH_INTER_APP_RESULT = "zoom_launch_inter_app_result_v1"
     const val LEGACY_KEY_ZOOM_LAUNCH_SHARE_RELAY = "zoom_launch_share_relay_v1"
@@ -193,7 +193,7 @@ internal object ModulePreferences {
     const val KEY_ZOOM_LAUNCH_CLIPBOARD = "zoom_launch_clipboard_v1"
 
     /**
-     * 按场景排除：这些应用在该场景下保持系统原有启动方式，不改写为轻量小窗。
+     * 按场景排除：这些应用在该场景下保持系统原有启动方式，不改写为小窗。
      *
      * 存成 `场景:包名` 每行一条；没有条目即该场景不排除任何应用（默认）。
      */
@@ -229,7 +229,7 @@ internal object ModulePreferences {
      *
      * 默认「跟随系统」（不接管），避免升级后行为突变。
      *
-     * 旧版页面总闸「启用扩展」已移除，只保留键名用于写盘时清掉残留值。
+     * 旧版页面总闸「启用扩展」：只保留键名用于写盘时清掉残留值。
      */
     const val LEGACY_KEY_PREDICTIVE_BACK_ENABLED = "predictive_back_enabled_v1"
 
@@ -247,7 +247,7 @@ internal object ModulePreferences {
     /**
      * 桌面手势：桌面下快速上滑再折返下滑，打开「更多」面板。
      *
-     * 沿用旧键 desktop_swipe_panel_v1（4.2 移除功能时未清理该键，旧用户的值原样复用）；
+     * 键名沿用 desktop_swipe_panel_v1（旧安装中该键可能留有值，原样复用）；
      * 默认关闭，只跟模块总开关走。
      */
     const val KEY_DESKTOP_SWIPE_PANEL = "desktop_swipe_panel_v1"
@@ -262,15 +262,15 @@ internal object ModulePreferences {
      */
     val DEFAULT_PREDICTIVE_BACK_MODE = PredictiveBackMode.Disabled
 
-    /** 按时长/三选一动作时代的旧键：只用于写盘时清除残留。 */
+    /** 按时长触发 / 三选一动作的旧键：只用于写盘时清除残留。 */
     const val LEGACY_KEY_PREDICTIVE_BACK_ACTION = "predictive_back_action_v1"
     const val LEGACY_KEY_PREDICTIVE_BACK_HOLD_MS = "predictive_back_hold_ms_v1"
 
     /**
      * 触发用的滑动距离（dp）：边缘内滑后上滑或下拉超过这个距离才执行动作。
      *
-     * 默认 50dp：现在竖向距离只从「拉出来之后」开始算，50dp 就是 50dp，
-     * 体验比过去从手势起点累计时更直接；下限 16dp 保证仍可与抖动区分，
+     * 默认 50dp：竖向距离只从「拉出来之后」开始算，50dp 就是 50dp，
+     * 触发比从手势起点累计更直接；下限 16dp 保证仍可与抖动区分，
      * 上限 200dp 为操作留出余量，避免必须拉满半屏。
      */
     const val KEY_PREDICTIVE_BACK_SWIPE_DISTANCE_DP = "predictive_back_swipe_distance_dp_v1"
@@ -321,7 +321,7 @@ internal object ModulePreferences {
      * [KEY_BLACKLIST_PACKAGES]（暂停模块增强）和 [KEY_ZOOM_EXCLUDED_PACKAGES]（禁用浮窗）
      * 语义都不同，键必须分开。
      *
-     * 沿用旧键名 panel_hidden_packages_v1：UI 改名为「面板过滤」但键不变，老用户名单不丢。
+     * 键名沿用 panel_hidden_packages_v1（界面名称为「面板过滤」）：键名不变，升级用户的名单不丢。
      */
     const val KEY_PANEL_HIDDEN_PACKAGES = "panel_hidden_packages_v1"
 
@@ -356,7 +356,7 @@ internal object ModulePreferences {
     /**
      * 贴边白条：贴边浮标收起时显示为白色胶囊竖条，而不是应用图标。
      *
-     * 只换外观：点开仍走系统原来的展开/打开逻辑（单浮标直接打开，多浮标先展开图标列表）。
+     * 只换外观：点开仍走系统自身的展开/打开逻辑（单个贴边浮标直接打开，多个贴边浮标先展开图标列表）。
      */
     const val KEY_FLOAT_HANDLE_WHITE_BAR = "float_handle_white_bar_v1"
     const val DEFAULT_FLOAT_HANDLE_WHITE_BAR = false
@@ -364,8 +364,8 @@ internal object ModulePreferences {
     /**
      * 贴边白条的透明程度（百分比）：0 完全不透明，100 完全透明。
      *
-     * 与白条开关绑定：白条关掉时不参与任何绘制。默认 50 与引入设置前的观感一致，
-     * 升级后已开着白条的用户看不到变化。
+     * 与白条开关绑定：白条关掉时不参与任何绘制。默认 50：升级前后观感一致，
+     * 已开启白条的用户看不到变化。
      */
     const val KEY_FLOAT_HANDLE_WHITE_BAR_ALPHA = "float_handle_white_bar_alpha_v1"
     const val DEFAULT_FLOAT_HANDLE_WHITE_BAR_ALPHA = 50
@@ -375,7 +375,7 @@ internal object ModulePreferences {
     fun coerceFloatHandleWhiteBarAlpha(value: Int): Int =
         value.coerceIn(MIN_FLOAT_HANDLE_WHITE_BAR_ALPHA, MAX_FLOAT_HANDLE_WHITE_BAR_ALPHA)
 
-    /** 白条的不透明度（0f–1f）：由透明程度换算，钩子直接写进浮标容器的 alpha。 */
+    /** 白条的不透明度（0f–1f）：由透明程度换算，钩子直接写进贴边浮标容器的 alpha。 */
     fun floatHandleWhiteBarOpacity(transparency: Int): Float =
         1f - coerceFloatHandleWhiteBarAlpha(transparency) / 100f
 
@@ -397,13 +397,13 @@ internal object ModulePreferences {
      * 关掉后整组小窗改写全部退出：启动改写、数量裁决、自动收窗、隐藏卡片、
      * 点窗外关闭、快速上滑转迷你、长按静音、解除限制。
      * **不含贴边浮标整组**（贴边挂机 / 贴边白条 / 自动贴边 / 贴边数量）：那一组是
-     * 「收成浮标之后的行为」，只跟模块总开关走，关掉本项不影响它。
+     * 「收成贴边浮标之后的行为」，只跟模块总开关走，关掉本项不影响它。
      * 与其它同类模块同时装时，用它一次性让出这条链路，不必逐项去关。
      */
     const val KEY_ZOOM_INTERACTION_ENABLED = "zoom_interaction_enabled_v1"
 
     /**
-     * 旧键：全局「自由拖拽」开关。**已删除，只在写盘时清掉**，不要重新读取——
+     * 旧键：全局「自由拖拽」开关。**只在写盘时清掉**，不要重新读取——
      * 全局补白名单会随 provider 数放大 binder 载荷，部分机型/应用在 bind 阶段直接崩。
      */
     const val KEY_DRAG_UNLOCK = "drag_unlock_enabled_v1"
@@ -411,7 +411,7 @@ internal object ModulePreferences {
     /** 左右拖动：把小窗的左右边向外拉时变成全屏（系统默认只有下拉底部会变全屏）。 */
     const val KEY_EDGE_DRAG_FULLSCREEN = "edge_drag_fullscreen_v1"
 
-    /** 内容拖拽：给这些应用补通用拖拽白名单（名单为空即关闭，不再默认全局生效）。 */
+    /** 内容拖拽：给这些应用补通用拖拽白名单（名单为空即关闭，不默认全局生效）。 */
     const val KEY_DRAG_UNLOCK_PACKAGES = "drag_unlock_packages_v1"
 
     const val KEY_RADIAL_KEEP_OPEN = "radial_keep_open"
@@ -452,7 +452,7 @@ internal object ModulePreferences {
      * 「启用气泡」与「接管横幅」合并为一项后的一次性迁移标记。
      *
      * 合并前两个开关是「与」关系（总闸 × 接管横幅）；合并后只留接管横幅当总闸。
-     * 未迁移时读到的值按旧口径「与」一次，迁移后再只看接管横幅——否则原本关着气泡的
+     * 未迁移时读到的值按旧口径「与」一次，迁移后再只看接管横幅——否则旧数据里气泡开关为关的
      * 用户升级后会被「接管横幅默认开」带成自动开启。
      */
     const val KEY_BUBBLE_SWITCH_MERGED = "bubble_switch_merged_v1"
@@ -463,8 +463,8 @@ internal object ModulePreferences {
     const val KEY_BUBBLE_BADGE_PERCENT = "bubble_badge_percent_v1"
     const val KEY_BUBBLE_TIMEOUT_SECONDS = "bubble_timeout_seconds_v1"
     /**
-     * 到点变暗留置。v2 把默认改成 false：到点默认「贴边收起」而不是原地变暗。
-     * 旧的 v1 值不再读取，首次保存时清掉，避免升级用户继续停在变暗状态。
+     * 到点变暗留置：默认 false，到点默认「贴边收起」而不是原地变暗。
+     * 旧的 v1 值不读取，首次保存时清掉，避免升级用户继续停在变暗状态。
      */
     const val KEY_BUBBLE_DIM_ON_TIMEOUT = "bubble_dim_on_timeout_v2"
     const val LEGACY_KEY_BUBBLE_DIM_ON_TIMEOUT = "bubble_dim_on_timeout_v1"
@@ -484,13 +484,13 @@ internal object ModulePreferences {
     const val KEY_BUBBLE_NOTICE_ONLY = "bubble_notice_only_v1"
     const val KEY_BUBBLE_MOTION_CONTINUOUS = "bubble_motion_continuous_v1"
 
-    /** 状态栏滚动开关：独立于气泡通知与即时建议，可以只滚不出气泡。 */
+    /** 滚动通知开关：独立于气泡通知与场景提示，可以只滚不出气泡。 */
     const val KEY_STATUS_SCROLL_ENABLED = "status_scroll_enabled_v1"
     const val KEY_STATUS_SCROLL_ROUNDS = "status_scroll_rounds_v1"
     /** 滚动速度（像素/秒）：恒定速度，不随文本长度变化。 */
     const val KEY_STATUS_SCROLL_SPEED = "status_scroll_speed_px_v1"
     /**
-     * 滚动通知的过滤列表：表内应用的通知不进状态栏滚动。
+     * 滚动通知的过滤列表：表内应用的通知不进滚动通知。
      *
      * 键与气泡白名单同一套，读写复用 [decodeBubbleKeys] / [encodeBubbleKeys]：
      * 主应用是 `包名`，分身是 `包名#userId`——分身与主应用同包名，只能靠这一位区分。
@@ -522,7 +522,7 @@ internal object ModulePreferences {
      */
     const val KEY_TAKEOVER_FULLSCREEN = "takeover_fullscreen_v1"
 
-    // ---- 即时建议 ----------------------------------------------------------
+    // ---- 场景提示 ----------------------------------------------------------
     const val KEY_SUGGESTIONS_ENABLED = "suggestions_enabled_v1"
     const val KEY_SUGGESTION_FLASHLIGHT = "suggestion_flashlight_v1"
     const val KEY_SUGGESTION_MUSIC = "suggestion_music_v1"
@@ -553,7 +553,7 @@ internal object ModulePreferences {
      */
     const val KEY_CLONE_DEEP_LINK = "free_bubble_clone_deep_link"
 
-    /** system_server → SystemUI：剪贴板分类结果（即时建议）。 */
+    /** system_server → SystemUI：剪贴板分类结果（场景提示）。 */
     const val ACTION_CLIPBOARD_SUGGESTION =
         "io.github.hoerire.free.action.CLIPBOARD_SUGGESTION"
     const val EXTRA_CLIP_KINDS = "clip_kinds"
@@ -561,7 +561,7 @@ internal object ModulePreferences {
     const val EXTRA_CLIP_DISPLAYS = "clip_displays"
     const val EXTRA_CLIP_APPS = "clip_apps"
 
-    /** 媒体存储进程 → SystemUI：私有目录文件保存完成（即时建议 - 文件保存）。 */
+    /** 媒体存储进程 → SystemUI：私有目录文件保存完成（场景提示 - 文件保存）。 */
     const val ACTION_FILE_SAVE_SUGGESTION =
         "io.github.hoerire.free.action.FILE_SAVE_SUGGESTION"
     const val EXTRA_FILE_SAVE_PATH = "file_save_path"
@@ -622,7 +622,7 @@ internal object ModulePreferences {
     const val MIN_STATUS_SCROLL_SPEED = 100
     const val MAX_STATUS_SCROLL_SPEED = 500
 
-    /** 短消息停留时长区间（秒）：默认沿用一直以来的 5 秒。 */
+    /** 短消息停留时长区间（秒）：默认 5 秒，升级前后观感不变。 */
     const val DEFAULT_STATUS_TICKER_DWELL_SECONDS = 5
     const val MIN_STATUS_TICKER_DWELL_SECONDS = 1
     const val MAX_STATUS_TICKER_DWELL_SECONDS = 15
@@ -696,7 +696,7 @@ internal object ModulePreferences {
     const val MIN_RADIAL_ICON_SIZE_DP = 32
     const val MAX_RADIAL_ICON_SIZE_DP = 56
 
-    /** 菜单展开/收回时长：默认与引入设置之前的固定值一致，升级后观感不变。 */
+    /** 菜单展开/收回时长：默认值保证升级前后观感不变。 */
     const val DEFAULT_RADIAL_EXPAND_DURATION_MS = 380
     const val DEFAULT_RADIAL_RETRACT_DURATION_MS = 500
     const val MIN_RADIAL_DURATION_MS = 100
@@ -721,7 +721,7 @@ internal object ModulePreferences {
     const val MAX_BACKDROP_LEVEL = 100
     /** 滑条正值满格对应的模糊半径（dp）。 */
     const val MAX_RADIAL_BLUR_DP = 100
-    /** 布尔开关时代开着模糊的机器迁移到的程度：对应上一版固定半径 24dp。 */
+    /** 旧布尔开关为开时迁移到的程度：对应固定半径 24dp。 */
     const val LEGACY_BLUR_LEVEL = 24
 
     const val DEFAULT_ZOOM_MAX_WINDOW_COUNT = 1
@@ -833,7 +833,7 @@ internal object ModulePreferences {
             }
             .joinToString("\n")
 
-    /** 黑名单包名：换行分隔，逐条校验，最多 200 条。 */
+    /** 排除列表包名：换行分隔，逐条校验，最多 200 条。 */
     fun decodePackages(raw: String?): List<String> =
         raw.orEmpty()
             .lineSequence()

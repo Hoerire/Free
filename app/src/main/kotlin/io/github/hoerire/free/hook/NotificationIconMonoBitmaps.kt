@@ -27,7 +27,7 @@ internal class NotificationIconMonoBitmaps {
      * 把一张 Drawable（完整应用图标 / 自适应前景层）渲染成 canvas×canvas 像素。
      *
      * 先用克隆件清掉 tint / colorFilter 绘制，保证拿到的是原始图案；克隆件画不出可见像素时
-     * 改为直接绘制原图（绘制期间临时改 bounds）。
+     * 直接绘制原图（绘制期间临时改 bounds）。
      */
     fun renderAppIconDrawablePixels(
         context: Context,

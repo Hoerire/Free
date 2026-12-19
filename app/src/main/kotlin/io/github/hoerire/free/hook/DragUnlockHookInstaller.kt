@@ -14,7 +14,7 @@ import io.github.hoerire.free.runtime.OemReflection
  *
  * 由「系统相关 → 内容拖拽」的应用名单控制（**默认关闭**）：仅名单内的包被改写，
  * 其余应用保持原厂规则。全局补充白名单会随 provider 数放大 binder 载荷，部分机型/应用
- * 在 bind 阶段直接崩溃，因此改为按应用生效。
+ * 在 bind 阶段直接崩溃，因此按应用生效。
  *
  * 反编译结论（oplus-services.jar / oplus-framework.jar）：
  *   应用进程 bind 时 OplusViewDragSystemServer#preBindApplication 向
@@ -77,7 +77,7 @@ internal class DragUnlockHookInstaller(
             ModuleLog.warn("DRAG_UNLOCK_NO_METHOD")
         } else {
             // hook 注入成功：纳入安装汇总（诊断模式开启时亦逐条记录），
-            // 不再直接写 LSPosed 日志。
+            // 不直接写 LSPosed 日志。
             ModuleLog.install("DRAG_UNLOCK_INSTALLED_" + installed)
         }
     }

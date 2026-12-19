@@ -42,7 +42,7 @@ internal class NotificationIconMonoRenderer(
      * @param source 通知自带的原始图标（状态栏 / 滚动通知为原 smallIcon drawable，息屏显示为
      *   系统解析出的通知图标）；仅系统 / Shell / 框架通知会用到。
      * @param pkg 应用包名。
-     * @param color 目标颜色（状态栏 tint / 滚动条前景色 / 息屏显示前景色）。
+     * @param color 目标颜色（状态栏 tint / 滚动通知前景色 / 息屏显示前景色）。
      * @param canvas 最终位图边长（各表面自己的图标槽栅格尺寸）。
      * @param targetHeight 最终位图里图形包围盒的目标高度；0 表示按
      *   [MonoIconGeometry.HEIGHT_FILL] 自适应（滚动通知 / 息屏显示保持原尺寸比例，

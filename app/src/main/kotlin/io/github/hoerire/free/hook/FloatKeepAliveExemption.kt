@@ -26,7 +26,7 @@ internal class FloatKeepAliveExemption(private val state: FloatKeepAliveState) {
             Thread(runnable, "free-idle-exempt").apply { isDaemon = true }
         }
 
-    /** 包名 -> userId，只记本模块加过的。 */
+    /** 包名 -> userId，只记模块侧加过的。 */
     private val exemptedPackages = ConcurrentHashMap<String, Int>()
 
     private val exemptSweepScheduled = AtomicBoolean(false)
