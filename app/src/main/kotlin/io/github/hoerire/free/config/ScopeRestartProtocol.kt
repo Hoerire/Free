@@ -49,7 +49,7 @@ internal object ScopeRestartProtocol {
      * SystemUI 辅助 Activity 候选（均为 SystemUI 导出、无权限、且在独立子进程中运行）：
      * LSPosed 会在新拉起的子进程里加载当前安装的新版模块，由 SystemUiAuxProcessHook 处理辅助 Intent。
      *
-     * 注意：ColorOS 17 的 SystemUI 清单把 com.android.systemui.tuner.TunerActivity 标为
+     * ColorOS 17 的 SystemUI 清单把 com.android.systemui.tuner.TunerActivity 标为
      * android:enabled="false"，运行时又列在 disabledComponents 里，显式启动会直接失败
      * （日志只有启动调用、没有任何辅助进程日志）。因此优先使用系统默认启用且可解析的组件，
      * `:tuner` 的旧入口仅作为最后的兼容候选。

@@ -30,7 +30,7 @@ import io.github.hoerire.free.config.KnownPackages
  *
  * 依据：侧边栏靠助手类初始化工具 / 快捷方式 / 应用三组代理表，再通过各代理取数据；
  * 助手类、代理角色、入口字段与 Context 持有字段都由 SidebarAutoMap 从 APK dex 结构解析，
- * 不再写死类名或成员名。工具表读取前会把结构解析出的应用级 Context 静态字段指向侧边栏包的
+ * 不写死类名或成员名。工具表读取前会把结构解析出的应用级 Context 静态字段指向侧边栏包的
  * Context，之后的调用与侧边栏进程内完全一致。
  */
 internal class SidebarLocalTools(private val context: Context) {
@@ -68,7 +68,7 @@ internal class SidebarLocalTools(private val context: Context) {
      * 在**本进程**执行工具：解析出侧边栏自己的工具实例，直接调 auto.handle 解析出的方法。
      *
      * 与原生侧边栏一致，handle 里的启动逻辑（Intent / 厂商 API）原样保留，
-     * 本模块不复制任何单工具的映射。
+     * 模块侧不复制任何单工具的映射。
      */
     fun launch(alias: String, beforeLaunch: () -> Boolean): Boolean {
         Log.d(TAG, "SIDEBAR_LOCAL_LAUNCH_ENTER_" + alias)
@@ -537,7 +537,7 @@ internal class SidebarLocalTools(private val context: Context) {
         val label =
             (fieldValue(bean, labelField) as? String)?.takeIf { it.isNotBlank() } ?: alias
         // 分身统一成 App 侧约定：alias=pkg#entryUserId、userId=entryUserId，
-        // 与气泡分身目录产出同一 target，避免重复且不再按 ownerUserId=0 误启动主用户。
+        // 与气泡分身目录产出同一 target，避免重复，且不按 ownerUserId=0 误启动主用户。
         val pinned =
             if (kind == PinnedTarget.Kind.CloneApp) {
                 PinnedTarget.Sidebar(kind, packageName + "#" + entryUserId, entryUserId)
@@ -620,7 +620,7 @@ internal class SidebarLocalTools(private val context: Context) {
         ) {
             return withCode to withCode.classLoader
         }
-        // 兜底：自行打开 APK。父加载器用 boot，避免 OEM 的 kotlin/androidx 被本模块同名类遮蔽。
+        // 兜底：自行打开 APK。父加载器用 boot，避免 OEM 的 kotlin/androidx 被模块侧同名类遮蔽。
         val plain = runCatching {
             context.createPackageContext(SIDEBAR_PACKAGE, 0)
         }.getOrNull() ?: run {

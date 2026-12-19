@@ -28,20 +28,20 @@ import io.github.hoerire.free.runtime.OemReflection
  * 「贴边白条」：把贴边浮标收起来时的图标外观换成一条白色胶囊竖条。
  *
  * **仅改外观，不改交互**。这是与参考实现（rikumi/coloros-mod）最主要的差别：
- * 参考实现将容器宽度永久压至 4dp、隐藏图标列表并跳过展开动画，导致点击浮标无任何响应；
- * 多个浮标时还会退化为「逐个打开最后一个应用」。本模块做法如下：
+ * 参考实现将容器宽度永久压至 4dp、隐藏图标列表并跳过展开动画，导致点击贴边浮标无任何响应；
+ * 多个贴边浮标时还会退化为「逐个打开最后一个应用」。本实现做法如下：
  *
  * - 仅在系统处于**半隐藏态（mode 4）**时将容器换成白条（4dp 宽、距边 8dp）；
  *   出现后先保持不透明 [FADE_DELAY_MS]，再用 [FADE_DURATION_MS] 淡至「透明程度」设置
  *   （[ModuleSettingsSnapshot.floatHandleWhiteBarRestAlpha]，默认 50%，与官方半隐藏态一致）；
  * - 进入展开流程（animateToNewMode(2)）即恢复原生容器宽度、背景与图标列表，
- *   展开动画、findViewHolderByScreenLocation 的命中、单浮标直接打开、多浮标点图标打开
+ *   展开动画、findViewHolderByScreenLocation 的命中、单个贴边浮标直接打开、多个贴边浮标点图标打开
  *   均沿用系统原有逻辑；
  * - 收起动画开始前再套用白条；动画本身仍由系统 spring 执行，不为其设置 setResult(null)。
  *
  * 因此：
- * - 单个浮标：点击白条 = 系统原生「打开这个应用」；
- * - 多个浮标：点击白条 = 系统原生展开图标列表，再点图标打开对应应用；
+ * - 单个贴边浮标：点击白条 = 系统原生「打开这个应用」；
+ * - 多个贴边浮标：点击白条 = 系统原生展开图标列表，再点图标打开对应应用；
  * - 长按拖动沿边缘移动时不做宽度覆盖（交给系统的 free 态动画），松手后重新收成白条。
  *
  * 全部依赖私有实现；系统升级后按 [install] 中的逐项探测重新核对，缺少任一项仅输出诊断码。
@@ -59,18 +59,18 @@ internal class FloatHandleWhiteBarHook(
     private val barWidthPx: Int get() = FloatHandleBarGeometry.barWidthPx(density)
     private val edgePx: Int get() = FloatHandleBarGeometry.edgePx(density)
 
-    /** 已被本功能改过外观的浮标 View。只在主线程（钩子 / post 后的回调）里读写。 */
+    /** 已被本功能改过外观的贴边浮标 View。只在主线程（钩子 / post 后的回调）里读写。 */
     private val styled = WeakHashMap<Any, Boolean>()
 
-    /** 见过的浮标 View：设置从关到开时，已收起的浮标要立刻换外观，不能等下次交互。 */
+    /** 见过的贴边浮标 View：设置从关到开时，已收起的贴边浮标要立刻换外观，不能等下次交互。 */
     private val seen = WeakHashMap<Any, Boolean>()
 
     /**
-     * 浮标 View + 它所在线程的 Handler。
+     * 贴边浮标 View + 它所在线程的 Handler。
      *
-     * 浮标视图位于 system_server 的 `android.ui` 线程，而模块回调可能来自主线程/广播线程；
-     * 所有视图操作必须 post 回**其自身的** Handler。线程错误会直接
-     * `CalledFromWrongThreadException` 导致 system_server 崩溃（已实测）。
+     * 贴边浮标视图位于 system_server 的 `android.ui` 线程，而模块回调可能来自主线程/广播线程；
+     * 所有视图操作必须 post 回**其自身的** Handler。日志显示线程错误会直接
+     * `CalledFromWrongThreadException` 导致 system_server 崩溃。
      */
     private val tracked = CopyOnWriteArrayList<TrackedView>()
 
@@ -115,16 +115,16 @@ internal class FloatHandleWhiteBarHook(
         } else {
             ModuleLog.install("FLOAT_WHITE_BAR_INSTALLED_" + installed + "_w" + barWidthPx + "_e" + edgePx)
         }
-        // 设置热切换：关掉时把已经改过的浮标恢复原生外观，打开时把已经收起的浮标立刻换掉。
+        // 设置热切换：关掉时把已经改过的贴边浮标恢复原生外观，打开时把已经收起的贴边浮标立刻换掉。
         // 监听回调可能来自广播线程，视图操作必须回主线程。
         runCatching {
             configuration.observe { snapshot ->
                 val active = ColorOsPlatform.isColorOs17OrNewer && snapshot.floatHandleWhiteBarActive
-                // 不能统一 post 到主线程：每个浮标视图都要回到自己的 android.ui 线程。
+                // 不能统一 post 到主线程：每个贴边浮标视图都要回到自己的 android.ui 线程。
                 for (entry in tracked) {
                     val view = entry.ref.get()
                     if (view == null) {
-                        // 视图已回收：顺手移除，tracked 不累积死引用。
+                        // 视图已回收：一并移除，tracked 不累积死引用。
                         tracked.remove(entry)
                         continue
                     }
@@ -469,7 +469,7 @@ internal class FloatHandleWhiteBarHook(
 
     /**
      * 恢复原生外观：容器宽度、背景色、图标可见性，以及半隐藏态的原生位置/透明度。
-     * 未修改过的 View 直接跳过，保证设置持续关闭时模块不修改浮标。
+     * 未修改过的 View 直接跳过，保证设置持续关闭时模块不修改贴边浮标。
      */
     private fun restore(view: Any, mode: Int, clear: Boolean) {
         cancelFade(view)
@@ -527,7 +527,7 @@ internal class FloatHandleWhiteBarHook(
      */
     private fun scheduleFade(view: Any) {
         cancelFade(view)
-        // 必须使用视图自身的 Handler：浮标视图位于 android.ui 线程，主线程访问会导致 system_server 崩溃。
+        // 必须使用视图自身的 Handler：贴边浮标视图位于 android.ui 线程，主线程访问会导致 system_server 崩溃。
         val uiHandler = (view as? View)?.handler ?: return
         val runnable = Runnable {
             // 该段代码在 system_server 的 android.ui 线程上直接运行，任何异常都会终止 system_server；
@@ -590,7 +590,7 @@ internal class FloatHandleWhiteBarHook(
         return drawable
     }
 
-    /** 只在视图自己的 UI 线程（钩子回调）里调用，顺便记下它的 Handler。 */
+    /** 只在视图自己的 UI 线程（钩子回调）里调用，同时记下它的 Handler。 */
     private fun remember(view: Any) {
         if (seen[view] == true) return
         val uiHandler = (view as? View)?.handler ?: return
@@ -630,7 +630,7 @@ internal class FloatHandleWhiteBarHook(
         OemReflection.readField(view, "mInLongPressDragging") == true ||
             OemReflection.readField(view, "mInGlobalDragMoving") == true
 
-    /** 一个浮标视图 + 它所在线程的 Handler；跨线程回调只通过这个 Handler 投递。 */
+    /** 一个贴边浮标视图 + 它所在线程的 Handler；跨线程回调只通过这个 Handler 投递。 */
     private class TrackedView(val ref: WeakReference<Any>, val handler: Handler)
 
     /** 一次待执行的变淡任务，绑定到视图线程。 */

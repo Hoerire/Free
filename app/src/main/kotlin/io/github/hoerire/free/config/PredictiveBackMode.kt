@@ -11,7 +11,7 @@ package io.github.hoerire.free.config
  *
  * 单向方案只对选中的方向动作，另一个方向不注入取消，按系统原本的返回手势走。
  *
- * 历史值 1（下滑切窗）与 2（下滑更多）已删除且不得复用；新的单向方案用 5～8，
+ * 取值 1（下滑切窗）与 2（下滑更多）已删除且不得复用；新的单向方案用 5～8，
  * 旧安装里遗留的 1 / 2 仍按 [fromStoredValue] 回落到 0，不会被解读成新动作。
  */
 internal enum class PredictiveBackMode(val storedValue: Int) {

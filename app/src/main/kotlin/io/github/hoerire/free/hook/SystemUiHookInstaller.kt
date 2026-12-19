@@ -30,7 +30,7 @@ internal class SystemUiHookInstaller(
         }
         // 不在 onNotificationClicked / onStartFloatWindow 上接管通知点击。
         //
-        // 这两个入口在 ColorOS 17 上回调不稳定：改写后一旦浮窗通道返回空值，原始点击即被丢弃，
+        // 这两个入口在 ColorOS 17 上回调不稳定：改写后一旦小窗通道返回空值，原始点击即被丢弃，
         // 常驻通知与自动分组通知会表现为点击无响应。
         // 窗口形态改由 NotifBundleHook 组装启动参数，通知中心与通知横幅各自只受自己的开关约束。
         try {
@@ -41,7 +41,7 @@ internal class SystemUiHookInstaller(
             val onCreateMethod = applicationTarget.onCreate
             // 隐藏图标：必须早于 SystemUIApplication.onCreate 安装。
             // ColorOS 的下拉进度对象（OplusPanelAnimationExImpl$PanelExpandedFraction 等）
-            // 在启动阶段构造；安装过晚会收不到通知中心的下拉比例（r28 控制中心正常、通知中心不恢复）。
+            // 在启动阶段构造；安装过晚会收不到通知中心的下拉比例（日志显示：控制中心正常、通知中心不恢复）。
             runCatching {
                 val hider = StatusIconHider(module, configuration)
                 hider.install(classLoader)
@@ -130,7 +130,7 @@ internal class SystemUiHookInstaller(
                             }.onFailure {
                                 ModuleLog.warn("SYSTEMUI_MONO_ICON_INSTALL_FAILED", it)
                             }
-                            // 隐藏解锁：锁屏页面顶部的锁标识，上锁/解锁两种状态都不显示。
+                            // 锁定标识：锁屏页面顶部的锁标识，上锁/解锁两种状态都不显示。
                             runCatching {
                                 LockIconHider(module, configuration).install(classLoader)
                             }.onFailure {

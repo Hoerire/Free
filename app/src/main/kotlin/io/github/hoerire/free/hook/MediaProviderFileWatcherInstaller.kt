@@ -27,7 +27,7 @@ import io.github.hoerire.free.runtime.ProcessConfiguration
  * SystemUI 没有 Android/data 的读取权限；com.android.providers.media.module
  * 进程属于 ext_data_rw 组，可读取各 App 的私有下载目录。此处作为文件保存监听的
  * 唯一来源，覆盖各用户公共保存目录与私有下载目录；捕获保存完成后通过广播将路径
- * 交给 SystemUI，后者仅负责接收并渲染即时建议气泡。
+ * 交给 SystemUI，后者仅负责接收并渲染场景提示气泡。
  *
  * 需要在 LSPosed 中额外给本模块勾选「媒体存储」作用域才会注入。
  */
@@ -213,7 +213,7 @@ internal class MediaProviderFileWatcherInstaller(
     /**
      * 设置接收器注册失败后的重试：与 system_server 那边同节奏（60 × 500ms）。
      *
-     * 此前仅注册一次：进程早期 `registerReceiver` 抛异常后不再重试，
+     * 只注册一次不够：进程早期 `registerReceiver` 抛异常后若不重试，
      * 文件保存建议开关会停留在进程启动时的值，直至进程重启。
      * 注册成功后立即停止；若本进程已由别处（如侧边栏作用域）注册，
      * [SettingsPushRegistrar.isRegistered] 为真，此处不执行任何操作。
@@ -264,7 +264,7 @@ internal class MediaProviderFileWatcherInstaller(
      *   MyFiles 这类新落点均可覆盖）；
      * - 所有用户的 Android/data 下常见下载目录（动态扫描，不硬编码 App 包名）。
      *
-     * SystemUI 不再自行监听文件。
+     * SystemUI 不自行监听文件。
      */
     private fun watchRoots(context: Context): List<Pair<String, Int>> {
         val roots = LinkedHashMap<String, Int>()

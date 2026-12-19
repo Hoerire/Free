@@ -16,12 +16,12 @@ import io.github.hoerire.free.runtime.ProcessConfiguration
 /**
  * 设置快照的跨进程推送接收器：每个作用域进程只装一份。
  *
- * 三个原先各自实现、各自出现问题的点，统一收于此类：
- * - **注册时机**：接收器改用 applicationContext，并由 [ScopeRestartInstaller] 在
+ * 集中实现的三点：
+ * - **注册时机**：接收器使用 applicationContext，并由 [ScopeRestartInstaller] 在
  *   `Instrumentation.callApplicationOnCreate` 中调用，保证进程早期即可安装——
  *   侧边栏的 `:edgepanel` 等既走不到 install()、也不 bind 服务的子进程因此也能收到推送。
  * - **置位顺序**：仅在注册成功时置位；注册抛异常的进程仍保留下次机会，不会一次性锁死。
- * - **发送方校验**：此前所有接收器均为 EXPORTED 且不校验发送方，任意应用发送一条携带
+ * - **发送方校验**：接收器若为 EXPORTED 且不校验发送方，任意应用发送一条携带
  *   `settings_map` 的广播即可改写这些进程的内存配置。注册时要求发送方持有模块签名级
  *   权限 [PUSH_PERMISSION]，由系统在投递前校验，不依赖 `sentFromUid`；若模块未持有
  *   该权限则退回无权限注册，仍由 [isTrustedSender] 按模块 UID 校验，读不到 UID 时
@@ -135,7 +135,7 @@ internal object SettingsPushRegistrar {
     /**
      * 权限层之外的第二道校验：只拒绝**明确来自其它应用**的推送。
      *
-     * 实测在 SystemUI / 媒体存储 / 侧边栏等进程中，`sentFromUid` 与 UID→包名解析
+     * 日志显示在 SystemUI / 媒体存储 / 侧边栏等进程中，`sentFromUid` 与 UID→包名解析
      * 经常不可用（返回 -1 或空）；严格校验会连同模块应用自身的推送一并拒绝，
      * 表现为「所有开关不再实时」。因此判定口径为：能确认身份且非模块应用才拒绝，
      * 读不到身份一律放行——功能正确性优先于该层纵深防御。

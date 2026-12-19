@@ -14,7 +14,7 @@ import io.github.hoerire.free.settings.ModuleRuntime
  * 应用进程没有 libxposed API 类，直接加载本类会 NoClassDefFoundError。
  *
  * system_server 里优先交给 [ToolLaunchDispatcher]（补冷启动契约、盖自启动 token、失败回退）；
- * 启动器尚未就绪或明确不接管（例如侧边栏自己的设置页）时，退回旧的 packageContext.startActivity，
+ * 启动器尚未就绪或明确不接管（例如侧边栏自己的设置页）时，直接退回 packageContext.startActivity，
  * 保证不破坏既有工具。
  */
 internal object SidebarAppPlatformHook {

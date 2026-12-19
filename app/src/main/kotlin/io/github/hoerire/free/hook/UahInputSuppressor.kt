@@ -22,7 +22,7 @@ internal class UahInputSuppressor(
     private val configuration: ProcessConfiguration,
     private val environment: ModuleEnvironmentState,
 ) {
-    // 与协调器、SystemUI 抢流监视器共用同一套角区手势闸门（环境 + 黑名单 + 键盘暂停）。
+    // 与协调器、SystemUI 抢流监视器共用同一套角区手势闸门（环境 + 排除列表 + 键盘暂停）。
     private val gate = CornerGestureGate(configuration, environment)
     @Volatile private var suppressing = false
     private val completion = InputEventCompletionGuard { error ->

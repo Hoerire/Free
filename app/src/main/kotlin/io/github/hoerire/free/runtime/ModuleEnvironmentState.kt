@@ -215,7 +215,7 @@ internal class ModuleEnvironmentState(
      * 指定包是否在排除列表内（闸门 2）。
      *
      * 判定口径统一为**前台包名**：该应用在前台时，模块的全部增强都不施加。
-     * 「某个应用不被浮窗打开」是另一层语义，见 [isZoomExcluded]。
+     * 「某个应用不以小窗打开」是另一层语义，见 [isZoomExcluded]。
      */
     fun isExcluded(packageName: String?): Boolean =
         settings.snapshot.isBlacklisted(packageName)

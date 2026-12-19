@@ -16,7 +16,7 @@ import io.github.libxposed.api.XposedModule
  *
  * 统一启动器在 Intent 中附带仅本次开机有效的随机 token（[ToolLaunchPolicy.EXTRA_TOKEN]）；
  * 此处仅对携带正确 token 的 Intent 返回放行，不清空全局策略，也不影响其它应用的启动。
- * 屏幕翻译另保留旧的按 action 放行（SystemUI 的 TranslationRelay 会重建 Intent）。
+ * 屏幕翻译另按 action 放行（SystemUI 的 TranslationRelay 会重建 Intent）。
  */
 internal class ToolStartupGateHook(
     private val module: XposedModule,

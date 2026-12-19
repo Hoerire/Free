@@ -34,7 +34,7 @@ internal class HandleSwipeUpHookInstaller(
     /** 只在第一次真正改写时留一条记录，避免每次滑动都刷日志。 */
     private val remappedOnce = AtomicBoolean(false)
 
-    /** 本次手势是否由本模块改写而来；只有改写过的 4 才能放宽下一道门槛。 */
+    /** 本次手势是否由模块侧改写而来；只有改写过的 4 才能放宽下一道门槛。 */
     private val relaxedGate = ThreadLocal<Boolean>()
 
 

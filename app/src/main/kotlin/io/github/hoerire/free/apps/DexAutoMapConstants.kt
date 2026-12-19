@@ -3,7 +3,7 @@ package io.github.hoerire.free.apps
 /**
  * 「更多」面板（[PanelAutoMap]）与侧边栏（[SidebarAutoMap]）的 APK/dex 结构解析共用常量表。
  *
- * 两边解析的是同一套 dex 格式与侧边栏 EntryBean Parcel 结构，之前各自复制了一份；
+ * 两边解析的是同一套 dex 格式与侧边栏 EntryBean Parcel 结构，分别复制则调整时需改多处；
  * 统一收口到这里，调整上限、描述符或字段语义时只需改一处（纯 JVM，可在单测中校验）。
  */
 internal object DexAutoMapConstants {

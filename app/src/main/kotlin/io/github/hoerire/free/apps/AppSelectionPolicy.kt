@@ -3,7 +3,7 @@ package io.github.hoerire.free.apps
 /**
  * 菜单与面板的取项规则。
  *
- * 两条链路共用一个「身份」函数：扇形菜单按用户排好的钉住顺序去重后截断；
+ * 两条链路共用一个「身份」函数：底角手势菜单按用户排好的钉住顺序去重后截断；
  * 面板先排最近使用、再接全量列表，最后剔除被排除的条目。
  */
 internal object AppSelectionPolicy {

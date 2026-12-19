@@ -21,7 +21,7 @@ internal enum class OutsideTapCloseMode(val storedValue: Int) {
     ;
 
     companion object {
-        /** 取值不再线性扫描：存储值唯一，映射延迟建一次。 */
+        /** 取值不线性扫描：存储值唯一，映射延迟建一次。 */
         private val byStoredValue by lazy { OutsideTapCloseMode.entries.associateBy { it.storedValue } }
 
         fun fromStoredValue(value: Int): OutsideTapCloseMode = byStoredValue[value] ?: Disabled

@@ -295,7 +295,7 @@ internal class CornerInputPilferMonitor(private val configuration: ProcessConfig
         /** DOWN 被跳过的诊断日志限频。 */
         const val SKIP_LOG_INTERVAL_MS = 2_000L
 
-        /** 前台包名缓存时长：黑名单判定只在 DOWN 时读取一次，不需要每帧过 binder。 */
+        /** 前台包名缓存时长：排除列表判定只在 DOWN 时读取一次，不需要每帧过 binder。 */
         const val FOREGROUND_CACHE_MS = 300L
 
         /** 环境监视器启动失败后的重试间隔：随 DOWN 触发，限频避免持续失败时每次按下都投递。 */

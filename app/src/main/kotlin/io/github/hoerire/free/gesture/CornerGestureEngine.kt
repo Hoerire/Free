@@ -59,7 +59,7 @@ internal object AdaptiveCornerGestureConfig {
     }
 }
 
-/** 单指角落手势的状态机。刻意不持有 MotionEvent，方便在不同进程入口复用并做单测。 */
+/** 单指底角手势的状态机。刻意不持有 MotionEvent，方便在不同进程入口复用并做单测。 */
 internal class CornerGestureEngine {
     var phase = GesturePhase.Idle
         private set

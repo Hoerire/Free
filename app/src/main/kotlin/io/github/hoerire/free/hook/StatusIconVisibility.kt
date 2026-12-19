@@ -23,10 +23,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * （收起/展开的判定在 [StatusIconHider.drawReveal]，此处仅查询结果。）
  *
  * 不在视图上设 GONE 的原因：ColorOS 17 的无缝镜像复用原视图的 display list；
- * 原视图 GONE 不影响镜像层，因此改为绘制时不画。
+ * 原视图 GONE 不影响镜像层，因此选择在绘制时不画。
  *
  * 状态翻转时标脏的原因：alpha=0 这一层被录进**父容器 display list**。
- * 下拉时虽已不接管，但面板会继续复用该旧录制，表现为「下拉也不显示」（r39 实测）。
+ * 下拉时虽已不接管，但面板会继续复用该旧录制，日志显示表现为「下拉也不显示」。
  * 因此仅在收起 ↔ 展开的瞬间执行一次 invalidate，使缓存按当前状态重录。
  *
  * 参考 ColorOS-Enhance（MIT, Copyright (c) 2026 Howard）的
@@ -232,12 +232,12 @@ internal class StatusIconVisibility(
     /**
      * 隐藏图标留下的空档补偿。
      *
-     * StatusIconContainer 采用固定槽位布局，图标 GONE 后其它图标不会自动回填（实测收起后
+     * StatusIconContainer 采用固定槽位布局，图标 GONE 后其它图标不会自动回填（收起后
      * 网速与电池之间仍留有信号空档）。此处按「被隐藏单元格的宽度」将右侧图标右移补位，
      * 视觉上合上空档；展开时 gate=false，此处直接返回 0，不参与绘制。
      */
     private fun offsetFor(parent: ViewGroup, child: View): Float {
-        // 新补位走容器 onLayout 的真实 translationX（镜像能吃到），这里不再重复平移。
+        // 新补位走容器 onLayout 的真实 translationX（镜像能吃到），这里不重复平移。
         if (state.layoutShiftActive()) return 0f
         if (!state.isHidingAnything() || !isCompactParent(parent)) return 0f
         val time = parent.drawingTime

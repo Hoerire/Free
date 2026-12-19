@@ -41,7 +41,7 @@ internal data class ModuleSettingsSnapshot(
     val notificationIconStyle: StatusTickerIconMode = ModulePreferences.DEFAULT_NOTIFICATION_ICON_STYLE,
     /** 息屏显示（AOD）通知图标：跟随系统 / 单色图标（与状态栏的「通知图标」互不影响）。 */
     val aodIconStyle: StatusTickerIconMode = ModulePreferences.DEFAULT_AOD_ICON_STYLE,
-    /** 隐藏解锁：锁屏顶部的锁标识（上锁 / 解锁两种状态）都不显示。 */
+    /** 锁定标识：锁屏顶部的锁标识（上锁 / 解锁两种状态）都不显示。 */
     val hideLockIcon: Boolean = ModulePreferences.DEFAULT_HIDE_LOCK_ICON,
     /** 隐藏状态：锁屏页面下隐藏整条状态栏。 */
     val hideKeyguardStatusBar: Boolean = ModulePreferences.DEFAULT_HIDE_KEYGUARD_STATUSBAR,
@@ -86,7 +86,7 @@ internal data class ModuleSettingsSnapshot(
     /**
      * 按场景排除：这些应用在该场景下保持系统原有启动方式（默认空，即不排除）。
      *
-     * 与 [zoomExcludedPackages] 不同：那份是「任何场景都不许浮窗」，这份只关指定场景，
+     * 与 [zoomExcludedPackages] 不同：那份是「任何场景都不以小窗打开」，这份只关指定场景，
      * 其它场景仍按各自的开关处理。
      */
     val zoomSceneExcluded: Map<ZoomScenario, List<String>> = emptyMap(),
@@ -119,14 +119,14 @@ internal data class ModuleSettingsSnapshot(
     val panelDataSource: PanelDataSource = ModulePreferences.DEFAULT_PANEL_DATA_SOURCE,
     /** 贴边挂机：收成贴边浮标后保持应用继续运行。 */
     val floatKeepAlive: Boolean = ModulePreferences.DEFAULT_FLOAT_KEEP_ALIVE,
-    /** 贴边白条：浮标收起时显示为白色竖条；只换外观，展开与打开仍用系统逻辑。 */
+    /** 贴边白条：贴边浮标收起时显示为白色竖条；只换外观，展开与打开仍用系统逻辑。 */
     val floatHandleWhiteBar: Boolean = ModulePreferences.DEFAULT_FLOAT_HANDLE_WHITE_BAR,
     /** 贴边白条的透明程度（0–100，100 为完全透明）；只与白条开关绑定。 */
     val floatHandleWhiteBarAlpha: Int = ModulePreferences.DEFAULT_FLOAT_HANDLE_WHITE_BAR_ALPHA,
     /**
      * 自动贴边：这些应用回到桌面时自动收成贴边浮标（名单为空即关闭）。
      *
-     * 与 [floatKeepAlive] 分开存：收成浮标由这里决定，收走之后还跑不跑由那份开关决定。
+     * 与 [floatKeepAlive] 分开存：收成贴边浮标由这里决定，收走之后还跑不跑由那份开关决定。
      */
     val autoDockPackages: List<String> = emptyList(),
     /** 菜单呼出后未选择任何条目时保持显示，不自动收起。 */
@@ -139,7 +139,7 @@ internal data class ModuleSettingsSnapshot(
     val zoomInteractionEnabled: Boolean = ModulePreferences.DEFAULT_ZOOM_INTERACTION_ENABLED,
     /**
      * 内容拖拽：给名单里的应用补一份通用拖拽配置，任意页面都能长按拖起文字/图片。
-     * 只影响「能不能拖」，不参与「拖给谁」；名单为空即关闭，不再默认全局生效。
+     * 只影响「能不能拖」，不参与「拖给谁」；名单为空即关闭，不默认全局生效。
      */
     val dragUnlockPackages: List<String> = emptyList(),
     /** 左右拖动：把小窗的左右边向外拉时变成全屏。 */
@@ -152,7 +152,7 @@ internal data class ModuleSettingsSnapshot(
     val radialRadiusPercent: Int = ModulePreferences.DEFAULT_RADIAL_RADIUS_PERCENT,
 
     // ---- 气泡通知 ----------------------------------------------------------
-    /** 旧版的「启用气泡」开关，界面已移除，仅保留字段兼容旧数据（不参与任何判定）。 */
+    /** 「启用气泡」开关仅保留字段兼容旧数据：界面无对应入口，不参与任何判定。 */
     val bubbleEnabled: Boolean = ModulePreferences.DEFAULT_BUBBLE_ENABLED,
     /** 主应用白名单键（包名）。 */
     val bubbleWhitelist: List<String> = emptyList(),
@@ -183,13 +183,13 @@ internal data class ModuleSettingsSnapshot(
     val bubbleMotionContinuous: Boolean = ModulePreferences.DEFAULT_BUBBLE_MOTION_CONTINUOUS,
     /** 隐藏图标：状态栏收起时隐藏的图标键（下拉展开后恢复显示）。 */
     val hiddenStatusIcons: List<String> = emptyList(),
-    /** 状态栏滚动：最新通知在时钟位置滚动显示。独立开关，只受模块总开关约束。 */
+    /** 滚动通知：最新通知在时钟位置滚动显示。独立开关，只受模块总开关约束。 */
     val statusScrollEnabled: Boolean = ModulePreferences.DEFAULT_STATUS_SCROLL_ENABLED,
     val statusScrollRounds: Int = ModulePreferences.DEFAULT_STATUS_SCROLL_ROUNDS,
     /** 滚动速度（像素/秒）。 */
     val statusScrollSpeed: Int = ModulePreferences.DEFAULT_STATUS_SCROLL_SPEED,
     /**
-     * 滚动通知的过滤列表：表内应用的通知不进状态栏滚动，其余应用照常滚。
+     * 滚动通知的过滤列表：表内应用的通知不进滚动通知，其余应用照常滚。
      *
      * 键与气泡白名单同一套（主应用 `包名`、分身 `包名#userId`），与 [statusScrollEnabled]
      * 互相独立：关掉滚动时这份名单原样保留。
@@ -201,7 +201,7 @@ internal data class ModuleSettingsSnapshot(
     val bubbleSkipForeground: Boolean = ModulePreferences.DEFAULT_BUBBLE_SKIP_FOREGROUND,
     val bubbleSkipGame: Boolean = ModulePreferences.DEFAULT_BUBBLE_SKIP_GAME,
     val bubbleSkipLocked: Boolean = ModulePreferences.DEFAULT_BUBBLE_SKIP_LOCKED,
-    /** 即时建议总开关。 */
+    /** 场景提示总开关。 */
     val suggestionsEnabled: Boolean = ModulePreferences.DEFAULT_SUGGESTIONS_ENABLED,
     val suggestionFlashlight: Boolean = ModulePreferences.DEFAULT_SUGGESTION_FLASHLIGHT,
     val suggestionMusic: Boolean = ModulePreferences.DEFAULT_SUGGESTION_MUSIC,
@@ -254,11 +254,11 @@ internal data class ModuleSettingsSnapshot(
         get() = zoomInteractionActive && zoomLaunchClipboard
     val autoCloseWindowEffective: Boolean
         get() = zoomInteractionActive && autoCloseWindow
-    // 隐藏卡片 / 横屏小窗位置都搬进了「灵动小窗」，因此跟着「启用交互」总闸走：
+    // 隐藏卡片 / 小窗位置都属于「灵动小窗」，因此跟着「启用交互」总闸走：
     // 总闸关掉时，灰掉的不只是界面，行为也一起停。
     val hideZoomInRecentsEffective: Boolean get() = zoomInteractionActive && hideZoomInRecents
     // **贴边浮标整组（贴边挂机 / 贴边白条 / 自动贴边 / 贴边数量）不受「启用交互」总闸管理**：
-    // 它管的是窗口收成浮标之后的生命周期与绘制，与「改写小窗行为」互不相干；
+    // 它管的是窗口收成贴边浮标之后的生命周期与绘制，与「改写小窗行为」互不相干；
     // 只跟模块总开关走，关掉「启用交互」时这些开关照旧生效。
     val floatKeepAliveEffective: Boolean get() = enabled && floatKeepAlive
     val floatHandleWhiteBarActive: Boolean
@@ -268,7 +268,7 @@ internal data class ModuleSettingsSnapshot(
     val floatHandleWhiteBarAlphaEffective: Int
         get() = ModulePreferences.coerceFloatHandleWhiteBarAlpha(floatHandleWhiteBarAlpha)
 
-    /** 白条的不透明度（0f–1f）：钩子直接写进浮标容器，只在白条生效时使用。 */
+    /** 白条的不透明度（0f–1f）：钩子直接写进贴边浮标容器，只在白条生效时使用。 */
     val floatHandleWhiteBarRestAlpha: Float
         get() = ModulePreferences.floatHandleWhiteBarOpacity(floatHandleWhiteBarAlphaEffective)
     val autoDockActive: Boolean get() = enabled && autoDockPackages.isNotEmpty()
@@ -290,7 +290,7 @@ internal data class ModuleSettingsSnapshot(
     /**
      * 桌面手势是否生效：只跟模块总开关走。
      *
-     * 旧版的「手势相关」页总闸（predictive_back_enabled_v1）已在 4.2 移除，不再作为门禁；
+     * 旧版的「手势相关」页总闸（predictive_back_enabled_v1）不作为门禁；
      * 也不依赖返回手势模式——桌面手势不是返回手势的方向动作，返回手势选「跟随系统」时仍可用。
      */
     val desktopSwipePanelEffective: Boolean
@@ -347,7 +347,7 @@ internal data class ModuleSettingsSnapshot(
     val aodIconStyleEffective: StatusTickerIconMode
         get() = if (enabled) aodIconStyle else StatusTickerIconMode.FollowSystem
 
-    /** 隐藏解锁属于「系统相关」，只跟模块总开关走。 */
+    /** 锁定标识属于「系统相关」，只跟模块总开关走。 */
     val hideLockIconEffective: Boolean get() = enabled && hideLockIcon
 
     /** 隐藏状态属于「系统相关」，只跟模块总开关走。 */
@@ -373,17 +373,17 @@ internal data class ModuleSettingsSnapshot(
      */
     val bubbleActive: Boolean get() = enabled && bubblePreviewSuppressBanner
 
-    /** 接管全屏：只跟模块总开关走，与气泡通知、即时建议互不连带（气泡仅作为呈现方式）。 */
+    /** 接管全屏：只跟模块总开关走，与气泡通知、场景提示互不连带（气泡仅作为呈现方式）。 */
     val takeoverFullscreenActive: Boolean get() = enabled && takeoverFullscreen
 
-    /** 状态栏滚动：独立开关，不看气泡通知与「应用范围」名单；只跟模块总开关走。 */
+    /** 滚动通知：独立开关，不看气泡通知与「应用范围」名单；只跟模块总开关走。 */
     val statusScrollActive: Boolean get() = enabled && statusScrollEnabled
 
     /**
-     * 即时建议总闸：**只跟模块总开关与自己的开关走**。
+     * 场景提示总闸：**只跟模块总开关与自己的开关走**。
      *
-     * 即时建议与气泡通知是两项独立功能：气泡只是它复用的一种呈现方式。
-     * 以前这里乘了 [bubbleActive]，关掉「气泡通知」会把剪贴板、文件保存、常亮、手电筒
+     * 场景提示与气泡通知是两项独立功能：气泡只是它复用的一种呈现方式。
+     * 总闸若与 [bubbleActive] 相乘，关掉「气泡通知」会把剪贴板、文件保存、常亮、手电筒
      * 这些建议一并停掉，表现为「关气泡把建议也关了」。
      */
     val suggestionsActive: Boolean get() = enabled && suggestionsEnabled
@@ -482,7 +482,7 @@ internal data class ModuleSettingsSnapshot(
             .putBoolean(ModulePreferences.KEY_ZOOM_LAUNCH_CONTROL_CENTER, zoomLaunchControlCenter)
             .putBoolean(ModulePreferences.KEY_ZOOM_LAUNCH_INTER_APP, zoomLaunchInterApp)
             .putBoolean(ModulePreferences.KEY_ZOOM_LAUNCH_CLIPBOARD, zoomLaunchClipboard)
-            // 「登录授权」「应用分享」两个场景已交给官方处理，残留键一并清掉。
+            // 「登录授权」「应用分享」两个场景由官方处理，模块不读取；残留键一并清掉。
             .remove(ModulePreferences.LEGACY_KEY_ZOOM_LAUNCH_INTER_APP_RESULT)
             .remove(ModulePreferences.LEGACY_KEY_ZOOM_LAUNCH_SHARE_RELAY)
             .putBoolean(ModulePreferences.KEY_AUTO_CLOSE_WINDOW, autoCloseWindow)
@@ -519,7 +519,7 @@ internal data class ModuleSettingsSnapshot(
             .remove(ModulePreferences.LEGACY_KEY_PREDICTIVE_BACK_HOLD_MS)
             .remove(ModulePreferences.LEGACY_KEY_PREDICTIVE_BACK_ACTION)
             .remove(ModulePreferences.LEGACY_KEY_PREDICTIVE_BACK_ENABLED)
-            // 旧分项键不再写入，升级后一并清除，避免残留值干扰排查。
+            // 旧分项键不写入，升级后一并清除，避免残留值干扰排查。
             .remove(ModulePreferences.LEGACY_KEY_ZOOM_INTERACTION_ENABLED)
             .putBoolean(ModulePreferences.KEY_RADIAL_INTERACTION_ENABLED, radialInteractionEnabled)
             .putBoolean(ModulePreferences.KEY_ZOOM_INTERACTION_ENABLED, zoomInteractionEnabled)
@@ -528,7 +528,7 @@ internal data class ModuleSettingsSnapshot(
                 ModulePreferences.encodePackages(dragUnlockPackages),
             )
             .putBoolean(ModulePreferences.KEY_EDGE_DRAG_FULLSCREEN, edgeDragFullScreen)
-            // 旧的总开关：不再写，升级后清掉。
+            // 旧的总开关：不写入，升级后清掉。
             .remove(ModulePreferences.KEY_DRAG_UNLOCK)
             .putBoolean(ModulePreferences.KEY_RADIAL_KEEP_OPEN, radialKeepOpen)
             .putBoolean(ModulePreferences.KEY_RADIAL_HIDE_MORE, radialHideMore)
@@ -642,7 +642,7 @@ internal data class ModuleSettingsSnapshot(
                 ModulePreferences.KEY_BACKDROP_LEVEL,
                 ModulePreferences.coerceBackdropLevel(backdropLevel),
             )
-            // 分项时代的两个键不再写入，升级后一并清除。
+            // 旧分项的两个键不写入，升级后一并清除。
             .remove(ModulePreferences.LEGACY_KEY_SHADE_PERCENT)
             .remove(ModulePreferences.LEGACY_KEY_RADIAL_BLUR_ENABLED)
             .putInt(
@@ -697,7 +697,7 @@ internal data class ModuleSettingsSnapshot(
         } else {
             editor.remove(ModulePreferences.KEY_PINNED_TARGETS)
         }
-        // 第二组没有「历史迁移」概念：始终写一份（空列表写空串），读回来仍是空列表。
+        // 第二组无旧数据需要迁移：始终写一份（空列表写空串），读回来仍是空列表。
         editor.putString(
             ModulePreferences.KEY_PINNED_TARGETS_ALTERNATE,
             PinnedTargetCodec.encodeList(alternatePinnedTargets),
@@ -869,7 +869,7 @@ internal data class ModuleSettingsSnapshot(
                     ModulePreferences.coerceBackdropLevel(
                         preferences.getInt(
                             ModulePreferences.KEY_BACKDROP_LEVEL,
-                            // 分项时代：开着模糊的按那一版的固定半径折成正值，
+                            // 旧分项数据：模糊开关为开的按固定半径折成正值，
                             // 否则把遮罩浓度折成负值；两者都没设过即不处理背景。
                             if (
                                 preferences.getBoolean(
@@ -1111,7 +1111,7 @@ internal data class ModuleSettingsSnapshot(
                     ModulePreferences.KEY_BUBBLE_PREVIEW_ENABLED,
                     ModulePreferences.DEFAULT_BUBBLE_PREVIEW_ENABLED,
                 ),
-                // 接管横幅现在就是气泡通知的总闸；未迁移的旧数据按旧口径与一次。
+                // 接管横幅就是气泡通知的总闸；未迁移的旧数据按旧口径与一次。
                 bubblePreviewSuppressBanner =
                     preferences.getBoolean(
                         ModulePreferences.KEY_BUBBLE_PREVIEW_SUPPRESS_BANNER,

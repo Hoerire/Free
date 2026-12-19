@@ -45,7 +45,7 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
      *
      * 拦截工具 handle() 发出的所有 Context 启动调用（Activity / 前台服务 / 普通服务），
      * 将原始 Intent 交给 system_server 的 [ToolLaunchDispatcher] 统一打补丁并代发；
-     * 不再按工具类名或 alias 维护白名单。AppPlatformUtils.m(Intent) 在侧边栏进程内
+     * 不按工具类名或 alias 维护白名单。AppPlatformUtils.m(Intent) 在侧边栏进程内
      * 走 Epona/OplusActivityManager（不经过 ContextImpl），单独挂载同一转发。
      *
      * 只处理包名为侧边栏的 Context、排除自引用和中继自身；无可用 Context 或发送失败时
@@ -309,7 +309,7 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
                 }
             // 状态回调候选只来自 PanelAutoMap 的结构解析（mainPanel.stateCandidates）。
             // 新 ROM 可能对该状态回调改名或改签名；解析不到即跳过此条 hook 并告警，
-            // 不再按旧类名后缀扫描兜底。其余 hook（绑定、更多面板、启动等）照常安装。
+            // 不按类名后缀扫描兜底。其余 hook（绑定、更多面板、启动等）照常安装。
             val stateCandidates = panelMap?.mainPanel?.stateCandidates.orEmpty()
             val stateMethod =
                 if (panelType != null && stateType != null) {
@@ -332,7 +332,7 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
                     val boundService = hookCall.thisObject as? Service
                     rememberContext(boundService)
                     val boundIntent = hookCall.getArg(0) as? Intent
-                    // 首次被本模块 action 绑定时补齐设置通道：install() 时
+                    // 首次被模块侧 action 绑定时补齐设置通道：install() 时
                     // ActivityThread.currentApplication() 常为 null，无法取得 Context。
                     // 必须放在「启用交互」判断之前：侧边栏可能在模块关闭时启动，此后用户
                     // 再启用模块时只能依靠该广播更新快照；否则进程会一直停留在关闭
@@ -343,10 +343,10 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
                         installSettingsSync(boundService)
                     }
                     // 模块停用：侧边栏按原厂逻辑走，完全不接管面板与目录。
-                    // 底角开关不再参与：返回手势（含桌面支持）打开的面板同样要这份原生桥。
+                    // 底角开关不参与：返回手势（含桌面支持）打开的面板同样要这份原生桥。
                     if (!configuration.snapshot.morePanelBridgeActive) return@intercept proceeded
-                    // 仅保留「更多」面板的原生桥。目录读取已改为各进程自行直读侧边栏 APK，
-                    // 不再向侧边栏进程请求数据，也不存在跨进程目录通道。
+                    // 仅保留「更多」面板的原生桥。目录读取由各进程自行直读侧边栏 APK，
+                    // 不向侧边栏进程请求数据，不存在跨进程目录通道。
                     if (boundService != null && boundIntent?.action == ColorOsSidebarTarget.BIND_ACTION) {
                         if (endpoint == null) {
                             val peerUid = ColorOsSidebarTarget.supportedUid(boundService)

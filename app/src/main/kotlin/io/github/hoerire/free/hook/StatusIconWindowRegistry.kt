@@ -101,7 +101,7 @@ internal class StatusIconWindowRegistry(
     /**
      * 绑定图标包装（Compose 信号格 / 非 Compose 的 WiFi 单图标）：它自己是容器的直接
      * 子视图，但内部 dotView 才有 slot。直接挂包装层的 setVisibleState：任意窗口中的
-     * 实例都会在绑定 / 更新时登记，不再依赖扫描是否恰好走到该窗口。
+     * 实例都会在绑定 / 更新时登记，不依赖扫描是否恰好走到该窗口。
      *
      * 名单必须包含 WiFi 的非 Compose 包装（SingleBindableStatusBarIconView /
      * ModernStatusBarWifiView）：它们不继承 StatusBarIconView，hookIconView 覆盖不到；

@@ -80,7 +80,7 @@ internal class FlexibleWindowLimitHook(
             val isSupport =
                 method.name == "isSupportFlexibleWindow" &&
                     method.returnType == Boolean::class.javaPrimitiveType
-            // 注意：getMaxWinNum 为"总可见窗口上限"，系统的超限判定
+            // getMaxWinNum 为"总可见窗口上限"，系统的超限判定
             // shouldChangeToFloatSize = max(0, allVisibleWindowSize - maxNum) 即由其计算。
             // 不得将其改为用户设置值：一个全屏应用 + 一个合规小窗即会立即判定超限。
             // 17 上放行它，改由 installEvictionCeilingRelief 在裁决入口就地抬高参数；
@@ -111,7 +111,7 @@ internal class FlexibleWindowLimitHook(
                             // 系统把全屏任务也计入可见数，会误判超限；该误判在
                             // OutsideTapCloseEvictionHook 的 determineFlexibleTaskToExit 闸门中
                             // 按真实浮动窗口条数拦截；真超限时将驱逐对象换成台账最旧的窗口。
-                            // 模块不再自行关窗：自行关闭脱离系统 transition，做不到同帧。
+                            // 模块不自行关窗：自行关闭脱离系统 transition，做不到同帧。
                             // 迷你窗不占用「小窗数量」额度：上限 = 设置值 + 迷你窗数。
                             // 仅 17 的语义为"浮动窗口上限"，16 为"总可见窗口上限"，
                             // 后者不叠加，避免将全屏任务计入额度。
@@ -396,9 +396,9 @@ internal class FlexibleWindowLimitHook(
     /**
      * 迷你窗数量：它们不占「小窗数量」额度。
      *
-     * 需要「1 个小窗 + 若干迷你窗」共存：迷你窗为收起态，不应挤占正常小窗额度。
+     * 需要「1 个小窗 + 若干迷你窗」共存：迷你窗为收起态，不应挤占普通小窗额度。
      * 因此上限 = 设置值 + 迷你窗数；系统自身的溢出裁决取得即该值，
-     * 纯迷你场景不会触发驱逐，正常小窗数量仍按设置值限制。
+     * 纯迷你场景不会触发驱逐，普通小窗数量仍按设置值限制。
      *
      * **必须实时统计，不可缓存**：迷你窗转回普通小窗的瞬间若仍按"其仍属迷你"
      * 给出上限 设置值+1，系统即判不超限、不收窗，导致新旧两个普通小窗同时存在，

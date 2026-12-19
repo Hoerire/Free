@@ -257,7 +257,7 @@ internal class SettingsHookInstaller(
                         emit("SETTINGS_OPERATION_REDIRECT_FAILED_" + it.javaClass.simpleName)
                         return@intercept hookCall.proceed()
                     }
-                    // 已改道：跳过原 onCreate，不再构建引导页。
+                    // 改道后跳过原 onCreate，不构建引导页。
                     null
                 }
             emit("SETTINGS_HOOK_OPERATION_REDIRECT_OK")
