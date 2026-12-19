@@ -54,6 +54,21 @@ internal data class ZoomLaunchRequest(
 internal enum class ZoomLaunchNoticeScene { HeadsUp, Notice, Unknown }
 
 /**
+ * 通知点击在系统界面的启动组装入口要执行的步骤。
+ *
+ * 三项彼此独立：通知横幅场景下通知中心未展开，不执行收起；分身应用的通知不写入小窗启动参数。
+ * 取值规则见 [ZoomLaunchRules.noticeSteps]。
+ */
+internal data class ZoomLaunchNoticeSteps(
+    /** 条目正以通知横幅显示：启动前移除通知横幅，否则灵动小窗打开后横幅仍留在屏幕上。 */
+    val removeHeadsUp: Boolean,
+    /** 向启动参数写入小窗启动参数；仅主用户的通知为 true。 */
+    val writeZoomParams: Boolean,
+    /** 条目在通知中心内：启动前收起通知中心。 */
+    val collapseShade: Boolean,
+)
+
+/**
  * 补小窗参数时命中的场景标识。
  *
  * [id] 是日志码 ZOOM_INJECTED_ 与 ZOOM_NATIVE_CHANNEL_ 的后缀，取值不可更改。

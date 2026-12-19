@@ -112,6 +112,33 @@ class ZoomLaunchRulesTest {
     }
 
     @Test
+    fun `通知点击的处置步骤只有写入小窗启动参数按通知所属用户区分`() {
+        // 主应用：通知横幅点击移除通知横幅，通知中心点击收起通知中心，两种场景都写入小窗启动参数。
+        val primaryHeadsUp = ZoomLaunchRules.noticeSteps(headsUp = true, notificationUser = 0)
+        assertEquals(
+            ZoomLaunchNoticeSteps(removeHeadsUp = true, writeZoomParams = true, collapseShade = false),
+            primaryHeadsUp,
+        )
+        val primaryNotice = ZoomLaunchRules.noticeSteps(headsUp = false, notificationUser = 0)
+        assertEquals(
+            ZoomLaunchNoticeSteps(removeHeadsUp = false, writeZoomParams = true, collapseShade = true),
+            primaryNotice,
+        )
+
+        // 分身应用：同样移除通知横幅、收起通知中心，只是不写入小窗启动参数。
+        for (cloneUser in listOf(998, 999)) {
+            assertEquals(
+                primaryHeadsUp.copy(writeZoomParams = false),
+                ZoomLaunchRules.noticeSteps(headsUp = true, notificationUser = cloneUser),
+            )
+            assertEquals(
+                primaryNotice.copy(writeZoomParams = false),
+                ZoomLaunchRules.noticeSteps(headsUp = false, notificationUser = cloneUser),
+            )
+        }
+    }
+
+    @Test
     fun `通知横幅只认通知横幅开关与其场景排除列表`() {
         val headsUpOnly = settings(headsUp = true)
 

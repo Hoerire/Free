@@ -87,9 +87,12 @@ internal object ZoomLaunchRules {
             "android",
         )
 
+    /** 主用户的 id；小窗启动参数只对主用户成立。 */
+    private const val PRIMARY_USER_ID = 0
+
     /** 启动是否发往分身用户：目标用户既不是主用户，也不是当前用户。 */
     fun isForOtherUser(launchUser: Int, currentUserId: Int): Boolean =
-        launchUser != 0 && launchUser != currentUserId
+        launchUser != PRIMARY_USER_ID && launchUser != currentUserId
 
     /**
      * 改走系统 zoom 入口代发时使用的用户。
@@ -196,6 +199,25 @@ internal object ZoomLaunchRules {
             host.isThirdPartyApplication(callingPackage) &&
             host.isThirdPartyApplication(target)
     }
+
+    /**
+     * 通知点击在系统界面的启动组装入口要执行的步骤；只有写入小窗启动参数按通知所属用户区分。
+     *
+     * 移除通知横幅与收起通知中心对主应用与分身应用相同，两类通知走同一段处理。分身应用的灵动小窗
+     * 由 system_server 侧的抢占路径按分身用户经系统小窗入口代发（见 [isCloneNoticeClick]），
+     * 那里只收起通知中心；启动组装入口若不同样移除通知横幅，灵动小窗打开后横幅仍留在屏幕上。
+     *
+     * 小窗启动参数只对主用户成立，写进分身启动会让窗口建不出来，分身应用的通知因此不写入参数。
+     *
+     * [headsUp] 为 true 表示条目正以通知横幅显示，此时通知中心未展开，不执行收起。
+     * [notificationUser] 为通知所属用户。
+     */
+    fun noticeSteps(headsUp: Boolean, notificationUser: Int): ZoomLaunchNoticeSteps =
+        ZoomLaunchNoticeSteps(
+            removeHeadsUp = headsUp,
+            writeZoomParams = notificationUser == PRIMARY_USER_ID,
+            collapseShade = !headsUp,
+        )
 
     /**
      * 通知中心、通知横幅的启动是否改为小窗。
