@@ -44,7 +44,11 @@ internal class SidebarLocalTools(private val context: Context) {
         private set
 
     private val environment = SidebarLocalToolEnvironment(context) { lastError = it }
-    private val helpers = SidebarLocalToolHelpers { code, throwable -> warn(code, throwable) }
+    private val helpers =
+        SidebarLocalToolHelpers(
+            warn = { code, throwable -> warn(code, throwable) },
+            logText = { text -> Log.w(TAG, text) },
+        )
     private val catalog = SidebarLocalToolCatalog(
         autoMap = environment::autoMap,
         helpers = helpers,
