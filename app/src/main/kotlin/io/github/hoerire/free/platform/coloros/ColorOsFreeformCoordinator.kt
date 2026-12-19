@@ -1,5 +1,20 @@
 package io.github.hoerire.free.platform.coloros
 
+import io.github.hoerire.free.logic.FreeformDemotionPolicy
+import io.github.hoerire.free.logic.FreeformEntryPolicy
+import io.github.hoerire.free.logic.FreeformFormReject
+import io.github.hoerire.free.logic.FreeformFormSwitchPolicy
+import io.github.hoerire.free.logic.FreeformFormTarget
+import io.github.hoerire.free.logic.FreeformOrdinaryWindow
+import io.github.hoerire.free.logic.FreeformOverlayGeometry
+import io.github.hoerire.free.logic.FreeformPanelBlock
+import io.github.hoerire.free.logic.FreeformPanelGate
+import io.github.hoerire.free.logic.FreeformPilferGate
+import io.github.hoerire.free.logic.FreeformPilferVerdict
+import io.github.hoerire.free.logic.FreeformSettingsPlanPolicy
+import io.github.hoerire.free.logic.FreeformSenderGate
+import io.github.hoerire.free.logic.FreeformTaskForm
+import io.github.hoerire.free.logic.FreeformTaskFormPolicy
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
@@ -325,10 +340,14 @@ internal class ColorOsFreeformCoordinator(
     private var sidebarUid = -2
 
     private fun isSidebarSender(uid: Int): Boolean {
-        if (uid < 0) return false
-        if (uid == android.os.Process.SYSTEM_UID || uid == moduleUid()) return true
-        val cached = sidebarUid
-        if (cached != -2) return uid == cached
+        val trusted =
+            FreeformSenderGate.isTrusted(
+                uid = uid,
+                systemUid = android.os.Process.SYSTEM_UID,
+                moduleUid = moduleUid(),
+                cachedTargetUid = sidebarUid,
+            )
+        if (trusted != null) return trusted
         val resolved =
             try {
                 context.packageManager
@@ -533,19 +552,20 @@ internal class ColorOsFreeformCoordinator(
     }
 
     private fun applySettings(settings: ModuleSettingsSnapshot) {
-        val previous = lastSettings
-        val selectionChanged =
-            settings.pinsSaved != previous.pinsSaved ||
-                settings.pinnedTargets != previous.pinnedTargets ||
-                settings.alternatePinnedTargets != previous.alternatePinnedTargets
-        // 面板触发链从关到开也算「重新开始」：目录可能在这期间过期，按恢复处理刷新一次。
-        val panelResumed =
-            settings.morePanelTriggerActive && !previous.morePanelTriggerActive
-        val panelSettingsChanged =
-            settings.panelDataSource != previous.panelDataSource ||
-                settings.panelHiddenPackages != previous.panelHiddenPackages
-        // 数据来源/过滤变化时清掉回退冷却：切到系统原生后应立刻按新来源尝试，不残留旧回退。
-        if (!settings.enabled || panelResumed || panelSettingsChanged) morePanelFallback.reset()
+        // 做哪些联动由 FreeformSettingsPlanPolicy 按新旧设置快照算出；这里只按原顺序执行。
+        val plan =
+            FreeformSettingsPlanPolicy.decide(
+                previous = lastSettings,
+                settings = settings,
+                pointerRegistered = pointerRegistered,
+                colorOs17OrNewer = ColorOsPlatform.isColorOs17OrNewer,
+                catalogMatchesSettings = catalogSnapshot.matches(settings),
+                catalogEmpty =
+                    catalogSnapshot.radialApps.isEmpty() && catalogSnapshot.alternateRadialApps.isEmpty(),
+                hasSidebarPins = hasSidebarPins(settings),
+                hostingPanel = overlay?.isPanelHost() == true,
+            )
+        if (plan.resetPanelFallback) morePanelFallback.reset()
         lastSettings = settings
         // 「更多」面板冷启动要 2.2–2.4s：模块开着就用一条常驻绑定把侧边栏 :ui 进程按住，
         // 让每次打开都走热进程（约 0.85s）。
@@ -566,16 +586,7 @@ internal class ColorOsFreeformCoordinator(
         // 这里不看环境：环境判定本来就分两层（isInCornerZone 与 handlePointerEvent 都会拒），
         // 若按环境决定是否注销，改设置时一旦环境判定暂时为 false，
         // monitor 就被拆掉且再也没人重建，表现是"改完触发范围后菜单完全拉不出来"。
-        val resuming = panelResumed || !pointerRegistered
-        // 桌面返回手势只支持 ColorOS 17+：旧版 / 非 ColorOS 上即使配置里还留着「桌面支持」，
-        // 也不能只因为它注册输入监视器。其余消费者（底角、桌面手势、长按静音）照常。
-        val monitorActive =
-            settings.systemInputMonitorActive &&
-                (ColorOsPlatform.isColorOs17OrNewer ||
-                    settings.cornerInteractionActive ||
-                    settings.desktopSwipePanelEffective ||
-                    settings.longPressMuteEffective)
-        if (monitorActive) {
+        if (plan.monitorActive) {
             registerPointerListener()
         } else {
             unregisterPointerListener()
@@ -583,27 +594,17 @@ internal class ColorOsFreeformCoordinator(
         // 目录同时供菜单与内建「更多」面板使用，跟着「面板是否可能被打开」走，
         // 不再只看底角：关掉底角后返回手势下拉仍要有内容可显示。
         if (settings.morePanelTriggerActive) {
-            if ((resuming || selectionChanged) && hasSidebarPins(settings)) sidebarEntries.refresh()
-            val catalogEmpty =
-                catalogSnapshot.radialApps.isEmpty() && catalogSnapshot.alternateRadialApps.isEmpty()
-            if (resuming || selectionChanged || !catalogSnapshot.matches(settings) || catalogEmpty) {
-                appCatalog.refresh(settings, reloadApps = resuming || selectionChanged || catalogEmpty)
+            if (plan.refreshSidebarEntries) sidebarEntries.refresh()
+            if (plan.refreshCatalog) {
+                appCatalog.refresh(settings, reloadApps = plan.reloadCatalogApps)
             }
         }
         // 底角关闭只该收掉「菜单」：正在承载「更多」面板的窗口属于另一条链路
         // （返回手势），面板自己的状态机还没结束，不能连带拆掉。
-        val hostingPanel = overlay?.isPanelHost() == true
-        when {
-            !settings.enabled -> {
-                sidebar.cancel()
-                resetActiveGestureState()
-                removeOverlay()
-            }
-            !settings.cornerInteractionActive && !hostingPanel -> {
-                sidebar.cancel()
-                resetActiveGestureState()
-                removeOverlay()
-            }
+        if (plan.teardownMenu) {
+            sidebar.cancel()
+            resetActiveGestureState()
+            removeOverlay()
         }
     }
 
@@ -1198,34 +1199,24 @@ internal class ColorOsFreeformCoordinator(
                 // 这 28px 已经足够桌面翻小半页。所以这里只用一个极小的位移阈值抑制手指抖动，
                 // 方向判定照旧：偏上（回桌面/迷你窗）让给系统，其余立刻抢。
                 if (pilferEngine.phase == GesturePhase.Armed) {
-                    val downX = pilferDownX
-                    val downY = pilferDownY
-                    val isLeftSide = downX <= config.displayWidth / 2f
-                    val inward = if (isLeftSide) x - downX else downX - x
-                    val upward = downY - y
-                    val moved = kotlin.math.sqrt(inward * inward + upward * upward)
-                    if (moved < PILFER_MIN_MOVE_PX) return false
-                    // 只让这一帧，不弃权整条手势。
-                    // 从底部角落起手时手指天然先往上走，首帧的 upward 必然偏大；
-                    // 此处不得 cancel 并把 pilferConfig 置空：该流一旦不再被抢，
-                    // 而 UI 引擎逐帧重判，稍后方向转内时菜单仍然激活，
-                    // 结果是菜单弹出但事件留在应用侧，形成穿透。
-                    if (upward > inward * VERTICAL_ABORT_RATIO) return false
-                    // 另一头：几乎纯水平的内向拖动也不是角区手势。
-                    // 视频进度条、横向滑动的列表就在触发范围内，拖动时 upward≈0 而 inward 很大；
-                    // 只挡"过于垂直"不足以排除它们，拖进度条的第一帧（6px）就会被抢流，
-                    // 表现为进度条无法拖动、视频无法快进或后退。
-                    // 同样只让这一帧、不 cancel：手指后续转成斜向时仍会正常抢流。
-                    // 比例必须与 CornerGestureEngine.MIN_UPWARD_RATIO 一致，
-                    // 否则会出现「菜单激活但流没被抢」的穿透。
-                    if (upward < inward * CornerGestureEngine.MIN_UPWARD_RATIO) return false
+                    // 三道比例判据在 FreeformPilferGate：位移过小、偏上、过于水平都只让这一帧，
+                    // 不弃权整条手势。
+                    val verdict =
+                        FreeformPilferGate.evaluate(
+                            downX = pilferDownX,
+                            downY = pilferDownY,
+                            x = x,
+                            y = y,
+                            displayWidthPx = config.displayWidth,
+                        )
+                    if (verdict !is FreeformPilferVerdict.Take) return false
                     // 诊断：抢流这一刻手指已经移动了多远。数值大说明应用在抢流前就收到了足够的位移。
-                    logFirstPilfer(moved)
+                    logFirstPilfer(verdict.movedPx)
                     // 抢流即激活：抢流判定已确认这是角区斜推手势（非上滑方向），
                     // 记下方向与原始落点，等重发 DOWN 到达 UI 引擎时直接进入 Revealing，
                     // 不再等后续 MOVE 攒位移。快速轻扫（抢流后数毫秒内抬手）的 MOVE 流
                     // 太短，等 MOVE 判定来不及，表现为菜单划不出来。
-                    pilferActivateSide = if (isLeftSide) CornerSide.Left else CornerSide.Right
+                    pilferActivateSide = if (verdict.leftSide) CornerSide.Left else CornerSide.Right
                     pilferActivateX = pilferDownX
                     pilferActivateY = pilferDownY
                     return true
@@ -1870,14 +1861,23 @@ internal class ColorOsFreeformCoordinator(
         // 「前台全屏 → 小窗」就地切换：走系统的 switchFocusedTaskToZoom，不启动 Activity、
         // 不建新任务、不出起始窗口，只是同一个窗口改形态。重新拉起要走 ActivityStarter
         // 加 OPEN 转场（转场结束前不可交互，约数百毫秒），差别就在这里。
-        if (switchFocusedFullscreenToZoom(tasks, target.packageName)) {
+        // 适用哪些系统入口由 FreeformEntryPolicy 按任务形态决定，三项依次尝试，
+        // 前一项没有执行成功时才轮到后一项。
+        val form = windowFormOf(tasks, target.packageName)
+        val entries =
+            FreeformEntryPolicy.decide(
+                form = form,
+                focusedFullscreenTask = findFocusedFullscreenTaskOf(tasks, target.packageName) != null,
+                visibleOrdinaryZoomTask = visibleOrdinaryZoomTaskOf(tasks, target.packageName) != null,
+                restorableTaskCount = restorableWindowsOf(tasks, target.packageName).size,
+            )
+        if (entries.switchFocusedToZoom && switchFocusedFullscreenToZoom(tasks, target.packageName)) {
             debug("SYSTEM_SWITCH_TO_ZOOM_" + target.packageName + "_" + (SystemClock.uptimeMillis() - startedAt))
             return
         }
-        val form = windowFormOf(tasks, target.packageName)
         // 目标已经是一个可见的小窗：菜单再点它 → 切成迷你窗
         // （等于在小窗底部横条上快速上滑）。不处理会让这一下「点了没反应」。
-        if (form == WindowForm.VisibleWindow) {
+        if (entries.switchToMini) {
             val zoomTask = visibleOrdinaryZoomTaskOf(tasks, target.packageName)
             if (zoomTask != null && switchTaskToMini(zoomTask)) {
                 debug("SYSTEM_ZOOM_TO_MINI_" + target.packageName)
@@ -1907,7 +1907,7 @@ internal class ColorOsFreeformCoordinator(
         // 系统自己点迷你窗走的是 FlexibleTaskCaptionView.onSingleTapConfirmed →
         //   原厂调用 windowController.switchState(task, 1, "onSingleTapConfirmed")
         // 这里调同一个方法、同一个目标状态，动画与状态机完全一致。
-        if (restorable.isNotEmpty()) {
+        if (entries.restoreToDefault) {
             var restored = 0
             for (task in restorable) {
                 if (switchTaskToDefault(task)) restored++
@@ -2245,11 +2245,7 @@ internal class ColorOsFreeformCoordinator(
             } else {
                 0
             }
-        return if (systemHeight > 0) {
-            systemHeight + (4 * metrics.density).toInt()
-        } else {
-            (BOTTOM_GESTURE_INSET_DP * metrics.density).toInt()
-        }
+        return FreeformOverlayGeometry.bottomGestureInsetPx(systemHeight, metrics.density)
     }
 
     /**
@@ -2265,9 +2261,9 @@ internal class ColorOsFreeformCoordinator(
         val metrics = context.resources.displayMetrics
         val height = metrics.heightPixels.toFloat()
         val inset = bottomGestureInsetPx(metrics).toFloat()
-        val menuTop = height - inset - height * CornerTouchRegionView.HEIGHT_FRACTION
         // 菜单区域：由触摸窗口处理点选与空白关闭，这里不重复。
-        val inMenuRegion = y >= menuTop && y < height - inset
+        val inMenuRegion =
+            FreeformOverlayGeometry.inMenuRegion(y, height, inset, CornerTouchRegionView.HEIGHT_FRACTION)
         if (inMenuRegion) return
         // 其余一律关闭，**包括底部手势区**：
         // 从底部上滑是"离开当前界面"（回桌面 / 进多任务），菜单必须一起收起来。
@@ -2706,36 +2702,18 @@ internal class ColorOsFreeformCoordinator(
 
     private fun windowFormOf(packageName: String): WindowForm = windowFormOf(taskSnapshot(), packageName)
 
-    private fun windowFormOf(tasks: List<Any>?, packageName: String): WindowForm {
-        if (tasks == null) return WindowForm.None
-        val mine = tasks.filter { packageOfTask(it) == packageName }
-        if (mine.isEmpty()) return WindowForm.None
-        // 迷你窗（zoomState 2）和贴边悬挂（8）必须排在可见判定之前：
-        // 迷你窗同样处于可见状态；若不先判定，会按普通可见窗口前置，但不产生形态变化。
-        // 迷你窗/浮标的识别不再按 ROM 分流：ColorOS 15/16 上即便这些状态不存在，
-        // 判定也不会命中（zoomState 取不到 2/8），放开没有任何副作用。
-        if (mine.any { needsRebuild(it) }) {
-            return WindowForm.FlexibleHidden
-        }
-        if (mine.any { isTaskVisible(it) }) return WindowForm.VisibleWindow
-        if (mine.any { isFlexibleScenario(it) }) return WindowForm.FlexibleHidden
-        return WindowForm.BackgroundTask
-    }
+    /** 单个任务的形态判定输入；可见性、浮动场景与 zoom 状态都取自宿主。 */
+    private fun formOf(task: Any): FreeformTaskForm =
+        FreeformTaskForm(
+            visible = isTaskVisible(task),
+            flexibleScenario = isFlexibleScenario(task),
+            zoomState = flexZoomStateOf(task),
+        )
 
-    /**
-     * 识别需要走系统恢复入口的迷你窗、贴边任务或不可见浮动任务。
-     *
-     * 系统的 zoom 状态（FlexibleCaptionView.isMiniZoomState / isMiniOrReadyState 用的同一个字段）：
-     *   2 = 迷你窗（可见的迷你态）
-     *   8 = ready 态（贴边悬挂那个位置）
-     * 这两种状态不能只按普通可见任务前置，否则不会恢复为普通小窗。
-     * 另外不可见的浮动任务（退出中、挂起）也一并在内。
-     */
-    private fun needsRebuild(task: Any): Boolean {
-        val state = flexZoomStateOf(task)
-        if (state == MINI_ZOOM_STATE || state == READY_ZOOM_STATE) return true
-        return !isTaskVisible(task) && isFlexibleScenario(task)
-    }
+    private fun windowFormOf(tasks: List<Any>?, packageName: String): WindowForm =
+        FreeformTaskFormPolicy.windowForm(
+            tasks?.filter { packageOfTask(it) == packageName }?.map(::formOf),
+        )
 
     /** task.getWrapper().getExtImpl().getFlexibleZoomState()；判据与窗口手势共用一份。 */
     private fun flexZoomStateOf(task: Any): Int = ColorOsFlexibleWindowState.zoomStateOf(task)
@@ -2864,14 +2842,16 @@ internal class ColorOsFreeformCoordinator(
      * [requireNoOverlay] 供桌面返回手势与桌面手势使用：桌面路径命中当帧先确认屏幕上没有
      * 菜单/背景层，避免执行到真正开面板时才发现被拦下（桌面手势被拦下时不抢流）。
      */
-    private fun morePanelBlockReason(requireNoOverlay: Boolean): String? {
-        if (!lastSettings.enabled) return "MODULE_OFF"
-        if (requireNoOverlay && overlay != null) return "OVERLAY_PRESENT"
-        // 已有面板会话在走（原生面板还没关干净）：这次不再排队。
-        if (sidebar.isPending || sidebar.isPanelActive()) return "PANEL_BUSY"
-        gestureEnvironmentBlockReason()?.let { return "ENV_" + it }
-        return null
-    }
+    private fun morePanelBlockReason(requireNoOverlay: Boolean): String? =
+        FreeformPanelGate.triggerBlock(
+            moduleEnabled = lastSettings.enabled,
+            requireNoOverlay = requireNoOverlay,
+            overlayPresent = overlay != null,
+            panelBusy = sidebar.isPending || sidebar.isPanelActive(),
+            environmentBlock = {
+                gestureEnvironmentBlockReason()?.let { FreeformPanelBlock.Environment(it) }
+            },
+        )?.reasonCode
 
     /**
      * 返回手势下拉 / 桌面返回手势下拉：打开「更多」面板。
@@ -2887,25 +2867,26 @@ internal class ColorOsFreeformCoordinator(
         y: Float,
         requireNoOverlay: Boolean = false,
     ) {
-        if (!lastSettings.enabled) {
-            debug("SYSTEM_PREDICTIVE_BACK_PANEL_BLOCKED_MODULE_OFF")
-            return
+        val block =
+            FreeformPanelGate.openBlock(
+                moduleEnabled = lastSettings.enabled,
+                requireNoOverlay = requireNoOverlay,
+                overlayPresent = overlay != null,
+                panelBusy = sidebar.isPending || sidebar.isPanelActive(),
+                environmentBlock = {
+                    gestureEnvironmentBlockReason()?.let { FreeformPanelBlock.Environment(it) }
+                },
+            )
+        when (block) {
+            FreeformPanelBlock.ModuleOff -> debug("SYSTEM_PREDICTIVE_BACK_PANEL_BLOCKED_MODULE_OFF")
+            FreeformPanelBlock.OverlayPresent ->
+                debug("SYSTEM_PREDICTIVE_BACK_PANEL_BLOCKED_OVERLAY_PRESENT")
+            FreeformPanelBlock.PanelBusy -> debug("SYSTEM_MORE_PANEL_BUSY")
+            is FreeformPanelBlock.Environment ->
+                debug("SYSTEM_PREDICTIVE_BACK_PANEL_ENV_BLOCKED_" + block.reason)
+            null -> Unit
         }
-        val envReason = gestureEnvironmentBlockReason()
-        if (envReason != null) {
-            debug("SYSTEM_PREDICTIVE_BACK_PANEL_ENV_BLOCKED_" + envReason)
-            return
-        }
-        if (requireNoOverlay && overlay != null) {
-            debug("SYSTEM_PREDICTIVE_BACK_PANEL_BLOCKED_OVERLAY_PRESENT")
-            return
-        }
-        // 已有面板会话在走（原生面板还没关干净）：这次不再排队。
-        // 否则 sidebar.open 会直接拒绝，刚建的背景层就留成一层收不掉的空窗口。
-        if (sidebar.isPending || sidebar.isPanelActive()) {
-            debug("SYSTEM_MORE_PANEL_BUSY")
-            return
-        }
+        if (block != null) return
         debug("SYSTEM_PREDICTIVE_BACK_PANEL_OPEN_L" + sideLeft)
         if (overlay == null) {
             ensurePanelBackdrop(if (sideLeft) CornerSide.Left else CornerSide.Right, x, y)
@@ -2966,97 +2947,95 @@ internal class ColorOsFreeformCoordinator(
      * 返回原因让调用方取消跟踪，不执行动作，也不抢流。
      */
     private fun zoomToggleBlockReason(): String? {
-        if (!lastSettings.enabled) return "MODULE_OFF"
-        // 「启用交互」总闸关闭后不再改写小窗行为，形态切换一并放弃。
-        if (!lastSettings.zoomInteractionActive) return "ZOOM_INTERACTION_OFF"
-        val tasks = tasksOfFocusedDisplay() ?: return "NO_TASKS"
+        FreeformFormSwitchPolicy.switchGateReason(lastSettings.enabled, lastSettings.zoomInteractionActive)
+            ?.let { return it.blockReason }
+        val tasks = tasksOfFocusedDisplay() ?: return FreeformFormReject.NO_TASKS.blockReason
         val focused =
-            tasks.firstOrNull { isTaskFocused(it) && isTaskVisible(it) } ?: return "NO_FOCUSED_TASK"
-        val packageName = packageOfTask(focused) ?: return "NO_PACKAGE"
-        if (packageName in LAUNCHER_PACKAGES) return "LAUNCHER_TARGET"
-        // 分身与主应用包名相同：按焦点任务自己的用户定位，别切到另一份实例。
+            tasks.firstOrNull { isTaskFocused(it) && isTaskVisible(it) }
+                ?: return FreeformFormReject.NO_FOCUSED_TASK.blockReason
+        val service = flexibleWindowService()
+        return FreeformFormSwitchPolicy.blockReason(
+            target = focusedFormTarget(tasks, focused),
+            servicePresent = { service != null },
+            animatingSwitchToZoom = { service != null && isAnimatingSwitchToZoom(service) },
+            zoomSwitchMethodPresent = {
+                service != null &&
+                    OemReflection.findMethodByArity(service.javaClass, "switchFocusedTaskToZoom", 1) != null
+            },
+            fullscreenMethodPresent = {
+                service != null &&
+                    OemReflection.findMethodByArity(service.javaClass, "moveFocusedTaskToFullscreen", 1) != null
+            },
+        )
+    }
+
+    /**
+     * 焦点任务的形态切换目标；任务树与焦点任务的读取在这里，判断在 FreeformFormSwitchPolicy。
+     *
+     * 分身与主应用包名相同：按焦点任务自己的用户定位，不切换到另一份实例。
+     */
+    private fun focusedFormTarget(tasks: List<Any>, focused: Any): FreeformFormTarget {
         val userId = userIdOf(focused)
-        if (findFocusedFullscreenTaskOf(tasks, packageName, userId) != null) {
-            val service = flexibleWindowService() ?: return "FLEXIBLE_SERVICE_MISSING"
-            if (isAnimatingSwitchToZoom(service)) return "SWITCH_ANIMATING"
-            if (OemReflection.findMethodByArity(service.javaClass, "switchFocusedTaskToZoom", 1) == null) {
-                return "ZOOM_METHOD_MISSING"
-            }
-            return null
-        }
-        if (isFlexibleScenario(focused)) {
-            val service = flexibleWindowService() ?: return "FLEXIBLE_SERVICE_MISSING"
-            if (OemReflection.findMethodByArity(service.javaClass, "moveFocusedTaskToFullscreen", 1) == null) {
-                return "FULLSCREEN_METHOD_MISSING"
-            }
-            return null
-        }
-        return "UNSUPPORTED_FORM_" + flexZoomStateOf(focused)
+        val packageName = packageOfTask(focused)
+        return FreeformFormSwitchPolicy.target(
+            focusedPackage = packageName,
+            launcherPackages = LAUNCHER_PACKAGES,
+            focusedUserId = userId,
+            focusedFullscreenTask =
+                packageName?.let { findFocusedFullscreenTaskOf(tasks, it, userId) != null } == true,
+            focusedFlexibleScenario = isFlexibleScenario(focused),
+            focusedZoomState = flexZoomStateOf(focused),
+        )
     }
 
     /**
      * 在「全屏」与「小窗」之间切换焦点应用（侧滑手势触发）。
      *
      * 按窗口状态分流，与菜单同一套判断：
-     *   - 全屏：`switchFocusedTaskToZoom` 就地变小窗，不重启 Activity；
-     *   - 焦点在普通小窗：`moveFocusedTaskToFullscreen` 变回全屏；
+     *   - 全屏：switchFocusedTaskToZoom 就地变小窗，不重启 Activity；
+     *   - 焦点在普通小窗：moveFocusedTaskToFullscreen 变回全屏；
      *   - 迷你窗 / 贴边浮标不在焦点上，不走这条（点一下会先变回小窗）；
      *   - 其它（分屏等）：不动作。
      *
      * 触发时系统可能还在收返回手势的转场，这一帧切不动就稍后重试两次。
      */
     private fun toggleFocusedWindowForm(attempt: Int = 0) {
-        if (!lastSettings.enabled) {
-            debug("SYSTEM_PREDICTIVE_BACK_NOOP_MODULE_OFF")
-            return
-        }
-        // 「启用交互」总闸关闭后不再改写小窗行为，返回手势同样放弃切换。
-        if (!lastSettings.zoomInteractionActive) {
-            debug("SYSTEM_PREDICTIVE_BACK_NOOP_ZOOM_INTERACTION_OFF")
-            return
-        }
-        val tasks = tasksOfFocusedDisplay()
-        if (tasks == null) {
-            debug("SYSTEM_PREDICTIVE_BACK_NOOP_NO_TASKS")
-            return
-        }
-        val focused =
-            tasks.firstOrNull { isTaskFocused(it) && isTaskVisible(it) }
-        if (focused == null) {
-            debug("SYSTEM_PREDICTIVE_BACK_NOOP_NO_FOCUSED_TASK")
-            return
-        }
-        val packageName = packageOfTask(focused)
-        if (packageName == null) {
-            debug("SYSTEM_PREDICTIVE_BACK_NOOP_NO_PACKAGE")
-            return
-        }
-        // 桌面上焦点任务可能就是启动器本身：不能把启动器切成小窗/全屏。
-        if (packageName in LAUNCHER_PACKAGES) {
-            debug("SYSTEM_PREDICTIVE_BACK_NOOP_LAUNCHER")
-            return
-        }
-        // 分身与主应用包名相同：按焦点任务自己的用户定位，别切到另一份实例。
-        val userId = userIdOf(focused)
-        if (findFocusedFullscreenTaskOf(tasks, packageName, userId) != null) {
-            if (switchFocusedFullscreenToZoom(tasks, packageName, userId)) {
-                logger(Log.INFO, "SYSTEM_PREDICTIVE_BACK_ZOOM_" + packageName, null)
+        FreeformFormSwitchPolicy.switchGateReason(lastSettings.enabled, lastSettings.zoomInteractionActive)
+            ?.let {
+                debug(it.noopCode)
                 return
             }
-            logger(Log.WARN, "SYSTEM_PREDICTIVE_BACK_ZOOM_RETRY_" + attempt, null)
-            retryToggle(attempt)
+        val tasks = tasksOfFocusedDisplay()
+        if (tasks == null) {
+            debug(FreeformFormReject.NO_TASKS.noopCode)
             return
         }
-        if (isFlexibleScenario(focused)) {
-            if (switchFocusedTaskToFullscreen(focused)) {
-                logger(Log.INFO, "SYSTEM_PREDICTIVE_BACK_FULL_" + packageName, null)
-            } else {
-                logger(Log.WARN, "SYSTEM_PREDICTIVE_BACK_FULL_RETRY_" + attempt, null)
-                retryToggle(attempt)
+        val focused = tasks.firstOrNull { isTaskFocused(it) && isTaskVisible(it) }
+        if (focused == null) {
+            debug(FreeformFormReject.NO_FOCUSED_TASK.noopCode)
+            return
+        }
+        when (val target = focusedFormTarget(tasks, focused)) {
+            is FreeformFormTarget.Rejected -> debug(target.reason.noopCode)
+            is FreeformFormTarget.ToZoom -> {
+                if (switchFocusedFullscreenToZoom(tasks, target.packageName, target.userId)) {
+                    logger(Log.INFO, "SYSTEM_PREDICTIVE_BACK_ZOOM_" + target.packageName, null)
+                } else {
+                    logger(Log.WARN, "SYSTEM_PREDICTIVE_BACK_ZOOM_RETRY_" + attempt, null)
+                    retryToggle(attempt)
+                }
             }
-            return
+            is FreeformFormTarget.ToFullscreen -> {
+                if (switchFocusedTaskToFullscreen(focused)) {
+                    logger(Log.INFO, "SYSTEM_PREDICTIVE_BACK_FULL_" + target.packageName, null)
+                } else {
+                    logger(Log.WARN, "SYSTEM_PREDICTIVE_BACK_FULL_RETRY_" + attempt, null)
+                    retryToggle(attempt)
+                }
+            }
+            is FreeformFormTarget.Unsupported ->
+                debug("SYSTEM_PREDICTIVE_BACK_NOOP_" + target.packageName + "_zoom" + target.zoomState)
         }
-        debug("SYSTEM_PREDICTIVE_BACK_NOOP_" + packageName + "_zoom" + flexZoomStateOf(focused))
     }
 
     /** 切形态这一帧可能还卡在返回手势的转场里，稍后重试两次。 */
@@ -3087,10 +3066,14 @@ internal class ColorOsFreeformCoordinator(
 
     /** 侧滑手势的发起方只认 SystemUI、系统进程与模块自身。 */
     private fun isPredictiveBackSender(uid: Int): Boolean {
-        if (uid < 0) return false
-        if (uid == android.os.Process.SYSTEM_UID || uid == moduleUid()) return true
-        val cached = systemUiUid
-        if (cached != -2) return uid == cached
+        val trusted =
+            FreeformSenderGate.isTrusted(
+                uid = uid,
+                systemUid = android.os.Process.SYSTEM_UID,
+                moduleUid = moduleUid(),
+                cachedTargetUid = systemUiUid,
+            )
+        if (trusted != null) return trusted
         val resolved =
             try {
                 context.packageManager
@@ -3160,20 +3143,24 @@ internal class ColorOsFreeformCoordinator(
             // 主应用与分身共用一个包名：用户对不上就不是同一颗应用。
             if (userIdOf(task) != userId) return@firstOrNull false
             if (!isTaskFocused(task) || !isTaskVisible(task)) return@firstOrNull false
-            when (flexZoomStateOf(task)) {
-                ColorOsFlexibleWindowState.FULLSCREEN -> !isFlexibleScenario(task)
-                ColorOsFlexibleWindowState.ORDINARY -> fillsScreen(task)
-                else -> false
-            }
+            FreeformTaskFormPolicy.isFullscreenForm(
+                zoomState = flexZoomStateOf(task),
+                flexibleScenario = { isFlexibleScenario(task) },
+                fillsScreen = { fillsScreen(task) },
+            )
         }
     }
 
-    /** 该任务的 bounds 是否铺满整屏（容许状态栏/导航条带来的少量差异）。 */
+    /** 该任务的 bounds 是否铺满整屏；阈值见 [FreeformTaskFormPolicy.fillsScreen]。 */
     private fun fillsScreen(task: Any): Boolean {
         val bounds = OemReflection.callNoArg(task, "getBounds") as? android.graphics.Rect ?: return false
         val screen = displaySizePx() ?: return false
-        return bounds.width() >= screen.width() * FULLSCREEN_SIZE_RATIO &&
-            bounds.height() >= screen.height() * FULLSCREEN_SIZE_RATIO
+        return FreeformTaskFormPolicy.fillsScreen(
+            boundsWidthPx = bounds.width(),
+            boundsHeightPx = bounds.height(),
+            screenWidthPx = screen.width(),
+            screenHeightPx = screen.height(),
+        )
     }
 
     /** 默认显示屏的物理尺寸；取不到返回 null。 */
@@ -3325,22 +3312,29 @@ internal class ColorOsFreeformCoordinator(
         excludedUserId: Int = -1,
     ): Boolean {
         val tasks = tasksOfFocusedDisplay() ?: return false
-        val ordinary = tasks.filter {
-            isTaskVisible(it) && flexZoomStateOf(it) == ColorOsFlexibleWindowState.ORDINARY
-        }
+        val ordinary =
+            tasks.filter {
+                isTaskVisible(it) && flexZoomStateOf(it) == ColorOsFlexibleWindowState.ORDINARY
+            }
         // 没到数量上限就不动：新窗口本来就能正常打开。
-        if (!lastSettings.zoomInteractionActive) return false
-        if (ordinary.size < lastSettings.zoomMaxWindowCountEffective) return false
+        if (!FreeformDemotionPolicy.isQuotaFull(
+                zoomInteractionActive = lastSettings.zoomInteractionActive,
+                ordinaryWindowCount = ordinary.size,
+                maxWindowCount = lastSettings.zoomMaxWindowCountEffective,
+            )
+        ) {
+            return false
+        }
         // 气泡所属「实例」自己已经有普通小窗：这次是前置它，不是新开，不能把它缩小。
         // 主应用与分身共用包名，必须连用户一起比，否则会把另一个微信实例的窗口留下。
-        val target = ordinary
-            .filter { task ->
-                val sameInstance = !excludedPackage.isNullOrEmpty() &&
-                    packageOfTask(task) == excludedPackage &&
-                    taskUserIdOf(task) == excludedUserId
-                !sameInstance
+        val candidates =
+            ordinary.map { task ->
+                FreeformOrdinaryWindow(taskIdOf(task), packageOfTask(task), taskUserIdOf(task))
             }
-            .minByOrNull { taskIdOf(it) } ?: return false
+        val targetIndex =
+            FreeformDemotionPolicy.demotionTargetIndex(candidates, excludedPackage, excludedUserId)
+                ?: return false
+        val target = ordinary[targetIndex]
         val switched = switchTaskToMini(target)
         if (switched) {
             BubbleDemotionGuard.arm(taskIdOf(target), excludedPackage)
@@ -3382,18 +3376,16 @@ internal class ColorOsFreeformCoordinator(
         if (tasks == null) return null
         return tasks.firstOrNull { task ->
             packageOfTask(task) == packageName &&
-                isTaskVisible(task) &&
-                flexZoomStateOf(task) == ColorOsFlexibleWindowState.ORDINARY
+                FreeformTaskFormPolicy.isOrdinaryZoomWindow(isTaskVisible(task), flexZoomStateOf(task))
         }
     }
 
-    /** 该包里处于迷你窗(2)或浮标 ready(8)状态、点一下就恢复为小窗的任务。 */
+    /** 该包里处于迷你窗或贴边悬挂状态、点一下就恢复为小窗的任务。 */
     private fun restorableWindowsOf(tasks: List<Any>?, packageName: String): List<Any> {
         if (tasks == null) return emptyList()
         return tasks.filter { task ->
-            if (packageOfTask(task) != packageName) return@filter false
-            val state = flexZoomStateOf(task)
-            state == MINI_ZOOM_STATE || state == READY_ZOOM_STATE
+            packageOfTask(task) == packageName &&
+                FreeformTaskFormPolicy.isRestorable(flexZoomStateOf(task))
         }
     }
 
@@ -3549,17 +3541,7 @@ internal class ColorOsFreeformCoordinator(
         const val PREDICTIVE_BACK_RETRY_MAX = 2
         const val PREDICTIVE_BACK_RETRY_DELAY_MS = 160L
 
-        /** getFlexibleZoomState()：2 = 迷你窗，8 = ready（贴边悬挂）。 */
-        const val MINI_ZOOM_STATE = ColorOsFlexibleWindowState.MINI
-        const val READY_ZOOM_STATE = ColorOsFlexibleWindowState.READY
 
-        /**
-         * 判定任务「铺满整屏」的阈值。
-         *
-         * 小窗的最大尺寸约屏宽 100%、屏高 80%，
-         * 与真正的全屏（1272×2800）在高度上差得很明显，90% 足够区分两侧。
-         */
-        const val FULLSCREEN_SIZE_RATIO = 0.9f
 
 
 
@@ -3581,26 +3563,8 @@ internal class ColorOsFreeformCoordinator(
         /** 环境监视器启动失败后的重试间隔：随 DOWN 触发，限频避免持续失败时每次按下都投递。 */
         const val ENV_RETRY_INTERVAL_MS = 5_000L
 
-        /**
-         * upward / inward 超过这个比值就按「垂直上滑」处理，这一帧不抢流。
-         *
-         * 必须与 CornerGestureEngine 的 VERTICAL_UPWARD_RATIO（3f）一致：
-         * 抢流侧若更严（例如 2.5）会出现「UI 认为仍是角区手势、抢流已经放弃」的窄带，
-         * 落在窄带里的手势全程留给应用。
-         */
-        const val VERTICAL_ABORT_RATIO = 3f
 
 
-        /**
-         * 抢流的最小位移（像素）。
-         *
-         * 只用来挡手指按住时的轻微抖动；不能按 touchSlop（8dp≈28px）来算——
-         * 页面横向滚动按位移累加，多收到一帧 MOVE 就会先滚一段再被抢回来，
-         * 那一段就是用户看到的左右横移。
-         */
-        const val PILFER_MIN_MOVE_PX = 6f
-        /** 读不到系统导航栏高度时的兜底值（dp）。 */
-        const val BOTTOM_GESTURE_INSET_DP = 40f
 
         /** 预热浮层的最长存活时间：超时没等到键盘就撤掉，不留空窗口。 */
         const val OVERLAY_PREWARM_LIFETIME_MS = 400L
