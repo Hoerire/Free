@@ -315,7 +315,7 @@ internal class StatusPanelExpansionHook(
                             if (down >= 0f && event.rawY - down > TOUCH_PULL_THRESHOLD_PX) {
                                 if (!shadeOpen) {
                                     shadeOpen = true
-                                    // 手指越过阈值即通知滚动通知暂停，不等比例 / 200ms 采样。
+                                    // 手指越过阈值即上报展开，滚动通知立即暂停，不等比例 / 200ms 采样。
                                     ShadePanelState.onExpanded(true)
                                     if (!hasFraction) owner.setReveal(1f, animate = true)
                                     owner.postApply()

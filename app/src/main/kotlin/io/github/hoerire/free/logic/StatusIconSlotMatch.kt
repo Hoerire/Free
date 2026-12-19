@@ -5,7 +5,7 @@ import io.github.hoerire.free.config.StatusIconOption
 /**
  * 状态图标视图归属哪个「隐藏图标」选项：只依赖 slot 与类名的字符串判定，可在 JVM 单测核对。
  *
- * ColorOS 的 slot 名与包装类名随机型、版本变化，一律按关键字包含匹配；精确相等会漏配。
+ * ColorOS 的 slot 名与包装类名因机型与系统版本而异，一律按关键字包含匹配；精确相等会漏配。
  * 归属分两步：
  * 1. [captureBranch] 按类名选出归属分支，分支顺序即优先级；
  * 2. 取 slot（自身取不到时回退子树内 dot 的 slot），由 [matchKey] 换算成选项 key。
