@@ -226,6 +226,7 @@ return descriptor.replace('/', '.')
         format: PanelAutoMapDexFormat,
     ): List<String> {
         val origins = readParamOrigins().toMutableMap()
+        if (origins.isEmpty()) return emptyList()
         val paramRegs = origins.keys.toSet()
         fun clearOrigin(dst: Int?) {
             if (dst != null && dst !in paramRegs) origins.remove(dst)
