@@ -29,7 +29,6 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import io.github.hoerire.free.theme.FreeText
 
 /**
  * 自研文字：直接落在 [BasicText] 上，不经过任何 Material 组件。
