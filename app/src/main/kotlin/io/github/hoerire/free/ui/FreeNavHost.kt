@@ -3,12 +3,10 @@ package io.github.hoerire.free.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -48,139 +46,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.runtime.mutableStateListOf
-import kotlin.math.abs
-
-/**
- * 标签切换的过渡参数（只作用于一级标签之间的切换，不影响栈内二级页的 [PageStackHost] 转场）。
- */
-private object TabSwitchSpec {
-    /** 相邻标签点击切换的基础时长（毫秒）。 */
-    const val BASE_MS = 260
-
-    /** 每多跨一个标签增加的时长：跨多页时中间页保持可见，不会一闪而过。 */
-    const val PER_PAGE_MS = 55
-
-    /** 跨多页切换的时长上限，避免从首页点到系统页等太久。 */
-    const val MAX_MS = 420
-}
-
-/**
- * 把拖动进度（0..last 的连续小数页码）同步到 pager。
- *
- * 用 [PagerState.scrollToPage] 直接设置分数位置，而不是 animateScrollToPage：
- * 手指移动距离与页面位移一一对应，不会按区域逐个重启整页缓动动画。
- * 松手后再由 [launchPagerAnimation] 做唯一一次落定动画。
- */
-private suspend fun scrollPagerToProgress(pagerState: PagerState, position: Float) {
-    val last = FreeTab.entries.lastIndex
-    if (last <= 0) return
-    val clamped = position.coerceIn(0f, last.toFloat())
-    var page = clamped.toInt().coerceIn(0, last)
-    var fraction = clamped - page
-    // scrollToPage 要求分数偏移在 -0.5..0.5：超过半页就换成下一页的负偏移，保持连续。
-    if (fraction > 0.5f && page < last) {
-        page += 1
-        fraction -= 1f
-    }
-    pagerState.scrollToPage(
-        page = page,
-        pageOffsetFraction = fraction.coerceIn(-0.5f, 0.5f),
-    )
-}
-
-/**
- * 底栏拖动切换的会话状态。
- *
- * 同一时间只允许一个 pager 驱动协程（单次切页 / 区域切换 / 松手落定共用同一个动画入口）：
- * 新操作会递增 [generation] 并取消 [pagerJob]，旧协程发现代数不匹配就不再回写状态。
- * [scrubActive] 在拖动开始到松手提交之间为 true，期间 settledPage 收集器不记历史、
- * 不改 tabIndex；区域切换只更新选中态，页面位置由 [progressChannel] + [driveJob]
- * 按手指连续进度直接驱动（合流通道只保留最新进度，不会积压滞后）。
- * 历史等松手后按「起点 -> 落点」记一次。
- * [scrubOrigin] 是本次拖动开始时的逻辑标签序号，用来在松手时只记一次返回历史。
- */
-private class TabScrubController {
-    var generation = 0
-    var pagerJob: Job? = null
-    var scrubActive = false
-    var scrubOrigin = -1
-    var progressChannel: Channel<Float>? = null
-    var driveJob: Job? = null
-}
-
-/**
- * 应用内的页面路由标识。
- *
- * 每个路由带一个稳定的 [key]：返回栈保存和页面状态都用它，不依赖类名——
- * R8 会把结构相同的路由类合并成同一个类，`javaClass` 不再唯一。
- */
-internal sealed interface AppRoute {
-    /** 稳定标识：新增路由时必须唯一；改动会导致进程重建时旧的返回栈失效。 */
-    val key: String
-
-    object Settings : AppRoute { override val key = "settings" }
-
-    object PinnedApps : AppRoute { override val key = "pinned_apps" }
-
-    object Blacklist : AppRoute { override val key = "blacklist" }
-
-    object BlacklistPicker : AppRoute { override val key = "blacklist_picker" }
-
-    object ZoomOptions : AppRoute { override val key = "zoom_options" }
-
-    object ZoomLaunchScenes : AppRoute { override val key = "zoom_launch_scenes" }
-
-    /** 轻量打开的场景排除列表：指定场景下不改写这些应用。 */
-    object ZoomSceneExcluded : AppRoute { override val key = "zoom_scene_excluded" }
-
-    object PanelHidden : AppRoute { override val key = "panel_hidden" }
-    object PanelHiddenPicker : AppRoute { override val key = "panel_hidden_picker" }
-
-    /** 滚动通知的过滤列表：表内应用的通知不进滚动通知。 */
-    object StatusScrollFilter : AppRoute { override val key = "status_scroll_filter" }
-    object StatusScrollFilterPicker : AppRoute { override val key = "status_scroll_filter_picker" }
-
-    /** 自动贴边：名单内的应用回到桌面时自动收起为贴边浮标。 */
-    object AutoDock : AppRoute { override val key = "auto_dock" }
-    object AutoDockPicker : AppRoute { override val key = "auto_dock_picker" }
-
-    /** 内容拖拽：名单里的应用补通用拖拽白名单。 */
-    object DragUnlock : AppRoute { override val key = "drag_unlock" }
-    object DragUnlockPicker : AppRoute { override val key = "drag_unlock_picker" }
-
-    object ZoomExcluded : AppRoute { override val key = "zoom_excluded" }
-
-    object ZoomExcludedPicker : AppRoute { override val key = "zoom_excluded_picker" }
-
-    object RadialSettings : AppRoute { override val key = "radial_settings" }
-
-    /** 选中光圈进去的流光参数页。 */
-    object RadialShimmer : AppRoute { override val key = "radial_shimmer" }
-
-    /** 外观参数页：命中范围 / 图标大小 / 菜单大小 / 背景遮罩。 */
-    object RadialSize : AppRoute { override val key = "radial_size" }
-
-    /** 选中特效二级页：光圈 / 流光 / 选中放大，流光参数再往里一层。 */
-    object RadialEffect : AppRoute { override val key = "radial_effect" }
-
-    /** 手势交互二级页：快速上滑 / 长按静音 / 关闭方式。 */
-    object ZoomGesture : AppRoute { override val key = "zoom_gesture" }
-
-    /** 系统相关二级页：横条沉浸 / 内容拖拽 / 手势相关 / 更多面板 / 贴边浮标。 */
-    object SystemEnhance : AppRoute { override val key = "system_enhance" }
-
-    /** 灵动通知：气泡通知与滚动通知两个入口（滚动通知还带一层二级页）。 */
-    object Notifications : AppRoute { override val key = "notifications" }
-
-    object About : AppRoute { override val key = "about" }
-
-    /** 关于页里的「开源许可」：展示随 APK 分发的许可文本。 */
-    object Licenses : AppRoute { override val key = "licenses" }
-
-    /** 关于页里的「更新记录」：已发布版本的变更。 */
-    object Changelog : AppRoute { override val key = "changelog" }
-
-}
+import io.github.hoerire.free.logic.TabSwitchSpec
 
 /**
  * 底部四标签外壳：每个标签一条独立返回栈，内容仍由 [PageStackHost] 渲染。
@@ -282,7 +148,7 @@ internal fun FreeNavHost(
     onDismissUpdate: (String) -> Unit,
 ) {
     // 五个一级标签各一条返回栈：栈底是标签根页，根页永不弹出。
-    // 每条栈独立保存（按类名），旋转/进程重建后逐条恢复，互不影响。
+    // 每条栈按路由 key 独立保存，旋转/进程重建后逐条恢复，互不影响。
     val homeStack = rememberFreeRouteStack(FreeTab.Home.root)
     val gestureStack = rememberFreeRouteStack(FreeTab.Gesture.root)
     val zoomStack = rememberFreeRouteStack(FreeTab.Zoom.root)
@@ -385,11 +251,12 @@ internal fun FreeNavHost(
                 val generation = scrubController.generation
                 scrubController.pagerJob?.cancel()
                 programmaticScrollTarget = target
-                // 固定时长的缓出动画：单页切换轻快，跨多页时按距离略延长但不拖沓。
-                val distance = abs(target - pagerState.currentPage).coerceAtLeast(1)
+                // 固定时长的缓出动画：单页切换用基础时长，跨多页时按页距延长，最长不超过上限。
                 val durationMs =
-                    (TabSwitchSpec.BASE_MS + TabSwitchSpec.PER_PAGE_MS * (distance - 1))
-                        .coerceAtMost(TabSwitchSpec.MAX_MS)
+                    TabSwitchSpec.durationMs(
+                        currentPage = pagerState.currentPage,
+                        targetPage = target,
+                    )
                 val job =
                     pagerScope.launch {
                         try {
@@ -482,7 +349,7 @@ internal fun FreeNavHost(
     val onTabScrubTarget: (Int) -> Unit = { rawTarget ->
         if (scrubController.scrubActive) {
             val target = rawTarget.coerceIn(0, FreeTab.entries.lastIndex)
-            // 选中蓝与页面状态仍按手指所在区域立刻切换；页面位置交给连续进度驱动，
+            // 底栏选中色与页面状态仍按手指所在区域立刻切换；页面位置交给连续进度驱动，
             // 这里不再启动整页动画，避免每跨一个区域就重播一次缓动过场。
             if (target != tabIndex) {
                 tabIndex = target
