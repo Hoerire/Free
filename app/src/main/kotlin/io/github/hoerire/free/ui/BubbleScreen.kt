@@ -19,7 +19,8 @@ import io.github.hoerire.free.theme.FreeText
 import io.github.hoerire.free.theme.FreeUI
 
 /*
- * 「灵动通知」页下五个二级页的页面骨架：应用范围、气泡外观、气泡停留、内容浮层、即时建议。
+ * 「灵动通知」页下二级页的页面骨架：应用范围、气泡外观、气泡停留、内容浮层、即时建议；
+ * 「应用范围」经「接管横幅」页（BubbleScreenTakeover.kt）进入。
  *
  * 本文件只保留页面骨架与状态编排，各分组的位置如下：
  * - 「应用范围」页的「免打扰」分组与应用名单分组、名单行、应用图标：BubbleScreenApps.kt；
@@ -46,8 +47,14 @@ internal fun BubbleAppsPage(
     onSettingsChange: (transform: BubbleSettingsTransform) -> Unit,
 ) {
     val settings = state.settings
-    // 「应用范围」不受「接管横幅」总闸约束：关掉接管横幅时仍可维护名单（名单只决定哪些应用的通知以气泡呈现，来电通知与即时建议独立）。
+    // 「免打扰」分组只跟模块总开关：它关系到来电通知、即时建议等功能的避让，不随「启用接管」关闭而失效。
     val bubbleEditable = state.settingsEditable && settings.enabled
+    // 应用名单分组另看「启用接管」：关闭时名单不参与任何判断，分组置灰但不清除名单。
+    val appListEditable =
+        BubbleScreenListRules.appListGroupEditable(
+            editable = bubbleEditable,
+            takeoverEnabled = settings.bubblePreviewSuppressBanner,
+        )
     val appByPackage = remember(apps) { apps.associateBy(SelectableEntry::pkg) }
     val cloneByKey = remember(clones) { clones.associateBy(CloneApp::key) }
     val cloneIndexByKey =
@@ -96,7 +103,12 @@ internal fun BubbleAppsPage(
                 modifier =
                     Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp)
                         .semantics { heading() },
-                color = FreeUI.colors.labelSecondary,
+                color =
+                    if (appListEditable) {
+                        FreeUI.colors.labelSecondary
+                    } else {
+                        FreeUI.colors.disabledNeutral
+                    },
                 style = FreeUI.textStyles.bodyS,
             )
         }
@@ -108,7 +120,7 @@ internal fun BubbleAppsPage(
                 cloneIndexByKey = cloneIndexByKey,
                 clones = clones,
                 total = total,
-                bubbleEditable = bubbleEditable,
+                appListEditable = appListEditable,
                 onAdd = onAdd,
                 onSettingsChange = onSettingsChange,
             )
