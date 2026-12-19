@@ -687,14 +687,23 @@ private class OutsideTapRuntime(
     fun onSettingsChanged(settings: ModuleSettingsSnapshot) {
         interruptAll()
         for (caption in captionSnapshot()) {
-            try {
-                members.refreshTouchRegion.invokeUnchecked(caption)
-            } catch (caught: ReflectiveOperationException) {
-                abandon(caption)
-                onFailure("OUTSIDE_TAP_REGION_REFRESH_REFLECTION_FAILED", caught)
-            } catch (caught: RuntimeException) {
-                abandon(caption)
-                onFailure("OUTSIDE_TAP_REGION_REFRESH_FAILED", caught)
+            // 回调线程不定（设置推送/环境兜底在调用方线程同步派发）；
+            // caption 属 android.ui 线程，必须 post 回其自身 Handler 重算（与贴边白条同范式）。
+            val handler = (caption as? View)?.handler
+            if (handler == null) {
+                // 未附着窗口：无触摸区可重算；重新附着时系统会再次触发 updateTouchRegion。
+                continue
+            }
+            handler.post {
+                try {
+                    members.refreshTouchRegion.invokeUnchecked(caption)
+                } catch (caught: ReflectiveOperationException) {
+                    abandon(caption)
+                    onFailure("OUTSIDE_TAP_REGION_REFRESH_REFLECTION_FAILED", caught)
+                } catch (caught: RuntimeException) {
+                    abandon(caption)
+                    onFailure("OUTSIDE_TAP_REGION_REFRESH_FAILED", caught)
+                }
             }
         }
         val stillWanted =
@@ -815,7 +824,7 @@ private class OutsideTapRuntime(
         return known.firstOrNull { caption -> members.captionTask.get(caption) === task }
     }
 
-    /** 用记录下来的原始触摸区重新触发一次计算（系统会回调我们的写入点）。 */
+    /** 用记录下来的原始触摸区重新触发一次计算（系统会回调模块侧的写入点）。 */
     private fun recallRegion(caption: Any) {
         val saved = synchronized(captionRegions) { captionRegions[caption]?.let(::Region) }
         diag { "REFRESH_region_" + (if (saved == null) "null" else "ok") }
@@ -1463,7 +1472,7 @@ private class CaptionReflection(
     val captionTask: Field = captionClass.requireField("mTask")
     val captionController: Field = captionClass.requireField("mFlexibleTaskController")
 
-    /** caption 自己重算触摸区；我们用「同样的原始参数」再触发一次，走到我们的写入点。 */
+    /** caption 自己重算触摸区；以「同样的原始参数」再触发一次，走到模块侧的写入点。 */
     val refreshTouchRegion: Method = captionClass.requireMethod("updateTouchRegion")
 
     val flexibleCaptionView: Method =

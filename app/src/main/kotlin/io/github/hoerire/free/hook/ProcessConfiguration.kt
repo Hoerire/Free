@@ -27,6 +27,9 @@ internal class ProcessConfiguration {
     @Volatile
     private var lastPushAt = 0L
 
+    /** reload 与 override 共用的状态锁：过期判定与快照写入必须原子，防止读盘期间推送抬版后旧读数仍被采纳。 */
+    private val stateLock = Any()
+
     /**
      * 记住配置来源并读一次快照。
      *
@@ -61,47 +64,53 @@ internal class ProcessConfiguration {
 
     /** 接收设置广播里推下来的快照（调用方已校验 UID），省得等目标进程自己重读。 */
     fun override(next: ModuleSettingsSnapshot) {
-        isAvailable = true
-        // 广播按设计只推最新快照，但多进程并发写入时旧广播可能后到；与 reload 共用同一过期判定，
-        // 保护窗口外接受版本号回退（模块数据被清空/重装后 revision 归零视为重置）。
-        if (isStaleRevision(next.revision, snapshot.revision)) {
-            ModuleLog.debug(ModuleLog.TAG) {
-                "MODULE_STATE_STALE_PUSH_IGNORED_in" + next.revision +
-                    "_mem" + snapshot.revision
+        synchronized(stateLock) {
+            isAvailable = true
+            // 广播按设计只推最新快照，但多进程并发写入时旧广播可能后到；与 reload 共用同一过期判定，
+            // 保护窗口外接受版本号回退（模块数据被清空/重装后 revision 归零视为重置）。
+            if (isStaleRevision(next.revision, snapshot.revision)) {
+                ModuleLog.debug(ModuleLog.TAG) {
+                    "MODULE_STATE_STALE_PUSH_IGNORED_in" + next.revision +
+                        "_mem" + snapshot.revision
+                }
+                return
             }
-            return
+            if (next == snapshot) return
+            VerboseLog.update(next.verboseLogEnabled)
+            snapshot = next
+            lastPushAt = android.os.SystemClock.uptimeMillis()
+            notifyWatchers(next)
         }
-        if (next == snapshot) return
-        VerboseLog.update(next.verboseLogEnabled)
-        snapshot = next
-        lastPushAt = android.os.SystemClock.uptimeMillis()
-        notifyWatchers(next)
     }
 
     private fun reload(preferences: SharedPreferences, initial: Boolean) {
-        val previous = snapshot
+        // 读盘不持锁：期间 override 可能抬版；采纳前在锁内对当前快照复检过期，
+        // 避免按读盘前的旧 previous 误判不过期、把推送提升过的新值覆盖回旧读数。
         val next = read(preferences)
-        // 过期读数直接丢弃：兜底重读所用的远程偏好句柄在 hook 进程中可能读不到刚写入的新值，
-        // 此时读回的 revision 小于内存中已被广播提升的值。全部采纳会将新快照覆盖回旧值，
-        // 表现为「开关关闭数秒后自行打开」。进程启动那次（initial）不设限：磁盘即权威。
-        if (!initial && isStaleRevision(next.revision, previous.revision)) {
-            ModuleLog.debug(ModuleLog.TAG) {
-                "MODULE_STATE_STALE_IGNORED_disk" + next.revision + "_mem" + previous.revision
+        synchronized(stateLock) {
+            val previous = snapshot
+            // 过期读数直接丢弃：兜底重读所用的远程偏好句柄在 hook 进程中可能读不到刚写入的新值，
+            // 此时读回的 revision 小于内存中已被广播提升的值。全部采纳会将新快照覆盖回旧值，
+            // 表现为「开关关闭数秒后自行打开」。进程启动那次（initial）不设限：磁盘即权威。
+            if (!initial && isStaleRevision(next.revision, previous.revision)) {
+                ModuleLog.debug(ModuleLog.TAG) {
+                    "MODULE_STATE_STALE_IGNORED_disk" + next.revision + "_mem" + previous.revision
+                }
+                return
             }
-            return
+            VerboseLog.update(next.verboseLogEnabled)
+            snapshot = next
+            val changed = next != previous
+            // 仅启动那次留痕：此后每次变更都会进入本方法，以 INFO 记录会刷屏。
+            // 启动时仅在「未启用」等需要人看的情况下留一行；正常启用由安装汇总那行体现。
+            if (initial) {
+                if (!next.enabled || !isAvailable) ModuleLog.warn("MODULE_STATE_DISABLED")
+            } else if (changed) {
+                ModuleLog.debug(ModuleLog.TAG) { "MODULE_STATE_CHANGED_" + (if (next.enabled && isAvailable) "ON" else "OFF") }
+            }
+            // 启动时无条件回灌一次，让订阅方拿到初始快照。
+            if (initial || changed) notifyWatchers(next)
         }
-        VerboseLog.update(next.verboseLogEnabled)
-        snapshot = next
-        val changed = next != previous
-        // 仅启动那次留痕：此后每次变更都会进入本方法，以 INFO 记录会刷屏。
-        // 启动时仅在「未启用」等需要人看的情况下留一行；正常启用由安装汇总那行体现。
-        if (initial) {
-            if (!next.enabled || !isAvailable) ModuleLog.warn("MODULE_STATE_DISABLED")
-        } else if (changed) {
-            ModuleLog.debug(ModuleLog.TAG) { "MODULE_STATE_CHANGED_" + (if (next.enabled && isAvailable) "ON" else "OFF") }
-        }
-        // 启动时无条件回灌一次，让订阅方拿到初始快照。
-        if (initial || changed) notifyWatchers(next)
     }
 
     private fun read(preferences: SharedPreferences): ModuleSettingsSnapshot =

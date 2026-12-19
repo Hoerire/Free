@@ -63,8 +63,9 @@ internal class PredictiveBackSwipeHook(
     private var lastIndex = 0
     private var lastDisplay = 0
 
-    private val screenWidth = context.resources.displayMetrics.widthPixels.toFloat()
-    private val density = context.resources.displayMetrics.density
+    /** 屏幕参数现取：安装期固化会在旋转后按旧宽度判 leftEdge，显示大小变更后 dp 阈值漂移。 */
+    private val screenWidth: Float get() = context.resources.displayMetrics.widthPixels.toFloat()
+    private val density: Float get() = context.resources.displayMetrics.density
 
     fun install(classLoader: ClassLoader) {
         // 返回手势只支持 ColorOS 17 及以上；非 ColorOS 或旧版即使配置里仍留着开启值也不接线。

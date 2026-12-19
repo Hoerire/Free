@@ -2,7 +2,9 @@ package io.github.hoerire.free.hook
 
 import android.app.ActivityManager
 import android.content.Context
+import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.util.DisplayMetrics
 import io.github.hoerire.free.log.ModuleLog
 import android.view.Display
@@ -55,6 +57,10 @@ internal class CornerInputPilferMonitor(private val configuration: ProcessConfig
     private var lastSkipLogAt = 0L
     /** 本条手势的显示参数，DOWN 时取一次。 */
     private var gestureMetrics: DisplayMetrics? = null
+
+    /** 环境监视器重试投递用：start 要求主线程，handle 运行在监视线程。 */
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var lastEnvRetryAt = 0L
 
     fun start(context: Context) {
         appContext = context.applicationContext ?: context
@@ -136,6 +142,18 @@ internal class CornerInputPilferMonitor(private val configuration: ProcessConfig
         return foregroundPackageCache
     }
 
+    /**
+     * 环境监视器瞬时失败重试：start 失败时内部已回滚 running（可重入），
+     * 不重试则一次失败后永久 ENV_UNAVAILABLE。随 DOWN 触发并按间隔限频。
+     */
+    private fun retryEnvironmentStart() {
+        val ctx = appContext ?: return
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastEnvRetryAt < ENV_RETRY_INTERVAL_MS) return
+        lastEnvRetryAt = now
+        mainHandler.post { runCatching { environmentState.start(ctx) } }
+    }
+
     /** 诊断：这次 DOWN 为什么没被接管。限频，避免每次触摸刷一行。 */
     private fun skip(reason: String) {
         val now = android.os.SystemClock.uptimeMillis()
@@ -180,7 +198,11 @@ internal class CornerInputPilferMonitor(private val configuration: ProcessConfig
                         skip("region")
                         return
                     }
-                if (gate?.isAllowed(settings) != true) {
+                val currentGate = gate
+                val blockReason = currentGate?.cornerBlockReason(settings)
+                if (currentGate == null || blockReason != null) {
+                    // 环境监视器可能启动时瞬时失败（内部已回滚、可重入）：随本次 DOWN 重试。
+                    if (blockReason == "ENV_UNAVAILABLE") retryEnvironmentStart()
                     skip("env")
                     return
                 }
@@ -239,6 +261,13 @@ internal class CornerInputPilferMonitor(private val configuration: ProcessConfig
                 }
             }
 
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
+                // 角区手势只跟踪单指：第二指落下或原手指抬起（pointer 0 换人）都立即放弃。
+                // 否则 MOVE 的 rawX 取 pointer 0 坐标，换指后位移跳变，可能误抢非角区手势的流。
+                tracking = false
+                side = null
+            }
+
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 tracking = false
                 pilfered = false
@@ -266,5 +295,8 @@ internal class CornerInputPilferMonitor(private val configuration: ProcessConfig
 
         /** 前台包名缓存时长：黑名单判定只在 DOWN 时读取一次，不需要每帧过 binder。 */
         const val FOREGROUND_CACHE_MS = 300L
+
+        /** 环境监视器启动失败后的重试间隔：随 DOWN 触发，限频避免持续失败时每次按下都投递。 */
+        const val ENV_RETRY_INTERVAL_MS = 5_000L
     }
 }

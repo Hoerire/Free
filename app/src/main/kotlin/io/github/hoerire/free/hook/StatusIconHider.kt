@@ -218,8 +218,9 @@ internal class StatusIconHider(
             .onFailure { ModuleLog.warn("HIDE_ICON_STACKED_ACTIVITY_FAILED", it) }
         runCatching { hookIconView(classLoader) }
             .onFailure { ModuleLog.warn("HIDE_ICON_VIEW_FAILED", it) }
-        // Compose 图标包装：按它自己的 setVisibleState 登记，不依赖 sweep 扫到哪个窗口。
-        runCatching { hookComposeWrapper(classLoader) }
+        // 绑定图标包装（Compose 信号格 / 非 Compose 的 WiFi 单图标）：按它自己的
+        // setVisibleState 登记，不依赖 sweep 扫到哪个窗口。
+        runCatching { hookBindableIconViews(classLoader) }
             .onFailure { ModuleLog.warn("HIDE_ICON_WRAPPER_FAILED", it) }
         // Compose 层 alpha 钩子已不再使用：其 graphicsLayer 在「取消隐藏」时不一定重组，
         // 易使制式文字/箭头永久停在 alpha=0；现改由 applyComposeAlpha 直接为
@@ -1039,13 +1040,17 @@ internal class StatusIconHider(
     }
 
     /**
-     * Compose 图标包装（信号格等）：它自己是容器的直接子视图，但内部 dot 才有 slot。
-     * 直接挂载包装层的 setVisibleState：任意窗口中的实例都会在绑定/更新时登记，
-     * 不再依赖 sweepWindow 是否恰好扫到该窗口。
+     * 绑定图标包装（Compose 信号格 / 非 Compose 的 WiFi 单图标）：它自己是容器的直接
+     * 子视图，但内部 dotView 才有 slot。直接挂载包装层的 setVisibleState：任意窗口中的
+     * 实例都会在绑定/更新时登记，不再依赖 sweepWindow 是否恰好扫到该窗口。
+     *
+     * WiFi 的非 Compose 包装（SingleBindableStatusBarIconView / ModernStatusBarWifiView）
+     * 此前不在名单里：既不被 hookIconView（只挂老 StatusBarIconView）覆盖，也不被 sweep
+     * 的通用 slot 分支回退到 dot，导致勾「信号」只隐藏蜂窝、漏掉 WiFi。
      */
-    private fun hookComposeWrapper(classLoader: ClassLoader) {
+    private fun hookBindableIconViews(classLoader: ClassLoader) {
         var hooked = 0
-        for (name in COMPOSE_WRAPPER_CLASSES) {
+        for (name in BINDABLE_ICON_VIEW_CLASSES) {
             val type = runCatching { classLoader.loadClass(name) }.getOrNull() ?: continue
             val method =
                 runCatching {
@@ -1062,7 +1067,9 @@ internal class StatusIconHider(
                     if (view != null) {
                         roots[view.rootView] = true
                         rootView = view.rootView
-                        nestedSlotKey(view)?.let { registerDrawKey(view, it) }
+                        // 先按子树 dotView 的 slot 归属；独立 WiFi 视图无 dot 时回退自身 getSlot。
+                        val key = nestedSlotKey(view) ?: slotOf(view)?.let { matchKey(it) }
+                        key?.let { registerDrawKey(view, it) }
                     }
                     proceeded
                 }
@@ -1940,6 +1947,11 @@ internal class StatusIconHider(
                 when {
                     name.contains("StatClock") -> StatusIconOption.Clock.key
                     name.contains("NetworkSpeedView") -> StatusIconOption.NetSpeed.key
+                    // 非 Compose 绑定包装（WiFi）：类名含「StatusBarIconView」子串，必须抢在
+                    // 通用 slot 分支之前分流；自身 getSlot 取不到时回退子树 dotView 的 slot，
+                    // 否则被通用分支遮蔽、永远登记不上（蜂窝 Compose 包装走下面的 Compose 分支）。
+                    isBindableStatusIconWrapper(name) ->
+                        slotOf(view)?.let { matchKey(it) } ?: nestedSlotKey(view)
                     name.contains("StatusBarIconView") ->
                         slotOf(view)?.let { matchKey(it) }
                     // 图标外层包装（StatIconView 等）本身无 slot，实际的 StatusBarIconView 位于内层。
@@ -1947,8 +1959,6 @@ internal class StatusIconHider(
                     // 否则既无法在绘制层隐藏（内层已隐藏），也不会计入补位宽度（r47 仍余一格空白的根因）。
                     name.contains("ComposeIconView") -> nestedSlotKey(view)
                     name.contains("StatIconView") ->
-                        slotOf(view)?.let { matchKey(it) } ?: nestedSlotKey(view)
-                    name.contains("BindableStatusBarIconView") ->
                         slotOf(view)?.let { matchKey(it) } ?: nestedSlotKey(view)
                     else -> null
                 }
@@ -2128,13 +2138,25 @@ internal class StatusIconHider(
     }
 
     private companion object {
-        /** Compose 图标包装类（含系统基类与 Oplus 子类）。 */
-        val COMPOSE_WRAPPER_CLASSES =
+        /**
+         * 绑定图标包装类：Compose 变体（信号格）与非 Compose 变体（WiFi 单图标），
+         * 含系统基类与 Oplus 子类。均继承 ModernStatusBarView，内部 dotView 才带 slot。
+         */
+        val BINDABLE_ICON_VIEW_CLASSES =
             listOf(
                 "com.android.systemui.statusbar.pipeline.shared.ui.view" +
                     ".SingleBindableStatusBarComposeIconView",
                 "com.oplus.systemui.statusbar.pipeline.shared.ui.view" +
                     ".OplusSingleBindableStatusBarComposeIconView",
+                // 非 Compose 单图标包装：ColorOS 15/16/17 堆叠管线的 WiFi 走这里，
+                // 既非老 StatusBarIconView 也不含 Compose，此前两条捕获链都漏掉它。
+                "com.android.systemui.statusbar.pipeline.shared.ui.view" +
+                    ".SingleBindableStatusBarIconView",
+                // 个别配置改用独立 WiFi 视图（new_status_bar_wifi_group，同样继承 ModernStatusBarView）。
+                "com.android.systemui.statusbar.pipeline.wifi.ui.view" +
+                    ".ModernStatusBarWifiView",
+                "com.oplus.systemui.statusbar.phone.signal.widget" +
+                    ".OplusModernStatusBarWifiView",
             )
 
         /** 「信号」一次覆盖的整套网络图标。 */
@@ -2195,3 +2217,19 @@ internal class StatusIconHider(
 
     }
 }
+
+/**
+ * 非 Compose 的绑定图标包装（WiFi 等单图标）类名判定，供 [StatusIconHider] 的 sweep 分流。
+ *
+ * 这类视图继承 ModernStatusBarView（FrameLayout），自身不是 StatusBarIconView，但类名里
+ * 含「StatusBarIconView」子串，会被 sweep 的通用 slot 分支抢先命中；而真正带 slot 的是其
+ * 内部 dotView（StatusBarIconView）。因此必须用本判定把它们在通用 slot 分支**之前**分流到
+ * 「自身 slot 失败再回退子树 dot」的绑定包装分支，否则 WiFi 永远登记不上、勾「信号」只隐藏
+ * 蜂窝。蜂窝 Compose 包装类名不含「StatusBarIconView」（中间隔着 Compose），走 Compose 分支，
+ * 不受本判定影响；老 StatusBarIconView / StatIconView 自身 getSlot 可用，亦不被本判定命中。
+ *
+ * 纯字符串逻辑，不触碰 View，便于 JVM 单测核对分支顺序。
+ */
+internal fun isBindableStatusIconWrapper(className: String): Boolean =
+    className.contains("BindableStatusBarIconView") ||
+        className.contains("ModernStatusBarWifiView")

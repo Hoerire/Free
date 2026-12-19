@@ -1,5 +1,6 @@
 package io.github.hoerire.free.platform.coloros
 
+import android.app.BroadcastOptions
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -103,11 +104,13 @@ internal object ToolLaunchDispatcher {
 
     private fun launchTranslation(context: Context, code: String): Boolean =
         try {
-            context.sendBroadcast(
+            val intent =
                 Intent(TranslationRelay.ACTION_REQUEST)
                     .setPackage(SYSTEM_UI_PACKAGE)
-                    .putExtra(TranslationRelay.EXTRA_REQUESTER, TranslationRelay.REQUESTER_PACKAGE),
-            )
+                    .putExtra(TranslationRelay.EXTRA_REQUESTER, TranslationRelay.REQUESTER_PACKAGE)
+            // 公开发送方 UID：SystemUI 的 TranslationRelay 据此只接受 system_server 的翻译代启。
+            val options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle()
+            context.sendBroadcast(intent, null, options)
             ModuleLog.debug(TAG) { "TOOL_LAUNCH_TRANSLATION_RELAY_" + code }
             true
         } catch (t: Throwable) {

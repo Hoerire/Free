@@ -17,6 +17,9 @@ import io.github.hoerire.free.config.ColorOsSystemSettings
  *
  * 「前台应用」是**包名 + 用户**：分身应用跑在另一个 Android 用户下，包名与主应用相同，
  * 只比包名会把「主应用在前台」误当成「分身也在前台」，于是分身通知被错误豁免。
+ *
+ * 缓存字段统一在 [cacheLock] 下读写：横幅裁决在通知线程调用，协调器在主线程调用，
+ * 无同步的「时刻 + 值」两字段会出现撕裂读（旧时刻配新值或反之）。
  */
 internal class BubbleEnvironmentGate(context: Context) {
     private val appContext = context.applicationContext ?: context
@@ -24,6 +27,7 @@ internal class BubbleEnvironmentGate(context: Context) {
     /** 前台应用：包名可能取不到，userId 取不到时按主用户（0）处理。 */
     data class ForegroundApp(val packageName: String?, val userId: Int)
 
+    private val cacheLock = Any()
     private var foregroundAt = 0L
     private var foreground = ForegroundApp(null, 0)
 
@@ -56,12 +60,12 @@ internal class BubbleEnvironmentGate(context: Context) {
         return null
     }
 
-    fun foreground(): ForegroundApp {
+    fun foreground(): ForegroundApp = synchronized(cacheLock) {
         val now = SystemClock.elapsedRealtime()
         if (now - foregroundAt < FOREGROUND_TTL_MS) return foreground
         foregroundAt = now
         foreground = readForeground()
-        return foreground
+        foreground
     }
 
     fun foregroundPackage(): String? = foreground().packageName
@@ -88,17 +92,17 @@ internal class BubbleEnvironmentGate(context: Context) {
      * 游戏模式开关，前台恰好是个游戏应用并不代表开了游戏模式，按分类兜底会把这类
      * 前台下的建议整批拦掉。
      */
-    fun isGameMode(): Boolean {
+    fun isGameMode(): Boolean = synchronized(cacheLock) {
         val now = SystemClock.elapsedRealtime()
         if (now - gameAt < GAME_TTL_MS) return game
         gameAt = now
         game = readGameMode()
-        return game
+        game
     }
 
     /** 游戏模式开关变化时清掉缓存，下一次判定立刻读到新值。 */
     fun invalidateGameCache() {
-        gameAt = 0L
+        synchronized(cacheLock) { gameAt = 0L }
     }
 
     private fun readGameMode(): Boolean =
@@ -106,12 +110,12 @@ internal class BubbleEnvironmentGate(context: Context) {
             Settings.Global.getInt(appContext.contentResolver, GAME_MODE_KEY, 0) == 1
         }.getOrDefault(false)
 
-    fun isLocked(): Boolean {
+    fun isLocked(): Boolean = synchronized(cacheLock) {
         val now = SystemClock.elapsedRealtime()
         if (now - lockedAt < LOCKED_TTL_MS) return locked
         lockedAt = now
         locked = readLocked()
-        return locked
+        locked
     }
 
     /**
@@ -120,10 +124,10 @@ internal class BubbleEnvironmentGate(context: Context) {
      * 供建议路径使用：建议可能恰好落在解锁那一刻，缓存会把屏幕仍算作锁定，整条建议被
      * 静默丢弃。读到的新值同时回写缓存，随后的 [isLocked] 不会读到旧值。
      */
-    fun isLockedNow(): Boolean {
+    fun isLockedNow(): Boolean = synchronized(cacheLock) {
         lockedAt = SystemClock.elapsedRealtime()
         locked = readLocked()
-        return locked
+        locked
     }
 
     private fun readLocked(): Boolean =

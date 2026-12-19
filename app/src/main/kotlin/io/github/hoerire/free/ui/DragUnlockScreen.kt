@@ -18,7 +18,7 @@ internal fun DragUnlockScreen(
     apps: List<SelectableEntry>,
     onBack: () -> Unit,
     onAddApps: () -> Unit,
-    onDragUnlockPackagesChange: (List<String>) -> Unit,
+    onDragUnlockPackagesChange: (BubbleSettingsTransform) -> Unit,
 ) {
     PackageListScreen(
         state = state,
@@ -26,7 +26,9 @@ internal fun DragUnlockScreen(
         onBack = onBack,
         onAddApps = onAddApps,
         packages = state.settings.dragUnlockPackages,
-        onChange = onDragUnlockPackagesChange,
+        onEdit = { edit ->
+            onDragUnlockPackagesChange { it.copy(dragUnlockPackages = normalizedPackages(edit(it.dragUnlockPackages))) }
+        },
         title = stringResource(R.string.drag_unlock_screen_title),
         subtitle = stringResource(R.string.drag_unlock_subtitle),
         addAction = stringResource(R.string.drag_unlock_add_action),
@@ -43,7 +45,7 @@ internal fun DragUnlockPickerScreen(
     apps: List<SelectableEntry>,
     appsLoading: Boolean,
     onBack: () -> Unit,
-    onDragUnlockPackagesChange: (List<String>) -> Unit,
+    onDragUnlockPackagesChange: (BubbleSettingsTransform) -> Unit,
 ) {
     PackagePickerScreen(
         state = state,
@@ -51,7 +53,9 @@ internal fun DragUnlockPickerScreen(
         appsLoading = appsLoading,
         onBack = onBack,
         packages = state.settings.dragUnlockPackages,
-        onChange = onDragUnlockPackagesChange,
+        onEdit = { edit ->
+            onDragUnlockPackagesChange { it.copy(dragUnlockPackages = normalizedPackages(edit(it.dragUnlockPackages))) }
+        },
         title = stringResource(R.string.drag_unlock_add_action),
     )
 }

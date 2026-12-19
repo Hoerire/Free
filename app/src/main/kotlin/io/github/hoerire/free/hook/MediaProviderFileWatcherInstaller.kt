@@ -1,5 +1,6 @@
 package io.github.hoerire.free.hook
 
+import android.app.BroadcastOptions
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -243,7 +244,9 @@ internal class MediaProviderFileWatcherInstaller(
                     .setPackage(KnownPackages.SYSTEM_UI)
                     .putExtra(ModulePreferences.EXTRA_FILE_SAVE_PATH, file.absolutePath)
                     .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
-            context.sendBroadcast(intent)
+            // 公开发送方 UID：SystemUI 接收端据此只接受媒体存储/系统进程的文件保存建议。
+            val options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle()
+            context.sendBroadcast(intent, null, options)
         } catch (error: Throwable) {
             ModuleLog.warn("MEDIA_PROVIDER_FILE_SAVE_BROADCAST_FAILED", error)
         }

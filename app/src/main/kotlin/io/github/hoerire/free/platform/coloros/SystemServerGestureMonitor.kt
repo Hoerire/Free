@@ -70,10 +70,12 @@ internal class SystemServerGestureMonitor(
         val pilferMethod = pilferPointers ?: return fail("MONITOR_PILFER_API_MISSING")
 
         var worker: HandlerThread? = null
+        var created: Any? = null
+        var createdReceiver: InputEventReceiver? = null
         return try {
             val started = HandlerThread(THREAD_NAME, Process.THREAD_PRIORITY_DISPLAY).apply { start() }
             worker = started
-            val created = monitorMethod.invoke(manager, name, Display.DEFAULT_DISPLAY)
+            created = monitorMethod.invoke(manager, name, Display.DEFAULT_DISPLAY)
             val rawChannel = channelMethod.invoke(created)
             val channel = rawChannel as? InputChannel
             if (channel == null) {
@@ -81,7 +83,7 @@ internal class SystemServerGestureMonitor(
                 started.quitSafely()
                 fail("MONITOR_CHANNEL_MISSING")
             } else {
-                val createdReceiver =
+                createdReceiver =
                     object : InputEventReceiver(channel, started.looper) {
                         override fun onInputEvent(event: InputEvent) {
                             var handled = false
@@ -108,6 +110,10 @@ internal class SystemServerGestureMonitor(
                 true
             }
         } catch (error: Throwable) {
+            // monitor/接收器可能已在系统侧建成：只退线程会残留一条没人读的活通道，
+            // 必须成对 dispose（与上文 channel==null 分支同一口径）。
+            runCatching { createdReceiver?.dispose() }
+            releaseQuietly(created)
             runCatching { worker?.quitSafely() }
             thread = null
             monitor = null

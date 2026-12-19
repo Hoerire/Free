@@ -146,7 +146,7 @@ internal class NetSpeedRefreshHook(
     }
 
     /**
-     * hook NetworkSpeedView.applyNetworkState(state)，把入参换成「带我们速率的新 state」。
+     * hook NetworkSpeedView.applyNetworkState(state)，把入参换成「带模块速率的新 state」。
      *
      * 必须更换对象的原因：原厂每次更新均 copy() 出新 state 再应用，
      * 对同一实例反复 apply 不产生可见变化（实测每秒均调用，画面仍为 4 秒一跳）。
@@ -191,7 +191,7 @@ internal class NetSpeedRefreshHook(
     }
 
     /**
-     * 复制一份当前 state 并写入我们的速率；取不到就返回 null（原样放行）。
+     * 复制一份当前 state 并写入模块的速率；取不到就返回 null（原样放行）。
      *
      * 原厂以 visible=false / 负值表示隐藏，此类状态必须原样交由原厂处理，不得替换为本模块的值。
      */
@@ -306,9 +306,13 @@ internal class NetSpeedRefreshHook(
         return longArrayOf(rx, tx)
     }
 
-    /** 物理出口接口：WiFi / 蜂窝 / 有线。隧道、回环、虚拟网桥都不算。 */
+    /**
+     * 物理出口接口：WiFi / 蜂窝 / 有线。隧道、回环、虚拟网桥都不算。
+     * 蜂窝出口有两族前缀：rmnet_data（高通）与 ccmni（MTK/天玑），缺后者则天玑机型蜂窝流量不计。
+     */
     private fun isPhysicalIface(name: String): Boolean =
-        name.startsWith("wlan") || name.startsWith("rmnet_data") || name.startsWith("eth")
+        name.startsWith("wlan") || name.startsWith("rmnet_data") || name.startsWith("eth") ||
+            name.startsWith("ccmni")
 
     // ==================== 重绘 ====================
 
@@ -383,7 +387,9 @@ internal class NetSpeedRefreshHook(
     /** 对每个可见实例把当前状态重新 apply 一次，返回成功次数。 */
     private fun applyAll(): Int {
         var applied = 0
-        for (view in views.keys) {
+        // 快照遍历：apply.invoke 会走进被 hook 的 applyNetworkState 并把实例再 put 回 views，
+        // 直接遍历活键集会撞 ConcurrentModificationException。
+        for (view in ArrayList(views.keys)) {
             if (view.visibility != View.VISIBLE) continue
             try {
                 val state = stateOf(view) ?: continue

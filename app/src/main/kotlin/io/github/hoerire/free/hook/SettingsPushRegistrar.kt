@@ -9,6 +9,7 @@ import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.config.ScopeRestartProtocol
 import io.github.hoerire.free.config.SettingsBridge
 import io.github.hoerire.free.log.ModuleLog
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -27,6 +28,23 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 internal object SettingsPushRegistrar {
     private val installed = AtomicBoolean(false)
+
+    /**
+     * 注册失败 WARN 的一次性去重标记，键为 tag+日志码。
+     *
+     * 永久失败时调用方的重试循环（如 system_server 的 2s→15s 退避）每轮都会触发同一
+     * WARN，不去重约每天刷上万行。每 tag 首次保留 WARN 供诊断，后续重复静默。
+     * 必须按 tag 而非进程级共享：侧边栏/桌面/媒体进程同装 SCOPE 与自身 tag
+     * （见 ModuleMain 的作用域安装），共享标记会让 SCOPE 先失败吞掉自身 tag 的首次 WARN。
+     */
+    private val warnedOnce = ConcurrentHashMap<String, AtomicBoolean>()
+
+    /** 同一 tag+日志码只 warn 一次；注册/重试/权限校验逻辑不受影响。 */
+    private fun warnOnce(code: String, throwable: Throwable?) {
+        if (warnedOnce.getOrPut(code) { AtomicBoolean(false) }.compareAndSet(false, true)) {
+            ModuleLog.warn(code, throwable)
+        }
+    }
 
     /** 本进程是否已经装好接收器（供需要重试拿 Context 的调用方判断）。 */
     val isRegistered: Boolean get() = installed.get()
@@ -64,7 +82,7 @@ internal object SettingsPushRegistrar {
                 }
             val registered = registerPushReceiver(host, receiver, tag)
             if (!registered) {
-                ModuleLog.warn(tag + "_SETTINGS_SYNC_FAILED", null)
+                warnOnce(tag + "_SETTINGS_SYNC_FAILED", null)
                 return
             }
             installed.set(true)
@@ -97,7 +115,7 @@ internal object SettingsPushRegistrar {
                     )
                 }
             if (restricted.isSuccess) return true
-            ModuleLog.warn(tag + "_SETTINGS_SYNC_PERMISSION_FALLBACK", restricted.exceptionOrNull())
+            warnOnce(tag + "_SETTINGS_SYNC_PERMISSION_FALLBACK", restricted.exceptionOrNull())
         }
         return runCatching {
             host.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)

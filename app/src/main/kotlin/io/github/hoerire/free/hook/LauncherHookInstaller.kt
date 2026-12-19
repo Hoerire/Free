@@ -43,7 +43,8 @@ internal class LauncherHookInstaller(
     private val environmentState = ModuleEnvironmentState(configuration) { code, exception ->
         ModuleLog.warn(code, exception)
     }
-    private var environmentStarted = false
+    /** 环境监听只挂一次；start 本身可重入，瞬时失败后由下次 DOWN 重试。 */
+    private var environmentObserversBound = false
     private var activeConfig: CornerGestureConfig? = null
     private var activePointerId = -1
     private var suppressUntilTerminal = false
@@ -480,20 +481,23 @@ internal class LauncherHookInstaller(
     }
 
     private fun startEnvironment(owner: Context) {
-        if (environmentStarted) return
-        environmentStarted = true
         val start = {
+            // start 可重入：已运行直接返回；瞬时失败时内部已回滚 running，
+            // 下次 DOWN 再试，不得一次失败后永久 ENV_UNAVAILABLE。
             environmentState.start(owner)
-            environmentState.observe {
-                if (!environmentState.isGestureAllowed()) cancelClaim()
-            }
-            configuration.observe {
-                mainHandler.post {
-                    // 环境不允许或「启用交互」已关闭时，须立即放弃已接管的事件流。
-                    if (!environmentState.isGestureAllowed() ||
-                        !configuration.snapshot.cornerInteractionActive
-                    ) {
-                        cancelClaim()
+            if (!environmentObserversBound) {
+                environmentObserversBound = true
+                environmentState.observe {
+                    if (!environmentState.isGestureAllowed()) cancelClaim()
+                }
+                configuration.observe {
+                    mainHandler.post {
+                        // 环境不允许或「启用交互」已关闭时，须立即放弃已接管的事件流。
+                        if (!environmentState.isGestureAllowed() ||
+                            !configuration.snapshot.cornerInteractionActive
+                        ) {
+                            cancelClaim()
+                        }
                     }
                 }
             }

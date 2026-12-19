@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import io.github.hoerire.free.R
 import io.github.hoerire.free.apps.SelectableEntry
 import io.github.hoerire.free.bubble.CloneApp
+import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.config.PinnedTarget
 import io.github.hoerire.free.framework.FrameworkConnectionState
 import io.github.hoerire.free.ui.component.AppEntryBitmapIcon
@@ -52,7 +53,7 @@ internal fun StatusScrollFilterScreen(
     onRefreshClones: () -> Unit,
     onBack: () -> Unit,
     onAddApps: () -> Unit,
-    onStatusScrollExcludedChange: (List<String>) -> Unit,
+    onStatusScrollExcludedChange: (BubbleSettingsTransform) -> Unit,
 ) {
     val excluded = state.settings.statusScrollExcluded
     val enabled = state.settingsEditable && state.settings.enabled
@@ -93,7 +94,16 @@ internal fun StatusScrollFilterScreen(
                                 AppEntryRemoveButton(
                                     contentDescription = stringResource(R.string.blacklist_remove_action),
                                     enabled = enabled,
-                                    onClick = { onStatusScrollExcludedChange(excluded - key) },
+                                    onClick = {
+                                        onStatusScrollExcludedChange { snapshot ->
+                                            snapshot.copy(
+                                                statusScrollExcluded =
+                                                    ModulePreferences.decodeBubbleKeys(
+                                                        ModulePreferences.encodeBubbleKeys(snapshot.statusScrollExcluded - key),
+                                                    ),
+                                            )
+                                        }
+                                    },
                                 )
                             },
                         )
@@ -113,7 +123,7 @@ internal fun StatusScrollFilterPickerScreen(
     appsLoading: Boolean,
     onRefreshClones: () -> Unit,
     onBack: () -> Unit,
-    onStatusScrollExcludedChange: (List<String>) -> Unit,
+    onStatusScrollExcludedChange: (BubbleSettingsTransform) -> Unit,
 ) {
     val excluded = state.settings.statusScrollExcluded
     val enabled = state.settingsEditable && state.settings.enabled
@@ -143,7 +153,19 @@ internal fun StatusScrollFilterPickerScreen(
     val cloneIndexByKey = remember(clones) { cloneIndexes(clones) }
     LaunchedEffect(Unit) { onRefreshClones() }
     val toggle: (String) -> Unit = { key ->
-        onStatusScrollExcludedChange(if (key in excluded) excluded - key else excluded + key)
+        // 增删按 transform 内的最新名单判定：组合期捕获的旧名单在快速连续勾选时会丢更新。
+        onStatusScrollExcludedChange { snapshot ->
+            val next =
+                if (key in snapshot.statusScrollExcluded) {
+                    snapshot.statusScrollExcluded - key
+                } else {
+                    snapshot.statusScrollExcluded + key
+                }
+            snapshot.copy(
+                statusScrollExcluded =
+                    ModulePreferences.decodeBubbleKeys(ModulePreferences.encodeBubbleKeys(next)),
+            )
+        }
     }
     SettingsPage(
         title = stringResource(R.string.status_scroll_filter_add_action),

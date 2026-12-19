@@ -27,7 +27,9 @@ internal class EdgeDragFullScreenHook(
     private val module: XposedModule,
     private val configuration: ProcessConfiguration,
 ) {
-    private val density = android.content.res.Resources.getSystem().displayMetrics.density
+    /** 密度现取：安装期缓存会在显示大小/分辨率变更后漂移 dp 折算。 */
+    private val density: Float
+        get() = android.content.res.Resources.getSystem().displayMetrics.density
 
     /** 本次拖动的起点横坐标（按任务记）：用来算「向外拉了多少」。 */
     private val startPoints = java.util.concurrent.ConcurrentHashMap<Int, Int>()
@@ -38,8 +40,11 @@ internal class EdgeDragFullScreenHook(
     /** 本次拖动的是哪一侧：5 = 左边缘，7 = 右边缘（由动作判定钩子写入）。 */
     private val sides = java.util.concurrent.ConcurrentHashMap<Int, Int>()
 
-    /** 每个 caption 区域管理器当前的窗口缩放：分区域的尺寸必须除以它（见系统同名算法）。 */
-    private val regionScales = java.util.concurrent.ConcurrentHashMap<Any, Float>()
+    /**
+     * 每个 caption 区域管理器当前的窗口缩放：分区域的尺寸必须除以它（见系统同名算法）。
+     * 弱键 + 同步访问：强键会拖住已销毁窗口的区域管理器，system_server 慢泄漏。
+     */
+    private val regionScales = java.util.WeakHashMap<Any, Float>()
 
     /** 已见 caption（弱引用）：开关变化时逐个触发触摸区重算，及时并入/撤销左右触摸带。 */
     private val captions = java.util.WeakHashMap<Any, Unit>()
@@ -83,8 +88,17 @@ internal class EdgeDragFullScreenHook(
         val refresh = refreshTouchRegion ?: return
         val seen = synchronized(captions) { captions.keys.toList() }
         for (caption in seen) {
-            runCatching { refresh.invoke(caption) }
-                .onFailure { ModuleLog.warn("EDGE_DRAG_TOUCH_REGION_REFRESH_FAILED", it) }
+            // 回调线程不定（设置推送/forceReload 兜底在调用方线程同步派发）；
+            // caption 属 android.ui 线程，必须 post 回其自身 Handler 重算（与贴边白条同范式）。
+            val handler = (caption as? android.view.View)?.handler
+            if (handler == null) {
+                // 未附着窗口：无触摸区可重算；重新附着时系统会再次触发 updateTouchRegion。
+                continue
+            }
+            handler.post {
+                runCatching { refresh.invoke(caption) }
+                    .onFailure { ModuleLog.warn("EDGE_DRAG_TOUCH_REGION_REFRESH_FAILED", it) }
+            }
         }
     }
 
@@ -123,7 +137,7 @@ internal class EdgeDragFullScreenHook(
                     }
                     // 顶部留给横条/按钮（固定 dp，按缩放折算）。
                     // 不使用比例：横屏窗口较矮，按比例会占用大块侧边可拖区。
-                    val scale = regionScales[hookCall.thisObject] ?: 1f
+                    val scale = synchronized(regionScales) { regionScales[hookCall.thisObject] } ?: 1f
                     val topBar = ((TOP_BAR_DP * density) / scale).toInt()
                     if (y < topBar) return@intercept proceeded
                     // 底部同样让出（见 hookTouchRegion），与可触摸区域范围一致。
@@ -174,7 +188,20 @@ internal class EdgeDragFullScreenHook(
                     // 一次拖动对应连续的一串询问；间隔超过 GESTURE_GAP_MS 视为重新开始。
                     val now = android.os.SystemClock.uptimeMillis()
                     val previousAt = lastSeen[taskId] ?: 0L
-                    if (now - previousAt > GESTURE_GAP_MS) startPoints[taskId] = point.x
+                    if (now - previousAt > GESTURE_GAP_MS) {
+                        // 新拖动开始时顺带清理早已结束的其他任务：三张表只增不减，
+                        // 不清理会在 system_server 慢泄漏。间隔超过 GESTURE_GAP_MS 即
+                        // 不在拖动中，移除不影响进行中的手势。
+                        for (entry in lastSeen.entries) {
+                            val staleId = entry.key
+                            if (staleId != taskId && now - entry.value > GESTURE_GAP_MS) {
+                                lastSeen.remove(staleId)
+                                startPoints.remove(staleId)
+                                sides.remove(staleId)
+                            }
+                        }
+                        startPoints[taskId] = point.x
+                    }
                     lastSeen[taskId] = now
                     val startX = startPoints[taskId] ?: point.x
                     // 仅判断「被拖侧」是否朝屏幕外移动：横屏时左右两端到中心的距离差异很大，
@@ -243,7 +270,7 @@ internal class EdgeDragFullScreenHook(
                             OemReflection.readField(hookCall.thisObject, "mRegion") as? android.graphics.Region
                                 ?: return@intercept proceeded
                         val scale = (hookCall.getArg(4) as? Float)?.takeIf { it > 0f } ?: 1f
-                        regionScales[hookCall.thisObject] = scale
+                        synchronized(regionScales) { regionScales[hookCall.thisObject] = scale }
                         val band = ((EDGE_DP * density) / scale).toInt()
                         val top = ((TOP_BAR_DP * density) / scale).toInt()
                         if (band <= 0 || top >= height) return@intercept proceeded

@@ -838,11 +838,11 @@ internal class ImmediateSuggestionController(
         const val TYPE_KEEP_AWAKE = "keep_awake"
         const val TYPE_FILE_SAVE = "file_save"
 
-        /** 建议停留时间：已被「气泡停留」统一接管，该值不再生效（保留字段仅兼容调用点）。 */
+        /** 建议停留时间：0 = 跟随「气泡停留」设置；-1 = 常驻不计时（见 [KEEP_UNTIL_DISMISSED]）。 */
         const val USE_BUBBLE_TIMEOUT = 0
 
-    /** -1 = 不按「气泡停留」计时，一直挂到场景结束或用户操作（手电筒这类）。 */
-    const val KEEP_UNTIL_DISMISSED = -1
+        /** -1 = 不按「气泡停留」计时，一直挂到场景结束或用户操作（仅手电筒建议）。 */
+        const val KEEP_UNTIL_DISMISSED = -1
 
         private const val TORCH_DELAY_MS = 5_000L
         private const val NATIVE_CLIPBOARD_GRACE_MS = 1_800L

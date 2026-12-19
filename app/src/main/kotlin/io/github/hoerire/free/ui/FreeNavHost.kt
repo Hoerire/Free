@@ -34,8 +34,6 @@ import io.github.hoerire.free.config.PinnedTarget
 import io.github.hoerire.free.config.PredictiveBackMode
 import io.github.hoerire.free.config.RadialGroup
 import io.github.hoerire.free.config.RadialGroupSide
-import io.github.hoerire.free.config.RadialShimmer
-import io.github.hoerire.free.config.ZoomScenario
 import io.github.hoerire.free.framework.FrameworkConnectionState
 import io.github.hoerire.free.ui.shell.FreeTab
 import io.github.hoerire.free.ui.shell.FreeTabBar
@@ -220,7 +218,7 @@ internal fun FreeNavHost(
     onOutsideTapCloseModeChange: (OutsideTapCloseMode) -> Unit,
     onHandleSwipeUpToMiniEnabledChange: (Boolean) -> Unit,
     onExternalHandleEnabledChange: (Boolean) -> Unit,
-    onDragUnlockPackagesChange: (List<String>) -> Unit,
+    onDragUnlockPackagesChange: (BubbleSettingsTransform) -> Unit,
     onEdgeDragFullScreenChange: (Boolean) -> Unit,
     onPauseInLandscapeChange: (Boolean) -> Unit,
     onPauseInGameModeChange: (Boolean) -> Unit,
@@ -234,7 +232,7 @@ internal fun FreeNavHost(
     onZoomLaunchControlCenterChange: (Boolean) -> Unit,
     onZoomLaunchInterAppChange: (Boolean) -> Unit,
     onZoomLaunchClipboardChange: (Boolean) -> Unit,
-    onZoomSceneExcludedChange: (ZoomScenario, List<String>) -> Unit,
+    onZoomSceneExcludedChange: (BubbleSettingsTransform) -> Unit,
     onAutoCloseWindowChange: (Boolean) -> Unit,
     onFloatKeepAliveChange: (Boolean) -> Unit,
     onFloatHandleWhiteBarChange: (Boolean) -> Unit,
@@ -250,14 +248,14 @@ internal fun FreeNavHost(
     // 隐藏状态（系统相关）：锁屏页面下隐藏整条状态栏。
     onHideKeyguardStatusBarChange: (Boolean) -> Unit,
     // 隐藏图标（系统相关 → 状态图标 → 隐藏图标）。
-    onHiddenStatusIconsChange: (List<String>) -> Unit,
+    onHiddenStatusIconsChange: (BubbleSettingsTransform) -> Unit,
     onLongPressMuteChange: (Boolean) -> Unit,
     onPredictiveBackModeChange: (PredictiveBackMode) -> Unit,
     onPredictiveBackSwipeDistanceDpChange: (Int) -> Unit,
     onPredictiveBackTiltChange: (Boolean) -> Unit,
     onPredictiveBackDesktopChange: (Boolean) -> Unit,
-    onZoomExcludedChange: (List<String>) -> Unit,
-    onPanelHiddenChange: (List<String>) -> Unit,
+    onZoomExcludedChange: (BubbleSettingsTransform) -> Unit,
+    onPanelHiddenChange: (BubbleSettingsTransform) -> Unit,
     onPanelDataSourceChange: (PanelDataSource) -> Unit,
     // 桌面手势（系统相关 → 更多面板）：桌面上下滑打开「更多」面板。
     onDesktopSwipePanelChange: (Boolean) -> Unit,
@@ -267,17 +265,17 @@ internal fun FreeNavHost(
     onRadialHideMoreChange: (Boolean) -> Unit,
     onSecondaryGroupSideChange: (RadialGroupSide) -> Unit,
     onRadialShimmerEnabledChange: (Boolean) -> Unit,
-    onRadialShimmerChange: (RadialShimmer) -> Unit,
+    onRadialShimmerChange: (BubbleSettingsTransform) -> Unit,
     onRadialRadiusPercentChange: (Int) -> Unit,
     onRequestScopes: () -> Unit,
     onPinnedTargetsChange: (RadialGroup, List<PinnedTarget>) -> Unit,
-    onBlacklistChange: (List<String>) -> Unit,
+    onBlacklistChange: (BubbleSettingsTransform) -> Unit,
     onBubbleSettingsChange: (BubbleSettingsTransform) -> Unit,
     onStatusScrollEnabledChange: (Boolean) -> Unit,
     onStatusScrollRoundsChange: (Int) -> Unit,
     onStatusScrollSpeedChange: (Int) -> Unit,
-    onStatusScrollExcludedChange: (List<String>) -> Unit,
-    onAutoDockPackagesChange: (List<String>) -> Unit,
+    onStatusScrollExcludedChange: (BubbleSettingsTransform) -> Unit,
+    onAutoDockPackagesChange: (BubbleSettingsTransform) -> Unit,
     onZoomLandscapeSideChange: (io.github.hoerire.free.config.LandscapeZoomSide) -> Unit,
     updateFlow: kotlinx.coroutines.flow.StateFlow<UpdateState>,
     onCheckUpdate: () -> Unit,

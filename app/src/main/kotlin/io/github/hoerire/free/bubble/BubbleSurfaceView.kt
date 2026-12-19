@@ -66,6 +66,7 @@ internal class BubbleSurfaceView(
     /** 角标缩放（1.0 对应 16dp；应用角标边长与未读数量徽标外径共用这一缩放）。 */
     private var badgeSizeScale = 1f
     private var clickAction: (() -> Unit)? = null
+    private var dismissingAction: (() -> Unit)? = null
     private var dismissedAction: (() -> Unit)? = null
     private var dragStartedAction: (() -> Unit)? = null
     private var bottomDismissAction: (() -> Unit)? = null
@@ -324,7 +325,7 @@ internal class BubbleSurfaceView(
     /**
      * 设置实时变化时同步外观：大小、图标大小与装饰动效。
      *
-     * 这三项原先只在 [init] 里取一次，修改滑条后要等下一气泡才生效。
+     * 滑条改动必须立即作用于当前气泡，不能等下一气泡才生效。
      * 大小变化必须连窗口一起改：绘制坐标系是固定的 designSize，缩放只体现在窗口边长上。
      */
     fun applyAppearance(bubblePercent: Int, iconPercent: Int, continuousMotion: Boolean) {
@@ -410,6 +411,16 @@ internal class BubbleSurfaceView(
 
     fun setOnClickAction(action: (() -> Unit)?) {
         clickAction = action
+    }
+
+    /**
+     * 视图开始收起（到点/下甩到底/外部 dismiss）时回调，早于退场动画。
+     *
+     * 协调器据此进入 Dismissing：退场动画期间新到达的条目只入队，不更新将死窗口；
+     * 没有这个起点信号，动画期间到达的新条目会被收起完成回调按队首误删。
+     */
+    fun setOnDismissingAction(action: (() -> Unit)?) {
+        dismissingAction = action
     }
 
     fun setOnDismissedAction(action: (() -> Unit)?) {
@@ -712,6 +723,7 @@ internal class BubbleSurfaceView(
         if (!attached || dismissing || bursting) return
         ModuleLog.debug("BubbleNotify") { "气泡收起：$reason；超时=$timeoutSeconds" }
         dismissing = true
+        dismissingAction?.invoke()
         mainHandler.removeCallbacks(timeoutAction)
         mainHandler.removeCallbacks(longPressAction)
         mainHandler.removeCallbacks(imeAvoidanceAction)
@@ -1370,6 +1382,8 @@ internal class BubbleSurfaceView(
     private fun dismissToBottom() {
         if (!attached || dismissing) return
         dismissing = true
+        // 先通知协调器记录被收起条目，再触发清队：动画期间入队的新条目不能被清掉。
+        dismissingAction?.invoke()
         val action = bottomDismissAction
         if (action != null) action.invoke()
         mainHandler.removeCallbacks(timeoutAction)
@@ -1388,7 +1402,7 @@ internal class BubbleSurfaceView(
             }).start()
     }
 
-    /** 抬手时的纵向速度（px/s）；没有采样到时返回 0，退回原来的距离判据。 */
+    /** 抬手时的纵向速度（px/s）；没有采样到时返回 0，退回距离判据。 */
     private fun sampleVelocityY(event: MotionEvent): Float {
         val tracker = velocityTracker ?: return 0f
         tracker.addMovement(event)
@@ -1437,7 +1451,7 @@ internal class BubbleSurfaceView(
 
     /**
      * 临时通知的设置：让气泡保持浮动、不吸附屏幕边缘。
-     * 必须在窗口挂出之前调用也安全（showQueueHead 会在 show() 之前配置气泡），
+     * 必须在窗口挂出之前调用也安全（协调器 showHead 会在 show() 之前配置气泡），
      * 否则 WindowManager.updateViewLayout 会抛异常、把 SystemUI 一起带走。
      */
     fun setDockingEnabled(enabled: Boolean) {

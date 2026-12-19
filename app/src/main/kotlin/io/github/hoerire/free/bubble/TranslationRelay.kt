@@ -7,6 +7,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.util.Log
 import io.github.hoerire.free.config.KnownPackages
 import io.github.hoerire.free.platform.coloros.ToolLaunchPolicy
@@ -38,6 +39,13 @@ internal class TranslationRelay(private val context: Context) {
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(receiverContext: Context?, intent: Intent?) {
             if (intent?.action != ACTION_REQUEST) return
+            // 合法发送方仅 system_server（ToolLaunchDispatcher 翻译代启）；requester 字符串可伪造，
+            // 据此校验共享身份 UID，伪造广播丢弃。
+            val senderUid = runCatching { sentFromUid }.getOrNull() ?: -1
+            if (senderUid != Process.SYSTEM_UID) {
+                Log.w(TAG, "TRANSLATION_RELAY_FOREIGN_SENDER_$senderUid", null)
+                return
+            }
             if (intent.getStringExtra(EXTRA_REQUESTER) != REQUESTER_PACKAGE) return
             launch(receiverContext ?: context)
         }

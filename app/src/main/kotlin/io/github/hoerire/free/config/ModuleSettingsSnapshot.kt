@@ -538,7 +538,10 @@ internal data class ModuleSettingsSnapshot(
                 ModulePreferences.KEY_RADIAL_RADIUS_PERCENT,
                 ModulePreferences.coerceRadialRadiusPercent(radialRadiusPercent),
             )
+            // 合并「启用气泡」与「接管横幅」后：本键原样保留（旧数据兼容），
+            // 气泡是否启用只看「接管横幅」；标记写入一次即完成迁移。
             .putBoolean(ModulePreferences.KEY_BUBBLE_ENABLED, bubbleEnabled)
+            .putBoolean(ModulePreferences.KEY_BUBBLE_SWITCH_MERGED, true)
             .putString(
                 ModulePreferences.KEY_BUBBLE_WHITELIST,
                 ModulePreferences.encodeBubbleKeys(bubbleWhitelist),
@@ -1108,11 +1111,19 @@ internal data class ModuleSettingsSnapshot(
                     ModulePreferences.KEY_BUBBLE_PREVIEW_ENABLED,
                     ModulePreferences.DEFAULT_BUBBLE_PREVIEW_ENABLED,
                 ),
+                // 接管横幅现在就是气泡通知的总闸；未迁移的旧数据按旧口径与一次。
                 bubblePreviewSuppressBanner =
                     preferences.getBoolean(
                         ModulePreferences.KEY_BUBBLE_PREVIEW_SUPPRESS_BANNER,
                         ModulePreferences.DEFAULT_BUBBLE_PREVIEW_SUPPRESS_BANNER,
-                    ),
+                    ) &&
+                        (
+                            preferences.getBoolean(ModulePreferences.KEY_BUBBLE_SWITCH_MERGED, false) ||
+                                preferences.getBoolean(
+                                    ModulePreferences.KEY_BUBBLE_ENABLED,
+                                    ModulePreferences.DEFAULT_BUBBLE_ENABLED,
+                                )
+                        ),
                 bubblePreviewEdgeOnly = preferences.getBoolean(
                     ModulePreferences.KEY_BUBBLE_PREVIEW_EDGE_ONLY,
                     ModulePreferences.DEFAULT_BUBBLE_PREVIEW_EDGE_ONLY,

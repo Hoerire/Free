@@ -16,10 +16,10 @@ internal enum class SidebarCatalogStatus { Idle, Loading, Ready, Unavailable }
 /**
  * 侧边栏条目目录，**只在本进程读**。
  *
- * 旧实现通过广播把请求发给 system_server，再由 system_server 去 bind 侧边栏的 `:ui`
- * 服务取数据；那条链路在部分机型上绑定必失败、且死 binder 不会自愈。现在改为：
- * 本进程用 DexClassLoader/已安装包的 ClassLoader 打开侧边栏 APK，直接读它的工具表
- * （见 [SidebarLocalTools]）。页面可见时刷新一次即可，没有超时重试链路。
+ * 不走「广播给 system_server 再 bind 侧边栏 `:ui` 服务」的链路：那条链路在部分机型上
+ * 绑定必失败、且死 binder 不会自愈。本进程用 DexClassLoader/已安装包的 ClassLoader
+ * 打开侧边栏 APK，直接读它的工具表（见 [SidebarLocalTools]）。页面可见时刷新一次即可，
+ * 没有超时重试链路。
  */
 internal class SidebarEntryRepository(private val context: Context) {
     private val handler = Handler(Looper.getMainLooper())
@@ -47,6 +47,8 @@ internal class SidebarEntryRepository(private val context: Context) {
     fun refresh() {
         val current = ++generation
         enterLoading()
+        // 先撤上一轮的超时再排新的：连续刷新时旧超时会提前到点，把新一轮误判为失败。
+        handler.removeCallbacks(timeout)
         handler.postDelayed(timeout, LOAD_TIMEOUT_MS)
         worker.execute {
             val entries = try {

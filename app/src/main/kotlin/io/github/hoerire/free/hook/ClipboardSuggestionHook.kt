@@ -1,5 +1,6 @@
 package io.github.hoerire.free.hook
 
+import android.app.BroadcastOptions
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.Context
@@ -168,7 +169,9 @@ internal class ClipboardSuggestionHook(
                     results.map { it.appPackage.orEmpty() }.toTypedArray(),
                 )
                 .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
-        context.sendBroadcast(intent)
+        // 公开发送方 UID：SystemUI 接收端据此只接受 system_server 的剪贴板建议。
+        val options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle()
+        context.sendBroadcast(intent, null, options)
         logger(Log.INFO, "CLIPBOARD_SUGGESTION_SENT_${results.size}", null)
     }
 

@@ -25,7 +25,9 @@ internal class LandscapeZoomSideHook(
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private val reported = HashSet<String>()
-    private val density = android.content.res.Resources.getSystem().displayMetrics.density
+    /** 密度现取：安装期缓存会在显示大小变更后漂移贴边间隙的 dp 折算。 */
+    private val density: Float
+        get() = android.content.res.Resources.getSystem().displayMetrics.density
 
     fun install(classLoader: ClassLoader) {
         val cls = runCatching { classLoader.loadClass(LAYOUT_POLICY_CLASS) }.getOrNull()

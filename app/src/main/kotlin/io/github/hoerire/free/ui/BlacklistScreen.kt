@@ -17,6 +17,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.hoerire.free.R
 import io.github.hoerire.free.apps.SelectableEntry
+import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.config.PinnedTarget
 import io.github.hoerire.free.framework.FrameworkConnectionState
 import io.github.hoerire.free.ui.component.AppEntryRemoveButton
@@ -27,6 +28,10 @@ import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.theme.FreeUI
 import io.github.hoerire.free.ui.component.FreeIcon
 import io.github.hoerire.free.ui.component.FreeIcons
+
+/** 名单键归一化：与设置写入口同一套键规（校验、去重、上限），供各名单页的写入 transform 复用。 */
+internal fun normalizedPackages(packages: List<String>): List<String> =
+    ModulePreferences.decodePackages(ModulePreferences.encodePackages(packages))
 
 /**
  * 包名列表页：排除列表与「禁用浮窗」共用这一套骨架，只有文案与数据源不同。
@@ -40,7 +45,8 @@ internal fun PackageListScreen(
     onBack: () -> Unit,
     onAddApps: () -> Unit,
     packages: List<String>,
-    onChange: (List<String>) -> Unit,
+    /** 名单编辑：edit 在写入 transform 内按最新名单计算，避免组合期旧名单在快速连续操作时丢更新。 */
+    onEdit: (edit: (List<String>) -> List<String>) -> Unit,
     title: String,
     addAction: String,
     addSummary: String,
@@ -90,7 +96,7 @@ internal fun PackageListScreen(
                                 AppEntryRemoveButton(
                                     contentDescription = stringResource(R.string.blacklist_remove_action),
                                     enabled = enabled,
-                                    onClick = { onChange(blacklist - pkg) },
+                                    onClick = { onEdit { it - pkg } },
                                 )
                             },
                         )
@@ -108,7 +114,7 @@ internal fun BlacklistScreen(
     apps: List<SelectableEntry>,
     onBack: () -> Unit,
     onAddApps: () -> Unit,
-    onBlacklistChange: (List<String>) -> Unit,
+    onBlacklistChange: (BubbleSettingsTransform) -> Unit,
 ) {
     PackageListScreen(
         state = state,
@@ -116,7 +122,9 @@ internal fun BlacklistScreen(
         onBack = onBack,
         onAddApps = onAddApps,
         packages = state.settings.blacklistPackages,
-        onChange = onBlacklistChange,
+        onEdit = { edit ->
+            onBlacklistChange { it.copy(blacklistPackages = normalizedPackages(edit(it.blacklistPackages))) }
+        },
         title = stringResource(R.string.blacklist_screen_title),
         addAction = stringResource(R.string.blacklist_add_action),
         addSummary = stringResource(R.string.blacklist_add_summary),
@@ -136,7 +144,7 @@ internal fun ZoomExcludedScreen(
     apps: List<SelectableEntry>,
     onBack: () -> Unit,
     onAddApps: () -> Unit,
-    onZoomExcludedChange: (List<String>) -> Unit,
+    onZoomExcludedChange: (BubbleSettingsTransform) -> Unit,
 ) {
     PackageListScreen(
         state = state,
@@ -144,7 +152,9 @@ internal fun ZoomExcludedScreen(
         onBack = onBack,
         onAddApps = onAddApps,
         packages = state.settings.zoomExcludedPackages,
-        onChange = onZoomExcludedChange,
+        onEdit = { edit ->
+            onZoomExcludedChange { it.copy(zoomExcludedPackages = normalizedPackages(edit(it.zoomExcludedPackages))) }
+        },
         title = stringResource(R.string.zoom_excluded_screen_title),
         addAction = stringResource(R.string.zoom_excluded_add_action),
         addSummary = stringResource(R.string.zoom_excluded_add_summary),
@@ -161,7 +171,8 @@ internal fun PackagePickerScreen(
     appsLoading: Boolean,
     onBack: () -> Unit,
     packages: List<String>,
-    onChange: (List<String>) -> Unit,
+    /** 名单编辑：edit 在写入 transform 内按最新名单计算，避免组合期旧名单在快速连续操作时丢更新。 */
+    onEdit: (edit: (List<String>) -> List<String>) -> Unit,
     title: String,
     /** 额外功能门禁（例如自动贴边在 ColorOS 15 不可用）：与 settingsEditable 及模块总开关取与。 */
     featureEnabled: Boolean = true,
@@ -217,13 +228,10 @@ internal fun PackagePickerScreen(
                             added = added,
                             enabled = enabled,
                             onClick = {
-                                onChange(
-                                    if (added) {
-                                        blacklist - entry.pkg
-                                    } else {
-                                        blacklist + entry.pkg
-                                    },
-                                )
+                                // 增删按 transform 内的最新名单判定：组合期捕获的旧名单在快速连续勾选时会丢更新。
+                                onEdit { list ->
+                                    if (entry.pkg in list) list - entry.pkg else list + entry.pkg
+                                }
                             },
                         )
                     }
@@ -240,7 +248,7 @@ internal fun BlacklistPickerScreen(
     apps: List<SelectableEntry>,
     appsLoading: Boolean,
     onBack: () -> Unit,
-    onBlacklistChange: (List<String>) -> Unit,
+    onBlacklistChange: (BubbleSettingsTransform) -> Unit,
 ) {
     PackagePickerScreen(
         state = state,
@@ -248,7 +256,9 @@ internal fun BlacklistPickerScreen(
         appsLoading = appsLoading,
         onBack = onBack,
         packages = state.settings.blacklistPackages,
-        onChange = onBlacklistChange,
+        onEdit = { edit ->
+            onBlacklistChange { it.copy(blacklistPackages = normalizedPackages(edit(it.blacklistPackages))) }
+        },
         title = stringResource(R.string.blacklist_add_action),
     )
 }
@@ -260,7 +270,7 @@ internal fun ZoomExcludedPickerScreen(
     apps: List<SelectableEntry>,
     appsLoading: Boolean,
     onBack: () -> Unit,
-    onZoomExcludedChange: (List<String>) -> Unit,
+    onZoomExcludedChange: (BubbleSettingsTransform) -> Unit,
 ) {
     PackagePickerScreen(
         state = state,
@@ -268,7 +278,9 @@ internal fun ZoomExcludedPickerScreen(
         appsLoading = appsLoading,
         onBack = onBack,
         packages = state.settings.zoomExcludedPackages,
-        onChange = onZoomExcludedChange,
+        onEdit = { edit ->
+            onZoomExcludedChange { it.copy(zoomExcludedPackages = normalizedPackages(edit(it.zoomExcludedPackages))) }
+        },
         title = stringResource(R.string.zoom_excluded_add_action),
     )
 }
@@ -280,7 +292,7 @@ internal fun PanelHiddenScreen(
     apps: List<SelectableEntry>,
     onBack: () -> Unit,
     onAddApps: () -> Unit,
-    onPanelHiddenChange: (List<String>) -> Unit,
+    onPanelHiddenChange: (BubbleSettingsTransform) -> Unit,
 ) {
     PackageListScreen(
         state = state,
@@ -288,7 +300,9 @@ internal fun PanelHiddenScreen(
         onBack = onBack,
         onAddApps = onAddApps,
         packages = state.settings.panelHiddenPackages,
-        onChange = onPanelHiddenChange,
+        onEdit = { edit ->
+            onPanelHiddenChange { it.copy(panelHiddenPackages = normalizedPackages(edit(it.panelHiddenPackages))) }
+        },
         title = stringResource(R.string.panel_hidden_screen_title),
         addAction = stringResource(R.string.panel_hidden_add_action),
         addSummary = stringResource(R.string.panel_hidden_add_summary),
@@ -304,7 +318,7 @@ internal fun PanelHiddenPickerScreen(
     apps: List<SelectableEntry>,
     appsLoading: Boolean,
     onBack: () -> Unit,
-    onPanelHiddenChange: (List<String>) -> Unit,
+    onPanelHiddenChange: (BubbleSettingsTransform) -> Unit,
 ) {
     PackagePickerScreen(
         state = state,
@@ -312,7 +326,9 @@ internal fun PanelHiddenPickerScreen(
         appsLoading = appsLoading,
         onBack = onBack,
         packages = state.settings.panelHiddenPackages,
-        onChange = onPanelHiddenChange,
+        onEdit = { edit ->
+            onPanelHiddenChange { it.copy(panelHiddenPackages = normalizedPackages(edit(it.panelHiddenPackages))) }
+        },
         title = stringResource(R.string.panel_hidden_add_action),
     )
 }

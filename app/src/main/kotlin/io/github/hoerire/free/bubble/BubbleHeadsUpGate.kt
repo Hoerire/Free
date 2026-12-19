@@ -23,17 +23,33 @@ internal class BubbleHeadsUpGate(
     private val logger: (code: String, throwable: Throwable?) -> Unit,
 ) {
     private val installed = AtomicBoolean(false)
+    // shouldSuppress 在通知线程被调用：环境缓存的线程安全由 BubbleEnvironmentGate 内部同步保证。
     private val environment = BubbleEnvironmentGate(context)
 
-    fun install(classLoader: ClassLoader) {
-        if (!installed.compareAndSet(false, true)) return
+    /**
+     * 安装钩子并返回命中数；0 表示类加载失败等瞬时原因，调用方按同一口径重试。
+     *
+     * 部分成功（命中数 > 0）原样返回、不触发重试：重试会以新实例再挂同一 setId，
+     * 已挂方法会被重复钩住。
+     */
+    fun install(classLoader: ClassLoader): Int {
+        if (!installed.compareAndSet(false, true)) return 0
         val modern = installModern(classLoader)
-        val legacy = if (modern == 0) installLegacy(classLoader) else 0
+        val legacy =
+            if (modern == 0) {
+                runCatching { installLegacy(classLoader) }.getOrElse {
+                    logger("BUBBLE_HEADSUP_LEGACY_FAILED", it)
+                    0
+                }
+            } else {
+                0
+            }
         logger(
             if (modern + legacy > 0) "BUBBLE_HEADSUP_HOOKS_" + (modern + legacy)
             else "BUBBLE_HEADSUP_HOOKS_NONE",
             null,
         )
+        return modern + legacy
     }
 
     private fun installModern(classLoader: ClassLoader): Int =
@@ -47,21 +63,25 @@ internal class BubbleHeadsUpGate(
                 ) {
                     continue
                 }
-                method.apply { isAccessible = true }
-                module
-                    .hook(method)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .setId("free.bubble.headsup." + method.name)
-                    .intercept { hookCall ->
-                        var result = hookCall.proceed()
-                        val entry = findEntry(hookCall.args)
-                        if (entry != null && shouldSuppress(entry)) {
-                            logger("BUBBLE_HEADSUP_SUPPRESSED", null)
-                            result = suppress(hookCall.thisObject, result)
+                // 按方法隔离：单个方法失败不把已挂方法的命中数归零，
+                // 否则调用方按 0 重试会再挂同一 setId（重复 hook）。
+                runCatching {
+                    method.apply { isAccessible = true }
+                    module
+                        .hook(method)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setId("free.bubble.headsup." + method.name)
+                        .intercept { hookCall ->
+                            var result = hookCall.proceed()
+                            val entry = findEntry(hookCall.args)
+                            if (entry != null && shouldSuppress(entry)) {
+                                logger("BUBBLE_HEADSUP_SUPPRESSED", null)
+                                result = suppress(hookCall.thisObject, result)
+                            }
+                            result
                         }
-                        result
-                    }
-                count++
+                }.onSuccess { count++ }
+                    .onFailure { logger("BUBBLE_HEADSUP_MODERN_METHOD_FAILED", it) }
             }
             count
         }.getOrElse {
@@ -84,22 +104,25 @@ internal class BubbleHeadsUpGate(
                         !type.isPrimitive && type != String::class.java && type != Bundle::class.java
                     }
                 if (!acceptsEntry) continue
-                method.apply { isAccessible = true }
                 val isHeadsUp = lower.contains("headsup")
-                module
-                    .hook(method)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .setId("free.bubble.headsup.legacy." + name + "." + method.name)
-                    .intercept { hookCall ->
-                        val proceeded = hookCall.proceed()
-                        val entry = findEntry(hookCall.args)
-                        if (isHeadsUp && entry != null && shouldSuppress(entry)) {
-                            false
-                        } else {
-                            proceeded
+                // 与 modern 同口径按方法隔离：部分成功返回命中数，不触发重复挂载重试。
+                runCatching {
+                    method.apply { isAccessible = true }
+                    module
+                        .hook(method)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setId("free.bubble.headsup.legacy." + name + "." + method.name)
+                        .intercept { hookCall ->
+                            val proceeded = hookCall.proceed()
+                            val entry = findEntry(hookCall.args)
+                            if (isHeadsUp && entry != null && shouldSuppress(entry)) {
+                                false
+                            } else {
+                                proceeded
+                            }
                         }
-                    }
-                count++
+                }.onSuccess { count++ }
+                    .onFailure { logger("BUBBLE_HEADSUP_LEGACY_METHOD_FAILED", it) }
             }
             if (count > 0) break
         }

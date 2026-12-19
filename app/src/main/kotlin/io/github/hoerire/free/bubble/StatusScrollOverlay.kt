@@ -326,7 +326,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             }
             val lazy = text.length >= LAZY_WIDTH_MIN_CHARS
             // 宽度只由「文本 + 字号 + 字体」决定：状态栏的着色在换应用/面板动画时每帧都会变，
-            // 那不该把宽度表重建一遍（每帧重新量 256 字，比原来整条量一次还糟）。
+            // 那不该把宽度表重建一遍——每帧重新量 256 字比整条量一次还糟。
             val sameShape = lazy == lazyWidths && widthSource == text &&
                 widthTextSize == paint.textSize && widthTypeface === paint.typeface
             if (sameShape) return
@@ -653,8 +653,8 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             val rightFade = if (fullWidth + offsetX > clipWidth) maxFade else 0f
             if (leftFade <= 0f && rightFade <= 0f) return null
             val color = paint.color
-                        // 渐隐宽度逐帧连续变化，按像素级相等判断会导致每帧重建 Shader。
-            // 视觉上不可见，但能把重建次数降到原来的几分之一。
+            // 按容差复用 Shader：严格相等会因渐隐宽度的微小差异频繁重建。
+            // 容差在视觉上不可感知，重建只发生在渐隐状态实际变化时。
             if (fadeShader != null && fadeShaderViewWidth == width &&
                 kotlin.math.abs(fadeShaderLeft - leftFade) < FADE_SHADER_TOLERANCE_PX &&
                 kotlin.math.abs(fadeShaderRight - rightFade) < FADE_SHADER_TOLERANCE_PX &&
@@ -798,8 +798,8 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             return
         }
         try {
-            // 只在真的掉出宿主 overlay 时补挂。旧实现每 180ms remove+add 一次，
-            // 会让整条状态栏反复重绘——滚动本身掉帧主要就来自这里。
+            // 只在真的掉出宿主 overlay 时补挂：周期性 remove+add 会让整条状态栏
+            // 反复重绘，是滚动掉帧的主要来源。
             if (parent == null) currentHost.overlay.add(this)
             if (parent == null) {
                 // 挂不回宿主就画不出来：先把时钟/图标还回去，不能留一条空白状态栏。
@@ -808,7 +808,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             }
             // 滚动中可能有新的通知图标插入、时钟也可能被 SystemUI 换实例。
             // 缓存失效会自动重找；每 4 拍（约 720ms）再做一次完整核对，
-            // 既不漏掉换实例，也不会像原来每 180ms 扫树那样周期性顿一下。
+            // 既不漏掉换实例，也避免每拍扫树带来的周期性卡顿。
             keepAliveTicks++
             hideStatusBarPeers(currentHost, verify = keepAliveTicks % 4 == 0)
             // 滚动进行中不做周期性重排；静态显示也只在几何真的变化时重排，

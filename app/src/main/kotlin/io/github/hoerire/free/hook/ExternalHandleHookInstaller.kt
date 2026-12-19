@@ -23,10 +23,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - **抬手立即收回**（不需要等窗口失焦、不需要点别处）；
  * - 不撤 inset、不改布局参数、不改可见性、不改 alpha —— 小窗位置与内容始终不变。
  *
- * ## 为什么不再去改 vendor 的 alpha / 可见性
+ * ## 为什么不改 vendor 的 alpha / 可见性
  *
- * 此前两版实现均修改 vendor 状态（`updateThreeButtonVisibility(false)`、
- * 逐个将 `mControlView` / `mBottomHandleView` / 四个按钮的 alpha 归零），均未成功：
+ * 修改 vendor 状态（`updateThreeButtonVisibility(false)`、
+ * 逐个将 `mControlView` / `mBottomHandleView` / 四个按钮的 alpha 归零）不可行：
  *
  * 1. `updateThreeButtonVisibility` 开头有 `if (mLastVisible == 请求值) return`，
  *    一旦 `mLastVisible` 已被写成 false，收尾那次调用直接返回，不执行任何操作。
@@ -35,7 +35,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *    将 alpha 拉回 1（日志中 `requestVisible = true` 连续出现）。
  *    逐字段修改始终追不上一帧之后的重绘。
  *
- * 现改为**仅控制这一帧是否绘制**，不修改任何 vendor 状态：
+ * 因此**仅控制这一帧是否绘制**，不修改任何 vendor 状态：
  *
  * | 钩子 | 目标 | 作用 |
  * |---|---|---|
@@ -53,7 +53,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 因此点击横条关窗、横条上滑转迷你窗、三点菜单均照常工作。
  *
  * **不要改为 `setVisibility(GONE)`、不要移除触摸区域、不要修改 alpha**：
- * 前两者会使点击失效，后者会与 vendor 动画互相覆盖（此前两版即因此失败）。
+ * 前两者会使点击失效，后者会与 vendor 动画互相覆盖。
  */
 @SuppressLint("PrivateApi")
 internal class ExternalHandleHookInstaller(
@@ -69,8 +69,11 @@ internal class ExternalHandleHookInstaller(
     /** caption 的类型，用于在 `dispatchDraw` 中判断本帧绘制的是否为该类型。 */
     @Volatile private var captionType: Class<*>? = null
 
-    /** 最后一次被触摸的 caption。弱引用，不阻止已销毁窗口回收。 */
-    private var lastCaption: WeakReference<View>? = null
+    /**
+     * 最近一次被隐藏/触摸的 caption。弱引用，不阻止已销毁窗口回收。
+     * android.ui 线程（钩子）写、主线程（兜底收回/设置关闭）读，须 volatile。
+     */
+    @Volatile private var lastCaption: WeakReference<View>? = null
 
     /**
      * 兜底收回：正常路径依赖 `ACTION_UP` / `ACTION_CANCEL` 立即收回，
@@ -80,7 +83,9 @@ internal class ExternalHandleHookInstaller(
         Runnable {
             if (revealed) {
                 revealed = false
-                lastCaption?.get()?.invalidate()
+                // caption 属 android.ui 线程，主线程直接 invalidate 会抛
+                // CalledFromWrongThreadException；postInvalidate 线程安全。
+                lastCaption?.get()?.postInvalidate()
                 ModuleLog.debug("EXTERNAL_HANDLE_AUTO_HIDE") { "timeout" }
             }
         }
@@ -134,6 +139,12 @@ internal class ExternalHandleHookInstaller(
             .setId("free.system.external_handle_draw")
             .intercept { hookCall ->
                 if (gateActive() && captionType?.isInstance(hookCall.thisObject) == true) {
+                    // 记下最近被隐藏的 caption：设置关闭时用它请求重绘；
+                    // 只在触摸时记录的话，从未被触摸过的 caption 关闭后得不到刷新。
+                    val caption = hookCall.thisObject as? View
+                    if (caption != null && lastCaption?.get() !== caption) {
+                        lastCaption = WeakReference(caption)
+                    }
                     return@intercept null
                 }
                 hookCall.proceed()
@@ -233,6 +244,11 @@ internal class ExternalHandleHookInstaller(
     private fun resetAll() {
         handler.removeCallbacks(safetyHide)
         revealed = false
+        // 闸门只影响后续 dispatchDraw：不主动请求重绘，caption 会停留在
+        // 上一帧的隐藏态，直到其它原因触发绘制才恢复。
+        // 本方法在主线程执行，caption 属 android.ui 线程：直接 invalidate 会抛
+        // CalledFromWrongThreadException（被吞则不重绘），用线程安全的 postInvalidate。
+        lastCaption?.get()?.postInvalidate()
         lastCaption = null
         ModuleLog.info("EXTERNAL_HANDLE_RESTORED")
     }

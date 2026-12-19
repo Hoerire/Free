@@ -50,8 +50,8 @@ internal class SystemServerHookInstaller(
             environment,
         ).install(classLoader)
         UahInputSuppressor(module, configuration, environment).install(classLoader)
-        // 挖角（updateInvalidRegion）已移除：挖角区在应用之间经常"漏"出手势，
-        // 表现为穿透到下层应用。角区触摸改由 SystemUI 的受信任 SPY 热区拦截。
+        // 角区触摸由 SystemUI 的受信任 SPY 热区拦截，不走 updateInvalidRegion 挖角：
+        // 挖角区在应用之间经常"漏"出手势，表现为穿透到下层应用。
 
         CenterZoomWindowHook(module, configuration).install(classLoader)
         // 气泡窗口的方形命中区裁成可见圆形：否则气泡「附近」的点击会被窗口接收。
@@ -63,7 +63,7 @@ internal class SystemServerHookInstaller(
         FloatHandleWhiteBarHook(module, configuration).install(classLoader)
         // 内容拖拽：给名单里的应用补通用拖拽白名单（名单为空即关，只改「能不能拖」）。
         DragUnlockHookInstaller(module, configuration, environment).install(classLoader)
-        // 系统 Home 手势的指针监听器不识别挖角，也不受抢流影响，单独在其入口拦截角区按下。
+        // 系统 Home 手势的指针监听器不识别角区，也不受抢流影响，单独在其入口拦截角区按下。
         SystemGestureSuppressor(module, configuration, environment).install(classLoader)
 
         // 剪贴板即时建议：实际写剪贴板的进程才能读到内容（Android 10+ 焦点限制）。

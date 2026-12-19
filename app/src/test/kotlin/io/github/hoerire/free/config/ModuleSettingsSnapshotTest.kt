@@ -502,6 +502,70 @@ class ModuleSettingsSnapshotTest {
     }
 
     @Test
+    fun `未迁移的旧气泡开关按旧口径与一次`() {
+        // 4.2.3 关着「启用气泡」的用户：接管横幅缺省为开，未迁移时不得被带成自动开启。
+        val off = load(
+            store(
+                ModulePreferences.KEY_MODULE_ENABLED to true,
+                ModulePreferences.KEY_BUBBLE_ENABLED to false,
+            ),
+        )
+        assertFalse(off.bubblePreviewSuppressBanner)
+        assertFalse(off.bubbleActive)
+
+        val on = load(
+            store(
+                ModulePreferences.KEY_MODULE_ENABLED to true,
+                ModulePreferences.KEY_BUBBLE_ENABLED to true,
+            ),
+        )
+        assertTrue(on.bubblePreviewSuppressBanner)
+        assertTrue(on.bubbleActive)
+
+        // 旧口径是「与」：接管横幅显式关闭时，旧开关开着也不生效。
+        val bannerOff = load(
+            store(
+                ModulePreferences.KEY_BUBBLE_ENABLED to true,
+                ModulePreferences.KEY_BUBBLE_PREVIEW_SUPPRESS_BANNER to false,
+            ),
+        )
+        assertFalse(bannerOff.bubblePreviewSuppressBanner)
+    }
+
+    @Test
+    fun `已迁移的旧数据只看接管横幅`() {
+        val preferences = store(
+            ModulePreferences.KEY_BUBBLE_SWITCH_MERGED to true,
+            ModulePreferences.KEY_BUBBLE_ENABLED to false,
+        )
+        // 迁移标记在：旧开关退出判定，接管横幅缺省为开即开。
+        assertTrue(load(preferences).bubblePreviewSuppressBanner)
+        preferences.edit()
+            .putBoolean(ModulePreferences.KEY_BUBBLE_PREVIEW_SUPPRESS_BANNER, false)
+            .commit()
+        assertFalse(load(preferences).bubblePreviewSuppressBanner)
+    }
+
+    @Test
+    fun `首次写盘落下迁移标记且关闭状态不被带开`() {
+        val preferences = store(
+            ModulePreferences.KEY_MODULE_ENABLED to true,
+            ModulePreferences.KEY_BUBBLE_ENABLED to false,
+        )
+        val loaded = load(preferences)
+        assertFalse(loaded.bubblePreviewSuppressBanner)
+        val restored = roundTrip(loaded, preferences)
+        assertTrue("写盘即完成迁移", preferences.getBoolean(ModulePreferences.KEY_BUBBLE_SWITCH_MERGED, false))
+        assertFalse("关闭状态原样保留", restored.bubblePreviewSuppressBanner)
+        assertFalse(restored.bubbleActive)
+        // 迁移后显式打开接管横幅即开，不受旧键残留的 false 牵连；旧键原样保留。
+        val reopened = roundTrip(restored.copy(bubblePreviewSuppressBanner = true), preferences)
+        assertTrue(reopened.bubblePreviewSuppressBanner)
+        assertTrue(reopened.bubbleActive)
+        assertFalse(preferences.getBoolean(ModulePreferences.KEY_BUBBLE_ENABLED, true))
+    }
+
+    @Test
     fun `白条透明度写盘时钳位并换算成不透明度`() {
         val preferences = store()
         // 越界值写盘时先钳到 100：百分比滑条不该把非法值落进配置。

@@ -26,7 +26,7 @@ internal fun RadialShimmerScreen(
     state: FrameworkConnectionState,
     onBack: () -> Unit,
     onRadialShimmerEnabledChange: (Boolean) -> Unit,
-    onRadialShimmerChange: (RadialShimmer) -> Unit,
+    onRadialShimmerChange: (BubbleSettingsTransform) -> Unit,
 ) {
     val enabled = state.settingsEditable && state.settings.enabled
     val shimmerEnabled = state.settings.radialShimmerEnabled
@@ -55,7 +55,11 @@ internal fun RadialShimmerScreen(
                     range = RadialShimmer.SPEED_RANGE,
                     enabled = paramsEnabled,
                     isUpdating = state.isUpdating,
-                    onCommit = { onRadialShimmerChange(shimmer.copy(speedDegPerSecond = it)) },
+                    onCommit = { value ->
+                        onRadialShimmerChange { snapshot ->
+                            snapshot.copy(radialShimmer = snapshot.radialShimmer.copy(speedDegPerSecond = value))
+                        }
+                    },
                 )
                 ShimmerSlider(
                     title = stringResource(R.string.radial_shimmer_arc_width_title),
@@ -65,7 +69,11 @@ internal fun RadialShimmerScreen(
                     range = RadialShimmer.ARC_WIDTH_RANGE,
                     enabled = paramsEnabled,
                     isUpdating = state.isUpdating,
-                    onCommit = { onRadialShimmerChange(shimmer.copy(arcWidthPercent = it)) },
+                    onCommit = { value ->
+                        onRadialShimmerChange { snapshot ->
+                            snapshot.copy(radialShimmer = snapshot.radialShimmer.copy(arcWidthPercent = value))
+                        }
+                    },
                 )
                 ShimmerSlider(
                     title = stringResource(R.string.radial_shimmer_arc_alpha_title),
@@ -75,7 +83,11 @@ internal fun RadialShimmerScreen(
                     range = RadialShimmer.PERCENT_RANGE,
                     enabled = paramsEnabled,
                     isUpdating = state.isUpdating,
-                    onCommit = { onRadialShimmerChange(shimmer.copy(arcAlphaPercent = it)) },
+                    onCommit = { value ->
+                        onRadialShimmerChange { snapshot ->
+                            snapshot.copy(radialShimmer = snapshot.radialShimmer.copy(arcAlphaPercent = value))
+                        }
+                    },
                 )
                 ShimmerSlider(
                     title = stringResource(R.string.radial_shimmer_arc_gap_title),
@@ -85,7 +97,11 @@ internal fun RadialShimmerScreen(
                     range = RadialShimmer.ARC_GAP_RANGE,
                     enabled = paramsEnabled,
                     isUpdating = state.isUpdating,
-                    onCommit = { onRadialShimmerChange(shimmer.copy(arcGapPercent = it)) },
+                    onCommit = { value ->
+                        onRadialShimmerChange { snapshot ->
+                            snapshot.copy(radialShimmer = snapshot.radialShimmer.copy(arcGapPercent = value))
+                        }
+                    },
                 )
                 ShimmerSlider(
                     title = stringResource(R.string.radial_shimmer_glow_alpha_title),
@@ -95,7 +111,11 @@ internal fun RadialShimmerScreen(
                     range = RadialShimmer.PERCENT_RANGE,
                     enabled = paramsEnabled,
                     isUpdating = state.isUpdating,
-                    onCommit = { onRadialShimmerChange(shimmer.copy(glowAlphaPercent = it)) },
+                    onCommit = { value ->
+                        onRadialShimmerChange { snapshot ->
+                            snapshot.copy(radialShimmer = snapshot.radialShimmer.copy(glowAlphaPercent = value))
+                        }
+                    },
                 )
                 ShimmerSlider(
                     title = stringResource(R.string.radial_shimmer_glow_radius_title),
@@ -105,7 +125,11 @@ internal fun RadialShimmerScreen(
                     range = RadialShimmer.GLOW_RADIUS_RANGE,
                     enabled = paramsEnabled,
                     isUpdating = state.isUpdating,
-                    onCommit = { onRadialShimmerChange(shimmer.copy(glowRadiusPercent = it)) },
+                    onCommit = { value ->
+                        onRadialShimmerChange { snapshot ->
+                            snapshot.copy(radialShimmer = snapshot.radialShimmer.copy(glowRadiusPercent = value))
+                        }
+                    },
                 )
             }
         }

@@ -19,7 +19,7 @@ internal fun AutoDockScreen(
     apps: List<SelectableEntry>,
     onBack: () -> Unit,
     onAddApps: () -> Unit,
-    onAutoDockPackagesChange: (List<String>) -> Unit,
+    onAutoDockPackagesChange: (BubbleSettingsTransform) -> Unit,
 ) {
     val dockingSupported = ColorOsPlatform.isDockingSupported
     PackageListScreen(
@@ -28,7 +28,9 @@ internal fun AutoDockScreen(
         onBack = onBack,
         onAddApps = onAddApps,
         packages = state.settings.autoDockPackages,
-        onChange = onAutoDockPackagesChange,
+        onEdit = { edit ->
+            onAutoDockPackagesChange { it.copy(autoDockPackages = normalizedPackages(edit(it.autoDockPackages))) }
+        },
         title = stringResource(R.string.auto_dock_screen_title),
         addAction = stringResource(R.string.auto_dock_add_action),
         addSummary =
@@ -61,7 +63,7 @@ internal fun AutoDockPickerScreen(
     apps: List<SelectableEntry>,
     appsLoading: Boolean,
     onBack: () -> Unit,
-    onAutoDockPackagesChange: (List<String>) -> Unit,
+    onAutoDockPackagesChange: (BubbleSettingsTransform) -> Unit,
 ) {
     PackagePickerScreen(
         state = state,
@@ -69,7 +71,9 @@ internal fun AutoDockPickerScreen(
         appsLoading = appsLoading,
         onBack = onBack,
         packages = state.settings.autoDockPackages,
-        onChange = onAutoDockPackagesChange,
+        onEdit = { edit ->
+            onAutoDockPackagesChange { it.copy(autoDockPackages = normalizedPackages(edit(it.autoDockPackages))) }
+        },
         title = stringResource(R.string.auto_dock_add_action),
         featureEnabled = ColorOsPlatform.isDockingSupported,
     )

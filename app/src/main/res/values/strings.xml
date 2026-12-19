@@ -364,8 +364,6 @@
 
     <string name="notifications_title">灵动通知</string>
     <string name="bubble_feature_title">气泡通知</string>
-    <string name="bubble_enabled_title">启用气泡</string>
-    <string name="bubble_enabled_summary">白名单应用的通知以气泡形式出现</string>
     <string name="bubble_apps_title">应用 · %1$d</string>
     <string name="bubble_apps_count_with_clones">应用 · %1$d（含分身 %2$d）</string>
     <string name="bubble_clones_section">分身应用</string>
@@ -413,10 +411,6 @@
     <string name="bubble_status_scroll_rounds_summary">1–5 轮，每轮滚完一遍</string>
     <string name="bubble_status_scroll_speed_title">滚动速度</string>
     <string name="bubble_status_scroll_speed_summary">%1$d px/秒，越大越快</string>
-    <string name="bubble_status_scroll_icon_title">通知图标</string>
-    <string name="bubble_status_scroll_icon_summary">滚动通知的通知图标</string>
-    <string name="bubble_status_scroll_icon_system">跟随系统</string>
-    <string name="bubble_status_scroll_icon_mono">单色图标</string>
 
     <string name="bubble_group_apps">应用范围</string>
     <string name="bubble_group_appearance">气泡外观</string>
@@ -454,13 +448,13 @@
     <string name="bubble_suggestion_file_save_summary">保存文件后建议用 MT管理器打开所在路径；默认关闭；QQ 等私有目录需在 LSPosed 额外授权「媒体存储」作用域</string>
     <string name="bubble_skip_title">免打扰</string>
     <string name="bubble_skip_foreground_title">当前应用</string>
-    <string name="bubble_skip_foreground_summary">正在用的应用自己发的通知不再弹气泡，避免重复打扰</string>
+    <string name="bubble_skip_foreground_summary">正在用的应用自己发的通知不弹气泡、不滚状态栏，避免重复打扰</string>
     <string name="bubble_skip_game_title">游戏免扰</string>
     <string name="bubble_skip_game_summary">全屏游戏与游戏空间内不弹气泡、不滚状态栏</string>
     <string name="bubble_skip_locked_title">锁屏息屏</string>
     <string name="takeover_fullscreen_title">来电通知</string>
     <string name="takeover_fullscreen_summary">解锁状态下拦截第三方应用的全屏来电通知，使用气泡接管</string>
-    <string name="bubble_skip_locked_summary">锁屏或息屏时不显示气泡，通知仍留在通知栏</string>
+    <string name="bubble_skip_locked_summary">锁屏或息屏时不弹气泡、不滚状态栏，通知仍留在通知栏</string>
     <string name="tab_home">首页</string>
     <string name="tab_gesture">底角</string>
     <string name="tab_zoom">小窗</string>
@@ -471,8 +465,6 @@
     <string name="system_version_title">系统版本</string>
     <string name="kernel_version_title">内核版本</string>
     <string name="about_entry_summary">检测更新、反馈与仓库</string>
-    <string name="notifications_group_takeover">来电与即时建议</string>
-    <string name="notifications_group_icon_style">图标样式</string>
 
     <!-- 首页标题 → 重启所有模块作用域（无 root；不包含系统框架 system_server）。 -->
     <string name="scope_restart_label">重启所有作用域</string>

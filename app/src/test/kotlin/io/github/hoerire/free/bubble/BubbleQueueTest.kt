@@ -61,10 +61,11 @@ class BubbleQueueTest {
         assertTrue(BubbleRemovalPolicy.shouldDrop(2))
         assertTrue(BubbleRemovalPolicy.shouldDrop(3))
         assertTrue(BubbleRemovalPolicy.shouldDrop(19))
-        // 应用自己 cancel（reason 8/9/17）不处理气泡。
+        // 应用自己 cancel（reason 8/9）不处理气泡。
         assertFalse(BubbleRemovalPolicy.shouldDrop(8))
         assertFalse(BubbleRemovalPolicy.shouldDrop(9))
-        assertFalse(BubbleRemovalPolicy.shouldDrop(17))
+        // 用户长按通知关闭频道（CHANNEL_BANNED=17）属用户主动清除，气泡一并收。
+        assertTrue(BubbleRemovalPolicy.shouldDrop(17))
         // 无 reason 的原生流体云回调按用户清除处理。
         assertTrue(BubbleRemovalPolicy.shouldDrop(-1))
     }

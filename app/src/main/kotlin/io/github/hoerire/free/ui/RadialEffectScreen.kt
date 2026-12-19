@@ -22,7 +22,7 @@ import io.github.hoerire.free.ui.component.FreeIcons
 internal fun RadialEffectScreen(
     state: FrameworkConnectionState,
     onBack: () -> Unit,
-    onRadialShimmerChange: (RadialShimmer) -> Unit,
+    onRadialShimmerChange: (BubbleSettingsTransform) -> Unit,
     onNavigateToRadialShimmer: () -> Unit,
 ) {
     val enabled = state.settingsEditable && state.settings.enabled
@@ -49,10 +49,12 @@ internal fun RadialEffectScreen(
                         )
                     },
                     onPreviewChange = {},
-                    onCommit = {
-                        onRadialShimmerChange(
-                            state.settings.radialShimmer.copy(selectionScalePercent = it),
-                        )
+                    onCommit = { value ->
+                        onRadialShimmerChange { snapshot ->
+                            snapshot.copy(
+                                radialShimmer = snapshot.radialShimmer.copy(selectionScalePercent = value),
+                            )
+                        }
                     },
                     showDpUnit = false,
                 )
@@ -73,10 +75,12 @@ internal fun RadialEffectScreen(
                         )
                     },
                     onPreviewChange = {},
-                    onCommit = {
-                        onRadialShimmerChange(
-                            state.settings.radialShimmer.copy(selectedPushPercent = it),
-                        )
+                    onCommit = { value ->
+                        onRadialShimmerChange { snapshot ->
+                            snapshot.copy(
+                                radialShimmer = snapshot.radialShimmer.copy(selectedPushPercent = value),
+                            )
+                        }
                     },
                     showDpUnit = false,
                 )

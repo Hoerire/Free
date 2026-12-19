@@ -7,6 +7,7 @@ import android.content.IntentFilter
 import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import android.service.notification.StatusBarNotification
 import android.util.Log
@@ -59,6 +60,21 @@ internal class BubbleCoordinator(
     private var phase = Phase.Idle
     private var shownItem: BubbleItem? = null
     private var transitioning: BubbleSurfaceView? = null
+    /**
+     * 视图自发收起（到点/下甩到底）开始时记录的身份与当时队列。
+     *
+     * 退场动画期间新条目只入队；收起完成按身份移除被收起条目，不能盲目扣队首——
+     * 新条目入队即队首，扣队首会吃掉新通知（其横幅已被接管抑制，造成双丢）。
+     * 当时已在队列的旧条目按顶替规则关闭首次内容卡，动画期间新到达的条目不受影响。
+     */
+    private var selfDismissKey: String? = null
+    private var selfDismissQueueKeys: Set<String> = emptySet()
+    /**
+     * 宿主主动收起的堆叠视图：其迟到收起回调只恢复气泡可见性。
+     * 收起后队列可能已入队新条目，再走 consumeAfterInteraction/promoteInPlace
+     * 会消费新条目的首次内容卡资格。有界保留，防止回调丢失时泄漏视图引用。
+     */
+    private val hostDismissedStacks = ArrayDeque<BubbleStackOverlay>()
     private var screenSuspended = false
     private var screenInteractive = true
     private var pipelineInstalled = false
@@ -68,7 +84,7 @@ internal class BubbleCoordinator(
     // ---- 通话结束检测 ---------------------------------------------------------
     // 微信挂断后不会撤销 voip 通知（实测 id 一直 ONGOING|INSISTENT、category=call），
     // 只靠通知移除会让气泡永远留着。通话期间 AudioManager.mode 是 IN_COMMUNICATION，
-    // 挂断回到 NORMAL；连续两次采样都是 NORMAL 即收回来电气泡。
+    // 挂断回到 NORMAL；连续两次采样都是 NORMAL 即收回来电通知气泡。
     private val audioManager by lazy {
         context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
     }
@@ -161,12 +177,19 @@ internal class BubbleCoordinator(
     private fun installHeadsUp(classLoader: ClassLoader) {
         if (headsUpGate != null) return
         val gate = BubbleHeadsUpGate(module, context, { settings }, ::log)
-        gate.install(classLoader)
-        headsUpGate = gate
-        if (headsUpAttempts < MAX_INSTALL_ATTEMPTS) {
-            // 插件类加载器可能晚于 Application.onCreate；补挂一次也无害（内部有幂等位）。
-            headsUpAttempts++
+        val count = gate.install(classLoader)
+        if (count > 0) {
+            headsUpGate = gate
+            return
         }
+        // 与 installPipeline 同口径重试：插件类加载器可能晚于 Application.onCreate，
+        // 类加载瞬时失败若不重试，横幅抑制会静默缺失到进程重启。
+        if (headsUpAttempts >= MAX_INSTALL_ATTEMPTS) {
+            log("BUBBLE_HEADSUP_UNAVAILABLE", null)
+            return
+        }
+        headsUpAttempts++
+        handler.postDelayed({ installHeadsUp(classLoader) }, INSTALL_RETRY_MS)
     }
 
     // ---- 通知事件 -----------------------------------------------------------
@@ -236,7 +259,7 @@ internal class BubbleCoordinator(
             if (item == null) return
             queue.add(item)
             if (item.isCall) {
-                // 诊断：来电气泡用的是头像还是应用图标（决定图标怎么画）。
+                // 诊断：来电通知气泡用的是头像还是应用图标（决定图标怎么画）。
                 log(
                     "BUBBLE_CALL_ICON_" + (if (item.payload.iconIsApp) "app" else "avatar") +
                         "_" + packageName,
@@ -258,7 +281,7 @@ internal class BubbleCoordinator(
             val key = sbn.key ?: return
             // 用户点掉/划掉/打开这条通知后，状态栏不应该继续滚它的内容。
             // 停止必须发生在队列判断之前：气泡关闭、只开滚动时这条通知从没进过气泡队列，
-            // 原先「queue.remove 拿不到就 return」会让滚动一直转下去。
+            // 若按「queue.remove 命中才停止」处理，这类通知的滚动会一直转下去。
             statusTicker?.stopFor(key)
             // 通话气泡：任何移除原因都收（微信的通话通知生命周期不按常规走）。
             val existing = queue.snapshot().firstOrNull { it.notificationKey == key }
@@ -283,6 +306,8 @@ internal class BubbleCoordinator(
                     handler.postDelayed({
                         if (transitioning === current) transitioning = null
                         windows.forgetBubble(current)
+                        // 视图自发收起可能已置 Dismissing：接管收起后必须复位，showHead 才放行。
+                        phase = Phase.Idle
                         showHead()
                     }, TRANSITION_DELAY_MS)
                 }
@@ -347,6 +372,7 @@ internal class BubbleCoordinator(
         bubble.setOnExpandGestureAction {
             if (windows.bubble === bubble) expandStack()
         }
+        bubble.setOnDismissingAction { onBubbleDismissing(bubble) }
         bubble.setOnDismissedAction { onBubbleDismissed(bubble) }
         bubble.setOnPositionChangedListener { isLandscapeNow, x, y, dock ->
             // 只有浮动位置才作为下一条气泡的落点；贴边收起/拖到边缘不覆盖它。
@@ -369,7 +395,7 @@ internal class BubbleCoordinator(
             }
         }
         bubble.setOnDragStartedAction {
-            windows.dismissStack()
+            dismissStack()
             bubble.setStackExpanded(false)
             bubble.visibility = View.VISIBLE
             dismissPreview(animated = true)
@@ -433,6 +459,9 @@ internal class BubbleCoordinator(
     }
 
     private fun updateShownItem(item: BubbleItem) {
+        // Dismissing 期间窗口正在退场：新条目已入队，更新将死窗口只会把旧卡改锚成
+        // 新内容再随动画消失（外观异常），收起完成后由 showHead 统一展示新队首。
+        if (phase == Phase.Dismissing) return
         val bubble = windows.bubble ?: return
         // 新消息到达时，上一条气泡如果正处于贴边收起状态，先弹回浮动位置再换内容。
         bubble.popOut()
@@ -449,6 +478,8 @@ internal class BubbleCoordinator(
     }
 
     private fun promoteInPlace(bubble: BubbleSurfaceView, next: BubbleItem) {
+        // 退场中的窗口不能再顶替内容：收起完成回调会按身份移除并 showHead 新队首。
+        if (phase == Phase.Dismissing) return
         bubble.popOut()
         shownItem = next
         applyItemPolicy(bubble, next)
@@ -504,7 +535,7 @@ internal class BubbleCoordinator(
         queue.removeHead()
         syncForegroundPolling()
         dismissPreview(animated = true)
-        windows.dismissStack()
+        dismissStack()
         bubble.dismiss()
         handler.postDelayed({
             if (transitioning === bubble) transitioning = null
@@ -515,7 +546,25 @@ internal class BubbleCoordinator(
         log("BUBBLE_SWIPED_AWAY_" + item.packageName, null)
     }
 
+    /**
+     * 视图开始自发收起（到点收起/下甩到底）：进入 Dismissing 并记录被收起条目身份。
+     *
+     * 模块自身发起的收起（点开/划掉/换队首）已置 transitioning，队列语义由发起方负责，
+     * 这里不介入。退场动画期间 onPosted/enqueueSuggestion 只入队（见 updateShownItem 守卫）。
+     */
+    private fun onBubbleDismissing(bubble: BubbleSurfaceView) {
+        if (transitioning === bubble || windows.bubble !== bubble) return
+        if (phase == Phase.Dismissing) return
+        phase = Phase.Dismissing
+        selfDismissKey = shownItem?.notificationKey
+        selfDismissQueueKeys = queue.snapshot().mapNotNullTo(HashSet()) { it.notificationKey }
+    }
+
     private fun onBubbleDismissed(bubble: BubbleSurfaceView) {
+        val dismissedKey = selfDismissKey
+        val queuedAtDismiss = selfDismissQueueKeys
+        selfDismissKey = null
+        selfDismissQueueKeys = emptySet()
         if (shownItem == null && queue.head == null) {
             windows.forgetBubble(bubble)
             phase = Phase.Idle
@@ -526,14 +575,22 @@ internal class BubbleCoordinator(
             windows.forgetBubble(bubble)
             return
         }
+        // 超时/下甩收起：按被收起条目的身份移除。动画期间入队的新条目已是队首，
+        // 盲目 removeHead 会吃掉新通知（其横幅已被接管抑制，造成气泡+横幅双丢）。
         // 超时/用户点空白收回时也要记住当前落点，下一条气泡直接出现在此处。
         rememberPosition(bubble)
         windows.forgetBubble(bubble)
         shownItem = null
-        queue.removeHead()
+        if (dismissedKey != null) queue.remove(dismissedKey)
         syncForegroundPolling()
         dismissPreview(animated = false)
-        BubblePreviewPolicy.suppressOnPromotion(queue.head)
+        // 只有收起开始时已在队列的旧条目按顶替规则关闭首次内容卡；
+        // 动画期间新到达的条目仍照常获得首次内容卡。
+        val head = queue.head
+        val headKey = head?.notificationKey
+        if (headKey != null && headKey in queuedAtDismiss) {
+            BubblePreviewPolicy.suppressOnPromotion(head)
+        }
         phase = Phase.Idle
         showHead()
     }
@@ -543,7 +600,7 @@ internal class BubbleCoordinator(
         syncForegroundPolling()
         shownItem = null
         dismissPreview(animated = false)
-        windows.dismissStack()
+        dismissStack()
         log("BUBBLE_ALL_DISMISSED_BOTTOM_DROP", null)
     }
 
@@ -567,7 +624,7 @@ internal class BubbleCoordinator(
         syncForegroundPolling()
         shownItem = null
         dismissPreview(animated = false)
-        windows.dismissStack()
+        dismissStack()
         val bubble = windows.bubble
         phase = Phase.Idle
         transitioning = null
@@ -633,7 +690,7 @@ internal class BubbleCoordinator(
         items.removeAt(index)
         if (queue.head == null) {
             // 全部选中完毕：该排无剩余内容，收回并同时收掉气泡。
-            windows.dismissStack()
+            dismissStack()
             shownItem = null
             bubble?.let {
                 it.setStackExpanded(false)
@@ -653,9 +710,13 @@ internal class BubbleCoordinator(
         // 已被新堆叠替换时旧回调迟到，不能动新引用，也不能误弹内容卡。
         if (!windows.acceptsStackCollapse(overlay)) return
         windows.forgetStack(overlay)
+        val hostDismissed = hostDismissedStacks.remove(overlay)
         val bubble = windows.bubble ?: return
         bubble.setStackExpanded(false)
         bubble.visibility = View.VISIBLE
+        // 宿主主动收起后的迟到回调只恢复可见性：队列可能已入队新条目，
+        // 此时消费/顶替会吃掉新条目的首次内容卡资格（槽空即接受的回调无法区分新旧队列）。
+        if (hostDismissed) return
         val head = queue.head
         if (head == null) {
             shownItem = null
@@ -665,6 +726,22 @@ internal class BubbleCoordinator(
         // 堆叠收起是用户交互的结果：收起后顶上的气泡不能再自动展开内容卡。
         BubblePreviewPolicy.consumeAfterInteraction(queue.snapshot())
         promoteInPlace(bubble, head)
+    }
+
+    /**
+     * 宿主主动收起堆叠：记录被收起的视图，其迟到收起回调只做可见性恢复。
+     *
+     * 不记录的话，dismissStack 后 260ms 的迟到回调仍会 consumeAfterInteraction +
+     * promoteInPlace，把收起后新入队条目的首次内容卡资格消费掉。
+     */
+    private fun dismissStack() {
+        windows.stack?.let { overlay ->
+            hostDismissedStacks.addLast(overlay)
+            while (hostDismissedStacks.size > MAX_HOST_DISMISSED_STACKS) {
+                hostDismissedStacks.removeFirst()
+            }
+        }
+        windows.dismissStack()
     }
 
     private fun updateChildren() {
@@ -732,6 +809,8 @@ internal class BubbleCoordinator(
                 handler.postDelayed({
                     if (transitioning === current) transitioning = null
                     windows.forgetBubble(current)
+                    // 视图自发收起可能已置 Dismissing：接管收起后必须复位，showHead 才放行。
+                    phase = Phase.Idle
                     showHead()
                 }, TRANSITION_DELAY_MS)
             }
@@ -745,6 +824,8 @@ internal class BubbleCoordinator(
         if (item.payload.showAppBadge) item.payload.appIcon else null
 
     private fun showPreview() {
+        // 退场中的窗口不挂内容卡：卡片会锚在即将消失的气泡上，随动画一起被收掉。
+        if (phase == Phase.Dismissing) return
         val item = queue.head ?: return
         val bubble = windows.bubble ?: return
         // 贴边浮层不参与门禁：气泡从浮动位置出现时内容卡也要直接展示。
@@ -861,6 +942,14 @@ internal class BubbleCoordinator(
         object : BroadcastReceiver() {
             override fun onReceive(receiverContext: Context?, intent: Intent?) {
                 if (intent?.action != ModulePreferences.ACTION_CLIPBOARD_SUGGESTION) return
+                // 剪贴板建议只认 system_server（SYSTEM_UID）：合法发送方经
+                // setShareIdentityEnabled(true) 由系统背书 sentFromUid；其余来源一律丢弃，
+                // 否则任意应用可伪造建议气泡诱导拨号/打开链接（接收器为 EXPORTED）。
+                val senderUid = runCatching { sentFromUid }.getOrNull() ?: -1
+                if (senderUid != Process.SYSTEM_UID) {
+                    log("BUBBLE_CLIPBOARD_SENDER_REJECTED_" + senderUid, null)
+                    return
+                }
                 val kinds = intent.getIntArrayExtra(ModulePreferences.EXTRA_CLIP_KINDS)
                     ?: return
                 val values = intent.getStringArrayExtra(ModulePreferences.EXTRA_CLIP_VALUES)
@@ -876,11 +965,35 @@ internal class BubbleCoordinator(
         object : BroadcastReceiver() {
             override fun onReceive(receiverContext: Context?, intent: Intent?) {
                 if (intent?.action != ModulePreferences.ACTION_FILE_SAVE_SUGGESTION) return
+                // 文件保存建议只认媒体存储或系统进程：路径会被写进用户剪贴板，
+                // 伪造来源可把攻击者路径塞给用户（接收器为 EXPORTED，必须按 UID 校验）。
+                val senderUid = runCatching { sentFromUid }.getOrNull() ?: -1
+                if (senderUid != Process.SYSTEM_UID && !isMediaProviderUid(senderUid)) {
+                    log("BUBBLE_FILE_SAVE_SENDER_REJECTED_" + senderUid, null)
+                    return
+                }
                 val path = intent.getStringExtra(ModulePreferences.EXTRA_FILE_SAVE_PATH) ?: return
                 if (path.isEmpty()) return
                 handler.post { suggestions?.showSavedFileSuggestion(path) }
             }
         }
+
+    /**
+     * 该 UID 是否属于媒体存储进程。
+     *
+     * 媒体存储包名随版本不同（主包/legacy），按 PackageManager 现解析 UID 比对，
+     * 不信任 extra 里的任何包名字段；解析失败按不可信处理。
+     */
+    private fun isMediaProviderUid(uid: Int): Boolean {
+        if (uid < 0) return false
+        val manager = context.packageManager
+        for (packageName in MEDIA_PROVIDER_PACKAGES) {
+            val resolved = runCatching { manager.getPackageUid(packageName, 0) }.getOrNull()
+                ?: continue
+            if (resolved == uid) return true
+        }
+        return false
+    }
 
     /** 前台轮询：应用一到前台即收回其气泡；只在队列中存在气泡通知时运行。 */
     private var foregroundPolling = false
@@ -925,7 +1038,7 @@ internal class BubbleCoordinator(
      * 收回某个前台应用（包名 + 用户）的通知气泡。
      *
      * 应用已经到前台，气泡没有继续占位的意义；同一用户的同应用多条一起收。
-     * 只收通知气泡：即时建议（手电筒、保持常亮等）与前台无关，响铃中的来电气泡
+     * 只收通知气泡：即时建议（手电筒、保持常亮等）与前台无关，响铃中的来电通知气泡
      * 不能被一并清掉，主应用与分身同包名不同用户也互不误伤。
      */
     private fun dropBubblesFor(foreground: BubbleEnvironmentGate.ForegroundApp): Unit {
@@ -958,6 +1071,8 @@ internal class BubbleCoordinator(
                 handler.postDelayed({
                     if (transitioning === current) transitioning = null
                     windows.forgetBubble(current)
+                    // 视图自发收起可能已置 Dismissing：接管收起后必须复位，showHead 才放行。
+                    phase = Phase.Idle
                     showHead()
                 }, TRANSITION_DELAY_MS)
             }
@@ -966,6 +1081,8 @@ internal class BubbleCoordinator(
         syncForegroundPolling()
     }
 
+    // 两个建议接收器必须 EXPORTED（发送方在 system_server/媒体存储进程），
+    // 安全边界是 onReceive 里的 sentFromUid 白名单，不是注册标志。
     private fun registerClipboardReceiver() {
         runCatching {
             context.registerReceiver(
@@ -1076,12 +1193,12 @@ internal class BubbleCoordinator(
                 payload = payload,
                 contentIntent = null,
                 directAction = suggestion.action,
-                // 0 = 用全局停留时间，-1 = 不自动消失（保持常亮这类需要一直等用户点）。
+                // 0 = 跟随「气泡停留」；-1 = 常驻不计时（仅手电筒建议）。
                 timeoutOverride = suggestion.timeoutSeconds.takeIf { it != 0 },
                 suggestionId = suggestion.id,
             )
         // 建议到达时收起已展开的扇环，下一次展开才是新队列。
-        windows.dismissStack()
+        dismissStack()
         queue.add(item)
         syncForegroundPolling()
         if (windows.bubble == null && transitioning == null) {
@@ -1140,7 +1257,7 @@ internal class BubbleCoordinator(
         screenSuspended = true
         screenInteractive = false
         dismissPreview(animated = true)
-        windows.dismissStack()
+        dismissStack()
         if (settings.skipLocked) {
             // 免打扰打开时息屏即收回：锁屏上不该留着浮层，新消息也已在 onPosted 里跳过。
             // 通话例外：响铃中的来电不能被清掉。
@@ -1292,6 +1409,9 @@ internal class BubbleCoordinator(
      */
     private fun timeoutFor(item: BubbleItem?): BubbleTimeout {
         if (item?.isCall == true) return BubbleTimeout(0, false)
+        // 常驻建议（-1，仅手电筒）：不参与「气泡停留」计时，只在关灯（torchCallback
+        // 触发 dismissSuggestion）或用户划掉时收回；到点收起会让关灯入口在手电仍亮时消失。
+        if (item?.keepsUntilDismissed == true) return BubbleTimeout(0, false)
         val noticeOnly = noticeOnlyFor(item)
         if (deviceLocked() || !screenInteractive) {
             return BubbleTimeout(0, false, notice = noticeOnly)
@@ -1424,6 +1544,11 @@ internal class BubbleCoordinator(
         const val ANCHOR_TICK_MS = 150L
         const val INSTALL_RETRY_MS = 800L
         const val MAX_INSTALL_ATTEMPTS = 5
+        /** 宿主收起堆叠后等待迟到回调的视图上限：回调丢失时按先进先出丢弃，防止泄漏。 */
+        const val MAX_HOST_DISMISSED_STACKS = 4
+        /** 文件保存建议的合法来源包：媒体存储主包与 legacy 包。 */
+        val MEDIA_PROVIDER_PACKAGES =
+            listOf(KnownPackages.MEDIA_PROVIDER, KnownPackages.MEDIA_PROVIDER_LEGACY)
     }
 }
 

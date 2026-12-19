@@ -62,7 +62,6 @@ import io.github.hoerire.free.config.KnownPackages
  * 抢完的 MOVE 全落到另一个进程，这里的引擎只收到 DOWN，菜单永远不激活。
  *
  * 松手时按选中目标分两条启动路径：
- * 松手时按选中目标分两条启动路径：
  * - 普通应用：本进程持 ActivityOptions 直接 startActivity（见 [launchCommittedEntry]）；
  * - 侧边栏条目（工具/快捷方式/侧边栏应用）：转交侧边栏进程执行原生路由
  *   （见 [io.github.hoerire.free.platform.coloros.ColorOsEntryCatalog]）。
@@ -437,6 +436,20 @@ internal class ColorOsFreeformCoordinator(
         logger(Log.INFO, "SYSTEM_GESTURE_COORDINATOR_READY", null)
     }
 
+    /** 环境监视器上次重试时刻（主线程读写）。 */
+    private var lastEnvRetryAt = 0L
+
+    /**
+     * 环境监视器瞬时失败重试：start 失败时内部已回滚 running（可重入），
+     * 不重试则一次失败后永久 ENV_UNAVAILABLE。随 DOWN 触发并按间隔限频；
+     * start 要求主线程，统一投递到 handler 执行。
+     */
+    private fun retryEnvironmentStart() {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastEnvRetryAt < ENV_RETRY_INTERVAL_MS) return
+        lastEnvRetryAt = now
+        handler.post { runCatching { environment.start(context) } }
+    }
 
     /**
      * 预热浮层：把 Compose 的一次性成本（类加载、Skia、字体、首次组合与布局）挪到开机后的空闲时段。
@@ -1270,6 +1283,9 @@ internal class ColorOsFreeformCoordinator(
         }
         if (!pointerRegistered || !environment.isGestureAllowed()) {
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                // 环境监视器可能启动时瞬时失败（内部已回滚、可重入）：随本次 DOWN 重试，
+                // 不得一次失败后永久 ENV_UNAVAILABLE。
+                if (environment.gestureBlockReason() == "ENV_UNAVAILABLE") retryEnvironmentStart()
                 trace("SYSTEM_GESTURE_SKIPPED_ENV_" + environmentRejectionReason())
             }
             cancelActiveGesture()
@@ -1946,10 +1962,18 @@ internal class ColorOsFreeformCoordinator(
         // 分身与主应用包名相同：把用户一起报过去，面板才分得清点的是哪一个。
         val userId = focused?.let { userIdOf(it) } ?: 0
         runCatching {
+            // 必须开启 setShareIdentityEnabled：接收侧（侧边栏进程）按 sentFromUid 校验发送方，
+            // 不开身份时 sentFromUid=-1，广播会被当成陌生来源丢弃。
+            val options =
+                android.app.BroadcastOptions.makeBasic()
+                    .setShareIdentityEnabled(true)
+                    .toBundle()
             context.sendBroadcast(
                 Intent(ModulePreferences.ACTION_PANEL_FOCUS)
                     .putExtra(ModulePreferences.EXTRA_PANEL_FOCUS_PACKAGE, packageName ?: "")
                     .putExtra(ModulePreferences.EXTRA_PANEL_FOCUS_USER, userId),
+                null,
+                options,
             )
         }
         debug("SYSTEM_PANEL_FOCUS_" + (packageName ?: "none") + "#" + userId)
@@ -1958,7 +1982,7 @@ internal class ColorOsFreeformCoordinator(
     /**
      * 任务所属用户：分身任务在独立用户下，包名与主应用相同。
      *
-     * WM 的 Task 没有公开的 userId 字段（那是 TaskInfo 的），早先只读 `userId` 会一直拿到 0，
+     * WM 的 Task 没有公开的 userId 字段（那是 TaskInfo 的），只读 `userId` 会一直拿到 0，
      * 于是分身被当成主用户：主应用全屏时能认出分身（用户来自面板条目 key），
      * 分身全屏时点主应用却会把分身切成小窗。这里按 Task → ActivityRecord 的顺序找。
      */
@@ -3553,6 +3577,9 @@ internal class ColorOsFreeformCoordinator(
          * 只在 ACTION_DOWN 时判定：手指按住期间不产生新 DOWN，停顿不代表流已断。
          */
         const val SESSION_GAP_MS = 800L
+
+        /** 环境监视器启动失败后的重试间隔：随 DOWN 触发，限频避免持续失败时每次按下都投递。 */
+        const val ENV_RETRY_INTERVAL_MS = 5_000L
 
         /**
          * upward / inward 超过这个比值就按「垂直上滑」处理，这一帧不抢流。

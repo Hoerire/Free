@@ -1,6 +1,8 @@
 package io.github.hoerire.free.bubble
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BubbleTimeoutPolicyTest {
@@ -78,4 +80,22 @@ class BubbleTimeoutPolicyTest {
             ),
         )
     }
+
+    @Test
+    fun flashlightOverrideKeepsBubbleUntilDismissed() {
+        // -1（仅手电筒建议）常驻不计时：到点收起会让「关闭手电筒」入口在手电仍亮时消失。
+        assertTrue(item(timeoutOverride = ImmediateSuggestionController.KEEP_UNTIL_DISMISSED).keepsUntilDismissed)
+        // null/0 跟随「气泡停留」；正数覆盖值同样参与计时判定，不是常驻。
+        assertFalse(item(timeoutOverride = null).keepsUntilDismissed)
+        assertFalse(item(timeoutOverride = ImmediateSuggestionController.USE_BUBBLE_TIMEOUT).keepsUntilDismissed)
+        assertFalse(item(timeoutOverride = 10).keepsUntilDismissed)
+    }
+
+    private fun item(timeoutOverride: Int?): BubbleItem =
+        BubbleItem(
+            identity = BubbleIdentity("com.example", 0, "k1"),
+            payload = BubblePayload(null, null, "com.example", "title", "body"),
+            contentIntent = null,
+            timeoutOverride = timeoutOverride,
+        )
 }

@@ -36,9 +36,10 @@ internal data class BubbleItem(
     /** 即时建议：点气泡时直接执行，不走通知/启动。 */
     val directAction: (() -> Unit)? = null,
     /**
-     * 保留字段：过去用于让建议自带停留秒数覆盖全局设置。
+     * 建议停留覆盖：null/0 跟随「气泡停留」设置；-1 常驻不计时。
      *
-     * 现在三类气泡（通知 / 来电 / 即时建议）统一走「气泡停留」，该值不再被读取。
+     * -1 仅手电筒建议使用：手电亮着期间「关闭手电筒」入口必须一直在，
+     * 到点收起会让用户找不到关灯入口；只在关灯或用户划掉时收回。
      */
     val timeoutOverride: Int? = null,
     /** 建议 id（如 flashlight / clipboard:phone）；普通通知为 null。 */
@@ -63,6 +64,10 @@ internal data class BubbleItem(
     val notificationKey: String? get() = identity.notificationKey
     val packageName: String get() = identity.packageName
     val userId: Int get() = identity.userId
+
+    /** 常驻建议（-1，仅手电筒）：不参与「气泡停留」计时，见 [timeoutOverride]。 */
+    val keepsUntilDismissed: Boolean
+        get() = timeoutOverride == ImmediateSuggestionController.KEEP_UNTIL_DISMISSED
 }
 
 /**
@@ -77,7 +82,9 @@ internal object BubbleRemovalPolicy {
             // 用户主动清除类原因码：REASON_CLICK / CANCEL / CANCEL_ALL / USER_STOPPED / PACKAGE_BANNED /
             // 其余清除类原因码：LISTENER_CANCEL(_ALL) / GROUP_SUMMARY_CANCELED / CLEAR_DATA / CHANNEL_BANNED /
             // SNOOZED / TIMEOUT / OEM 变体
-            1, 2, 3, 6, 7, 10, 11, 12, 15, 16, 18, 19, 20, 21 -> true
+            1, 2, 3, 6, 7, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21 -> true
+            // 13(GROUP_OPTIMIZATION)/14(PACKAGE_SUSPENDED) 是系统整理/挂起，8/9 是应用自行 cancel，
+            // 都不是用户主动清除，气泡保留。
             // 负数来自没有 reason 的回调（原生流体云那条），按用户清除处理。
             else -> reason < 0
         }

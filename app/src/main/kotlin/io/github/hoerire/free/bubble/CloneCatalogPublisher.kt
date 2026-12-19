@@ -1,9 +1,11 @@
 package io.github.hoerire.free.bubble
 
+import android.app.BroadcastOptions
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.Process
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -27,6 +29,13 @@ internal class CloneCatalogPublisher(
         object : BroadcastReceiver() {
             override fun onReceive(receiverContext: Context?, intent: Intent?) {
                 if (intent?.action != CloneCatalogProtocol.ACTION_REQUEST) return
+                // 仅接受模块应用（目录请求发起方）或系统进程的 UID：requester_package 字符串
+                // 可伪造，单靠它任意应用可触发分身扫描。
+                val senderUid = runCatching { sentFromUid }.getOrNull() ?: -1
+                if (!isTrustedRequestSender(senderUid)) {
+                    logger("BUBBLE_CLONE_REQUEST_FOREIGN_SENDER_$senderUid", null)
+                    return
+                }
                 if (intent.getStringExtra(CloneCatalogProtocol.EXTRA_REQUESTER_PACKAGE) !=
                     CloneCatalogProtocol.MODULE_PACKAGE
                 ) {
@@ -55,15 +64,27 @@ internal class CloneCatalogPublisher(
         }
     }
 
+    /** 发送方校验：模块应用（CloneCatalogRepository.refresh 所在进程）或系统进程；以 UID 为准。 */
+    private fun isTrustedRequestSender(senderUid: Int): Boolean {
+        if (senderUid < 0) return false
+        if (senderUid == Process.SYSTEM_UID) return true
+        val packages =
+            runCatching { context.packageManager.getPackagesForUid(senderUid) }.getOrNull()
+                ?: return false
+        return packages.any { it == CloneCatalogProtocol.MODULE_PACKAGE }
+    }
+
     private fun publish(entries: List<CloneApp>) {
-        context.sendBroadcast(
+        val intent =
             Intent(CloneCatalogProtocol.ACTION_CATALOG)
                 .setPackage(CloneCatalogProtocol.MODULE_PACKAGE)
                 .putStringArrayListExtra(
                     CloneCatalogProtocol.EXTRA_ENTRIES,
                     CloneCatalogProtocol.encode(entries),
-                ),
-        )
+                )
+        // 公开发送方 UID：模块应用接收端据此只接受 SystemUI 的目录应答。
+        val options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle()
+        context.sendBroadcast(intent, null, options)
         logger("BUBBLE_CLONE_CATALOG_" + entries.size, null)
     }
 }

@@ -31,7 +31,6 @@ import io.github.hoerire.free.ui.component.FreeIcons
  *
  * 总览页**只有一张卡片**：一功能一行，参数一律进二级页，否则页面长度会超出可浏览范围。
  * 状态图标二级页 `SystemEnhancePage.StatusIcons`：网速刷新从总览页搬来，总览只留一行入口。
- * （网络制式那组功能因「风格难统一」已整体移除，不再保留开关。）
  * 贴边浮标那一组（4.1.10 从「灵动小窗」迁入）同样收为一个入口，入口指向二级页
  * `SystemEnhancePage.FloatHandle`，**行序是用户定稿的**：自动贴边 → 贴边挂机 →
  * 贴边白条 → 透明程度 → 贴边数量（自动贴边在最上面）。
@@ -85,7 +84,7 @@ internal fun SystemEnhanceScreen(
     // 隐藏状态：锁屏页面下隐藏整条状态栏。
     onHideKeyguardStatusBarChange: (Boolean) -> Unit,
     // 隐藏图标：收起时隐藏选中的状态图标，下拉面板展开后恢复。
-    onHiddenStatusIconsChange: (List<String>) -> Unit,
+    onHiddenStatusIconsChange: (BubbleSettingsTransform) -> Unit,
 ) {
     val pageStack = remember { mutableStateListOf(SystemEnhancePage.Overview) }
     val transition = remember { RouteTransitionState(SystemEnhancePage.Overview) }
@@ -409,14 +408,16 @@ internal fun SystemEnhanceScreen(
                                         state.settings.hiddenStatusIcons.contains(option.key) ||
                                             implied,
                                     onCheckedChange = { hide ->
-                                        val next =
-                                            state.settings.hiddenStatusIcons.toMutableList()
-                                        if (hide) {
-                                            if (!next.contains(option.key)) next.add(option.key)
-                                        } else {
-                                            next.remove(option.key)
+                                        // 勾选按 transform 内的最新名单计算：组合期捕获的旧名单在快速连续拨动时会丢更新。
+                                        onHiddenStatusIconsChange { snapshot ->
+                                            val next = snapshot.hiddenStatusIcons.toMutableList()
+                                            if (hide) {
+                                                if (!next.contains(option.key)) next.add(option.key)
+                                            } else {
+                                                next.remove(option.key)
+                                            }
+                                            snapshot.copy(hiddenStatusIcons = next.map { it.trim() }.distinct())
                                         }
-                                        onHiddenStatusIconsChange(next)
                                     },
                                     title = stringResource(option.titleRes()),
                                     summary =
@@ -556,7 +557,7 @@ internal fun SystemEnhanceScreen(
                     item(key = "morePanel") {
                         SettingsGroup(modifier = Modifier.fillMaxWidth()) {
                             // 桌面手势：桌面下快速上滑再折返下滑打开「更多」面板。
-                            // 只跟模块总开关走（旧版页面总闸已移除），不受底角/返回手势开关影响。
+                            // 只跟模块总开关走，不受底角/返回手势开关影响。
                             SwitchPreference(
                                 checked = state.settings.desktopSwipePanel,
                                 onCheckedChange = onDesktopSwipePanelChange,

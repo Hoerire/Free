@@ -129,6 +129,9 @@ internal class LockIconHider(
         val action =
             Runnable {
                 for (view in ArrayList(views)) {
+                    // alpha 恢复必须覆盖全量视图：只走 setImageDrawable 兜底的视图没有
+                    // lastType 记录，按类型判空跳过会让关闭后 alpha=0 永久残留。
+                    hideIcon(view, hidden = enabled)
                     val requested = lastType[view] ?: continue
                     val aod = lastAod[view] ?: false
                     runCatching {
@@ -144,7 +147,6 @@ internal class LockIconHider(
                             internalWrite = false
                         }
                     }
-                    hideIcon(view, hidden = enabled)
                 }
             }
         if (Looper.myLooper() === Looper.getMainLooper()) action.run() else mainHandler.post(action)

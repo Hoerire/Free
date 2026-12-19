@@ -37,6 +37,7 @@ internal class StatusTickerController(
     private var root: ViewGroup? = null
     private var tickingIdentity: BubbleIdentity? = null
     private val tickingKey: String? get() = tickingIdentity?.notificationKey
+    private val roundGuard = TickerRoundGuard()
     private val previewGate = PreviewTickerGate()
     private var pending: PendingTicker? = null
 
@@ -249,14 +250,39 @@ internal class StatusTickerController(
      *
      * 只匹配同一个 key；如果当前滚的是别的通知，则不受影响。key 为 null 时不做任何清理
      *（调用方取不到 key 时允许其自然结束，避免误停其它通知的滚动）。
+     * 排队项同样只清同 key：异 key 的排队通知在当前轮停止后接续滚动，不被一并丢弃。
      */
     fun stopFor(key: String?) {
         if (key == null) return
         if (key == tickingKey) {
             tickingIdentity = null
+            val next = pending?.takeIf { it.key != key }
             pending = null
-            handler.removeCallbacks(scanAction)
             dismissNow()
+            if (next != null) {
+                val host = root
+                if (host != null) {
+                    show(
+                        host,
+                        next.identity,
+                        next.text,
+                        next.icon,
+                        next.rounds,
+                        next.speed,
+                        next.iconMode,
+                        next.dwellSeconds,
+                        next.notification,
+                    )
+                } else {
+                    // 根容器尚未定位：保留排队并继续扫描，定位后由 attach 接续。
+                    pending = next
+                    // 作废本轮迟到回调：否则它会先消费 pending 再因 root 为空返回，丢掉 next。
+                    roundGuard.invalidate()
+                    ensureScanner()
+                }
+                return
+            }
+            handler.removeCallbacks(scanAction)
             return
         }
         if (pending?.key == key) pending = null
@@ -326,9 +352,13 @@ internal class StatusTickerController(
         if (ShadePanelState.isExpanded) return
         if (previewGate.blocks(identity)) return
         val view = overlay ?: StatusScrollOverlay(context).also { created ->
-            created.setFinishedAction { onFinished() }
             overlay = created
         }
+        // 轮次令牌按轮重绑：浮层 removeImmediately 异步 post 结束回调，闭包在 post 时捕获。
+        // stopFor 停旧轮并接续新轮后，旧轮迟到回调不得抹掉新轮身份/消费排队，
+        // 否则 stopFor 停不下来、同 key 去重失效、内容卡互斥失效。
+        val generation = roundGuard.newRound()
+        view.setFinishedAction { onFinished(generation) }
         runCatching { view.attachTo(host) }
             .onFailure { logger("STATUS_TICKER_ATTACH_FAILED", it) }
         // 应用身份用左侧固定的图标表示；文字只滚标题和正文（见 buildText）。
@@ -349,7 +379,9 @@ internal class StatusTickerController(
         tickingIdentity = identity
     }
 
-    private fun onFinished() {
+    private fun onFinished(generation: Int) {
+        // 旧轮的迟到回调（该轮已被 stopFor/内容卡收起且新轮已接续）：不抹身份、不消费排队。
+        if (!roundGuard.isCurrent(generation)) return
         tickingIdentity = null
         if (ShadePanelState.isExpanded) {
             pending = null
@@ -678,4 +710,24 @@ internal class StatusTickerController(
                 "com.oplus.systemui.statusbar.phone.OplusStatusBarWindowView",
             )
     }
+}
+
+/**
+ * 滚动轮次令牌（纯逻辑，可在 JVM 单测里直接验证）。
+ *
+ * 浮层的结束回调是异步 post 的：stopFor 停掉旧轮并接续新轮后，旧轮的迟到回调
+ * 不能抹掉新轮身份、也不能消费排队。每轮领取新令牌，回调只在本轮令牌仍有效时生效。
+ */
+internal class TickerRoundGuard {
+    private var current = 0
+
+    /** 开始新一轮，返回该轮令牌。 */
+    fun newRound(): Int = ++current
+
+    /** 作废当前轮次的回调但不开始新轮（保留排队等待接续的场景）。 */
+    fun invalidate() {
+        current++
+    }
+
+    fun isCurrent(token: Int): Boolean = token == current
 }

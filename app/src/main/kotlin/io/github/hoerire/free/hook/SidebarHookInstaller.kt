@@ -493,6 +493,13 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
                         ) {
                             return
                         }
+                        // 合法发送方仅 system_server（ColorOsFreeformCoordinator.announcePanelFocus）；
+                        // 发送端开 shareIdentity 后据此校验，伪造的面板焦点广播直接丢弃。
+                        val senderUid = runCatching { sentFromUid }.getOrNull() ?: -1
+                        if (senderUid != Process.SYSTEM_UID) {
+                            log(Log.WARN, "SIDEBAR_PANEL_FOCUS_FOREIGN_SENDER_" + senderUid, null)
+                            return
+                        }
                         io.github.hoerire.free.platform.coloros.PanelFocusState.update(
                             intent.getStringExtra(
                                 io.github.hoerire.free.config.ModulePreferences.EXTRA_PANEL_FOCUS_PACKAGE,

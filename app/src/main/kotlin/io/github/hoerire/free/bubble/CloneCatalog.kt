@@ -1,9 +1,12 @@
 package io.github.hoerire.free.bubble
 
+import android.app.BroadcastOptions
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.Process
 import android.util.Base64
+import android.util.Log
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,7 +27,7 @@ internal data class CloneApp(
 /**
  * 分身目录的跨进程协议。
  *
- * system_server 扫不到模块应用能读的位置，所以把结果编成字符串行随广播带过来：
+ * SystemUI 扫不到模块应用能读的位置，所以把结果编成字符串行随广播带过来：
  * 每行形如 `pkg \u0001 uid \u0001 label(Base64) \u0001 iconPng(Base64)`。
  * 标签与图标都走 Base64，避免应用名里的分隔符破坏协议。
  */
@@ -89,7 +92,7 @@ internal object CloneCatalogProtocol {
 /**
  * 模块应用侧的分身目录缓存。
  *
- * 只负责「拿到并记住」：扫描在 system_server 做（只有特权进程能枚举其他用户），
+ * 只负责「拿到并记住」：扫描在 SystemUI 做（只有特权进程能枚举其他用户），
  * 这里订阅一条广播、落一份磁盘缓存，界面直接读 StateFlow。
  */
 internal class CloneCatalogRepository(context: Context) {
@@ -103,6 +106,13 @@ internal class CloneCatalogRepository(context: Context) {
         object : android.content.BroadcastReceiver() {
             override fun onReceive(receiverContext: Context?, intent: android.content.Intent?) {
                 if (intent?.action != CloneCatalogProtocol.ACTION_CATALOG) return
+                // 仅接受 SystemUI 目录发布器（或系统进程）的 UID：导出接收器不校验发送方时，
+                // 任意应用可伪造分身条目写入缓存。
+                val senderUid = runCatching { sentFromUid }.getOrNull() ?: -1
+                if (!isTrustedCatalogSender(senderUid)) {
+                    Log.w(TAG, "CLONE_CATALOG_FOREIGN_SENDER_$senderUid", null)
+                    return
+                }
                 val entries =
                     CloneCatalogProtocol.decode(
                         intent.getStringArrayListExtra(CloneCatalogProtocol.EXTRA_ENTRIES),
@@ -126,18 +136,20 @@ internal class CloneCatalogRepository(context: Context) {
         }
     }
 
-    /** 向 system_server 要一份最新目录；界面打开或下拉刷新时调用。 */
+    /** 向 SystemUI 要一份最新目录；界面打开或下拉刷新时调用。 */
     fun refresh() {
         runCatching {
-            appContext.sendBroadcast(
+            val intent =
                 android.content.Intent(CloneCatalogProtocol.ACTION_REQUEST)
                     // 扫描在 SystemUI 进程（持有 MANAGE_USERS），不经过 system_server。
                     .setPackage(KnownPackages.SYSTEM_UI)
                     .putExtra(
                         CloneCatalogProtocol.EXTRA_REQUESTER_PACKAGE,
                         CloneCatalogProtocol.MODULE_PACKAGE,
-                    ),
-            )
+                    )
+            // 公开发送方 UID：SystemUI 发布器据此只接受模块应用的目录请求。
+            val options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle()
+            appContext.sendBroadcast(intent, null, options)
         }
     }
 
@@ -146,8 +158,19 @@ internal class CloneCatalogRepository(context: Context) {
         return CloneCatalogProtocol.decode(raw.split('\n'))
     }
 
+    /** 发送方校验：SystemUI（目录发布器所在进程）或系统进程；以 UID 为准，避免伪造包名绕过。 */
+    private fun isTrustedCatalogSender(senderUid: Int): Boolean {
+        if (senderUid < 0) return false
+        if (senderUid == Process.SYSTEM_UID) return true
+        val packages =
+            runCatching { appContext.packageManager.getPackagesForUid(senderUid) }.getOrNull()
+                ?: return false
+        return packages.any { it == KnownPackages.SYSTEM_UI }
+    }
+
     private companion object {
         const val STORE_NAME = "free_clone_catalog"
         const val KEY_CACHE = "entries"
+        const val TAG = "FreeCloneCatalog"
     }
 }

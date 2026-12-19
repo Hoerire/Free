@@ -56,7 +56,7 @@ internal class NavigationHandleImmersiveHook(
     /** 当前是否处于「显示」状态：触摸期间与触摸后的短暂停留期内为 true。 */
     @Volatile private var revealed = false
 
-    /** 最后一次被触摸的手柄；延时收回时用它重绘。弱引用，不拖住已被销毁的窗口。 */
+    /** 最近一次绘制/触摸的手柄；延时收回与设置关闭时用它重绘。弱引用，不拖住已被销毁的窗口。 */
     private var lastHandle: WeakReference<View>? = null
 
     private val hideAction =
@@ -89,6 +89,17 @@ internal class NavigationHandleImmersiveHook(
         }
         if (draw != null) hookDraw(draw)
         if (touch != null) hookTouch(touch)
+        // 绘制闸门只影响后续 onDraw：开关变化后须主动请求重绘，
+        // 否则横条停留在上一帧的状态（关闭后仍隐藏、开启后仍显示）。
+        configuration.observe { snapshot ->
+            handler.post {
+                if (!snapshot.externalHandleEffective) {
+                    revealed = false
+                    handler.removeCallbacks(hideAction)
+                }
+                lastHandle?.get()?.invalidate()
+            }
+        }
         ModuleLog.info("NAV_HANDLE_IMMERSIVE_INSTALLED")
     }
 
@@ -104,6 +115,12 @@ internal class NavigationHandleImmersiveHook(
             .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
             .setId("free.systemui.nav_handle_immersive_draw")
             .intercept { hookCall ->
+                // 记下最近绘制的手柄：设置关闭时用它请求重绘；
+                // 只在触摸时记录的话，从未被触摸过的手柄关闭后得不到刷新。
+                val handle = hookCall.thisObject as? View
+                if (handle != null && lastHandle?.get() !== handle) {
+                    lastHandle = WeakReference(handle)
+                }
                 if (!revealed && configuration.snapshot.externalHandleEffective) {
                     return@intercept null
                 }

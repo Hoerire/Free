@@ -34,9 +34,8 @@ import io.github.libxposed.api.XposedModule
  * pending 按包名排队：连续切换时多个名单应用可先后回到后台，各自均需收窗；
  * 后一次触发不得覆盖前一次。目标在收窗前又回到前台则取消对应条目。
  *
- * 更早的入口（`startHomeActivity` / `ActivityStarter` 中的 HOME intent）已验证不可行：那一刻
+ * 不用 `startHomeActivity` / `ActivityStarter` 的 HOME intent 入口：那一刻
  * 焦点任务表已是 `?|f0v0z0`，找不到需收窗的任务，日志为 `AUTO_DOCK_HOME_NO_FOCUS_*`。
- * 该入口已删除，不得重新加入。
  */
 internal class AutoDockHook(
     private val module: XposedModule,
@@ -46,27 +45,26 @@ internal class AutoDockHook(
 
     @Volatile private var executor: ColorOsAutoDock? = null
 
-    /** 最近一次前台包名（含临时界面）：收窗前确认目标确实已不在前台。 */
-    @Volatile private var currentForeground: String? = null
+    /** 最近一次前台（包名 + 任务号，含临时界面）：收窗前确认目标确实已不在前台。 */
+    private data class CurrentForeground(val packageName: String, val taskId: Int)
 
     /**
-     * 最近一次前台所在的任务号。
-     *
      * 分身与主应用共用包名，仅任务号可区分「主应用 ↔ 分身」切换；
      * 收窗前判断「目标是否又回到前台」同样依赖它，否则会误取消 pending。
+     * 前台观察（binder 线程）写、收窗判定（主线程）读，与 lastReal 同口径
+     * 合并为单一 volatile 不可变引用，避免读到错配的组合。
      */
-    @Volatile private var currentForegroundTaskId: Int = 0
+    @Volatile private var currentForeground: CurrentForeground? = null
 
-    /** 上一个真实前台包名：临时界面不覆盖它，判定「谁回到后台」以它为准。 */
-    @Volatile private var lastRealForeground: String? = null
+    /** 上一个真实前台（包名 + 任务号）：临时界面不覆盖它，判定「谁回到后台」以它为准。 */
+    private data class RealForeground(val packageName: String, val taskId: Int)
 
     /**
-     * 上一个真实前台所在的任务号。
-     *
-     * 主应用与分身共用包名，仅按包名查找任务只能命中「先找到的那一个」；
-     * 记录前台时刻的任务号后，收窗时可精确命中真正退回后台的实例。
+     * 主应用与分身共用包名，仅任务号可区分实例、精确命中收窗目标。
+     * 前台观察（binder 线程）与转场补判（主线程）并发读写，包名与任务号
+     * 分开存会读到错配的组合，合并为单一 volatile 不可变引用。
      */
-    @Volatile private var lastRealForegroundTaskId: Int = 0
+    @Volatile private var lastReal: RealForeground? = null
 
     /**
      * 自从上一次真实前台以来，是否见过小窗 / 分屏 / 画中画前台。
@@ -149,11 +147,10 @@ internal class AutoDockHook(
         // 转场期间偶发 null 包名：不要用它覆盖前台判断，否则会误判/误取消 pending。
         val newForeground = packageName ?: return
         val newTaskId = taskIdOf(record)
-        currentForeground = newForeground
-        currentForegroundTaskId = newTaskId
+        currentForeground = CurrentForeground(newForeground, newTaskId)
         if (AutoDockPolicy.isTransientForeground(newForeground)) return
         // 小窗 / 分屏 / 画中画覆盖不算真实前台：其下的全屏应用仍可见，
-        // 未回到后台。这类前台不覆盖 lastRealForeground，待其被拉成全屏时补判。
+        // 未回到后台。这类前台不覆盖 lastReal，待其被拉成全屏时补判。
         if (isAutoDockActive() && isFlexibleForeground(record)) {
             flexibleForegroundSeen = true
             return
@@ -163,12 +160,12 @@ internal class AutoDockHook(
         // 目标在收窗前又回到前台：它已经不在后台了，这次不收。
         cancelPending(newForeground, newTaskId, "returned_foreground")
 
-        val previous = lastRealForeground
-        val previousTaskId = lastRealForegroundTaskId
+        val previousEntry = lastReal
+        val previous = previousEntry?.packageName
+        val previousTaskId = previousEntry?.taskId ?: 0
         // 分身与主应用共用包名：包名相同但任务号不同，依然是一次真实切换。
         val sameInstance = isSameInstance(previous, previousTaskId, newForeground, newTaskId)
-        lastRealForeground = newForeground
-        lastRealForegroundTaskId = newTaskId
+        lastReal = RealForeground(newForeground, newTaskId)
         if (previous == null || sameInstance) return
         // 分身场景包名相同，日志带上任务号才看得出是哪一次切换。
         val switchLabel =
@@ -241,18 +238,18 @@ internal class AutoDockHook(
         if (!ColorOsPlatform.isAutoDockSupported) return
         if (!flexibleForegroundSeen) return
         val focused = executor?.fullscreenFocusedTask() ?: return
-        val previous = lastRealForeground ?: return
+        val previousEntry = lastReal ?: return
+        val previous = previousEntry.packageName
         val (packageName, taskId) = focused
         // 分身与主应用包名相同：任务号一样才是「焦点还是原来那个应用」。
-        if (isSameInstance(previous, lastRealForegroundTaskId, packageName, taskId)) {
+        if (isSameInstance(previous, previousEntry.taskId, packageName, taskId)) {
             flexibleForegroundSeen = false
             return
         }
         val snapshot = configuration.snapshot
         if (!snapshot.enabled || snapshot.autoDockPackages.isEmpty()) return
-        val previousTaskId = lastRealForegroundTaskId
-        lastRealForeground = packageName
-        lastRealForegroundTaskId = taskId
+        val previousTaskId = previousEntry.taskId
+        lastReal = RealForeground(packageName, taskId)
         flexibleForegroundSeen = false
         if (!AutoDockPolicy.shouldDock(
                 snapshot.enabled,
@@ -304,10 +301,12 @@ internal class AutoDockHook(
 
     /** 这个包名 + 任务号是不是此刻的前台（分身按任务号区分）。 */
     private fun isForegroundInstance(packageName: String, taskId: Int): Boolean {
-        if (currentForeground == packageName && isSameTask(currentForegroundTaskId, taskId)) {
+        val current = currentForeground
+        if (current != null && current.packageName == packageName && isSameTask(current.taskId, taskId)) {
             return true
         }
-        return lastRealForeground == packageName && isSameTask(lastRealForegroundTaskId, taskId)
+        val real = lastReal
+        return real != null && real.packageName == packageName && isSameTask(real.taskId, taskId)
     }
 
     /** 自动贴边是否在生效（关闭时不额外做任何任务扫描）。 */

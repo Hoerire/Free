@@ -52,9 +52,10 @@ internal class FloatHandleWhiteBarHook(
     private fun whiteBarActive(): Boolean =
         ColorOsPlatform.isColorOs17OrNewer && configuration.snapshot.floatHandleWhiteBarActive
 
-    private val density = Resources.getSystem().displayMetrics.density
-    private val barWidthPx = FloatHandleBarGeometry.barWidthPx(density)
-    private val edgePx = FloatHandleBarGeometry.edgePx(density)
+    /** 显示参数现取：安装期固化会在显示大小/分辨率变更后漂移白条宽度与距边距离。 */
+    private val density: Float get() = Resources.getSystem().displayMetrics.density
+    private val barWidthPx: Int get() = FloatHandleBarGeometry.barWidthPx(density)
+    private val edgePx: Int get() = FloatHandleBarGeometry.edgePx(density)
 
     /** 已被本功能改过外观的浮标 View。只在主线程（钩子 / post 后的回调）里读写。 */
     private val styled = WeakHashMap<Any, Boolean>()
@@ -119,7 +120,12 @@ internal class FloatHandleWhiteBarHook(
                 val active = ColorOsPlatform.isColorOs17OrNewer && snapshot.floatHandleWhiteBarActive
                 // 不能统一 post 到主线程：每个浮标视图都要回到自己的 android.ui 线程。
                 for (entry in tracked) {
-                    val view = entry.ref.get() ?: continue
+                    val view = entry.ref.get()
+                    if (view == null) {
+                        // 视图已回收：顺手移除，tracked 不累积死引用。
+                        tracked.remove(entry)
+                        continue
+                    }
                     entry.handler.post { onSettingChanged(view, active) }
                 }
             }
@@ -587,6 +593,8 @@ internal class FloatHandleWhiteBarHook(
         if (seen[view] == true) return
         val uiHandler = (view as? View)?.handler ?: return
         seen[view] = true
+        // 登记新视图时顺带清理死引用：tracked 只增不减会随窗口重建缓慢累积。
+        tracked.removeIf { it.ref.get() == null }
         tracked += TrackedView(WeakReference(view), uiHandler)
     }
 

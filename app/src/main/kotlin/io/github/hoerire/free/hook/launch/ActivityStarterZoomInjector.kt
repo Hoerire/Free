@@ -285,7 +285,7 @@ internal class ActivityStarterZoomInjector(
                 // 这里先按系统 zoom 入口代发；代发失败再走 inject 的补参数兜底。
                 pendingIntent != null ->
                     fromSystemUi &&
-                        zoomNotificationAllowed(settings, target) &&
+                        zoomNotificationAllowed(settings, target, intent) &&
                         target !in SKIP_TARGETS &&
                         !ZoomLaunchSpec.alreadyZoom(optionsBundle(starter, request))
                 // 控制中心磁贴的长按入口与通知点击一样，需要系统 zoom 启动才带过渡动画；
@@ -493,7 +493,7 @@ internal class ActivityStarterZoomInjector(
             ModuleLog.debug(TAG) { "ZOOM_SKIP_OTHER_USER_INJECT_u" + launchUser }
             return
         }
-        // 模块自己标记过「保持全屏」的启动（分身气泡/来电气泡）不再补小窗参数。
+        // 模块自己标记过「保持全屏」的启动（分身气泡/来电通知）不再补小窗参数。
         // 之前只在 preempt 分支检查，通知场景的 inject 仍会把它改成小窗。
         if (intent.getBooleanExtra(ModulePreferences.EXTRA_SKIP_ZOOM, false)) {
             ModuleLog.debug(TAG) { "ZOOM_SKIP_MARKED_FULLSCREEN_INJECT" }
@@ -608,7 +608,8 @@ internal class ActivityStarterZoomInjector(
     private fun zoomNotificationAllowed(
         settings: io.github.hoerire.free.config.ModuleSettingsSnapshot,
         target: String?,
-        scene: Int = notificationScene(),
+        intent: Intent,
+        scene: Int = notificationScene(intent),
     ): Boolean =
         when (scene) {
             // SystemUI 明确告知是横幅：只认横幅开关与横幅排除表。
@@ -630,8 +631,11 @@ internal class ActivityStarterZoomInjector(
         }
 
     /** 取 SystemUI 刚发布的「这次通知点击属于哪个场景」；没有或过期返回 0。 */
-    private fun notificationScene(): Int =
-        ZoomLaunchSpec.consumeScene(systemContext()?.contentResolver)
+    private fun notificationScene(intent: Intent): Int =
+        ZoomLaunchSpec.consumeScene(
+            systemContext()?.contentResolver,
+            ZoomLaunchSpec.sceneLaunchId(intent),
+        )
 
     private fun isThirdPartyApplication(packageName: String): Boolean =
         runCatching {
@@ -753,9 +757,8 @@ internal class ActivityStarterZoomInjector(
                 }
         // 系统/服务代发启动：没有启动入口的应用（如设备互联 com.oplus.linker）靠服务
         // 在后台代为发起，前台往往还是别的应用，只有「目标包」这一维度能判准。
-        // 2.6.0 曾用 zoomLaunchSystem 整体关掉这类改写，该开关在 2.7.2 被移除后，
-        // 列表里的应用会重新被开成小窗（透明 Activity 在小窗里会露出一块深色面板）。
-        // 这里只针对「屏蔽列表 / 禁用浮窗」里的目标包回退成全屏，其余系统代发不受影响。
+        // 这里只针对「屏蔽列表 / 禁用浮窗」里的目标包回退成全屏（透明 Activity 在小窗里
+        // 会露出一块深色面板），其余系统代发不受影响。
         if (callingPackage == SYSTEM_SERVER_PACKAGE && intent.action == Intent.ACTION_MAIN) {
             val targetListed =
                 environment?.isZoomExcluded(target) == true || environment?.isExcluded(target) == true
@@ -816,7 +819,7 @@ internal class ActivityStarterZoomInjector(
         // 通知点击：目标非系统组件时按小窗启动。
         if (systemUiPending) {
             if (target !in SKIP_TARGETS) {
-                if (!zoomNotificationAllowed(configuration.snapshot, target)) {
+                if (!zoomNotificationAllowed(configuration.snapshot, target, intent)) {
                     ModuleLog.debug(TAG) { "ZOOM_SKIP_NOTICE_OFF_tg" + target }
                     return null
                 }
@@ -903,7 +906,7 @@ internal class ActivityStarterZoomInjector(
             // 通知栏/横幅点击：SystemUI 未注入时不会写入小窗参数，此处兜底补注入。
             // 已带小窗参数的那次会在下面的 alreadyZoom 处原样放行，不会重复写。
             if (pendingIntent != null &&
-                zoomNotificationAllowed(configuration.snapshot, target) &&
+                zoomNotificationAllowed(configuration.snapshot, target, intent) &&
                 target !in SKIP_TARGETS
             ) {
                 return "notification"

@@ -164,8 +164,9 @@ internal fun BubbleAppsPage(
                         cloneNumber = 0,
                         enabled = bubbleEditable,
                         onRemove = {
+                            // 名单按 transform 内的最新快照计算：组合期捕获的旧名单在快速连续移除时会丢更新。
                             onSettingsChange {
-                                it.copy(bubbleWhitelist = settings.bubbleWhitelist - packageName)
+                                it.copy(bubbleWhitelist = it.bubbleWhitelist - packageName)
                             }
                         },
                     )
@@ -188,7 +189,7 @@ internal fun BubbleAppsPage(
                         onRemove = {
                             onSettingsChange {
                                 it.copy(
-                                    bubbleCloneWhitelist = settings.bubbleCloneWhitelist - key,
+                                    bubbleCloneWhitelist = it.bubbleCloneWhitelist - key,
                                 )
                             }
                         },

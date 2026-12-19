@@ -13,6 +13,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.hoerire.free.R
 import io.github.hoerire.free.apps.SelectableEntry
+import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.config.PinnedTarget
 import io.github.hoerire.free.config.ZoomScenario
 import io.github.hoerire.free.framework.FrameworkConnectionState
@@ -37,7 +38,7 @@ internal fun ZoomSceneExcludedScreen(
     apps: List<SelectableEntry>,
     appsLoading: Boolean,
     onBack: () -> Unit,
-    onZoomSceneExcludedChange: (ZoomScenario, List<String>) -> Unit,
+    onZoomSceneExcludedChange: (BubbleSettingsTransform) -> Unit,
 ) {
     var scenario by remember { mutableStateOf(ZoomScenario.Notice) }
     var query by remember(scenario) { mutableStateOf("") }
@@ -110,14 +111,26 @@ internal fun ZoomSceneExcludedScreen(
                                 enabled = enabled,
                                 onClick = {
                                     if (enabled) {
-                                        onZoomSceneExcludedChange(
-                                            scenario,
-                                            if (included) {
-                                                excluded - entry.pkg
-                                            } else {
-                                                excluded + entry.pkg
-                                            },
-                                        )
+                                        // 场景在点击时捕获；增删按 transform 内的最新名单判定，
+                                        // 避免组合期捕获的旧名单在快速连续勾选时丢更新。
+                                        val scene = scenario
+                                        onZoomSceneExcludedChange { snapshot ->
+                                            val current = snapshot.zoomSceneExcluded[scene].orEmpty()
+                                            val next =
+                                                if (entry.pkg in current) {
+                                                    current - entry.pkg
+                                                } else {
+                                                    current + entry.pkg
+                                                }
+                                            val cleaned =
+                                                ModulePreferences.decodePackages(
+                                                    ModulePreferences.encodePackages(next),
+                                                )
+                                            // 名单清空即移除该场景键，不在场景表里留空表。
+                                            val table = snapshot.zoomSceneExcluded.toMutableMap()
+                                            if (cleaned.isEmpty()) table.remove(scene) else table[scene] = cleaned
+                                            snapshot.copy(zoomSceneExcluded = table)
+                                        }
                                     }
                                 },
                             )

@@ -38,11 +38,23 @@ internal class ColorOsWindowGestures(
     private val handler: Handler,
 ) {
     private val longPressTimeout = ViewConfiguration.getLongPressTimeout().toLong()
-    private var pressedTask: Any? = null
-    private var armed = false
-    private var downX = 0f
-    private var downY = 0f
-    private var fired = false
+
+    /**
+     * 按压状态锁：onEvent（输入监视线程）写、fire（主线程）读改、onWindowClosed
+     * （WM/binder 线程，可能正持窗口锁）读改，状态段必须同锁。
+     * 锁内只动状态字段与 Handler 回调登记；miniWindowAt / taskStillPresent 等反射
+     * 可能取窗口锁，一律放锁外，避免与持窗口锁的 onWindowClosed 形成锁序反转。
+     */
+    private val stateLock = Any()
+
+    @Volatile private var pressedTask: Any? = null
+    @Volatile private var armed = false
+    @Volatile private var downX = 0f
+    @Volatile private var downY = 0f
+    @Volatile private var fired = false
+
+    /** 按压代次：每次 DOWN 递增；fire 提交前核对，期间被取消或换新按压则放弃。 */
+    private var pressSeq = 0
 
     /** 静音时按下的窗口：任务号用于匹配「窗口已关闭」事件。 */
     private class MutedWindow(val pkg: String, val taskId: Int)
@@ -61,8 +73,11 @@ internal class ColorOsWindowGestures(
      * 事件来自系统的退场/移除路径（可能正持着窗口锁），恢复动作交由主线程执行。
      */
     private fun onWindowClosed(taskId: Int) {
-        val pressed = pressedTask
-        if (pressed != null && taskIdOf(pressed) == taskId) cancel()
+        synchronized(stateLock) {
+            val pressed = pressedTask
+            // taskIdOf 只读 mTaskId 字段，不取窗口锁，可在状态锁内执行。
+            if (pressed != null && taskIdOf(pressed) == taskId) cancelLocked()
+        }
         if (muted.isEmpty()) return
         handler.post { restoreForClosedTask(taskId) }
     }
@@ -80,16 +95,36 @@ internal class ColorOsWindowGestures(
 
     private val fire =
         Runnable {
-            if (!armed) return@Runnable
-            armed = false
-            val task = pressedTask ?: return@Runnable
+            val (task, seq) =
+                synchronized(stateLock) {
+                    if (!armed) return@Runnable
+                    val pressed = pressedTask ?: return@Runnable
+                    pressed to pressSeq
+                }
             // 长按期间开关可能被关掉：触发前复查，关闭后不得再静音。
-            if (!configuration.snapshot.longPressMuteEffective) return@Runnable
-            if (!taskStillPresent(task)) {
-                ModuleLog.info("MINI_LONG_PRESS_STALE_TASK")
+            if (!configuration.snapshot.longPressMuteEffective) {
+                abandonPress(seq)
                 return@Runnable
             }
-            fired = true
+            if (!taskStillPresent(task)) {
+                ModuleLog.info("MINI_LONG_PRESS_STALE_TASK")
+                abandonPress(seq)
+                return@Runnable
+            }
+            // 与 cancel 同锁提交：复查期间按压被取消（移出 slop / 窗口关闭 / 新按压）
+            // 则放弃本次触发，不得在用户已移开后静音。
+            val committed =
+                synchronized(stateLock) {
+                    if (!armed || pressSeq != seq) {
+                        false
+                    } else {
+                        armed = false
+                        pressedTask = null
+                        fired = true
+                        true
+                    }
+                }
+            if (!committed) return@Runnable
             runCatching { toggleMute(task) }
                 .onFailure { ModuleLog.warn("WINDOW_MUTE_FAILED", it) }
         }
@@ -102,34 +137,60 @@ internal class ColorOsWindowGestures(
         }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                cancel()
-                fired = false
-                downX = event.x
-                downY = event.y
+                synchronized(stateLock) {
+                    cancelLocked()
+                    fired = false
+                    downX = event.x
+                    downY = event.y
+                }
+                // 形态判定走反射、可能取窗口锁，必须在状态锁外。
                 val task = miniWindowAt(event.x, event.y) ?: return false
-                pressedTask = task
-                armed = true
-                handler.postDelayed(fire, longPressTimeout)
+                synchronized(stateLock) {
+                    pressedTask = task
+                    armed = true
+                    pressSeq++
+                    handler.postDelayed(fire, longPressTimeout)
+                }
             }
             MotionEvent.ACTION_MOVE -> {
-                if (!armed) return fired
-                val dx = event.x - downX
-                val dy = event.y - downY
-                if (dx * dx + dy * dy > SLOP_PX * SLOP_PX) cancel()
+                synchronized(stateLock) {
+                    if (!armed) return fired
+                    val dx = event.x - downX
+                    val dy = event.y - downY
+                    if (dx * dx + dy * dy > SLOP_PX * SLOP_PX) cancelLocked()
+                }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                val wasFired = fired
-                cancel()
-                fired = false
-                return wasFired
+                synchronized(stateLock) {
+                    val wasFired = fired
+                    cancelLocked()
+                    fired = false
+                    return wasFired
+                }
             }
         }
         return false
     }
 
     private fun cancel() {
+        synchronized(stateLock) { cancelLocked() }
+    }
+
+    /** 须持 stateLock。置空 pressedTask，释放对 Task 的强引用。 */
+    private fun cancelLocked() {
         armed = false
+        pressedTask = null
         handler.removeCallbacks(fire)
+    }
+
+    /** fire 复查放弃时清按压态：释放 Task 强引用。核对代次，期间已有新按压则不动新状态。 */
+    private fun abandonPress(seq: Int) {
+        synchronized(stateLock) {
+            if (pressSeq == seq) {
+                armed = false
+                pressedTask = null
+            }
+        }
     }
 
     private fun taskIdOf(task: Any): Int {

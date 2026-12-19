@@ -145,14 +145,21 @@ internal class NotificationIconMonoHook(
         val source: Drawable,
         val color: Int,
         val drawable: BitmapDrawable,
-        /** 替换时视图是否属于锁屏/AOD：两个开关各自独立恢复，不能串味。 */
-        val keyguard: Boolean,
+        /**
+         * 视图当前是否属于锁屏/AOD：两个开关各自独立恢复，不能串味；跨根迁移时随 onView 刷新。
+         * 写入不经 map 锁，@Volatile 保证恢复快照读到的可见性。
+         */
+        @Volatile
+        var keyguard: Boolean,
     )
 
-    private val replacements = WeakHashMap<ImageView, Replacement>()
-    private val lastColors = WeakHashMap<ImageView, Int>()
+    // 下面三张表会被 setColorFilter / setImageTintList / setImageDrawable 钩子在调用线程
+    // 跨线程读写（调用线程不固定），统一同步包装；迭代处须持对应锁（见 refreshIcons /
+    // restoreReplacements）。
+    private val replacements = Collections.synchronizedMap(WeakHashMap<ImageView, Replacement>())
+    private val lastColors = Collections.synchronizedMap(WeakHashMap<ImageView, Int>())
     /** view → 命中时的根视图；根视图变化（如被挪进通知架/面板）后缓存自动失效。 */
-    private val notificationIcons = WeakHashMap<ImageView, View>()
+    private val notificationIcons = Collections.synchronizedMap(WeakHashMap<ImageView, View>())
     /** 见过但还没/不需要替换的 StatusBarIconView 候选：开关打开时整体补刷，避免漏网。 */
     private val candidateIcons =
         Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<ImageView, Boolean>()))
@@ -782,22 +789,34 @@ internal class NotificationIconMonoHook(
     /** 重新处理当前记住的全部图标：onView 会按各自开关（状态栏 / 锁屏）自行筛选。 */
     private fun refreshIcons() {
         val views = ArrayList<ImageView>(lastColors.size + candidateIcons.size)
-        views.addAll(lastColors.keys)
-        views.addAll(candidateIcons)
+        // 同步包装的集合迭代期间可能被钩子线程写入，须持锁取快照。
+        synchronized(lastColors) { views.addAll(lastColors.keys) }
+        synchronized(candidateIcons) { views.addAll(candidateIcons) }
         for (view in views) onView(view)
     }
 
     /** 只恢复指定开关名下的替换，保留另一项设置的已替换图标。 */
     private fun restoreReplacements(keyguard: Boolean) {
-        val iterator = replacements.entries.iterator()
-        while (iterator.hasNext()) {
-            val entry = iterator.next()
-            val state = entry.value
-            if (state.keyguard != keyguard) continue
-            runCatching {
-                if (entry.key.drawable === state.drawable) entry.key.setImageDrawable(state.source)
+        // 持锁取快照、锁外恢复（与 refreshIcons 同范式）：恢复触发的 setImageDrawable 钩子
+        // 可能重入 onView 写回 replacements，而 WeakHashMap.put 会顺带清除 GC 陈旧项
+        // （结构变更），边迭代边恢复会撞 CME 中断恢复。
+        val pending = ArrayList<Pair<ImageView, Replacement>>()
+        synchronized(replacements) {
+            for ((view, state) in replacements) {
+                if (state.keyguard == keyguard) pending.add(view to state)
             }
-            iterator.remove()
+        }
+        for ((view, state) in pending) {
+            runCatching {
+                if (view.drawable === state.drawable) view.setImageDrawable(state.source)
+            }
+            // 只删本次恢复的旧台账（值仍为同一实例才删）：重入 onView 若已写入新 Replacement
+            // （归属漂移且目标 scope 仍开启），保留新台账，避免视图显单色却无台账、
+            // tint 抑制失效至下次 onView。显式持锁 check-and-remove：两参 remove 可能
+            // 退化为 get→remove 各自加锁，间隙被其它线程 put 新台账会误删。
+            synchronized(replacements) {
+                if (replacements[view] === state) replacements.remove(view)
+            }
         }
     }
 
@@ -1566,7 +1585,12 @@ internal class NotificationIconMonoHook(
         candidateIcons.add(view)
         val previous = replacements[view]
         val source = if (previous != null && current === previous.drawable) previous.source else current
-        if (previous != null && current === previous.drawable && previous.color == color) return
+        if (previous != null && current === previous.drawable && previous.color == color) {
+            // 同色早退也要刷新锁屏归属：视图可能已跨根迁移（状态栏 ↔ 锁屏/AOD），
+            // 归属停留在旧根会让 restoreReplacements 按错误的开关恢复。
+            previous.keyguard = isKeyguardIcon(view)
+            return
+        }
         // 与滚动通知/AOD 共用 renderMonoIcon：同一套应用图标来源、包名适配、
         // 3× 超采样 + 预乘 alpha 方框下采样（视图画布 70px，而不是把 210px 位图
         // 直接交给系统做 4 倍双线性缩小）。
@@ -2085,7 +2109,7 @@ internal class NotificationIconMonoHook(
     /**
      * 目标字形高度（画布像素）：直接用系统自己的 status_bar_icon_drawing_size。
      *
-     * 系统就是按这个尺寸画通知图标的，它本身已经和时钟对齐；我们只是不额外放大
+     * 系统就是按这个尺寸画通知图标的，它本身已经和时钟对齐；模块只是不额外放大
      * （之前按画布 92% 铺满会把它再放大一截），换分辨率/密度时跟着系统一起缩放。
      */
     private fun targetHeightPx(view: ImageView, canvas: Int): Int =
