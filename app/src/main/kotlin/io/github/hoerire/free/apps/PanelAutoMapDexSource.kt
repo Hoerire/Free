@@ -1,6 +1,6 @@
 package io.github.hoerire.free.apps
 
-import io.github.hoerire.free.logic.PanelAutoMapException
+import io.github.hoerire.free.logic.AutoMapException
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.zip.ZipFile
@@ -33,7 +33,7 @@ internal object PanelAutoMapDexSource {
                         val read = input.read(buffer)
                         if (read <= 0) break
                         total += read
-                        if (total > MAX_DEX_BYTES) throw PanelAutoMapException("DEX_TOO_LARGE")
+                        if (total > MAX_DEX_BYTES) throw AutoMapException("DEX_TOO_LARGE")
                         output.write(buffer, 0, read)
                     }
                     result.add(output.toByteArray())

@@ -3,7 +3,7 @@ package io.github.hoerire.free.apps
 import android.util.Log
 import io.github.hoerire.free.logic.PanelAutoMapDex
 import io.github.hoerire.free.logic.PanelAutoMapDexFormat
-import io.github.hoerire.free.logic.PanelAutoMapException
+import io.github.hoerire.free.logic.AutoMapException
 import io.github.hoerire.free.logic.PanelDexClass
 import java.io.File
 
@@ -52,7 +52,7 @@ internal object PanelAutoMap {
             val result =
                 try {
                     parseApks(cleanPaths)
-                } catch (caught: PanelAutoMapException) {
+                } catch (caught: AutoMapException) {
                     logWarn("PANEL_AUTOMAP_PARSE_FAILED_" + caught.reason, caught)
                     null.also { pendingReason = caught.reason }
                 } catch (caught: Throwable) {
@@ -115,7 +115,7 @@ internal object PanelAutoMap {
             }
         }
         if (classes.isEmpty()) {
-            throw PanelAutoMapException(lastError?.let { it.javaClass.simpleName.ifBlank { "NO_DEX" } } ?: "NO_DEX")
+            throw AutoMapException(lastError?.let { it.javaClass.simpleName.ifBlank { "NO_DEX" } } ?: "NO_DEX")
         }
         return PanelAutoMapClassGraph(classes, format, ::logWarn).buildResult()
     }

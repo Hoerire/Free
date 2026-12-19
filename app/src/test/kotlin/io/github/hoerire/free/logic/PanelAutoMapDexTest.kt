@@ -214,10 +214,10 @@ class PanelAutoMapDexTest {
     private fun reason(block: () -> Unit): String {
         try {
             block()
-        } catch (caught: PanelAutoMapException) {
+        } catch (caught: AutoMapException) {
             return caught.reason
         }
-        throw AssertionError("expected PanelAutoMapException")
+        throw AssertionError("expected AutoMapException")
     }
 
     private fun entryDex(): ByteArray =

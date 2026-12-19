@@ -6,12 +6,18 @@ import java.nio.charset.StandardCharsets
  * 更多面板的侧边栏 dex 解析：dex 模型与表解码。
  *
  * 只按 dex 格式读出字符串、类型、原型、字段、方法与类定义；偏移或数量越界一律以
- * [PanelAutoMapException] 的原因码结束，由调用方决定降级与日志。类数据（字段与方法表）
+ * [AutoMapException] 的原因码结束，由调用方决定降级与日志。类数据（字段与方法表）
  * 延迟到首次访问时解码，规则未触及的类不产生解码开销。
  */
 
 /** 解析失败的原因码；调用方据此拼出 PANEL_AUTOMAP_PARSE_FAILED_ 日志。 */
-internal class PanelAutoMapException(val reason: String) : Exception(reason)
+/**
+ * dex 解析失败时携带原因码的异常。
+ *
+ * 类名会进入失败原因码：调用方以 simpleName 作为日志后缀（形如 PANEL_AUTOMAP_PARSE_FAILED_AutoMapException），
+ * 因此类名保持为 AutoMapException，不随所在文件命名。
+ */
+internal class AutoMapException(val reason: String) : Exception(reason)
 
 /**
  * dex 格式常量由调用方提供。
@@ -33,7 +39,7 @@ internal class PanelAutoMapDexFormat(
 /** dex 类数据段的游标：按 LEB128 读取无符号整数，越界以 BAD_DEX / BAD_ULEB 结束。 */
 internal class PanelDexCursor(val data: ByteArray, var pos: Int, val limit: Int) {
     fun u8(): Int {
-        if (pos < 0 || pos >= limit) throw PanelAutoMapException("BAD_DEX")
+        if (pos < 0 || pos >= limit) throw AutoMapException("BAD_DEX")
         return data[pos++].toInt() and 0xff
     }
 
@@ -45,7 +51,7 @@ internal class PanelDexCursor(val data: ByteArray, var pos: Int, val limit: Int)
             result = result or ((b and 0x7f) shl shift)
             if (b and 0x80 == 0) return result
             shift += 7
-            if (shift > 28) throw PanelAutoMapException("BAD_ULEB")
+            if (shift > 28) throw AutoMapException("BAD_ULEB")
         }
     }
 }
@@ -65,13 +71,13 @@ internal class PanelDex(
     val methodNameIdx: IntArray,
 ) {
     fun u16(offset: Int): Int {
-        if (offset < 0 || offset + 2 > data.size) throw PanelAutoMapException("BAD_BOUNDS")
+        if (offset < 0 || offset + 2 > data.size) throw AutoMapException("BAD_BOUNDS")
         val d = data
         return (d[offset].toInt() and 0xff) or ((d[offset + 1].toInt() and 0xff) shl 8)
     }
 
     fun u32(offset: Int): Long {
-        if (offset < 0 || offset + 4 > data.size) throw PanelAutoMapException("BAD_BOUNDS")
+        if (offset < 0 || offset + 4 > data.size) throw AutoMapException("BAD_BOUNDS")
         val d = data
         return (d[offset].toLong() and 0xffL) or
             ((d[offset + 1].toLong() and 0xffL) shl 8) or
@@ -157,31 +163,31 @@ internal class PanelDexClass(
 
 internal object PanelAutoMapDex {
     fun parse(data: ByteArray): List<PanelDexClass> {
-        if (data.size < 112) throw PanelAutoMapException("BAD_DEX")
+        if (data.size < 112) throw AutoMapException("BAD_DEX")
         if (data[0] != 'd'.code.toByte() || data[1] != 'e'.code.toByte() ||
             data[2] != 'x'.code.toByte() || data[3] != '\n'.code.toByte()
-        ) throw PanelAutoMapException("BAD_MAGIC")
+        ) throw AutoMapException("BAD_MAGIC")
         return Bytes(data).readTables()
     }
 
     /** dex 头与各表的只读访问；偏移与长度越界一律以 BAD_BOUNDS 或 BAD_<表名> 结束。 */
     private class Bytes(val data: ByteArray) {
         fun u32(offset: Int): Long {
-            if (offset < 0 || offset + 4 > data.size) throw PanelAutoMapException("BAD_BOUNDS")
+            if (offset < 0 || offset + 4 > data.size) throw AutoMapException("BAD_BOUNDS")
             return (data[offset].toLong() and 0xffL) or
                 ((data[offset + 1].toLong() and 0xffL) shl 8) or
                 ((data[offset + 2].toLong() and 0xffL) shl 16) or
                 ((data[offset + 3].toLong() and 0xffL) shl 24)
         }
         fun u16(offset: Int): Int {
-            if (offset < 0 || offset + 2 > data.size) throw PanelAutoMapException("BAD_BOUNDS")
+            if (offset < 0 || offset + 2 > data.size) throw AutoMapException("BAD_BOUNDS")
             return (data[offset].toInt() and 0xff) or ((data[offset + 1].toInt() and 0xff) shl 8)
         }
         fun checkRange(offset: Long, count: Long, unit: Long, label: String) {
-            if (offset < 0 || count < 0 || unit <= 0) throw PanelAutoMapException("BAD_" + label)
+            if (offset < 0 || count < 0 || unit <= 0) throw AutoMapException("BAD_" + label)
             val size = count.toLong() * unit
             if (size < 0 || offset > data.size.toLong() || size > data.size.toLong() - offset) {
-                throw PanelAutoMapException("BAD_" + label)
+                throw AutoMapException("BAD_" + label)
             }
         }
     }
@@ -191,17 +197,17 @@ internal object PanelAutoMapDex {
         val stringsSize = u32(56)
         val stringsOff = u32(60)
         checkRange(stringsOff, stringsSize, 4, "STRINGS")
-        if (stringsSize > 2_000_000L) throw PanelAutoMapException("TOO_MANY_STRINGS")
+        if (stringsSize > 2_000_000L) throw AutoMapException("TOO_MANY_STRINGS")
         val strings = Array(stringsSize.toInt()) { index ->
             val itemOff = u32(stringsOff.toInt() + index * 4).toInt()
-            if (itemOff < 0 || itemOff >= data.size) throw PanelAutoMapException("BAD_STRING_OFF")
+            if (itemOff < 0 || itemOff >= data.size) throw AutoMapException("BAD_STRING_OFF")
             var p = itemOff
             while (p < data.size && (data[p].toInt() and 0x80) != 0) p++
-            if (p >= data.size) throw PanelAutoMapException("BAD_STRING_ULEB")
+            if (p >= data.size) throw AutoMapException("BAD_STRING_ULEB")
             p++
             val start = p
             while (p < data.size && data[p].toInt() != 0) p++
-            if (p >= data.size) throw PanelAutoMapException("BAD_STRING_END")
+            if (p >= data.size) throw AutoMapException("BAD_STRING_END")
             String(data, start, p - start, StandardCharsets.UTF_8)
         }
 
@@ -210,7 +216,7 @@ internal object PanelAutoMapDex {
         checkRange(typesOff, typesSize, 4, "TYPES")
         val types = Array(typesSize.toInt()) { index ->
             val stringIndex = u32(typesOff.toInt() + index * 4).toInt()
-            strings.getOrNull(stringIndex) ?: throw PanelAutoMapException("BAD_TYPE")
+            strings.getOrNull(stringIndex) ?: throw AutoMapException("BAD_TYPE")
         }
 
         val protosSize = u32(72)
@@ -221,18 +227,18 @@ internal object PanelAutoMapDex {
         for (index in 0 until protosSize.toInt()) {
             val itemOff = protosOff.toInt() + index * 12
             val retType = u32(itemOff + 4).toInt()
-            if (retType < 0 || retType >= types.size) throw PanelAutoMapException("BAD_PROTO_RET")
+            if (retType < 0 || retType >= types.size) throw AutoMapException("BAD_PROTO_RET")
             protoRet[index] = retType
             val parametersOff = u32(itemOff + 8)
             if (parametersOff != 0L) {
-                if (parametersOff > Int.MAX_VALUE) throw PanelAutoMapException("BAD_PROTO_PARAM")
+                if (parametersOff > Int.MAX_VALUE) throw AutoMapException("BAD_PROTO_PARAM")
                 val p = parametersOff.toInt()
                 val count = u32(p)
-                if (count > 65535L) throw PanelAutoMapException("BAD_PROTO_PARAM")
+                if (count > 65535L) throw AutoMapException("BAD_PROTO_PARAM")
                 checkRange(p + 4L, count, 2, "PROTO_PARAM")
                 val params = IntArray(count.toInt()) { k ->
                     val typeIndex = u16(p + 4 + k * 2)
-                    if (typeIndex < 0 || typeIndex >= types.size) throw PanelAutoMapException("BAD_PROTO_PARAM")
+                    if (typeIndex < 0 || typeIndex >= types.size) throw AutoMapException("BAD_PROTO_PARAM")
                     typeIndex
                 }
                 protoParams[index] = params
@@ -252,7 +258,7 @@ internal object PanelAutoMapDex {
             fieldNameIdx[index] = u32(itemOff + 4).toInt()
             if (fieldClassIdx[index] >= types.size || fieldTypeIdx[index] >= types.size ||
                 fieldNameIdx[index] >= strings.size
-            ) throw PanelAutoMapException("BAD_FIELD")
+            ) throw AutoMapException("BAD_FIELD")
         }
 
         val methodsSize = u32(88)
@@ -268,7 +274,7 @@ internal object PanelAutoMapDex {
             methodNameIdx[index] = u32(itemOff + 4).toInt()
             if (methodClassIdx[index] >= types.size || methodProtoIdx[index] >= protosSize ||
                 methodNameIdx[index] >= strings.size
-            ) throw PanelAutoMapException("BAD_METHOD")
+            ) throw AutoMapException("BAD_METHOD")
         }
 
         val classDefsSize = u32(96)
@@ -291,11 +297,11 @@ internal object PanelAutoMapDex {
         for (index in 0 until classDefsSize.toInt()) {
             val itemOff = classDefsOff.toInt() + index * 32
             val classIndex = u32(itemOff).toInt()
-            if (classIndex < 0 || classIndex >= types.size) throw PanelAutoMapException("BAD_CLASS_DEF")
+            if (classIndex < 0 || classIndex >= types.size) throw AutoMapException("BAD_CLASS_DEF")
             val superIndex = u32(itemOff + 8)
             val superName =
                 if (superIndex == 0xffffffffL) null
-                else types.getOrNull(superIndex.toInt()) ?: throw PanelAutoMapException("BAD_SUPER")
+                else types.getOrNull(superIndex.toInt()) ?: throw AutoMapException("BAD_SUPER")
             val classDataOff = u32(itemOff + 24)
             out.add(PanelDexClass(types[classIndex], superName, dex, classDataOff))
         }
@@ -303,7 +309,7 @@ internal object PanelAutoMapDex {
     }
 
     fun parseClassData(dex: PanelDex, classDataOff: Int): PanelDexClassData {
-        if (classDataOff < 0 || classDataOff >= dex.data.size) throw PanelAutoMapException("BAD_CLASS_DATA")
+        if (classDataOff < 0 || classDataOff >= dex.data.size) throw AutoMapException("BAD_CLASS_DATA")
         val cursor = PanelDexCursor(dex.data, classDataOff, dex.data.size)
         val staticFields = cursor.uleb()
         val instanceFields = cursor.uleb()
@@ -311,14 +317,14 @@ internal object PanelAutoMapDex {
         val virtualMethods = cursor.uleb()
         if (staticFields > 1_000_000 || instanceFields > 1_000_000 ||
             directMethods > 1_000_000 || virtualMethods > 1_000_000
-        ) throw PanelAutoMapException("BAD_CLASS_DATA_COUNTS")
+        ) throw AutoMapException("BAD_CLASS_DATA_COUNTS")
         val fields = ArrayList<PanelDexFieldInfo>(staticFields + instanceFields)
         fun readFields(count: Int, isStatic: Boolean) {
             var index = 0
             repeat(count) {
                 index += cursor.uleb()
                 cursor.uleb() // 访问标志：当前不使用，但必须消费以推进游标。
-                val ref = dex.field(index) ?: throw PanelAutoMapException("BAD_FIELD_REF")
+                val ref = dex.field(index) ?: throw AutoMapException("BAD_FIELD_REF")
                 fields.add(PanelDexFieldInfo(ref.name, ref.type, isStatic))
             }
         }
@@ -331,7 +337,7 @@ internal object PanelAutoMapDex {
                 index += cursor.uleb()
                 val flags = cursor.uleb()
                 val codeOff = cursor.uleb().toLong() and 0xffffffffL
-                val ref = dex.method(index) ?: throw PanelAutoMapException("BAD_METHOD_REF")
+                val ref = dex.method(index) ?: throw AutoMapException("BAD_METHOD_REF")
                 methods.add(
                     PanelDexMethodInfo(
                         name = ref.name,
