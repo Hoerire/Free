@@ -49,7 +49,10 @@ internal class ColorOsAllAppsContent(
     // 数据来源在本次面板创建时定死：面板打开期间不随设置广播来回切换数据源。
     private val dataSource: PanelDataSource = panelDataSourceProvider()
 
-    /** 是否为旧 EntryBean 布局；只按结构字段判定，不按版本号或 SDK 写死。取值对启动路径的影响见协作类 ColorOsAllAppsContentEntryLauncher。 */
+    /**
+     * 是否为旧 EntryBean 布局；只按结构字段判定，不按版本号或 SDK 写死。
+     * 该取值对启动路径的影响见 ColorOsAllAppsContentEntryLauncher。
+     */
     private val legacyEntryLayout: Boolean =
         runCatching {
             PanelEntryLaunchPolicy.usesLegacyEntryLayout(
@@ -71,8 +74,7 @@ internal class ColorOsAllAppsContent(
         access.invokeSymbol(view, access.allClass, symbol) ?: throw IllegalStateException("PANEL_SEARCH_HELPER_NULL")
     }
 
-    private val searchAccess =
-        ColorOsAllAppsContentSearch(access, search, view, state)
+    private val searchAccess = ColorOsAllAppsContentSearch(access, search, view, state)
     private val entries = ColorOsAllAppsContentEntries(access)
     private val close = ColorOsAllAppsContentClose(view, context, state)
     private val entryLauncher =
