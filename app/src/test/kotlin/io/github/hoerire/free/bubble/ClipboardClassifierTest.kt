@@ -1,5 +1,6 @@
 package io.github.hoerire.free.bubble
 
+import io.github.hoerire.free.logic.ClipboardKinds
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -175,5 +176,21 @@ class ClipboardClassifierTest {
         val taobao = ClipboardClassifier.classifyAll("tbopen://m.taobao.com/tbopen/index.html?a=1")
             .first { it.kind == ClipboardClassifier.KIND_APP_LINK }
         assertEquals("com.taobao.taobao", taobao.appPackage)
+    }
+
+    @Test
+    fun entryKeepsCrossProcessKindValues() {
+        // 类别数值经广播 extra 跨进程传递：入口常量与 logic/ClipboardKinds 的数值必须一致。
+        assertEquals(ClipboardKinds.PHONE, ClipboardClassifier.KIND_PHONE)
+        assertEquals(ClipboardKinds.EXPRESS, ClipboardClassifier.KIND_EXPRESS)
+        assertEquals(ClipboardKinds.LINK, ClipboardClassifier.KIND_LINK)
+        assertEquals(ClipboardKinds.SHOPPING, ClipboardClassifier.KIND_SHOPPING)
+        assertEquals(ClipboardKinds.APP_LINK, ClipboardClassifier.KIND_APP_LINK)
+        assertEquals(ClipboardKinds.ADDRESS, ClipboardClassifier.KIND_ADDRESS)
+        assertEquals(ClipboardKinds.COORDINATES, ClipboardClassifier.KIND_COORDINATES)
+        assertEquals(ClipboardKinds.SEARCH, ClipboardClassifier.KIND_SEARCH)
+        assertEquals(ClipboardKinds.MAX_RESULTS, ClipboardClassifier.MAX_RESULTS)
+        assertEquals("app_link", ClipboardClassifier.kindTag(ClipboardKinds.APP_LINK))
+        assertEquals("example.com", ClipboardClassifier.hostOf("https://example.com/a"))
     }
 }
