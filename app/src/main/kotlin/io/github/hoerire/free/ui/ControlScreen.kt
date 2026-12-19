@@ -1,7 +1,5 @@
 package io.github.hoerire.free.ui
 
-import android.content.Intent
-import android.content.pm.PackageManager
 import android.widget.Toast
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,6 +26,12 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 
+/**
+ * 首页：标题是「重启所有作用域」的入口，正文只有一张卡片。
+ *
+ * 重启流程的状态与回执通道都由本函数持有，确认弹窗与首页卡片只接收参数：
+ * 进行中标记、确认弹窗与标题点击因此读到同一份状态，不会各持一份而相互脱节。
+ */
 @Composable
 internal fun ControlScreen(
     state: FrameworkConnectionState,
@@ -49,17 +53,7 @@ internal fun ControlScreen(
     var receiverReady by remember { mutableStateOf(false) }
     var showRestartConfirm by remember { mutableStateOf(false) }
     var restarting by remember { mutableStateOf(false) }
-    val homePackages =
-        remember(context) {
-            runCatching {
-                val homeIntent =
-                    Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_HOME) }
-                context.packageManager
-                    .queryIntentActivities(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
-                    .mapNotNull { it.activityInfo?.packageName }
-                    .toSet()
-            }.getOrDefault(emptySet())
-        }
+    val homePackages = remember(context) { queryHomePackages(context) }
     val restartableScopes =
         remember(state.moduleScopes, state.runningScopePackages, homePackages) {
             // 运行列表可能漏掉较早启动的旧版桌面进程：桌面（HOME/Launcher）始终作为目标。
@@ -84,18 +78,7 @@ internal fun ControlScreen(
         )
 
     val showRestartBlockedToast: (ScopeRestartBlock?) -> Unit = { block ->
-        val resId =
-            when (block) {
-                ScopeRestartBlock.FrameworkUnavailable ->
-                    R.string.scope_restart_block_framework
-                ScopeRestartBlock.ModuleDisabled ->
-                    R.string.scope_restart_block_disabled
-                ScopeRestartBlock.NoScopes ->
-                    R.string.scope_restart_block_no_scopes
-                ScopeRestartBlock.RequestInFlight ->
-                    R.string.scope_restart_in_progress
-                null -> null
-            }
+        val resId = scopeRestartBlockMessage(block)
         if (resId != null) {
             Toast.makeText(context, resId, Toast.LENGTH_SHORT).show()
         }
@@ -143,29 +126,7 @@ internal fun ControlScreen(
                         requestIds = restartRequestIds,
                     )
                     restarting = false
-                    when {
-                        ScopeRestartPolicy.isAllRestarted(result.completed, result.total) ->
-                            Toast.makeText(
-                                context,
-                                R.string.scope_restart_done,
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        result.completed > 0 ->
-                            Toast.makeText(
-                                context,
-                                context.getString(
-                                    R.string.scope_restart_partial,
-                                    result.completed,
-                                ),
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        else ->
-                            Toast.makeText(
-                                context,
-                                R.string.scope_restart_failed,
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                    }
+                    showScopeRestartResult(context, result)
                 }
             }
         } else {
@@ -199,9 +160,6 @@ internal fun ControlScreen(
                 )
             },
         ) {
-            // 首页整页只有一张卡：模块状态、排除列表与版本信息合入同一张卡片；
-            // 不拆成两张卡：两张卡之间的间距在浅色主题下显得突兀。
-            // 连接状态在「框架服务」行内显示。
             item(key = "home") {
                 ControlHomeCard(
                     state = state,

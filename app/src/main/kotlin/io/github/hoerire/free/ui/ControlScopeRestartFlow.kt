@@ -1,9 +1,16 @@
 package io.github.hoerire.free.ui
 
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.SystemClock
+import android.widget.Toast
+import androidx.annotation.StringRes
+import io.github.hoerire.free.R
 import io.github.hoerire.free.config.ScopeRestartProtocol
 import io.github.hoerire.free.framework.ScopeRestartClient
 import io.github.hoerire.free.log.ModuleLog
+import io.github.hoerire.free.logic.ScopeRestartBlock
 import io.github.hoerire.free.logic.ScopeRestartPolicy
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.channels.Channel
@@ -14,6 +21,7 @@ private const val SCOPE_RESTART_PROBE_DELAY_MS = 800L
 private const val SCOPE_RESTART_PROBE_INTERVAL_MS = 700L
 private const val SCOPE_RESTART_PID_TIMEOUT_MS = 15_000L
 
+/** 重启全部作用域的结果：[completed] 为已确认拿到新 PID 的目标数，[total] 为目标总数。 */
 internal data class ScopeRestartResult(val completed: Int, val total: Int)
 
 /**
@@ -132,3 +140,56 @@ internal suspend fun runScopeRestartFlow(
     }
     return ScopeRestartResult(completed = completed.size, total = expected.size)
 }
+
+/** 重启全部作用域被拦截的原因对应的提示文案；[block] 为空表示没有需要提示的原因。 */
+@StringRes
+internal fun scopeRestartBlockMessage(block: ScopeRestartBlock?): Int? =
+    when (block) {
+        ScopeRestartBlock.FrameworkUnavailable ->
+            R.string.scope_restart_block_framework
+        ScopeRestartBlock.ModuleDisabled ->
+            R.string.scope_restart_block_disabled
+        ScopeRestartBlock.NoScopes ->
+            R.string.scope_restart_block_no_scopes
+        ScopeRestartBlock.RequestInFlight ->
+            R.string.scope_restart_in_progress
+        null -> null
+    }
+
+/** 重启全部作用域结束时的结果提示：全部完成、部分完成、全部未响应分别使用不同文案。 */
+internal fun showScopeRestartResult(context: Context, result: ScopeRestartResult) {
+    when {
+        ScopeRestartPolicy.isAllRestarted(result.completed, result.total) ->
+            Toast.makeText(
+                context,
+                R.string.scope_restart_done,
+                Toast.LENGTH_SHORT,
+            ).show()
+        result.completed > 0 ->
+            Toast.makeText(
+                context,
+                context.getString(
+                    R.string.scope_restart_partial,
+                    result.completed,
+                ),
+                Toast.LENGTH_SHORT,
+            ).show()
+        else ->
+            Toast.makeText(
+                context,
+                R.string.scope_restart_failed,
+                Toast.LENGTH_SHORT,
+            ).show()
+    }
+}
+
+/** 桌面（HOME/Launcher）包名；查询失败时返回空集合，重启目标只能按包名段识别桌面。 */
+internal fun queryHomePackages(context: Context): Set<String> =
+    runCatching {
+        val homeIntent =
+            Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_HOME) }
+        context.packageManager
+            .queryIntentActivities(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+            .mapNotNull { it.activityInfo?.packageName }
+            .toSet()
+    }.getOrDefault(emptySet())

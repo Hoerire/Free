@@ -17,7 +17,12 @@ import io.github.hoerire.free.ui.component.PreferenceIcon
 import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.component.SupportNoticeRow
 
-/** 首页卡片：模块状态、排除列表与版本信息所在的分组容器。 */
+/**
+ * 首页卡片：首页整页只有这一张卡片，模块状态、排除列表与版本信息合在同一张卡片里。
+ *
+ * 不拆成两张卡片：两张卡片之间的间距在浅色主题下显得突兀。
+ * 连接状态在「框架服务」行内显示。
+ */
 @Composable
 internal fun ControlHomeCard(
     state: FrameworkConnectionState,
@@ -33,7 +38,7 @@ internal fun ControlHomeCard(
     val info = remember { versionInfo() }
     val uriHandler = LocalUriHandler.current
     SettingsGroup(modifier = Modifier.fillMaxWidth()) {
-        // 非 ColorOS 系统直接在首页明确提示「系统不支持」；ColorOS 15/16/17 不提示。
+        // 非 ColorOS 系统在首页直接提示「系统不支持」；ColorOS 不提示。
         if (systemUnsupported) {
             SupportNoticeRow(
                 title = stringResource(R.string.system_unsupported_title),
@@ -46,7 +51,7 @@ internal fun ControlHomeCard(
             onModuleEnabledChange = onModuleEnabledChange,
             onRequestScopes = onRequestScopes,
         )
-        // 排除列表是「模块对哪些应用整体停用」，跟状态是同一层，放框架服务下面。
+        // 「排除列表」决定模块对哪些应用整体停用，与模块状态同属一层，因此紧跟「框架服务」。
         ArrowPreference(
             title = stringResource(R.string.blacklist_title),
             summary = stringResource(R.string.blacklist_summary),
@@ -75,7 +80,7 @@ internal fun ControlHomeCard(
         BasicComponent(
             title = stringResource(R.string.device_name_title),
             summary = info.model,
-            // 手机形状：与下面「系统版本」（SystemUpdate）区分开。
+            // 手机图标：与下方「系统版本」的 SystemUpdate 图标区分。
             startAction = { PreferenceIcon(FreeIcons.PhoneAndroid) },
         )
         BasicComponent(

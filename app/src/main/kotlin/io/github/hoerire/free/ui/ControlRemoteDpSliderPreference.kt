@@ -21,11 +21,10 @@ import io.github.hoerire.free.ui.component.SliderRow
 import kotlin.math.roundToInt
 
 /**
- * 带确认时机的整数滑条行。
+ * 带确认时机的整数滑条行：拖动只经 [onPreviewChange] 预览，抬手才触发 [onCommit]。
  *
- * 名字里的 Dp 是历史原因：参数是「整数 + 区间 + 钳位函数」，单位由调用方决定——
- * 尺寸项用默认的 `dp` 文案，时长项传 [valueUnitRes]（如 `%1$d ms`），数量类传
- * `showDpUnit = false`。拖动只经 [onPreviewChange]，抬手才触发 [onCommit]。
+ * 参数是「整数 + 区间 + 钳位函数」，单位由调用方决定：尺寸项用默认的 dp 文案，
+ * 时长项传 [valueUnitRes]（如 `%1$d ms`），数量类传 `showDpUnit = false`。
  */
 @Composable
 internal fun RemoteDpSliderPreference(
@@ -41,7 +40,7 @@ internal fun RemoteDpSliderPreference(
     coerceDp: (Int) -> Int,
     onPreviewChange: (Int?) -> Unit,
     onCommit: (Int) -> Unit,
-    /** false 时只显示数值，不带 dp 单位（用于「个数」这类非尺寸项）。 */
+    /** false 时只显示数值，不带 dp 单位（用于「个数」等非尺寸项）。 */
     showDpUnit: Boolean = true,
     /** 单位文案资源（如 `%1$d ms`）：给定时优先于 [showDpUnit]，用于非 dp 的数值项。 */
     valueUnitRes: Int? = null,

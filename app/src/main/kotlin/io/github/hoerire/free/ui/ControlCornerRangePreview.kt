@@ -11,6 +11,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import io.github.hoerire.free.theme.FreeUI
 
+/**
+ * 底角手势「触发范围」滑条拖动期间的叠加预览：按当前取值在左右底角各画一段虚线圆弧，
+ * 未启用的一侧降低不透明度。
+ */
 @Composable
 internal fun CornerRangePreview(
     rangeDp: Int,

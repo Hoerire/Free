@@ -15,10 +15,9 @@ internal fun versionInfo(): VersionInfo =
     )
 
 /**
- * 内核版本。
+ * 内核版本优先取系统属性 `os.version`（等价于 `uname -r`）。
  *
- * 优先取系统属性 `os.version`（等价于 `uname -r`）：应用进程读 `/proc/version`
- * 在部分 SELinux 策略下会被拒绝；显示为空即源于这条兜底路径被拒绝。
+ * 应用进程读 `/proc/version` 在部分 SELinux 策略下会被拒绝，因此只作兜底，读不到时显示 `-`。
  */
 private fun kernelVersion(): String {
     System.getProperty("os.version")?.takeIf { it.isNotBlank() }?.let { return it }
@@ -30,13 +29,12 @@ private fun kernelVersion(): String {
 }
 
 /**
- * ColorOS 版本号。
+ * 系统版本读厂商属性，不取 `Build.VERSION.RELEASE`：后者是安卓版本（如 17），不是系统版本（如 V17.0.0）。
  *
- * `Build.VERSION.RELEASE` 给的是安卓版本（17），用户要看的是系统版本（V17.0.0），
- * 所以读厂商属性；reflection 被隐藏 API 策略拒绝时退回 getprop，最后才退回安卓版本。
+ * 反射读取被隐藏 API 策略拒绝时退回 getprop，最后才退回安卓版本。
  */
 private fun colorOsVersion(): String {
-    // 与系统「关于手机 → 版本信息」显示的是同一个值（PLQ110_17.0.1.200(CN01) 这种）。
+    // 与系统「关于手机 → 版本信息」显示的是同一个值（如 PLQ110_17.0.1.200(CN01)）。
     val vendor =
         readSystemProperty("ro.build.display.id")
             ?: readSystemProperty("ro.build.version.oplusrom")
@@ -45,10 +43,10 @@ private fun colorOsVersion(): String {
 }
 
 /**
- * 手机名称。
+ * 手机名称优先取厂商属性：ColorOS / 一加把机型名放在 `ro.vendor.oplus.market.name`（如「一加 Ace 6」），
+ * `Build.MODEL` 只有代号（如 PLQ110）。
  *
- * ColorOS / 一加把机型名放在厂商属性里（`ro.vendor.oplus.market.name`，例如「一加 Ace 6」），
- * `Build.MODEL` 只有 PLQ110 这种代号；属性读不到时退回「厂商 + 型号」。
+ * 属性读不到时退回「厂商 + 型号」。
  */
 private fun deviceModel(): String {
     val vendor =
@@ -59,6 +57,9 @@ private fun deviceModel(): String {
     return (android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL).trim()
 }
 
+/**
+ * 读系统属性：先经 SystemProperties 反射，取不到或为空时退回 getprop；两步都失败返回 null。
+ */
 private fun readSystemProperty(key: String): String? {
     val reflected =
         runCatching {

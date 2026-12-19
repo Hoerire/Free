@@ -16,7 +16,7 @@ import io.github.hoerire.free.ui.component.FreeIcons
 import io.github.hoerire.free.ui.component.PreferenceIcon
 import io.github.hoerire.free.ui.component.SwitchPreference
 
-/** 模块总开关与框架连接状态：配置能否写入取决于这里的连接结果。 */
+/** 「启用模块」开关、框架服务与「模块作用域」入口：配置能否写入取决于这里的连接结果。 */
 @Composable
 internal fun RuntimeSettings(
     state: FrameworkConnectionState,
@@ -25,11 +25,10 @@ internal fun RuntimeSettings(
     onRequestScopes: () -> Unit,
 ) {
     val presentation = frameworkPresentation(state)
-    // 写入配置期间不切换文案：isUpdating 只用于禁用交互。
-    // 改用更短的文案会改变该行行数，整页高度随之跳动。
+    // 写入配置期间不切换摘要文案：改用更短的文案会改变该行行数，整页高度随之跳动。
     val moduleSummary =
         when {
-            // 诊断模式一开就报这条，不等下次更新/重启；连接状态不该影响这段文案。
+            // 「诊断模式」开启时优先显示这条，不等下次更新或重启；连接状态不影响这条文案。
             state.settings.verboseLogEnabled ->
                 stringResource(R.string.module_enabled_summary_diagnostic)
             state.status == FrameworkConnectionStatus.Waiting && state.serviceAvailable ->
@@ -43,7 +42,7 @@ internal fun RuntimeSettings(
     // 等待连接（Waiting）时「启用模块」与「排除列表」一律强制置灰，诊断模式也不例外；
     // 诊断模式的临时编辑只适用于其它设置项（它们仍只由 settingsEditable 控制）。
     val moduleEditable = state.settingsEditable && !waitingForConnection
-    // 作用域申请只依赖框架服务，等待注入进程时也必须可操作。
+    // 「模块作用域」的授权申请只依赖框架服务，等待注入进程时也必须可操作。
     val showScopeAction = state.serviceAvailable && state.missingScopes.isNotEmpty()
     SwitchPreference(
         checked = state.settings.enabled,
