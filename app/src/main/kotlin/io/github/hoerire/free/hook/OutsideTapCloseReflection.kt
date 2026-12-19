@@ -15,7 +15,7 @@ import java.util.concurrent.ConcurrentHashMap
 internal const val OUTSIDE_TAP_TOUCH_LISTENER_CLASS =
     "com.android.server.wm.FlexibleTaskController\$TouchListener"
 
-/** 安装这套 hook 需要的系统类，以及两个必须「只在本类声明」的入口方法。 */
+/** 安装这套 hook 需要的宿主类，以及两个必须「只在本类声明」的入口方法。 */
 internal class OutsideTapCloseSystemEntries(
     val listenerClass: Class<*>,
     val controllerClass: Class<*>,
@@ -55,7 +55,7 @@ internal class OutsideTapCloseSystemEntries(
 }
 
 /**
- * 系统侧反射成员的集中缓存。
+ * 宿主侧反射成员的集中缓存。
  *
  * 字段与方法一律沿继承链向上找（厂商常把访问器放在父类），找不到直接抛异常：
  * 缺任何一项这套 hook 都失去意义，早失败比半残好排查。
@@ -123,12 +123,12 @@ internal class OutsideTapCloseMembers(
     }
 }
 
-/** 一次「窗外区域已并入」的结果：目标任务与要交给系统的触摸区。 */
+/** 一次「窗外区域已并入」的结果：目标任务与要交给宿主的触摸区。 */
 internal class OutsideTapCloseTouchPlan(val task: Any, val region: Region)
 
 // ---- 反射工具 ----
-// 查找语义与 OemReflection 的对应函数一致（沿继承链、只缓存命中结果），但按精确参数类型查找时
-// 不回退到接口方法：入口必须挂在宿主类自身声明上，回退会挂到更通用的方法上。
+// 查找语义保持固定：沿继承链向上，只缓存命中结果。按精确参数类型查找时不回退到接口方法，
+// 与 OemReflection.findMethod 的回退行为不同，两者不可互换。
 
 /** 字段查找缓存：键是「类名#字段名」，只缓存命中结果。 */
 private val hierarchyFieldCache = ConcurrentHashMap<String, Field>()

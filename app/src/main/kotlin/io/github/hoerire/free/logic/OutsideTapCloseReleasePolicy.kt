@@ -14,8 +14,7 @@ internal object OutsideTapCloseReleasePolicy {
 
     /**
      * 按下能否开始跟踪：档位生效、宿主可响应事件、单指、触摸屏手指。
-     *
-     * 多指与鼠标、触控笔事件不属于点击窗外，跟踪它们会在抬手时误关窗口。
+     * 多指与其它输入源的事件不属于点击窗外，不跟踪。
      */
     fun pressTrackable(
         mode: OutsideTapCloseMode,

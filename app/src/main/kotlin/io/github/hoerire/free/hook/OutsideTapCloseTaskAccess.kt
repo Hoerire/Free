@@ -11,7 +11,7 @@ import android.content.Intent
  */
 internal object OutsideTapCloseTaskAccess {
 
-    /** 系统任务号；取不到为 -1。 */
+    /** 宿主任务号；取不到为 -1。 */
     fun taskIdOf(task: Any?): Int {
         val type = task?.javaClass ?: return -1
         val field = outsideTapField(type, "mTaskId") ?: return -1

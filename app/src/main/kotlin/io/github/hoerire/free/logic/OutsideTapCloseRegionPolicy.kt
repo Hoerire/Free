@@ -46,17 +46,18 @@ internal object OutsideTapCloseRegionPolicy {
     /**
      * 宿主状态的读取口。每个函数只在轮到对应闸门时调用一次，调用顺序即闸门顺序；
      * 未轮到的读取不会发生，宿主方法可能抛异常，多读一次就多一个失败点。
+     * 读取所依赖的宿主对象由前序读取给出并作为参数传入，读取口不必自行保存状态。
      */
     class Reads(
         val task: () -> Any?,
         val controller: () -> Any?,
-        val isOrdinaryZoom: () -> Boolean,
-        val menuShowing: () -> Boolean,
-        val displayContent: () -> Any?,
-        val ignoreExpandRegion: (displayContent: Any) -> Boolean,
+        val isOrdinaryZoom: (task: Any, controller: Any) -> Boolean,
+        val menuShowing: (controller: Any) -> Boolean,
+        val displayContent: (task: Any) -> Any?,
+        val ignoreExpandRegion: (controller: Any, displayContent: Any) -> Boolean,
         val captionSize: () -> CaptionSize?,
-        val visibleBounds: () -> ScreenRect?,
-        val displayBounds: () -> ScreenRect?,
+        val visibleBounds: (controller: Any, task: Any) -> ScreenRect?,
+        val displayBounds: (displayContent: Any) -> ScreenRect?,
     )
 
     /** 放行后计算窗外区域所需的宿主对象与缩放比。 */
@@ -79,10 +80,12 @@ internal object OutsideTapCloseRegionPolicy {
     }
 
     /**
-     * 逐道闸门判定是否改写本次触摸区。
-     *
-     * 只处理普通小窗：迷你窗与贴边浮标没有可扩展的标题层；菜单展开时窗外区域属于菜单的
-     * 收起点击，不能接管。缩放比不一致时放弃换算：按错误的比例换算会把触摸区画到窗外。
+     * 逐道闸门判定是否改写本次触摸区，依据如下：
+     * - 档位：底部横条档不做防穿透，不改写触摸区。
+     * - 窗口形态：只有普通小窗参与「关闭小窗」，其余形态由宿主管理。
+     * - 菜单与扩展区：宿主报告菜单正在显示，或声明忽略触摸区扩展时，不改写。
+     * - 缩放比：caption 尺寸与窗口可见边界的比例是坐标换算的依据，两轴比例不一致时换算结果
+     *   不可信，放弃改写；这项校验不能放宽，输入法高度变化时同样适用。
      */
     fun evaluate(mode: OutsideTapCloseMode, reads: Reads): Verdict {
         val task = reads.task() ?: return Verdict.Skip(Reason.NO_TASK)
@@ -90,13 +93,13 @@ internal object OutsideTapCloseRegionPolicy {
         if (mode == OutsideTapCloseMode.Disabled) return Verdict.Skip(Reason.MODE_OFF)
         // 底部横条档不做防穿透：触摸区保持窗口原样，窗外点击照常落到下层应用。
         if (mode == OutsideTapCloseMode.BottomTap) return Verdict.Skip(Reason.BOTTOM_TAP_NO_GUARD)
-        if (!reads.isOrdinaryZoom()) return Verdict.Skip(Reason.NOT_ZOOM)
-        if (reads.menuShowing()) return Verdict.Skip(Reason.MENU_SHOWING)
-        val displayContent = reads.displayContent() ?: return Verdict.Skip(Reason.NO_DISPLAY)
-        if (reads.ignoreExpandRegion(displayContent)) return Verdict.Skip(Reason.IGNORE_REGION)
+        if (!reads.isOrdinaryZoom(task, controller)) return Verdict.Skip(Reason.NOT_ZOOM)
+        if (reads.menuShowing(controller)) return Verdict.Skip(Reason.MENU_SHOWING)
+        val displayContent = reads.displayContent(task) ?: return Verdict.Skip(Reason.NO_DISPLAY)
+        if (reads.ignoreExpandRegion(controller, displayContent)) return Verdict.Skip(Reason.IGNORE_REGION)
         val caption = reads.captionSize() ?: return Verdict.Skip(Reason.NOT_VIEW)
-        val visible = reads.visibleBounds() ?: return Verdict.Skip(Reason.NO_BOUNDS)
-        val display = reads.displayBounds() ?: return Verdict.Skip(Reason.NO_DISPLAY_BOUNDS)
+        val visible = reads.visibleBounds(controller, task) ?: return Verdict.Skip(Reason.NO_BOUNDS)
+        val display = reads.displayBounds(displayContent) ?: return Verdict.Skip(Reason.NO_DISPLAY_BOUNDS)
         if (caption.width <= 0 || caption.height <= 0) return Verdict.Skip(Reason.CAPTION_ZERO)
         if (visible.isEmpty || display.isEmpty) return Verdict.Skip(Reason.BOUNDS_EMPTY)
         val scaleX = (visible.right - visible.left).toFloat() / caption.width

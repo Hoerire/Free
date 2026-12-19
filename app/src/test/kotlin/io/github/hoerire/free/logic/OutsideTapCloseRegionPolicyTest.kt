@@ -34,17 +34,17 @@ class OutsideTapCloseRegionPolicyTest {
             OutsideTapCloseRegionPolicy.Reads(
                 task = { calls += "task"; taskValue },
                 controller = { calls += "controller"; controllerValue },
-                isOrdinaryZoom = { calls += "ordinary"; ordinary },
-                menuShowing = { calls += "menu"; menu },
-                displayContent = { calls += "displayContent"; displayContentValue },
-                ignoreExpandRegion = { content ->
+                isOrdinaryZoom = { _, _ -> calls += "ordinary"; ordinary },
+                menuShowing = { _ -> calls += "menu"; menu },
+                displayContent = { _ -> calls += "displayContent"; displayContentValue },
+                ignoreExpandRegion = { _, content ->
                     calls += "ignore"
                     receivedDisplayContent = content
                     ignoreRegion
                 },
                 captionSize = { calls += "caption"; captionValue },
-                visibleBounds = { calls += "visible"; visibleValue },
-                displayBounds = { calls += "display"; displayValue },
+                visibleBounds = { _, _ -> calls += "visible"; visibleValue },
+                displayBounds = { _ -> calls += "display"; displayValue },
             )
     }
 
