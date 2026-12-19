@@ -42,6 +42,7 @@ import io.github.hoerire.free.theme.FreeUI
 import io.github.hoerire.free.theme.FreeIcon
 import io.github.hoerire.free.ui.component.FreeIcons
 import io.github.hoerire.free.theme.FreeText
+import io.github.hoerire.free.logic.BubbleScreenListRules
 
 /** 气泡设置的写入口：页面只描述下一份快照。 */
 internal typealias BubbleSettingsTransform = (ModuleSettingsSnapshot) -> ModuleSettingsSnapshot
@@ -63,14 +64,12 @@ internal fun BubbleAppsPage(
     val cloneByKey = remember(clones) { clones.associateBy(CloneApp::key) }
     val cloneIndexByKey =
         remember(clones) {
-            clones
-                .groupBy(CloneApp::packageName)
-                .flatMap { (_, group) ->
-                    group.sortedBy(CloneApp::userId).mapIndexed { index, clone ->
-                        clone.key to (index + 1)
-                    }
-                }
-                .toMap()
+            BubbleScreenListRules.cloneIndexByKey(
+                clones,
+                CloneApp::packageName,
+                CloneApp::userId,
+                CloneApp::key,
+            )
         }
     LaunchedEffect(Unit) { onRefreshClones() }
     // 主应用与分身合成一组：数据仍分两个键，界面上按「主应用在前、分身在后」排列，
@@ -632,14 +631,12 @@ internal fun BubblePickerSheet(
 ) {
     val cloneIndexByKey =
         remember(clones) {
-            clones
-                .groupBy(CloneApp::packageName)
-                .flatMap { (_, group) ->
-                    group.sortedBy(CloneApp::userId).mapIndexed { index, clone ->
-                        clone.key to (index + 1)
-                    }
-                }
-                .toMap()
+            BubbleScreenListRules.cloneIndexByKey(
+                clones,
+                CloneApp::packageName,
+                CloneApp::userId,
+                CloneApp::key,
+            )
         }
     FreeBottomSheet(
         show = true,
@@ -668,24 +665,22 @@ internal fun BubblePickerSheet(
             // 主应用与分身列在同一张表里：主应用按名称排在前，分身带角标排在后面。
             val mainCandidates =
                 remember(apps, query) {
-                    apps
-                        .filter { it.pkg != "io.github.hoerire.free" }
-                        .filter {
-                            query.isBlank() ||
-                                it.title.contains(query, ignoreCase = true) ||
-                                it.pkg.contains(query, ignoreCase = true)
-                        }
-                        .sortedBy { it.title }
+                    BubbleScreenListRules.mainCandidates(
+                        apps,
+                        query,
+                        pkg = SelectableEntry::pkg,
+                        title = SelectableEntry::title,
+                    )
                 }
             val cloneCandidates =
                 remember(clones, query) {
-                    clones
-                        .filter {
-                            query.isBlank() ||
-                                it.label.contains(query, ignoreCase = true) ||
-                                it.packageName.contains(query, ignoreCase = true)
-                        }
-                        .sortedWith(compareBy({ it.label }, { it.userId }))
+                    BubbleScreenListRules.cloneCandidates(
+                        clones,
+                        query,
+                        packageName = CloneApp::packageName,
+                        label = CloneApp::label,
+                        userId = CloneApp::userId,
+                    )
                 }
             LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 12.dp)) {
                 items(mainCandidates, key = { "pick:" + it.pkg }) { entry ->
