@@ -21,7 +21,7 @@ internal object StatusScrollTextLayout {
     /** 这条文本是否走懒测量。 */
     fun usesLazyWidth(textLength: Int): Boolean = textLength >= LAZY_WIDTH_MIN_CHARS
 
-    /** 文字的可视宽度：滚动条宽度扣掉滚动条视图的左内边距与图标槽，最小为 1。 */
+    /** 文字的可视宽度：滚动通知宽度扣掉滚动通知视图的左内边距与图标槽，最小为 1。 */
     fun contentWidth(viewWidth: Int, paddingLeft: Int, iconSlot: Int): Int =
         Math.max(1, viewWidth - paddingLeft - iconSlot)
 
@@ -52,7 +52,7 @@ internal object StatusScrollTextLayout {
  * 懒测量的累计宽度表：下标 i 处是前 i 个字符的宽度之和，[coveredWidth] 是已量前缀的宽度。
  *
  * 宽度表按需扩展：起滚那一帧只量可视区需要的头一段，其余随滚动逐块补齐，
- * 单帧成本有上限，与文本总长无关。整条量完会让宽度表与挂载滚动条、隐藏邻居落在同一帧，
+ * 单帧成本有上限，与文本总长无关。整条量完会让宽度表与挂载滚动通知、隐藏邻居落在同一帧，
  * 是起滚瞬间卡顿的来源（日志显示 1027 字的通知约 33k px）。
  */
 internal class StatusScrollWidthTable(private val textLength: Int) {
@@ -82,7 +82,7 @@ internal class StatusScrollWidthTable(private val textLength: Int) {
         return minOf(StatusScrollTextLayout.WIDTH_CHUNK, textLength - indexed)
     }
 
-    /** 追加一段实测的逐字宽度，并累加进宽度表。 */
+    /** 追加一段量得的逐字宽度，并累加进宽度表。 */
     fun appendChunk(chunk: FloatArray) {
         val count = chunk.size
         if (table.size < indexed + count + 1) {

@@ -9,7 +9,7 @@ import kotlin.math.abs
  * 滚到最后一段右端也不淡。
  */
 internal object StatusScrollEdgeFade {
-    /** 滚动条左右两端渐隐的宽度（dp）。 */
+    /** 滚动通知左右两端渐隐的宽度（dp）。 */
     const val EDGE_FADE_DP = 10f
 
     /** 渐隐 Shader 允许的缓存滞后（像素）：过小会每帧重建，过大则边缘跟手变慢可见。 */

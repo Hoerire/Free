@@ -41,7 +41,7 @@ internal object PanelFavoriteEntryPolicy {
     private val ATTR = Regex("([A-Za-z_][A-Za-z0-9_.:-]*)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')")
 
     /**
-     * 解析收藏条目 XML，只保留旧逻辑认可的 type（null / 0 / 2）且 alias 有效的条目。
+     * 解析收藏条目 XML，只保留 type 为 null / 0 / 2 且 alias 有效的条目。
      * 支持属性乱序、单双引号、属性等号两侧空白、自闭合标签；alias 缺失或为空时
      * 用 <item> 文本 trim 兜底（仅当文本看起来像 alias）。
      */
@@ -124,7 +124,7 @@ internal object PanelFavoriteEntryPolicy {
     }
 
     /**
-     * 模块自己的固定项（扇形菜单的置顶列表）映射成收藏条目。
+     * 模块自己的固定项（底角手势菜单的置顶列表）映射成收藏条目。
      *
      * 只在系统用户 XML 与默认资源都拿不到收藏时才作为兜底；快捷方式条目不在收藏区支持范围。
      */

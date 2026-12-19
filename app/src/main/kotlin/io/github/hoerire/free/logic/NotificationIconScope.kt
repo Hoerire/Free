@@ -66,7 +66,7 @@ internal object NotificationIconScope {
      * - 父链/自身不能属于通知中心、控制中心、通知架、锁屏/AOD 等面板容器；
      * - 命中任一即可：
      *   a. 是 StatusBarIconView 系图标视图且已绑定 StatusBarNotification（ColorOS 17 的
-     *      StatIconView 等；不再依赖具体容器 id 名，兼容新布局/换容器/深层包装）；
+     *      StatIconView 等；不依赖具体容器 id 名，兼容新布局/换容器/深层包装）；
      *   b. 父链出现 notificationIcons / notification_icon_area / notification_icons 等通知区 id；
      *   c. 父链出现主状态栏通知图标容器类（NotificationIconContainer 及其子类）。
      */

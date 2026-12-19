@@ -3,7 +3,7 @@ package io.github.hoerire.free.logic
 /**
  * 桌面「上下滑动」打开「更多」面板的手势识别。
  *
- * 语义沿用旧版实现：单指在桌面上先快速上滑一段，再折返下滑一段，整段在
+ * 语义：单指在桌面上先快速上滑一段，再折返下滑一段，整段在
  * [FAST_MS] 内完成即命中；命中后由调用方在当帧执行动作并抢流，后续移动与抬手
  * 不再重复触发（[isTriggered] 保持到 [end]）。
  *
@@ -86,13 +86,13 @@ internal class DesktopSwipePanelTracker {
     }
 
     companion object {
-        /** 上滑段最小行程（dp），与旧版实现一致。 */
+        /** 上滑段最小行程（dp）。 */
         const val UP_DP = 24f
 
-        /** 折返下滑段最小行程（dp），与旧版实现一致。 */
+        /** 折返下滑段最小行程（dp）。 */
         const val DOWN_DP = 24f
 
-        /** 整段手势必须在这个时间内完成（毫秒），与旧版实现一致。 */
+        /** 整段手势必须在这个时间内完成（毫秒）。 */
         const val FAST_MS = 700L
     }
 }
