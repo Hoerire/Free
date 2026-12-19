@@ -1,6 +1,8 @@
 package io.github.hoerire.free.bubble
 
+import android.widget.LinearLayout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.lang.reflect.Modifier
 
@@ -32,6 +34,12 @@ class NotificationPreviewApiTest {
             listOf("Context", "String", "String", "String", "int", "boolean", "int", "int", "int"),
             constructors.single().parameterTypes.map { type -> type.simpleName },
         )
+    }
+
+    @Test
+    fun viewStaysAttachedToTheWindowManagerAsALinearLayout() {
+        // 内容卡自身就是窗口视图：窗口管理器挂载的是它，流体云检测排除的也是它。
+        assertTrue(LinearLayout::class.java.isAssignableFrom(NotificationPreviewView::class.java))
     }
 
     private companion object {

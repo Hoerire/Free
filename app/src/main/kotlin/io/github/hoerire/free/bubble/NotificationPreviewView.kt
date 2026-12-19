@@ -28,7 +28,7 @@ import io.github.hoerire.free.logic.NotificationPreviewTiming
  * - 展开与收回的动画：NotificationPreviewAnimator；
  * - 正文的横向滚动：NotificationPreviewScroller。
  *
- * 紧凑的通知面板从气泡展开，也收回气泡里；一张内容卡从展示到收回只使用一次。
+ * 紧凑的通知面板从气泡展开，也收回气泡里。
  */
 @SuppressLint("ViewConstructor")
 internal class NotificationPreviewView(
