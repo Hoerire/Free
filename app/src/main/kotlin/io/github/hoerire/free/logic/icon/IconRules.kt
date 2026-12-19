@@ -2865,9 +2865,19 @@ internal object StatusIconPanelPolicy {
         return if (kotlin.math.abs(bounded - current) < REVEAL_EPSILON) null else bounded
     }
 
+    /** 同一次解锁的重置去重窗口：解锁广播与 200ms 采样可能先后到达。 */
+    const val UNLOCK_RESET_WINDOW_MS = 1000L
+
     /** 锁屏由锁定变为解锁：补位基准须失效并重算一次宿主槽位。 */
     fun isUnlockTransition(previousLocked: Boolean, keyguardLocked: Boolean): Boolean =
         previousLocked && !keyguardLocked
+
+    /**
+     * 解锁后是否应重置：首次（[lastResetUptimeMs] 为负）或距上次重置已超过
+     * [UNLOCK_RESET_WINDOW_MS]，把同一次解锁的广播与采样信号合并为一次重置。
+     */
+    fun shouldResetAfterUnlock(lastResetUptimeMs: Long, nowUptimeMs: Long): Boolean =
+        lastResetUptimeMs < 0L || nowUptimeMs - lastResetUptimeMs >= UNLOCK_RESET_WINDOW_MS
 }
 
 /**

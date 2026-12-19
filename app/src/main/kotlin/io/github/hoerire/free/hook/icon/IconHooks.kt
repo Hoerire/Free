@@ -26,6 +26,9 @@ import java.util.WeakHashMap
 import android.view.ViewParent
 import io.github.hoerire.free.logic.icon.NotificationIconScope
 import android.content.Context
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import io.github.hoerire.free.logic.icon.MonoIconGeometry
 import android.graphics.BitmapFactory
@@ -3165,6 +3168,31 @@ internal class StatusIconHider(
 
     private val installed = AtomicBoolean()
 
+    /** 解锁广播接收器是否已注册；注册尝试受 [unlockReceiverAttempted] 保护，保持幂等。 */
+    @Volatile
+    private var unlockReceiverRegistered = false
+    private val unlockReceiverAttempted = AtomicBoolean()
+
+    /** 最近一次解锁重置的 uptimeMillis；-1 表示尚未重置，用于同一次解锁的广播/采样去重。 */
+    private var lastUnlockResetUptime = -1L
+
+    /**
+     * 解锁事件直达补位重置，不依赖 200ms 采样恰好采到锁屏态；
+     * ACTION_USER_UNLOCKED 与 ACTION_USER_PRESENT 可能同时到达，由去重窗口合并。
+     */
+    private val unlockReceiver =
+        object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    Intent.ACTION_USER_PRESENT, Intent.ACTION_USER_UNLOCKED ->
+                        handler.post {
+                            keyguardLocked = false
+                            triggerUnlockReset()
+                        }
+                }
+            }
+        }
+
     // 协作类在构造期建立：configuration.observe 会在 install() 内同步回调，届时它们必须已就绪。
     private val panel = StatusPanelExpansionHook(module, this)
     private val shift = StatusIconLayoutShift(module, this)
@@ -3174,6 +3202,7 @@ internal class StatusIconHider(
 
     fun install(classLoader: ClassLoader) {
         if (!installed.compareAndSet(false, true)) return
+        ensureUnlockReceiver()
         configuration.observe { snapshot ->
             val next = snapshot.hiddenStatusIconsEffective.toSet()
             val changed = next != hidden
@@ -3274,10 +3303,11 @@ internal class StatusIconHider(
      * 收到过比例即只信比例，会使图标永久隐藏、下拉也不恢复。
      */
     internal fun refreshReveal() {
+        ensureUnlockReceiver()
         val wasKeyguardLocked = keyguardLocked
         keyguardLocked = isKeyguardLocked()
         if (StatusIconPanelPolicy.isUnlockTransition(wasKeyguardLocked, keyguardLocked)) {
-            shift.resetAfterUnlock()
+            triggerUnlockReset()
         }
         val target =
             StatusIconPanelPolicy.revealTarget(
@@ -3358,6 +3388,32 @@ internal class StatusIconHider(
             }
             runCatching { listener?.invoke() }
         }
+    }
+
+    /** 注册解锁广播；幂等，失败只记日志，采样兜底路径仍生效。 */
+    private fun ensureUnlockReceiver() {
+        if (unlockReceiverRegistered) return
+        val context = runCatching { OemReflection.currentApplicationContext() }.getOrNull() ?: return
+        if (!unlockReceiverAttempted.compareAndSet(false, true)) return
+        runCatching {
+            context.registerReceiver(
+                unlockReceiver,
+                IntentFilter().apply {
+                    addAction(Intent.ACTION_USER_PRESENT)
+                    addAction(Intent.ACTION_USER_UNLOCKED)
+                },
+                Context.RECEIVER_NOT_EXPORTED,
+            )
+            unlockReceiverRegistered = true
+        }.onFailure { ModuleLog.warn("HIDE_ICON_UNLOCK_RECEIVER_FAILED", it) }
+    }
+
+    /** 解锁重置统一入口：同一次解锁的广播与采样转换只重置一次。 */
+    private fun triggerUnlockReset() {
+        val now = SystemClock.uptimeMillis()
+        if (!StatusIconPanelPolicy.shouldResetAfterUnlock(lastUnlockResetUptime, now)) return
+        lastUnlockResetUptime = now
+        shift.resetAfterUnlock()
     }
 
     /** 锁屏上状态栏图标要照常显示，不参与隐藏。 */
