@@ -46,7 +46,7 @@ class MainActivity : ComponentActivity() {
         val updateChecker = (application as FreeApplication).updateChecker
         updateChecker.checkOnLaunch()
         setContent {
-            // 设置页可能以浮窗形式显示，此时生命周期不一定是 RESUMED：
+            // 设置页可能以小窗形式显示，此时生命周期不一定是 RESUMED：
             // 用 collectAsState 直接跟随组合，避免状态收集不启动、界面永远停在初始值。
             val state = repository.state.collectAsState().value
             val sidebarCatalog = sidebarRepository.state.collectAsState().value

@@ -149,7 +149,7 @@ class ModuleMain : XposedModule() {
                     // 自动贴边：开关（名单非空即开；ColorOS 15 贴边不可用时不生效）与名单条数。
                     "_ad" + (settings.autoDockActive && ColorOsPlatform.isDockingSupported) +
                     "_adN" + settings.autoDockPackages.size +
-                    // 贴边白条：只换浮标收起态外观，排查时先看这一位是否随设置变化（仅 17+）。
+                    // 贴边白条：只换贴边浮标收起态的外观，排查时先看这一位是否随设置变化（仅 17+）。
                     "_fwb" + (settings.floatHandleWhiteBarActive && ColorOsPlatform.isColorOs17OrNewer) +
                     // 白条透明程度（0–100，100 完全透明）：与上面一位配合看。
                     "_fwbA" + settings.floatHandleWhiteBarAlphaEffective +
