@@ -1,9 +1,18 @@
 package io.github.hoerire.free.apps
 
 import android.util.Log
+import io.github.hoerire.free.logic.PanelAutoMapCode
+import io.github.hoerire.free.logic.PanelAutoMapDex
+import io.github.hoerire.free.logic.PanelAutoMapDexFormat
+import io.github.hoerire.free.logic.PanelAutoMapException
+import io.github.hoerire.free.logic.PanelAutoMapRules
+import io.github.hoerire.free.logic.PanelDexBody
+import io.github.hoerire.free.logic.PanelDexClass
+import io.github.hoerire.free.logic.PanelDexFieldInfo
+import io.github.hoerire.free.logic.PanelDexInsn
+import io.github.hoerire.free.logic.PanelDexMethodInfo
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.nio.charset.StandardCharsets
 import java.util.IdentityHashMap
 import java.util.zip.ZipFile
 
@@ -11,198 +20,192 @@ import java.util.zip.ZipFile
  * 「更多」面板（AllAppPanelView / SearchHelper / AllAppRecyclerAdapter / AllAppDataHandlerImpl）
  * 的结构化 dex 解析结果。
  *
- * 所有成员名都只由类路径 + 签名 + 字段类型 + 字节码/常量证据推导，不按旧业务方法名兜底。
+ * 所有成员名都只由类路径 + 签名 + 字段类型 + 字节码/常量证据推导，不按业务方法名兜底。
  */
 internal data class PanelSymbol(
-    val owner: String,
-    val name: String,
-    val params: List<String>,
-    val ret: String,
-    val isStatic: Boolean,
+val owner: String,
+val name: String,
+val params: List<String>,
+val ret: String,
+val isStatic: Boolean,
 )
 
 internal data class PanelField(
-    val owner: String,
-    val name: String,
-    val type: String,
-    val isStatic: Boolean,
+val owner: String,
+val name: String,
+val type: String,
+val isStatic: Boolean,
 )
 
 internal data class PanelClasses(
-    val allPanel: String? = null,
-    val searchHelper: String? = null,
-    val viewDataHandler: String? = null,
-    val panelMain: String? = null,
-    val userPanel: String? = null,
-    val appLabelData: String? = null,
-    val titleLabelData: String? = null,
-    val entryBean: String? = null,
-    val toolProxy: String? = null,
-    val launcherProxy: String? = null,
-    val userListAdapter: String? = null,
+val allPanel: String? = null,
+val searchHelper: String? = null,
+val viewDataHandler: String? = null,
+val panelMain: String? = null,
+val userPanel: String? = null,
+val appLabelData: String? = null,
+val titleLabelData: String? = null,
+val entryBean: String? = null,
+val toolProxy: String? = null,
+val launcherProxy: String? = null,
+val userListAdapter: String? = null,
 )
 
 internal data class PanelConstruction(
-    /** 直接构造（存在 <init>(Context) 时可用，否则为 null）。 */
-    val directCtor: PanelSymbol? = null,
-    /** 宿主里含 new-instance AllAppPanelView 的方法（旧 startEnter...，新 UserPanelView.v0）。 */
-    val hostFactory: PanelSymbol? = null,
-    /** 宿主工厂方法所在类上可用的 View 构造（脱离窗口的 UserPanelView 实例；旧(Context)，新(Context,int)）。 */
-    val hostCtor: PanelSymbol? = null,
-    /** 宿主 UserPanelView 上的 AllAppPanelView 字段。 */
-    val hostAllPanelField: PanelField? = null,
-    /** 宿主 UserPanelView 上的 AllAppPanelView getter。 */
-    val hostAllPanelGetter: PanelSymbol? = null,
-    /** 宿主 v0/内联创建后延迟自动展示原生全部应用面板时读取的 UserPanelView 布尔守卫字段。 */
-    val hostShowGuardField: PanelField? = null,
+/** 直接构造（存在 <init>(Context) 时可用，否则为 null）。 */
+val directCtor: PanelSymbol? = null,
+/** 宿主内含 new-instance AllAppPanelView 的方法（现代布局为 startEnter…，ColorOS 15 为 UserPanelView.v0）。 */
+val hostFactory: PanelSymbol? = null,
+/** 宿主工厂方法所在类上可用的 View 构造（脱离窗口的 UserPanelView 实例；现代布局为 (Context)，ColorOS 15 为 (Context, int)）。 */
+val hostCtor: PanelSymbol? = null,
+/** 宿主 UserPanelView 上的 AllAppPanelView 字段。 */
+val hostAllPanelField: PanelField? = null,
+/** 宿主 UserPanelView 上的 AllAppPanelView getter。 */
+val hostAllPanelGetter: PanelSymbol? = null,
+/** 宿主 v0/内联创建后延迟自动展示原生全部应用面板时读取的 UserPanelView 布尔守卫字段。 */
+val hostShowGuardField: PanelField? = null,
 )
 
 internal data class PanelViewApi(
-    val allAppAdapter: PanelSymbol? = null,
-    val searchHelper: PanelSymbol? = null,
-    val showAllPanel: PanelSymbol? = null,
-    val cancelSearch: PanelSymbol? = null,
+val allAppAdapter: PanelSymbol? = null,
+val searchHelper: PanelSymbol? = null,
+val showAllPanel: PanelSymbol? = null,
+val cancelSearch: PanelSymbol? = null,
 )
 
 internal data class SearchApi(
-    val currentDataList: PanelSymbol? = null,
-    val currentDataListDelegateField: PanelField? = null,
-    val appDataHandlerGetter: PanelSymbol? = null,
-    val appDataHandlerDelegateField: PanelField? = null,
-    val loadData: PanelSymbol? = null,
-    val stopLoadData: PanelSymbol? = null,
-    val searchStateGetter: PanelSymbol? = null,
-    val searchStateField: PanelField? = null,
-    val consumerField: PanelField? = null,
+val currentDataList: PanelSymbol? = null,
+val currentDataListDelegateField: PanelField? = null,
+val appDataHandlerGetter: PanelSymbol? = null,
+val appDataHandlerDelegateField: PanelField? = null,
+val loadData: PanelSymbol? = null,
+val stopLoadData: PanelSymbol? = null,
+val searchStateGetter: PanelSymbol? = null,
+val searchStateField: PanelField? = null,
+val consumerField: PanelField? = null,
 )
 
 internal data class AdapterApi(
-    val dataField: PanelField? = null,
-    val itemClickField: PanelField? = null,
-    val observerClass: String? = null,
-    val observerOnChanged: String? = null,
-    val observerOnItemRangeInserted: String? = null,
-    /** RecyclerView.Adapter 超类链上的 notifyDataSetChanged / notifyItemRangeInserted / registerAdapterDataObserver（框架契约名保留）。 */
-    val notifyDataSetChanged: PanelSymbol? = null,
-    val notifyItemRangeInserted: PanelSymbol? = null,
-    val registerAdapterDataObserver: PanelSymbol? = null,
-    /** RecyclerView.Adapter 超类链上全部框架数据通知方法（notifyDataSetChanged / notifyItemChanged / notifyItemRemoved / notifyItemMoved / notifyItemRange* 等）。 */
-    val notifyMethods: List<PanelSymbol> = emptyList(),
+val dataField: PanelField? = null,
+val itemClickField: PanelField? = null,
+val observerClass: String? = null,
+val observerOnChanged: String? = null,
+val observerOnItemRangeInserted: String? = null,
+/** RecyclerView.Adapter 超类链上的 notifyDataSetChanged / notifyItemRangeInserted / registerAdapterDataObserver（框架契约名保留）。 */
+val notifyDataSetChanged: PanelSymbol? = null,
+val notifyItemRangeInserted: PanelSymbol? = null,
+val registerAdapterDataObserver: PanelSymbol? = null,
+/** RecyclerView.Adapter 超类链上全部框架数据通知方法（notifyDataSetChanged / notifyItemChanged / notifyItemRemoved / notifyItemMoved / notifyItemRange* 等）。 */
+val notifyMethods: List<PanelSymbol> = emptyList(),
 )
 
 internal data class DataHandlerApi(
-    val subscribe: PanelSymbol? = null,
-    val clickDispatch: PanelSymbol? = null,
-    val disposableField: PanelField? = null,
+val subscribe: PanelSymbol? = null,
+val clickDispatch: PanelSymbol? = null,
+val disposableField: PanelField? = null,
 )
 
 internal data class ViewDataHandlerApi(
-    val singletonField: PanelField? = null,
-    val panelMainField: PanelField? = null,
-    val panelMainGetter: PanelSymbol? = null,
-    val residentField: PanelField? = null,
-    val residentGetter: PanelSymbol? = null,
-    val showPanel: PanelSymbol? = null,
-    val stateType: String? = null,
-    /** 宿主重建 PanelMainView 的方法（含 new-instance 面板主视图并写回静态字段）。 */
-    val panelMainBuilder: PanelSymbol? = null,
+val singletonField: PanelField? = null,
+val panelMainField: PanelField? = null,
+val panelMainGetter: PanelSymbol? = null,
+val residentField: PanelField? = null,
+val residentGetter: PanelSymbol? = null,
+val showPanel: PanelSymbol? = null,
+val stateType: String? = null,
+/** 宿主重建 PanelMainView 的方法（含 new-instance 面板主视图并写回静态字段）。 */
+val panelMainBuilder: PanelSymbol? = null,
 )
 
 internal data class MainPanelApi(
-    val stateGetter: PanelSymbol? = null,
-    val panelGetter: PanelSymbol? = null,
-    val isLeftGetter: PanelSymbol? = null,
-    val stateType: String? = null,
-    val stateCandidates: List<String> = emptyList(),
-    /** 宿主创建/显示 AllAppPanelView 时切到的面板显示状态（从 UserPanelView 相关方法体唯一解析）。 */
-    val allAppsState: String? = null,
+val stateGetter: PanelSymbol? = null,
+val panelGetter: PanelSymbol? = null,
+val isLeftGetter: PanelSymbol? = null,
+val stateType: String? = null,
+val stateCandidates: List<String> = emptyList(),
+/** 宿主创建/显示 AllAppPanelView 时切到的面板显示状态（从 UserPanelView 相关方法体唯一解析）。 */
+val allAppsState: String? = null,
 )
 
 internal data class UserPanelApi(
-    val bgColorGetter: PanelSymbol? = null,
-    val recentFilesMethod: PanelSymbol? = null,
+val bgColorGetter: PanelSymbol? = null,
+val recentFilesMethod: PanelSymbol? = null,
 )
 
 internal data class LabelApi(
-    val entryBeanField: PanelField? = null,
-    val entryBeanGetter: PanelSymbol? = null,
-    val keyField: PanelField? = null,
-    val textField: PanelField? = null,
-    val viewTypeField: PanelField? = null,
-    val setViewType: PanelSymbol? = null,
-    val titleCtor: PanelSymbol? = null,
-    val appLabelCtorEntry: PanelSymbol? = null,
-    val entryFiveArgCtor: PanelSymbol? = null,
-    /** EntryBean 5 参构造按位置解析出的语义（alias/pkg/activity/type/mutiUserId 的排列）。 */
-    val entryFiveArgCtorParams: List<String> = emptyList(),
-    val clickTypeField: PanelField? = null,
-    /** Parcelable writeToParcel 解析出的语义字段名（alias/label/pkg/... → 实际字段名）。 */
-    val entryFields: Map<String, String> = emptyMap(),
+val entryBeanField: PanelField? = null,
+val entryBeanGetter: PanelSymbol? = null,
+val keyField: PanelField? = null,
+val textField: PanelField? = null,
+val viewTypeField: PanelField? = null,
+val setViewType: PanelSymbol? = null,
+val titleCtor: PanelSymbol? = null,
+val appLabelCtorEntry: PanelSymbol? = null,
+val entryFiveArgCtor: PanelSymbol? = null,
+/** EntryBean 5 参构造按位置解析出的语义（alias/pkg/activity/type/mutiUserId 的排列）。 */
+val entryFiveArgCtorParams: List<String> = emptyList(),
+val clickTypeField: PanelField? = null,
+/** Parcelable writeToParcel 解析出的语义字段名（alias/label/pkg/... → 实际字段名）。 */
+val entryFields: Map<String, String> = emptyMap(),
 )
 
 internal data class ToolProxyApi(
-    val singletonField: PanelField? = null,
-    val getInstance: PanelSymbol? = null,
-    val initInstance: PanelSymbol? = null,
-    val getBean: PanelSymbol? = null,
-    /** 按需加载：按工具助手类引用结构唯一解析的方法。 */
-    val loadIfNeeded: PanelSymbol? = null,
+val singletonField: PanelField? = null,
+val getInstance: PanelSymbol? = null,
+val initInstance: PanelSymbol? = null,
+val getBean: PanelSymbol? = null,
+/** 按需加载：按工具助手类引用结构唯一解析的方法。 */
+val loadIfNeeded: PanelSymbol? = null,
 )
 
 internal data class LauncherProxyApi(
-    val singletonField: PanelField? = null,
-    val loadAllIfNeeded: PanelSymbol? = null,
-    val findInCache: PanelSymbol? = null,
-    val createAndAdd: PanelSymbol? = null,
-    /** 按参数位置的语义（pkg/activity/userId），由 find/create 字节码比较推导。 */
-    val findParams: List<String> = emptyList(),
-    val createParams: List<String> = emptyList(),
+val singletonField: PanelField? = null,
+val loadAllIfNeeded: PanelSymbol? = null,
+val findInCache: PanelSymbol? = null,
+val createAndAdd: PanelSymbol? = null,
+/** 按参数位置的语义（pkg/activity/userId），由 find/create 字节码比较推导。 */
+val findParams: List<String> = emptyList(),
+val createParams: List<String> = emptyList(),
 )
 
 internal data class UserListAdapterApi(
-    val dataField: PanelField? = null,
+val dataField: PanelField? = null,
 )
 
 internal data class PanelAutoMapResult(
-    val classes: PanelClasses = PanelClasses(),
-    val construction: PanelConstruction = PanelConstruction(),
-    val panel: PanelViewApi = PanelViewApi(),
-    val search: SearchApi = SearchApi(),
-    val adapter: AdapterApi = AdapterApi(),
-    val dataHandler: DataHandlerApi = DataHandlerApi(),
-    val viewDataHandler: ViewDataHandlerApi = ViewDataHandlerApi(),
-    val mainPanel: MainPanelApi = MainPanelApi(),
-    val userPanel: UserPanelApi = UserPanelApi(),
-    val labels: LabelApi = LabelApi(),
-    val toolProxy: ToolProxyApi = ToolProxyApi(),
-    val launcherProxy: LauncherProxyApi = LauncherProxyApi(),
-    val userListAdapter: UserListAdapterApi = UserListAdapterApi(),
+val classes: PanelClasses = PanelClasses(),
+val construction: PanelConstruction = PanelConstruction(),
+val panel: PanelViewApi = PanelViewApi(),
+val search: SearchApi = SearchApi(),
+val adapter: AdapterApi = AdapterApi(),
+val dataHandler: DataHandlerApi = DataHandlerApi(),
+val viewDataHandler: ViewDataHandlerApi = ViewDataHandlerApi(),
+val mainPanel: MainPanelApi = MainPanelApi(),
+val userPanel: UserPanelApi = UserPanelApi(),
+val labels: LabelApi = LabelApi(),
+val toolProxy: ToolProxyApi = ToolProxyApi(),
+val launcherProxy: LauncherProxyApi = LauncherProxyApi(),
+val userListAdapter: UserListAdapterApi = UserListAdapterApi(),
 ) {
-    fun summary(): String =
-        buildString {
-            append("c=")
-                .append(if (construction.directCtor != null) "direct" else if (construction.hostFactory != null) "host" else "-")
-            append(";a=").append(panel.allAppAdapter?.name ?: "-")
-            append(";s=").append(panel.searchHelper?.name ?: "-")
-            append(";l=").append(search.currentDataList?.name ?: "-")
-            append(";d=").append(adapter.dataField?.name ?: "-")
-            append(";k=").append(adapter.itemClickField?.name ?: "-")
-            append(";o=").append(adapter.observerClass ?: "-")
-            append(";n=").append(adapter.notifyMethods.size)
-            append(";g=").append(construction.hostShowGuardField?.name ?: "-")
-            append(";c=").append(dataHandler.clickDispatch?.name ?: "-")
-            append(";t=").append(labels.clickTypeField?.name ?: "-")
-        }.take(220)
+fun summary(): String =
+    buildString {
+        append("c=")
+            .append(if (construction.directCtor != null) "direct" else if (construction.hostFactory != null) "host" else "-")
+        append(";a=").append(panel.allAppAdapter?.name ?: "-")
+        append(";s=").append(panel.searchHelper?.name ?: "-")
+        append(";l=").append(search.currentDataList?.name ?: "-")
+        append(";d=").append(adapter.dataField?.name ?: "-")
+        append(";k=").append(adapter.itemClickField?.name ?: "-")
+        append(";o=").append(adapter.observerClass ?: "-")
+        append(";n=").append(adapter.notifyMethods.size)
+        append(";g=").append(construction.hostShowGuardField?.name ?: "-")
+        append(";c=").append(dataHandler.clickDispatch?.name ?: "-")
+        append(";t=").append(labels.clickTypeField?.name ?: "-")
+    }.take(220)
 }
 
-/** 反射用的描述符 → 类名（Lfoo/bar; → foo.bar）。非对象描述符原样返回斜杠替换结果。 */
-internal fun panelClassName(descriptor: String?): String? {
-    if (descriptor == null) return null
-    if (descriptor.length >= 3 && descriptor.startsWith("L") && descriptor.endsWith(";")) {
-        return descriptor.substring(1, descriptor.length - 1).replace('/', '.')
-    }
-    return descriptor.replace('/', '.')
-}
+/** 反射用的描述符换算；判断在 logic/PanelAutoMapRules，本函数保留 apps 包内的既有入口名。 */
+internal fun panelClassName(descriptor: String?): String? = PanelAutoMapRules.classNameOf(descriptor)
 
 internal object PanelAutoMap {
     private const val TAG = "FreePanelAutoMap"
@@ -218,8 +221,14 @@ internal object PanelAutoMap {
     private const val DESC_OBJECT = DexAutoMapConstants.DESC_OBJECT
     private const val DESC_Z = "Z"
 
-    private val COLLECTION_TYPES = DexAutoMapConstants.COLLECTION_TYPES
-    private val INSN_WIDTH = DexAutoMapConstants.INSN_WIDTH
+    /** dex 格式常量：指令宽度表与描述符和侧边栏入口解析共用，统一取自 DexAutoMapConstants。 */
+    private val format =
+        PanelAutoMapDexFormat(
+            insnWidth = DexAutoMapConstants.INSN_WIDTH,
+            stringDescriptor = DexAutoMapConstants.DESC_STRING,
+            objectDescriptor = DexAutoMapConstants.DESC_OBJECT,
+            collectionTypes = DexAutoMapConstants.COLLECTION_TYPES,
+        )
 
     @Volatile
     private var cached: PanelAutoMapResult? = null
@@ -245,7 +254,7 @@ internal object PanelAutoMap {
             val result =
                 try {
                     parseApks(cleanPaths)
-                } catch (caught: AutoMapException) {
+                } catch (caught: PanelAutoMapException) {
                     logWarn("PANEL_AUTOMAP_PARSE_FAILED_" + caught.reason, caught)
                     null.also { pendingReason = caught.reason }
                 } catch (caught: Throwable) {
@@ -283,156 +292,8 @@ internal object PanelAutoMap {
         moduleWarn(code)
     }
 
-    private class AutoMapException(val reason: String) : Exception(reason)
-
-    private class Cursor(val data: ByteArray, var pos: Int, val limit: Int) {
-        fun u8(): Int {
-            if (pos < 0 || pos >= limit) throw AutoMapException("BAD_DEX")
-            return data[pos++].toInt() and 0xff
-        }
-
-        fun uleb(): Int {
-            var result = 0
-            var shift = 0
-            while (true) {
-                val b = u8()
-                result = result or ((b and 0x7f) shl shift)
-                if (b and 0x80 == 0) return result
-                shift += 7
-                if (shift > 28) throw AutoMapException("BAD_ULEB")
-            }
-        }
-    }
-
-    private class Dex(
-        val data: ByteArray,
-        val strings: Array<String>,
-        val types: Array<String>,
-        val fieldClassIdx: IntArray,
-        val fieldTypeIdx: IntArray,
-        val fieldNameIdx: IntArray,
-        val protoRetTypeIdx: IntArray,
-        val protoParams: Array<IntArray>,
-        val methodClassIdx: IntArray,
-        val methodProtoIdx: IntArray,
-        val methodNameIdx: IntArray,
-    ) {
-        fun u16(offset: Int): Int {
-            if (offset < 0 || offset + 2 > data.size) throw AutoMapException("BAD_BOUNDS")
-            val d = data
-            return (d[offset].toInt() and 0xff) or ((d[offset + 1].toInt() and 0xff) shl 8)
-        }
-
-        fun u32(offset: Int): Long {
-            if (offset < 0 || offset + 4 > data.size) throw AutoMapException("BAD_BOUNDS")
-            val d = data
-            return (d[offset].toLong() and 0xffL) or
-                ((d[offset + 1].toLong() and 0xffL) shl 8) or
-                ((d[offset + 2].toLong() and 0xffL) shl 16) or
-                ((d[offset + 3].toLong() and 0xffL) shl 24)
-        }
-
-        fun string(index: Int): String? = strings.getOrNull(index)
-
-        fun type(index: Int): String? = types.getOrNull(index)
-
-        fun field(index: Int): FieldRef? {
-            if (index < 0 || index >= fieldClassIdx.size) return null
-            val owner = type(fieldClassIdx[index]) ?: return null
-            val fieldType = type(fieldTypeIdx[index]) ?: return null
-            val name = string(fieldNameIdx[index]) ?: return null
-            return FieldRef(owner, fieldType, name)
-        }
-
-        fun method(index: Int): MethodRef? {
-            if (index < 0 || index >= methodClassIdx.size) return null
-            val owner = type(methodClassIdx[index]) ?: return null
-            val protoIndex = methodProtoIdx[index]
-            if (protoIndex < 0 || protoIndex >= protoRetTypeIdx.size) return null
-            val ret = type(protoRetTypeIdx[protoIndex]) ?: return null
-            val paramIndexes = protoParams.getOrNull(protoIndex) ?: return null
-            val params = ArrayList<String>(paramIndexes.size)
-            for (typeIndex in paramIndexes) {
-                params.add(type(typeIndex) ?: return null)
-            }
-            val name = string(methodNameIdx[index]) ?: return null
-            return MethodRef(owner, name, params, ret)
-        }
-    }
-
-    private class FieldRef(val owner: String, val type: String, val name: String)
-
-    private class MethodRef(
-        val owner: String,
-        val name: String,
-        val params: List<String>,
-        val ret: String,
-    )
-
-    private class FieldInfo(val name: String, val type: String, val isStatic: Boolean)
-
-    private class MethodInfo(
-        val name: String,
-        val params: List<String>,
-        val ret: String,
-        val isStatic: Boolean,
-        val flags: Int,
-        val codeOff: Long,
-    ) {
-        val isAbstract: Boolean get() = (flags and 0x400) != 0
-    }
-
-    private class ClassData(val fields: List<FieldInfo>, val methods: List<MethodInfo>)
-
-    private class DClass(
-        val name: String,
-        val superName: String?,
-        val dex: Dex,
-        private val classDataOff: Long,
-    ) {
-        private var loaded = false
-        private var classData: ClassData? = null
-
-        fun data(): ClassData? {
-            if (!loaded) {
-                loaded = true
-                classData =
-                    if (classDataOff > 0 && classDataOff <= Int.MAX_VALUE.toLong()) {
-                        parseClassData(dex, classDataOff.toInt())
-                    } else {
-                        ClassData(emptyList(), emptyList())
-                    }
-            }
-            return classData
-        }
-    }
-
-    private class FieldAccess(
-        val read: Boolean,
-        val isStatic: Boolean,
-        val owner: String,
-        val name: String,
-        val type: String,
-    )
-
-    private class Body(
-        val fields: List<FieldAccess> = emptyList(),
-        val calls: List<MethodRef> = emptyList(),
-        val news: List<String> = emptyList(),
-        val constStrings: List<String> = emptyList(),
-    )
-
-    private class Insn(
-        val op: Int,
-        val dst: Int? = null,
-        val srcReg: Int? = null,
-        val field: FieldRef? = null,
-        val ref: MethodRef? = null,
-        val argRegs: List<Int>? = null,
-    )
-
     private fun parseApks(paths: List<String>): PanelAutoMapResult? {
-        val classes = LinkedHashMap<String, DClass>(4096)
+        val classes = LinkedHashMap<String, PanelDexClass>(4096)
         var lastError: Throwable? = null
         for (path in paths) {
             val dexBytesList =
@@ -445,7 +306,7 @@ internal object PanelAutoMap {
                 }
             for (bytes in dexBytesList) {
                 try {
-                    val dex = parseDex(bytes)
+                    val dex = PanelAutoMapDex.parse(bytes)
                     for (def in dex) {
                         if (!classes.containsKey(def.name)) classes[def.name] = def
                     }
@@ -456,7 +317,7 @@ internal object PanelAutoMap {
             }
         }
         if (classes.isEmpty()) {
-            throw AutoMapException(lastError?.let { it.javaClass.simpleName.ifBlank { "NO_DEX" } } ?: "NO_DEX")
+            throw PanelAutoMapException(lastError?.let { it.javaClass.simpleName.ifBlank { "NO_DEX" } } ?: "NO_DEX")
         }
         return Analyzer(classes).build()
     }
@@ -479,7 +340,7 @@ internal object PanelAutoMap {
                         val read = input.read(buffer)
                         if (read <= 0) break
                         total += read
-                        if (total > MAX_DEX_BYTES) throw AutoMapException("DEX_TOO_LARGE")
+                        if (total > MAX_DEX_BYTES) throw PanelAutoMapException("DEX_TOO_LARGE")
                         output.write(buffer, 0, read)
                     }
                     result.add(output.toByteArray())
@@ -489,226 +350,24 @@ internal object PanelAutoMap {
         return result
     }
 
-    private fun parseDex(data: ByteArray): List<DClass> {
-        if (data.size < 112) throw AutoMapException("BAD_DEX")
-        if (data[0] != 'd'.code.toByte() || data[1] != 'e'.code.toByte() ||
-            data[2] != 'x'.code.toByte() || data[3] != '\n'.code.toByte()
-        ) throw AutoMapException("BAD_MAGIC")
-        fun u32(offset: Int): Long {
-            if (offset < 0 || offset + 4 > data.size) throw AutoMapException("BAD_BOUNDS")
-            return (data[offset].toLong() and 0xffL) or
-                ((data[offset + 1].toLong() and 0xffL) shl 8) or
-                ((data[offset + 2].toLong() and 0xffL) shl 16) or
-                ((data[offset + 3].toLong() and 0xffL) shl 24)
-        }
-        fun u16(offset: Int): Int {
-            if (offset < 0 || offset + 2 > data.size) throw AutoMapException("BAD_BOUNDS")
-            return (data[offset].toInt() and 0xff) or ((data[offset + 1].toInt() and 0xff) shl 8)
-        }
-        fun checkRange(offset: Long, count: Long, unit: Long, label: String) {
-            if (offset < 0 || count < 0 || unit <= 0) throw AutoMapException("BAD_" + label)
-            val size = count.toLong() * unit
-            if (size < 0 || offset > data.size.toLong() || size > data.size.toLong() - offset) {
-                throw AutoMapException("BAD_" + label)
-            }
-        }
+    /** 更多面板的侧边栏 dex 解析的规则执行器：按类图定位成员并组装 [PanelAutoMapResult]。 */
+    private class Analyzer(val classes: LinkedHashMap<String, PanelDexClass>) {
+        private val bodyCache = IdentityHashMap<PanelDexMethodInfo, PanelDexBody>()
+        private val insnCache = IdentityHashMap<PanelDexMethodInfo, List<PanelDexInsn>>()
 
-        val stringsSize = u32(56)
-        val stringsOff = u32(60)
-        checkRange(stringsOff, stringsSize, 4, "STRINGS")
-        if (stringsSize > 2_000_000L) throw AutoMapException("TOO_MANY_STRINGS")
-        val strings = Array(stringsSize.toInt()) { index ->
-            val itemOff = u32(stringsOff.toInt() + index * 4).toInt()
-            if (itemOff < 0 || itemOff >= data.size) throw AutoMapException("BAD_STRING_OFF")
-            var p = itemOff
-            while (p < data.size && (data[p].toInt() and 0x80) != 0) p++
-            if (p >= data.size) throw AutoMapException("BAD_STRING_ULEB")
-            p++
-            val start = p
-            while (p < data.size && data[p].toInt() != 0) p++
-            if (p >= data.size) throw AutoMapException("BAD_STRING_END")
-            String(data, start, p - start, StandardCharsets.UTF_8)
-        }
+        fun cls(name: String?): PanelDexClass? = if (name == null) null else classes[name]
 
-        val typesSize = u32(64)
-        val typesOff = u32(68)
-        checkRange(typesOff, typesSize, 4, "TYPES")
-        val types = Array(typesSize.toInt()) { index ->
-            val stringIndex = u32(typesOff.toInt() + index * 4).toInt()
-            strings.getOrNull(stringIndex) ?: throw AutoMapException("BAD_TYPE")
-        }
-
-        val protosSize = u32(72)
-        val protosOff = u32(76)
-        checkRange(protosOff, protosSize, 12, "PROTOS")
-        val protoRet = IntArray(protosSize.toInt())
-        val protoParams = Array(protosSize.toInt()) { IntArray(0) }
-        for (index in 0 until protosSize.toInt()) {
-            val itemOff = protosOff.toInt() + index * 12
-            val retType = u32(itemOff + 4).toInt()
-            if (retType < 0 || retType >= types.size) throw AutoMapException("BAD_PROTO_RET")
-            protoRet[index] = retType
-            val parametersOff = u32(itemOff + 8)
-            if (parametersOff != 0L) {
-                if (parametersOff > Int.MAX_VALUE) throw AutoMapException("BAD_PROTO_PARAM")
-                val p = parametersOff.toInt()
-                val count = u32(p)
-                if (count > 65535L) throw AutoMapException("BAD_PROTO_PARAM")
-                checkRange(p + 4L, count, 2, "PROTO_PARAM")
-                val params = IntArray(count.toInt()) { k ->
-                    val typeIndex = u16(p + 4 + k * 2)
-                    if (typeIndex < 0 || typeIndex >= types.size) throw AutoMapException("BAD_PROTO_PARAM")
-                    typeIndex
-                }
-                protoParams[index] = params
-            }
-        }
-
-        val fieldsSize = u32(80)
-        val fieldsOff = u32(84)
-        checkRange(fieldsOff, fieldsSize, 8, "FIELDS")
-        val fieldClassIdx = IntArray(fieldsSize.toInt())
-        val fieldTypeIdx = IntArray(fieldsSize.toInt())
-        val fieldNameIdx = IntArray(fieldsSize.toInt())
-        for (index in 0 until fieldsSize.toInt()) {
-            val itemOff = fieldsOff.toInt() + index * 8
-            fieldClassIdx[index] = u16(itemOff)
-            fieldTypeIdx[index] = u16(itemOff + 2)
-            fieldNameIdx[index] = u32(itemOff + 4).toInt()
-            if (fieldClassIdx[index] >= types.size || fieldTypeIdx[index] >= types.size ||
-                fieldNameIdx[index] >= strings.size
-            ) throw AutoMapException("BAD_FIELD")
-        }
-
-        val methodsSize = u32(88)
-        val methodsOff = u32(92)
-        checkRange(methodsOff, methodsSize, 8, "METHODS")
-        val methodClassIdx = IntArray(methodsSize.toInt())
-        val methodProtoIdx = IntArray(methodsSize.toInt())
-        val methodNameIdx = IntArray(methodsSize.toInt())
-        for (index in 0 until methodsSize.toInt()) {
-            val itemOff = methodsOff.toInt() + index * 8
-            methodClassIdx[index] = u16(itemOff)
-            methodProtoIdx[index] = u16(itemOff + 2)
-            methodNameIdx[index] = u32(itemOff + 4).toInt()
-            if (methodClassIdx[index] >= types.size || methodProtoIdx[index] >= protosSize ||
-                methodNameIdx[index] >= strings.size
-            ) throw AutoMapException("BAD_METHOD")
-        }
-
-        val classDefsSize = u32(96)
-        val classDefsOff = u32(100)
-        checkRange(classDefsOff, classDefsSize, 32, "CLASS_DEFS")
-        val dex = Dex(
-            data = data,
-            strings = strings,
-            types = types,
-            fieldClassIdx = fieldClassIdx,
-            fieldTypeIdx = fieldTypeIdx,
-            fieldNameIdx = fieldNameIdx,
-            protoRetTypeIdx = protoRet,
-            protoParams = protoParams,
-            methodClassIdx = methodClassIdx,
-            methodProtoIdx = methodProtoIdx,
-            methodNameIdx = methodNameIdx,
-        )
-        val out = ArrayList<DClass>(classDefsSize.toInt())
-        for (index in 0 until classDefsSize.toInt()) {
-            val itemOff = classDefsOff.toInt() + index * 32
-            val classIndex = u32(itemOff).toInt()
-            if (classIndex < 0 || classIndex >= types.size) throw AutoMapException("BAD_CLASS_DEF")
-            val superIndex = u32(itemOff + 8)
-            val superName =
-                if (superIndex == 0xffffffffL) null
-                else types.getOrNull(superIndex.toInt()) ?: throw AutoMapException("BAD_SUPER")
-            val classDataOff = u32(itemOff + 24)
-            out.add(DClass(types[classIndex], superName, dex, classDataOff))
-        }
-        return out
-    }
-
-    private fun parseClassData(dex: Dex, classDataOff: Int): ClassData {
-        if (classDataOff < 0 || classDataOff >= dex.data.size) throw AutoMapException("BAD_CLASS_DATA")
-        val cursor = Cursor(dex.data, classDataOff, dex.data.size)
-        val staticFields = cursor.uleb()
-        val instanceFields = cursor.uleb()
-        val directMethods = cursor.uleb()
-        val virtualMethods = cursor.uleb()
-        if (staticFields > 1_000_000 || instanceFields > 1_000_000 ||
-            directMethods > 1_000_000 || virtualMethods > 1_000_000
-        ) throw AutoMapException("BAD_CLASS_DATA_COUNTS")
-        val fields = ArrayList<FieldInfo>(staticFields + instanceFields)
-        fun readFields(count: Int, isStatic: Boolean) {
-            var index = 0
-            repeat(count) {
-                index += cursor.uleb()
-                cursor.uleb() // 访问标志：当前不使用，但必须消费以推进游标。
-                val ref = dex.field(index) ?: throw AutoMapException("BAD_FIELD_REF")
-                fields.add(FieldInfo(ref.name, ref.type, isStatic))
-            }
-        }
-        readFields(staticFields, true)
-        readFields(instanceFields, false)
-        val methods = ArrayList<MethodInfo>(directMethods + virtualMethods)
-        fun readMethods(count: Int) {
-            var index = 0
-            repeat(count) {
-                index += cursor.uleb()
-                val flags = cursor.uleb()
-                val codeOff = cursor.uleb().toLong() and 0xffffffffL
-                val ref = dex.method(index) ?: throw AutoMapException("BAD_METHOD_REF")
-                methods.add(
-                    MethodInfo(
-                        name = ref.name,
-                        params = ref.params,
-                        ret = ref.ret,
-                        isStatic = (flags and 0x8) != 0,
-                        flags = flags,
-                        codeOff = codeOff,
-                    ),
-                )
-            }
-        }
-        readMethods(directMethods)
-        readMethods(virtualMethods)
-        return ClassData(fields, methods)
-    }
-
-    private fun isCollectionType(type: String): Boolean {
-        if (type in COLLECTION_TYPES) return true
-        if (type.startsWith("Ljava/util/") &&
-            (type.endsWith("List;") || type.endsWith("Collection;") || type.endsWith("Set;") ||
-                type.endsWith("Queue;") || type.endsWith("Deque;"))
-        ) return true
-        if (type.startsWith("Ljava/util/concurrent/") &&
-            (type.endsWith("List;") || type.endsWith("Set;") || type.endsWith("Queue;") ||
-                type.contains("CopyOnWrite"))
-        ) return true
-        if (type.startsWith("Landroid/util/") &&
-            (type.endsWith("ArrayList;") || type.endsWith("ArraySet;") || type.endsWith("SparseArray;"))
-        ) return true
-        return false
-    }
-
-    private fun isCtor(name: String): Boolean = name == "<init>" || name == "<clinit>"
-
-    private class Analyzer(val classes: LinkedHashMap<String, DClass>) {
-        private val bodyCache = IdentityHashMap<MethodInfo, Body>()
-        private val insnCache = IdentityHashMap<MethodInfo, List<Insn>>()
-
-        fun cls(name: String?): DClass? = if (name == null) null else classes[name]
-
-        fun fields(c: DClass?): List<FieldInfo> =
+        fun fields(c: PanelDexClass?): List<PanelDexFieldInfo> =
             runCatching { c?.data()?.fields }.getOrNull().orEmpty()
 
-        fun methods(c: DClass?): List<MethodInfo> =
+        fun methods(c: PanelDexClass?): List<PanelDexMethodInfo> =
             runCatching { c?.data()?.methods }.getOrNull().orEmpty()
 
-        fun findSuffix(suffix: String): DClass? =
+        fun findSuffix(suffix: String): PanelDexClass? =
             classes.values.firstOrNull { it.name.endsWith(suffix) }
 
-        fun hierarchy(c: DClass?): List<DClass> {
-            val out = ArrayList<DClass>()
+        fun hierarchy(c: PanelDexClass?): List<PanelDexClass> {
+            val out = ArrayList<PanelDexClass>()
             var cur = c
             var guard = 0
             while (cur != null && guard++ < 64) {
@@ -718,10 +377,10 @@ internal object PanelAutoMap {
             return out
         }
 
-        fun isSubclass(candidate: DClass, ancestor: String): Boolean =
+        fun isSubclass(candidate: PanelDexClass, ancestor: String): Boolean =
             hierarchy(candidate).any { it.name == ancestor }
 
-        fun findMethodExact(c: DClass?, name: String, params: List<String>? = null, ret: String? = null): MethodInfo? {
+        fun findMethodExact(c: PanelDexClass?, name: String, params: List<String>? = null, ret: String? = null): PanelDexMethodInfo? {
             if (c == null) return null
             return methods(c).firstOrNull { m ->
                 m.name == name &&
@@ -741,462 +400,75 @@ internal object PanelAutoMap {
             return m.ret == DESC_OBJECT || m.ret == "V" || m.ret == "Ljava/lang/Boolean;"
         }
 
-        fun body(cls: DClass, m: MethodInfo): Body {
+        fun body(cls: PanelDexClass, m: PanelDexMethodInfo): PanelDexBody {
             bodyCache[m]?.let { return it }
-            val decoded = decodeBody(cls, m)
+            val decoded = PanelAutoMapCode.decodeBody(cls, m, format)
             bodyCache[m] = decoded
             return decoded
         }
 
-        fun rawBody(cls: DClass, m: MethodInfo): Body = decodeBody(cls, m)
+        fun rawBody(cls: PanelDexClass, m: PanelDexMethodInfo): PanelDexBody =
+                PanelAutoMapCode.decodeBody(cls, m, format)
 
-        fun insns(cls: DClass, m: MethodInfo): List<Insn> {
+        fun insns(cls: PanelDexClass, m: PanelDexMethodInfo): List<PanelDexInsn> {
             insnCache[m]?.let { return it }
-            val decoded = decodeInsns(cls, m)
+            val decoded = PanelAutoMapCode.decodeInsns(cls, m, format)
             insnCache[m] = decoded
             return decoded
         }
 
-        private fun decodeBody(cls: DClass, method: MethodInfo): Body {
-            val codeOff = method.codeOff
-            if (codeOff <= 0 || codeOff > 0x7fffffffL) return Body()
-            val off = codeOff.toInt()
-            val dex = cls.dex
-            val dataSize = dex.data.size
-            if (off + 16 > dataSize) return Body()
-            val insnsSize = dex.u32(off + 12)
-            if (insnsSize <= 0) return Body()
-            val insnsOff = off + 16
-            if (insnsSize > (dataSize - insnsOff).toLong() / 2L) return Body()
-            val size = insnsSize.toInt()
-            val fields = ArrayList<FieldAccess>()
-            val calls = ArrayList<MethodRef>()
-            val news = ArrayList<String>()
-            val constStrings = ArrayList<String>()
-            var u = 0
-            while (u < size) {
-                val unit = dex.u16(insnsOff + u * 2)
-                if (unit == 0x0100 || unit == 0x0200 || unit == 0x0300) {
-                    if (unit == 0x0100) {
-                        if (u + 1 >= size) break
-                        val count = dex.u16(insnsOff + (u + 1) * 2)
-                        u += 4 + count * 2
-                    } else if (unit == 0x0200) {
-                        if (u + 1 >= size) break
-                        val count = dex.u16(insnsOff + (u + 1) * 2)
-                        u += 2 + count * 4
-                    } else {
-                        if (u + 3 >= size) break
-                        val width = dex.u16(insnsOff + (u + 1) * 2)
-                        val count = dex.u32(insnsOff + (u + 2) * 2) and 0xffffffffL
-                        val units = (width.toLong() * count + 1L) / 2L
-                        if (units < 0 || units > Int.MAX_VALUE) break
-                        u += 4 + units.toInt()
-                    }
-                    continue
-                }
-                val op = unit and 0xff
-                when {
-                    op in 0x52..0x5f -> {
-                        if (u + 1 >= size) break
-                        val field = dex.field(dex.u16(insnsOff + (u + 1) * 2))
-                        if (field != null) {
-                            fields.add(FieldAccess(op <= 0x58, false, field.owner, field.name, field.type))
-                        }
-                    }
-                    op in 0x60..0x6d -> {
-                        if (u + 1 >= size) break
-                        val field = dex.field(dex.u16(insnsOff + (u + 1) * 2))
-                        if (field != null) {
-                            fields.add(FieldAccess(op <= 0x66, true, field.owner, field.name, field.type))
-                        }
-                    }
-                    op in 0x6e..0x72 || op in 0x74..0x78 -> {
-                        if (u + 1 >= size) break
-                        val methodRef = dex.method(dex.u16(insnsOff + (u + 1) * 2))
-                        if (methodRef != null) calls.add(methodRef)
-                    }
-                    op == 0x22 || op == 0x23 -> {
-                        if (u + 1 >= size) break
-                        val type = dex.type(dex.u16(insnsOff + (u + 1) * 2))
-                        if (type != null) news.add(type)
-                    }
-                    op == 0x1a -> {
-                        if (u + 1 >= size) break
-                        dex.string(dex.u16(insnsOff + (u + 1) * 2))?.let(constStrings::add)
-                    }
-                    op == 0x1b -> {
-                        if (u + 2 >= size) break
-                        val index = dex.u32(insnsOff + (u + 1) * 2)
-                        if (index in 0..Int.MAX_VALUE.toLong()) {
-                            dex.string(index.toInt())?.let(constStrings::add)
-                        }
-                    }
-                }
-                val width = INSN_WIDTH[op]
-                if (width <= 0) break
-                u += width
-            }
-            return Body(fields, calls, news, constStrings)
-        }
+        private fun isCollectionType(type: String): Boolean = PanelAutoMapRules.isCollectionType(type, format)
 
-        private fun decodeInsns(cls: DClass, method: MethodInfo): List<Insn> {
-            val codeOff = method.codeOff
-            if (codeOff <= 0 || codeOff > 0x7fffffffL) return emptyList()
-            val off = codeOff.toInt()
-            val dex = cls.dex
-            val dataSize = dex.data.size
-            if (off + 16 > dataSize) return emptyList()
-            val insnsSize = dex.u32(off + 12)
-            if (insnsSize <= 0) return emptyList()
-            val insnsOff = off + 16
-            if (insnsSize > (dataSize - insnsOff).toLong() / 2L) return emptyList()
-            val size = insnsSize.toInt()
-            val out = ArrayList<Insn>()
-            var u = 0
-            while (u < size) {
-                val unit = dex.u16(insnsOff + u * 2)
-                if (unit == 0x0100 || unit == 0x0200 || unit == 0x0300) {
-                    if (unit == 0x0100) {
-                        if (u + 1 >= size) break
-                        val count = dex.u16(insnsOff + (u + 1) * 2)
-                        u += 4 + count * 2
-                    } else if (unit == 0x0200) {
-                        if (u + 1 >= size) break
-                        val count = dex.u16(insnsOff + (u + 1) * 2)
-                        u += 2 + count * 4
-                    } else {
-                        if (u + 3 >= size) break
-                        val width = dex.u16(insnsOff + (u + 1) * 2)
-                        val count = dex.u32(insnsOff + (u + 2) * 2) and 0xffffffffL
-                        val units = (width.toLong() * count + 1L) / 2L
-                        if (units < 0 || units > Int.MAX_VALUE) break
-                        u += 4 + units.toInt()
-                    }
-                    continue
-                }
-                val op = unit and 0xff
-                val a8 = (unit ushr 8) and 0xff
-                val a4 = (unit ushr 8) and 0xf
-                val b4 = (unit ushr 12) and 0xf
-                var dst: Int? = null
-                var srcReg: Int? = null
-                var field: FieldRef? = null
-                var ref: MethodRef? = null
-                var args: List<Int>? = null
-                when {
-                    op == 0x1a -> if (u + 1 < size) dst = a8
-                    op == 0x1b -> if (u + 2 < size) dst = a8
-                    op == 0x1c -> if (u + 1 < size) dst = a8
-                    op == 0x20 || op == 0x23 -> if (u + 1 < size) dst = a4
-                    op == 0x22 -> if (u + 1 < size) dst = a8
-                    op in 0x52..0x6d -> if (u + 1 < size) {
-                        field = dex.field(dex.u16(insnsOff + (u + 1) * 2))
-                        dst = a4
-                        srcReg = b4
-                    }
-                    op in 0x6e..0x72 -> if (u + 2 < size) {
-                        ref = dex.method(dex.u16(insnsOff + (u + 1) * 2))
-                        val count = b4
-                        val u2 = dex.u16(insnsOff + (u + 2) * 2)
-                        val all = listOf(u2 and 0xf, (u2 ushr 4) and 0xf, (u2 ushr 8) and 0xf, (u2 ushr 12) and 0xf, a4)
-                        args = all.take(count.coerceIn(0, 5))
-                    }
-                    op in 0x74..0x78 -> if (u + 2 < size) {
-                        ref = dex.method(dex.u16(insnsOff + (u + 1) * 2))
-                        val count = a8
-                        val start = dex.u16(insnsOff + (u + 2) * 2)
-                        args = (0 until count).map { start + it }
-                    }
-                    op == 0x12 -> dst = a4
-                    op == 0x13 -> if (u + 1 < size) dst = a8
-                    op == 0x14 -> if (u + 1 < size) dst = a8
-                    op == 0x0a || op == 0x0b || op == 0x0c || op == 0x0d -> dst = a8
-                    op == 0x01 || op == 0x04 || op == 0x07 -> {
-                        dst = a4
-                        srcReg = b4
-                    }
-                    op == 0x02 || op == 0x05 || op == 0x08 -> if (u + 1 < size) {
-                        dst = a8
-                        srcReg = dex.u16(insnsOff + (u + 1) * 2) and 0xff
-                    }
-                }
-                out.add(Insn(op, dst, srcReg, field, ref, args))
-                val width = INSN_WIDTH[op]
-                if (width <= 0) break
-                u += width
-            }
-            return out
-        }
+        private fun isCtor(name: String): Boolean = PanelAutoMapRules.isCtor(name)
 
-        fun symbol(owner: DClass, m: MethodInfo): PanelSymbol =
+        fun symbol(owner: PanelDexClass, m: PanelDexMethodInfo): PanelSymbol =
             PanelSymbol(owner.name, m.name, m.params, m.ret, m.isStatic)
 
-        fun fieldSymbol(owner: DClass, f: FieldInfo): PanelField =
+        fun fieldSymbol(owner: PanelDexClass, f: PanelDexFieldInfo): PanelField =
             PanelField(owner.name, f.name, f.type, f.isStatic)
 
         private class CallbackMapping(val adapterField: String, val holderClass: String, val holderField: String)
 
-        /** 参数寄存器 → 参数下标（this 记为 -1）；寄存器宽度按 J/D 占 2 个处理。 */
-        private fun paramOrigins(cls: DClass, m: MethodInfo): Map<Int, Int> {
-            if (m.codeOff <= 0 || m.codeOff > Int.MAX_VALUE.toLong()) return emptyMap()
-            val off = m.codeOff.toInt()
-            val regs = try {
-                cls.dex.u16(off)
-            } catch (_: Throwable) {
-                return emptyMap()
-            }
-            val ins = try {
-                cls.dex.u16(off + 2)
-            } catch (_: Throwable) {
-                return emptyMap()
-            }
-            if (regs <= 0 || ins < 0 || regs < ins) return emptyMap()
-            val out = LinkedHashMap<Int, Int>()
-            var r = regs - ins
-            if (!m.isStatic) {
-                if (r >= regs) return emptyMap()
-                out[r] = -1
-                r += 1
-            }
-            for (index in m.params.indices) {
-                if (r >= regs) return emptyMap()
-                out[r] = index
-                val param = m.params[index]
-                r += if (param == "J" || param == "D") 2 else 1
-            }
-            return out
-        }
+        /** EntryBean 5 参构造的参数语义；推断在 logic/PanelAutoMapRules。 */
+        private fun resolveEntryCtorParams(entryCls: PanelDexClass, entryFields: Map<String, String>): List<String> =
+            PanelAutoMapRules.entryCtorParams(
+                entryMethods = methods(entryCls),
+                entryFields = entryFields,
+                format = format,
+                readParamOrigins = { m -> PanelAutoMapCode.paramOrigins(entryCls, m) },
+                readHierarchyNames = { hierarchy(entryCls).map { it.name }.toSet() },
+                readInsns = { m -> insns(entryCls, m) },
+            )
 
-        /**
-         * EntryBean 5 参构造的参数语义顺序（alias/pkg/activity/type/mutiUserId）。
-         * 通过 ctor 体内 iput 的参数来源 + 剩余 String 参数推出，不依赖参数顺序假设。
-         */
-        private fun resolveEntryCtorParams(entryCls: DClass, entryFields: Map<String, String>): List<String> {
-            if (entryFields.isEmpty()) return emptyList()
-            val cands = methods(entryCls).filter { m ->
-                if (m.name != "<init>" || m.params.size != 5) return@filter false
-                if (m.params.count { it == DESC_STRING } != 3) return@filter false
-                // 17：3 String + 2 int（alias/pkg/activity/type/mutiUserId）；
-                // ColorOS 15：3 String + int + boolean（最后一个参数写 mIsCloned）。
-                (m.params.count { it == "I" } == 2) ||
-                    (m.params.count { it == "I" } == 1 && m.params.count { it == "Z" } == 1)
-            }
-            if (cands.size != 1) return emptyList()
-            val m = cands[0]
-            if (m.codeOff <= 0) return emptyList()
-            val legacyCloneCtor = m.params.count { it == "Z" } == 1
-            val reverse = HashMap<String, String>(entryFields.size)
-            // 旧版 Parcel 里同一个 mIsCloned 同时出现在 isCloned / isZoomCloneEnable 两个语义位，
-            // 反向映射保留先出现的主语义。
-            for ((semantic, fieldName) in entryFields) {
-                if (fieldName !in reverse) reverse[fieldName] = semantic
-            }
-            val origins = paramOrigins(entryCls, m).toMutableMap()
-            if (origins.isEmpty()) return emptyList()
-            val assigned = arrayOfNulls<String>(m.params.size)
-            val hierarchyNames = hierarchy(entryCls).map { it.name }.toSet()
-            for (ins in insns(entryCls, m)) {
-                val op = ins.op
-                when {
-                    op == 0x01 || op == 0x04 || op == 0x07 || op == 0x02 || op == 0x05 || op == 0x08 -> {
-                        val dst = ins.dst
-                        val src = ins.srcReg
-                        if (dst != null) {
-                            val origin = if (src != null) origins[src] else null
-                            if (origin != null) origins[dst] = origin else origins.remove(dst)
-                        }
-                    }
-                    op in 0x0a..0x0d || op in 0x12..0x15 || op == 0x1a || op == 0x1b ||
-                        op == 0x1c || op == 0x1f || op == 0x20 || op == 0x22 || op == 0x23 -> {
-                        ins.dst?.let { origins.remove(it) }
-                    }
-                    op in 0x59..0x5f || op in 0x67..0x6d -> {
-                        val f = ins.field
-                        val valueReg = ins.dst
-                        if (f != null && valueReg != null && f.owner in hierarchyNames) {
-                            val origin = origins[valueReg]
-                            val semantic = reverse[f.name]
-                            if (origin != null && origin in assigned.indices &&
-                                semantic != null && semantic != "alias" && semantic != "label"
-                            ) {
-                                assigned[origin] = semantic
-                            }
-                        }
-                    }
-                    op in 0x52..0x58 || op in 0x60..0x66 -> {
-                        ins.dst?.let { origins.remove(it) }
-                    }
-                }
-            }
-            val remainingStrings =
-                m.params.indices.filter { assigned[it] == null && m.params[it] == DESC_STRING }
-            if (remainingStrings.size == 1) assigned[remainingStrings[0]] = "alias"
-            val list = ArrayList<String>(assigned.size)
-            for (item in assigned) list.add(item ?: return emptyList())
-            val required =
-                if (legacyCloneCtor) {
-                    setOf("alias", "pkg", "activity", "type", "isCloned")
-                } else {
-                    setOf("alias", "pkg", "activity", "type", "mutiUserId")
-                }
-            if (list.toSet().size != 5 || !list.containsAll(required)) return emptyList()
-            return list
-        }
-
-        /**
-         * LauncherAppProxy 的 find/create 三参方法（2 String + 1 int）的参数语义：
-         * 唯一的 int 是 userId；通过 find 字节码里 EntryBean 的 pkg/activity 字段（或读取单字段的
-         * 访问方法）与参数寄存器的比较推导两个 String 参数的顺序。
-         */
+        /** LauncherAppProxy 查找 / 创建方法的参数语义；推断在 logic/PanelAutoMapRules。 */
         private fun resolveLauncherParams(
-            launcher: DClass,
-            m: MethodInfo?,
-            entryCls: DClass?,
+            launcher: PanelDexClass,
+            m: PanelDexMethodInfo?,
+            entryCls: PanelDexClass?,
             entryFields: Map<String, String>,
         ): List<String> {
             if (m == null || entryCls == null || entryFields.isEmpty()) return emptyList()
-            val params = m.params
-            if (params.size != 3 || params.count { it == DESC_STRING } != 2 || m.codeOff <= 0) {
-                return emptyList()
-            }
-            val discriminatorIndex =
-                when {
-                    params.count { it == "I" } == 1 && params.count { it == "Z" } == 0 -> params.indexOf("I")
-                    params.count { it == "Z" } == 1 && params.count { it == "I" } == 0 -> params.indexOf("Z")
-                    else -> return emptyList()
-                }
-            val discriminatorRole = if (params[discriminatorIndex] == "I") "userId" else "isCloned"
-            val roles = arrayOfNulls<String>(params.size)
-            roles[discriminatorIndex] = discriminatorRole
-            val pkgField = entryFields["pkg"] ?: return emptyList()
-            val activityField = entryFields["activity"] ?: return emptyList()
-            val entryHierarchy = hierarchy(entryCls)
-            val entryNames = entryHierarchy.map { it.name }.toSet()
-            val accessorSemantic = HashMap<String, String>()
-            for (ec in entryHierarchy) {
-                for (gm in methods(ec)) {
-                    if (gm.isStatic || gm.params.isNotEmpty() || gm.ret != DESC_STRING || gm.codeOff <= 0) continue
-                    val reads = body(ec, gm).fields.filter { f ->
-                        f.read && !f.isStatic && f.owner in entryNames
-                    }
-                    if (reads.size == 1) {
-                        val fieldName = reads[0].name
-                        if (fieldName == pkgField) {
-                            accessorSemantic[ec.name + "#" + gm.name] = "pkg"
-                        } else if (fieldName == activityField) {
-                            accessorSemantic[ec.name + "#" + gm.name] = "activity"
-                        }
-                    }
-                }
-            }
-            val origins = paramOrigins(launcher, m).toMutableMap()
-            if (origins.isEmpty()) return emptyList()
-            val paramRegs = origins.keys.toSet()
-            fun clearOrigin(dst: Int?) {
-                if (dst != null && dst !in paramRegs) origins.remove(dst)
-            }
-            val regSem = HashMap<Int, String>()
-            var pendingResult: String? = null
-            for (ins in insns(launcher, m)) {
-                val op = ins.op
-                when {
-                    op == 0x01 || op == 0x04 || op == 0x07 || op == 0x02 || op == 0x05 || op == 0x08 -> {
-                        val dst = ins.dst
-                        val src = ins.srcReg
-                        if (dst != null) {
-                            val origin = if (src != null) origins[src] else null
-                            if (origin != null) origins[dst] = origin else clearOrigin(dst)
-                            val sem = if (src != null) regSem[src] else null
-                            if (sem != null) regSem[dst] = sem else regSem.remove(dst)
-                        }
-                        pendingResult = null
-                    }
-                    op in 0x0a..0x0d -> {
-                        val dst = ins.dst
-                        if (dst != null) {
-                            clearOrigin(dst)
-                            val pending = pendingResult
-                            if (pending != null) regSem[dst] = pending else regSem.remove(dst)
-                        }
-                        pendingResult = null
-                    }
-                    op in 0x12..0x15 || op == 0x1a || op == 0x1b || op == 0x1c || op == 0x1f ||
-                        op == 0x20 || op == 0x22 || op == 0x23 -> {
-                        ins.dst?.let {
-                            clearOrigin(it)
-                            regSem.remove(it)
-                        }
-                        pendingResult = null
-                    }
-                    ins.field != null -> {
-                        val f = ins.field
-                        val dst = ins.dst
-                        if (f != null && dst != null) {
-                            clearOrigin(dst)
-                            val isRead = op in 0x52..0x58 || op in 0x60..0x66
-                            val instanceRead = op in 0x52..0x58
-                            var sem: String? = null
-                            if (isRead && instanceRead && f.owner in entryNames) {
-                                if (f.name == pkgField) sem = "pkg"
-                                else if (f.name == activityField) sem = "activity"
-                            }
-                            if (sem != null) regSem[dst] = sem else regSem.remove(dst)
-                        }
-                        pendingResult = null
-                    }
-                    ins.ref != null -> {
-                        val ref = ins.ref
-                        val args = ins.argRegs
-                        if (ref != null && args != null) {
-                            for (i in args.indices) {
-                                val sem = regSem[args[i]] ?: continue
-                                if (sem != "pkg" && sem != "activity") continue
-                                for (j in args.indices) {
-                                    if (i == j) continue
-                                    val origin = origins[args[j]] ?: continue
-                                    if (origin < 0 || origin >= params.size) continue
-                                    if (params[origin] != DESC_STRING) continue
-                                    if (roles[origin] != null) continue
-                                    if (sem == "pkg" && roles.contains("pkg")) continue
-                                    if (sem == "activity" && roles.contains("activity")) continue
-                                    roles[origin] = sem
-                                }
-                            }
-                            val key = ref.owner + "#" + ref.name
-                            pendingResult =
-                                if (ref.params.isEmpty() && ref.ret == DESC_STRING &&
-                                    accessorSemantic.containsKey(key)
-                                ) {
-                                    accessorSemantic[key]
-                                } else {
-                                    null
-                                }
-                        } else {
-                            pendingResult = null
-                        }
-                    }
-                    else -> pendingResult = null
-                }
-            }
-            if (roles.any { it == null }) return emptyList()
-            if (!roles.contains("pkg") || !roles.contains("activity") || !roles.contains(discriminatorRole)) {
-                return emptyList()
-            }
-            val out = ArrayList<String>(roles.size)
-            for (role in roles) out.add(role ?: return emptyList())
-            return out
+            return PanelAutoMapRules.launcherParams(
+                m = m,
+                entryFields = entryFields,
+                format = format,
+                entryHierarchy = { hierarchy(entryCls) },
+                methods = { c -> methods(c) },
+                body = { c, gm -> body(c, gm) },
+                readParamOrigins = { PanelAutoMapCode.paramOrigins(launcher, m) },
+                readInsns = { insns(launcher, m) },
+            )
         }
 
-        fun findEntryBeanClass(): Pair<DClass, DexAutoMapConstants.ParcelSchema>? {
-            val found = ArrayList<Pair<DClass, DexAutoMapConstants.ParcelSchema>>()
+        fun findEntryBeanClass(): Pair<PanelDexClass, DexAutoMapConstants.ParcelSchema>? {
+            val found = ArrayList<Pair<PanelDexClass, DexAutoMapConstants.ParcelSchema>>()
             for (candidate in classes.values) {
                 val data = runCatching { candidate.data() }.getOrNull() ?: continue
                 val hierarchyNames = hierarchy(candidate).map { it.name }.toSet()
                 for (m in data.methods) {
                     if (m.isStatic || m.isAbstract || isCtor(m.name)) continue
                     if (m.params != listOf("Landroid/os/Parcel;", "I") || m.ret != "V" || m.codeOff <= 0) continue
-                    val reads = runCatching { decodeBody(candidate, m) }.getOrNull()?.fields?.filter { access ->
+                    val reads = runCatching { rawBody(candidate, m) }.getOrNull()?.fields?.filter { access ->
                         access.read && !access.isStatic && access.owner in hierarchyNames
                     } ?: continue
                     val schema = DexAutoMapConstants.parcelSchemaFor(reads.map { access -> access.type })
@@ -1209,10 +481,10 @@ internal object PanelAutoMap {
             return found.distinctBy { it.first.name }.singleOrNull()
         }
 
-        fun findProxyClasses(entryDesc: String): Triple<DClass?, DClass?, DClass?> {
-            val tool = ArrayList<DClass>()
-            val launcher = ArrayList<DClass>()
-            val shortcut = ArrayList<DClass>()
+        fun findProxyClasses(entryDesc: String): Triple<PanelDexClass?, PanelDexClass?, PanelDexClass?> {
+            val tool = ArrayList<PanelDexClass>()
+            val launcher = ArrayList<PanelDexClass>()
+            val shortcut = ArrayList<PanelDexClass>()
             for (candidate in classes.values) {
                 val data = runCatching { candidate.data() }.getOrNull() ?: continue
                 if (data.fields.none { it.isStatic && it.type == candidate.name }) continue
@@ -1233,8 +505,8 @@ internal object PanelAutoMap {
             return Triple(tool.singleOrNull(), launcher.singleOrNull(), shortcut.singleOrNull())
         }
 
-        fun findToolHelperClass(): DClass? {
-            val children = HashMap<String, MutableList<DClass>>()
+        fun findToolHelperClass(): PanelDexClass? {
+            val children = HashMap<String, MutableList<PanelDexClass>>()
             for (candidate in classes.values) {
                 val superName = candidate.superName ?: continue
                 children.getOrPut(superName) { ArrayList() }.add(candidate)
@@ -1244,7 +516,7 @@ internal object PanelAutoMap {
                 countCache.getOrPut(name) {
                     var count = 0
                     val seen = HashSet<String>()
-                    val queue = java.util.ArrayDeque<DClass>()
+                    val queue = java.util.ArrayDeque<PanelDexClass>()
                     children[name]?.let { queue.addAll(it) }
                     while (queue.isNotEmpty()) {
                         val next = queue.removeFirst()
@@ -1255,8 +527,8 @@ internal object PanelAutoMap {
                     }
                     count
                 }
-            val childrenCache = HashMap<String, List<DClass>>()
-            val found = ArrayList<DClass>()
+            val childrenCache = HashMap<String, List<PanelDexClass>>()
+            val found = ArrayList<PanelDexClass>()
             for (candidate in classes.values) {
                 val data = runCatching { candidate.data() }.getOrNull() ?: continue
                 if (data.fields.none { it.isStatic && it.type == candidate.name }) continue
@@ -1269,9 +541,9 @@ internal object PanelAutoMap {
                     if (descendantCount(target.name) < 8) continue
                     val subs =
                         childrenCache.getOrPut(target.name) {
-                            val out = ArrayList<DClass>()
+                            val out = ArrayList<PanelDexClass>()
                             val seen = HashSet<String>()
-                            val queue = java.util.ArrayDeque<DClass>()
+                            val queue = java.util.ArrayDeque<PanelDexClass>()
                             children[target.name]?.let { queue.addAll(it) }
                             while (queue.isNotEmpty()) {
                                 val next = queue.removeFirst()
@@ -1303,7 +575,7 @@ internal object PanelAutoMap {
             return found.distinctBy { it.name }.singleOrNull()
         }
 
-        fun resolveLauncherLoad(launcher: DClass): MethodInfo? {
+        fun resolveLauncherLoad(launcher: PanelDexClass): PanelDexMethodInfo? {
             val proxy =
                 hierarchy(launcher).firstOrNull { c ->
                     fields(c).any { !it.isStatic && isCollectionType(it.type) }
@@ -1312,15 +584,15 @@ internal object PanelAutoMap {
             val launcherData = runCatching { launcher.data() }.getOrNull() ?: return null
             val clearCalls = setOf("clear", "remove", "removeAll", "retainAll", "removeIf")
             val mutateCalls = clearCalls + setOf("add", "addAll")
-            fun readsData(body: Body): Boolean =
+            fun readsData(body: PanelDexBody): Boolean =
                 body.fields.any { it.owner == proxy.name && it.name == dataField && it.read }
-            fun mutates(body: Body): Boolean =
+            fun mutates(body: PanelDexBody): Boolean =
                 body.calls.any { call -> isCollectionType(call.owner) && call.name in mutateCalls }
             val candidates =
                 launcherData.methods.filter { m ->
                     if (m.isStatic || m.isAbstract || isCtor(m.name)) return@filter false
                     if (m.params.isNotEmpty() || m.ret != "V" || m.codeOff <= 0) return@filter false
-                    val body = runCatching { decodeBody(launcher, m) }.getOrDefault(Body())
+                    val body = runCatching { rawBody(launcher, m) }.getOrDefault(PanelDexBody())
                     if (!readsData(body)) return@filter false
                     val touchesData = body.fields.any { f -> f.owner == proxy.name && f.name == dataField }
                     if (touchesData && body.calls.any { call ->
@@ -1337,7 +609,7 @@ internal object PanelAutoMap {
                             cm.name == call.name && cm.params == call.params && cm.ret == call.ret
                         } ?: return@any false
                         if (callee.codeOff <= 0) return@any false
-                        val calleeBody = runCatching { decodeBody(launcher, callee) }.getOrNull() ?: return@any false
+                        val calleeBody = runCatching { rawBody(launcher, callee) }.getOrNull() ?: return@any false
                         readsData(calleeBody) && mutates(calleeBody)
                     }
                 }
@@ -1796,7 +1068,7 @@ internal object PanelAutoMap {
                             methods(notifyCls).firstOrNull { m -> m.name == notifyName && m.params.size == 2 && m.ret == "V" }
                                 ?: methods(notifyCls).firstOrNull { m -> m.name == notifyName && m.params.isEmpty() && m.ret == "V" }
                                 ?: return null
-                        val queue = java.util.ArrayDeque<Triple<DClass, MethodInfo, Int>>()
+                        val queue = java.util.ArrayDeque<Triple<PanelDexClass, PanelDexMethodInfo, Int>>()
                         queue.add(Triple(notifyCls, startM, 0))
                         val seen = HashSet<String>()
                         while (queue.isNotEmpty()) {
@@ -1823,12 +1095,12 @@ internal object PanelAutoMap {
                     Triple(observerDesc, resolveObserverTarget("notifyDataSetChanged"), resolveObserverTarget("notifyItemRangeInserted"))
                 }
             val adapterSuperChain = adapterCls?.let { hierarchy(it).drop(1) }.orEmpty()
-            var notifyOwner: DClass? = null
-            var notifyInfo: MethodInfo? = null
-            var registerOwner: DClass? = null
-            var registerInfo: MethodInfo? = null
-            var rangeOwner: DClass? = null
-            var rangeInfo: MethodInfo? = null
+            var notifyOwner: PanelDexClass? = null
+            var notifyInfo: PanelDexMethodInfo? = null
+            var registerOwner: PanelDexClass? = null
+            var registerInfo: PanelDexMethodInfo? = null
+            var rangeOwner: PanelDexClass? = null
+            var rangeInfo: PanelDexMethodInfo? = null
             for (chainCls in adapterSuperChain) {
                 if (notifyInfo == null) {
                     val m = methods(chainCls).firstOrNull { it.name == "notifyDataSetChanged" && it.params.isEmpty() && it.ret == "V" }
@@ -1883,7 +1155,7 @@ internal object PanelAutoMap {
                 )
 
             // ---- global scan（一次遍历所有具体方法）----
-            val newAllCandidates = ArrayList<Pair<DClass, MethodInfo>>()
+            val newAllCandidates = ArrayList<Pair<PanelDexClass, PanelDexMethodInfo>>()
             val subscribeCallerFields = LinkedHashSet<String>()
             val searchName = searchCls?.name
             val allPanelName = allPanelCls?.name
@@ -1911,7 +1183,7 @@ internal object PanelAutoMap {
                     }
                 }
             }
-            val newAllSite: Pair<DClass, MethodInfo>? =
+            val newAllSite: Pair<PanelDexClass, PanelDexMethodInfo>? =
                 if (newAllCandidates.size == 1) {
                     newAllCandidates[0]
                 } else if (newAllCandidates.size > 1) {
@@ -2263,16 +1535,16 @@ internal object PanelAutoMap {
             // ---- 工具代理（单例 / 按别名取条目 / 按需加载）----
             var toolProxyOut = ToolProxyApi()
             if (toolProxyCls != null && entryCls != null) {
-                val tCls: DClass = toolProxyCls
-                val eCls: DClass = entryCls
+                val tCls: PanelDexClass = toolProxyCls
+                val eCls: PanelDexClass = entryCls
                 val toolFields = fields(tCls)
                 val singleton = toolFields.firstOrNull { it.isStatic && it.type == tCls.name }
                 val singletonName = singleton?.name
-                fun readsSingleton(m: MethodInfo): Boolean =
+                fun readsSingleton(m: PanelDexMethodInfo): Boolean =
                     singletonName != null && body(tCls, m).fields.any { f ->
                         f.read && f.isStatic && f.owner == tCls.name && f.name == singletonName
                     }
-                fun writesSingleton(m: MethodInfo): Boolean =
+                fun writesSingleton(m: PanelDexMethodInfo): Boolean =
                     singletonName != null && body(tCls, m).fields.any { f ->
                         !f.read && f.isStatic && f.owner == tCls.name && f.name == singletonName
                     }
@@ -2296,7 +1568,7 @@ internal object PanelAutoMap {
                     }
                 val getBean = getBeanCands.singleOrNull()
                 val helperName = findToolHelperClass()?.name
-                val loadCands = ArrayList<MethodInfo>()
+                val loadCands = ArrayList<PanelDexMethodInfo>()
                 if (helperName != null) {
                     val helper: String = helperName
                     for (m in methods(tCls)) {
@@ -2321,8 +1593,8 @@ internal object PanelAutoMap {
             // ---- LauncherAppProxy（单例 / 加载 / find / create）----
             var launcherProxyOut = LauncherProxyApi()
             if (launcherProxyCls != null && entryCls != null) {
-                val lCls: DClass = launcherProxyCls
-                val eCls: DClass = entryCls
+                val lCls: PanelDexClass = launcherProxyCls
+                val eCls: PanelDexClass = entryCls
                 val singleton = fields(lCls).firstOrNull { it.isStatic && it.type == lCls.name }
                 val launcherLoad = resolveLauncherLoad(lCls)
                 val loadCands = listOfNotNull(launcherLoad)
@@ -2363,7 +1635,7 @@ internal object PanelAutoMap {
             // ---- UserListAdapter（主面板行数据 List 字段）----
             var userListAdapterOut = UserListAdapterApi()
             if (userListAdapterCls != null) {
-                val uCls: DClass = userListAdapterCls
+                val uCls: PanelDexClass = userListAdapterCls
                 val listCands =
                     fields(uCls).filter { f -> !f.isStatic && f.type == DESC_LIST }
                 val getItemCount =
@@ -2564,5 +1836,4 @@ internal object PanelAutoMap {
             )
         }
     }
-
 }
