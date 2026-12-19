@@ -305,19 +305,12 @@ internal class ColorOsFreeformMorePanel(
         openMorePanelRequested()
     }
 
-
     /** 设置变更时清掉回退冷却：切到系统原生后应立刻按新来源尝试，不残留旧回退。 */
     internal fun resetFallback() {
         morePanelFallback.reset()
     }
 
-    /** 触发通道的前置校验（返回手势下拉、桌面返回手势与桌面手势）。 */
-    internal fun blockReason(requireNoOverlay: Boolean): String? = morePanelBlockReason(requireNoOverlay)
-
     private companion object {
-        /** 浮层最小可见时长：短于该值的「呼出即收起」会造成一次画面闪烁。 */
-
-
         /** 最近任务校验的最小间隔。 */
         const val RECENTS_CHECK_INTERVAL_MS = 2_000L
         /** 推给侧边栏的最近任务条数。 */

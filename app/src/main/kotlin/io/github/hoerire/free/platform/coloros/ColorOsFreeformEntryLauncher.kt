@@ -49,6 +49,14 @@ internal class ColorOsFreeformEntryLauncher(
         }
         val target = entry.target
         if (target is PinnedTarget.Sidebar) {
+            launchSidebarEntry(target)
+            return
+        }
+        launchAppEntry(target as PinnedTarget.App)
+    }
+
+    /** 侧边栏条目（工具 / 快捷方式 / 侧边栏应用）：转交侧边栏进程执行原生路由。 */
+    private fun launchSidebarEntry(target: PinnedTarget.Sidebar) {
             val focus = gate.focusedWindow()
             if (focus == null) {
                 logger(Log.WARN, "SYSTEM_LAUNCH_NO_FOCUS_" + target.alias, null)
@@ -95,9 +103,12 @@ internal class ColorOsFreeformEntryLauncher(
                     }
                 }
             }
-            return
-        }
-        target as PinnedTarget.App
+    }
+
+    /**
+     * 普通应用：按目标包的窗口形态依次尝试系统入口，都没有执行时经启动器以小窗启动。
+     */
+    private fun launchAppEntry(target: PinnedTarget.App) {
         // 就地切换、迷你窗/浮标恢复和启动判定共用一次窗口树快照，避免重复遍历。
         val startedAt = SystemClock.uptimeMillis()
         val tasks = taskReader.taskSnapshot()

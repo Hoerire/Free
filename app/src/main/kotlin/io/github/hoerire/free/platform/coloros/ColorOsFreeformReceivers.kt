@@ -86,7 +86,7 @@ internal class ColorOsFreeformReceivers(
      * - 下拉 → [ModulePreferences.ACTION_PREDICTIVE_BACK_MORE_PANEL]：打开「更多」面板。
      *
      * 应用内的判定与广播都在 SystemUI 侧；桌面（启动器前台）没有返回目标，改由本进程的
-     * 输入监视器识别（见 [ColorOsFreeformCoordinator.handleDesktopBackSwipe]），命中后调用同一个动作入口。
+     * 输入监视器识别（见 [ColorOsFreeformDesktopGestures.handleDesktopBackSwipe]），命中后调用同一个动作入口。
      * 本进程只认可信发起方（SystemUI / 系统 / 模块自身）。
      */
     private val predictiveBackReceiver =
