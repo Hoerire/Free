@@ -1,5 +1,6 @@
 package io.github.hoerire.free.hook
 
+import io.github.hoerire.free.logic.StatusIconSlotMatch
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -22,24 +23,24 @@ class StatusIconCaptureBranchTest {
     fun nonComposeWifiWrappersAreRecognized() {
         // 堆叠管线里 WiFi 的实际绘制者（本机 StatusIconContainer index18）
         assertTrue(
-            isBindableStatusIconWrapper(
+            StatusIconSlotMatch.isBindableStatusIconWrapper(
                 "com.android.systemui.statusbar.pipeline.shared.ui.view.SingleBindableStatusBarIconView",
             ),
         )
         // 个别配置使用的独立 WiFi 视图（new_status_bar_wifi_group）
         assertTrue(
-            isBindableStatusIconWrapper(
+            StatusIconSlotMatch.isBindableStatusIconWrapper(
                 "com.android.systemui.statusbar.pipeline.wifi.ui.view.ModernStatusBarWifiView",
             ),
         )
         assertTrue(
-            isBindableStatusIconWrapper(
+            StatusIconSlotMatch.isBindableStatusIconWrapper(
                 "com.oplus.systemui.statusbar.phone.signal.widget.OplusModernStatusBarWifiView",
             ),
         )
         // AOSP 命名的绑定基类（ColorOS 15/16 兼容）
         assertTrue(
-            isBindableStatusIconWrapper(
+            StatusIconSlotMatch.isBindableStatusIconWrapper(
                 "com.android.systemui.statusbar.pipeline.shared.ui.view.BindableStatusBarIconView",
             ),
         )
@@ -49,12 +50,12 @@ class StatusIconCaptureBranchTest {
     fun composeCellularWrappersStayOnComposeBranch() {
         // 蜂窝 Compose 包装不能被本判定抢走，否则改变其既有 nestedSlotKey 归属路径
         assertFalse(
-            isBindableStatusIconWrapper(
+            StatusIconSlotMatch.isBindableStatusIconWrapper(
                 "com.android.systemui.statusbar.pipeline.shared.ui.view.SingleBindableStatusBarComposeIconView",
             ),
         )
         assertFalse(
-            isBindableStatusIconWrapper(
+            StatusIconSlotMatch.isBindableStatusIconWrapper(
                 "com.oplus.systemui.statusbar.pipeline.shared.ui.view.OplusSingleBindableStatusBarComposeIconView",
             ),
         )
@@ -64,23 +65,25 @@ class StatusIconCaptureBranchTest {
     fun legacySlotAndIndependentViewsUnaffected() {
         // 老 slot 图标自身 getSlot 可用，仍走通用 slot 分支
         assertFalse(
-            isBindableStatusIconWrapper("com.android.systemui.statusbar.StatusBarIconView"),
+            StatusIconSlotMatch.isBindableStatusIconWrapper(
+                "com.android.systemui.statusbar.StatusBarIconView",
+            ),
         )
         assertFalse(
-            isBindableStatusIconWrapper(
+            StatusIconSlotMatch.isBindableStatusIconWrapper(
                 "com.oplus.systemui.statusbar.phone.dynamic.icon.OplusStatusBarIconView",
             ),
         )
         // StatIconView 包装走自己的分支（slotOf ?: nestedSlotKey）
         assertFalse(
-            isBindableStatusIconWrapper("com.oplus.systemui.statusbar.widget.StatIconView"),
+            StatusIconSlotMatch.isBindableStatusIconWrapper("com.oplus.systemui.statusbar.widget.StatIconView"),
         )
         // 时钟 / 网速独立视图不受影响
         assertFalse(
-            isBindableStatusIconWrapper("com.android.systemui.statusbar.phone.StatClock"),
+            StatusIconSlotMatch.isBindableStatusIconWrapper("com.android.systemui.statusbar.phone.StatClock"),
         )
         assertFalse(
-            isBindableStatusIconWrapper("com.oplus.systemui.statusbar.widget.NetworkSpeedView"),
+            StatusIconSlotMatch.isBindableStatusIconWrapper("com.oplus.systemui.statusbar.widget.NetworkSpeedView"),
         )
     }
 }

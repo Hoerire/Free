@@ -1,5 +1,6 @@
 package io.github.hoerire.free.hook
 
+import io.github.hoerire.free.logic.StatusIconPanelPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -41,7 +42,7 @@ class StatusIconPanelScopeTest {
     fun `控制中心展开时交互对象仍报收起也要视为展开`() {
         // 通知中心交互对象报告 isFullyCollapsed=true，但控制中心比例已到 1
         assertTrue(
-            panelExpandedByInteractor(
+            StatusIconPanelPolicy.panelExpandedByInteractor(
                 tracking = false,
                 fullyCollapsed = true,
                 hasFraction = true,
@@ -54,17 +55,17 @@ class StatusIconPanelScopeTest {
     @Test
     fun `交互对象判定优先级与兜底`() {
         // 拖动中直接视为展开
-        assertTrue(panelExpandedByInteractor(true, true, true, 0f, 0.01f) == true)
+        assertTrue(StatusIconPanelPolicy.panelExpandedByInteractor(true, true, true, 0f, 0.01f) == true)
         // 交互对象明确展开
-        assertTrue(panelExpandedByInteractor(false, false, true, 0f, 0.01f) == true)
+        assertTrue(StatusIconPanelPolicy.panelExpandedByInteractor(false, false, true, 0f, 0.01f) == true)
         // 交互对象明确收起且比例为 0 → 收起
-        assertFalse(panelExpandedByInteractor(false, true, true, 0f, 0.01f) == true)
+        assertFalse(StatusIconPanelPolicy.panelExpandedByInteractor(false, true, true, 0f, 0.01f) == true)
         // 比例为 0 且交互对象无结论 → 交由调用方兜底
-        assertNull(panelExpandedByInteractor(false, null, true, 0f, 0.01f))
+        assertNull(StatusIconPanelPolicy.panelExpandedByInteractor(false, null, true, 0f, 0.01f))
         // 阈值边界：等于阈值不算展开，大于才算
-        assertFalse(panelExpandedByInteractor(false, true, true, 0.01f, 0.01f) == true)
-        assertTrue(panelExpandedByInteractor(false, true, true, 0.011f, 0.01f) == true)
+        assertFalse(StatusIconPanelPolicy.panelExpandedByInteractor(false, true, true, 0.01f, 0.01f) == true)
+        assertTrue(StatusIconPanelPolicy.panelExpandedByInteractor(false, true, true, 0.011f, 0.01f) == true)
         // 尚未收到过比例时不采信 fraction
-        assertFalse(panelExpandedByInteractor(false, true, false, 1f, 0.01f) == true)
+        assertFalse(StatusIconPanelPolicy.panelExpandedByInteractor(false, true, false, 1f, 0.01f) == true)
     }
 }
