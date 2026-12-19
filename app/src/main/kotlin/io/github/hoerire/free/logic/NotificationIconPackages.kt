@@ -3,10 +3,10 @@ package io.github.hoerire.free.logic
 /**
  * 按包名适配单色通知图标的包名总表（纯 JVM，单一来源）。
  *
- * - 手绘 / 系统更新 / 描摹字形的包名由 [io.github.hoerire.free.hook.NotificationIconOverrides]
+ * - 手绘 / 系统更新 / 描摹字形的包名由 logic/NotificationIconOverrideRules（登记表）
  *   使用，字形数据本身仍维护在该对象的 GLYPHS / TRACED_GLYPHS 中；
  * - [HAND_DRAWN_PACKAGES] 供 [MonoIconLogic.HAND_DRAWN_PACKAGES] 与核对/单测使用；
- * - 新增按包名适配的应用时只改这一张表，并同步在 NotificationIconOverrides 中添加字形数据。
+ * - 新增按包名适配的应用时只改这一张表，并同步在 NotificationIconOverrideRules 的登记表与 NotificationIconOverrideGlyphData 的数据表中添加字形。
  */
 internal object NotificationIconPackages {
     /** 短信。 */
@@ -95,7 +95,7 @@ internal object NotificationIconPackages {
      * 闲鱼：用「闲鱼」两个中文字的字形当单色通知图标。
      *
      * 原图标是黄底 + 白色「闲鱼」字样 + 鱼头，抠图在状态栏尺寸下只剩碎块、认不出是哪个应用；
-     * 直接把两个字描摹成 24 网格字形（见 NotificationIconOverrides 的 TRACED_GLYPHS），
+     * 直接把两个字描摹成 24 网格字形（见 NotificationIconOverrideGlyphData 的 TRACED_GLYPHS），
      * 与闲鱼怎么更新、通知自带的图标怎么变化无关，始终渲染这一张。
      */
     const val IDLEFISH_PACKAGE = "com.taobao.idlefish"
@@ -104,7 +104,7 @@ internal object NotificationIconPackages {
      * Nano：用 logo 里那个「R」当单色通知图标。
      *
      * 用户要求「就用它里面那个 R 就行了」：从 1254px 的应用 logo（紫渐层底 + 白色粗体 R）里把那个 R
-     * 整块描摹成 24 网格字形（见 NotificationIconOverrides 的 TRACED_GLYPHS），
+     * 整块描摹成 24 网格字形（见 NotificationIconOverrideGlyphData 的 TRACED_GLYPHS），
      * 中间那道斜切口原样保留、不补成完整字母；与 Nano 自身怎么更新、通知自带图标怎么变化无关。
      */
     const val NANO_PACKAGE = "com.nanocloud"
