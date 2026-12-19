@@ -21,6 +21,7 @@ import android.os.Looper
 import android.os.SystemClock
 import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.hook.FileUriLaunch
+import io.github.hoerire.free.logic.ImmediateSuggestionTypes
 import java.io.File
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -839,18 +840,19 @@ internal class ImmediateSuggestionController(
     }
 
     companion object {
-        const val TYPE_FLASHLIGHT = "flashlight"
-        const val TYPE_MUSIC = "music"
-        const val TYPE_APP_INSTALL = "app_install"
-        const val TYPE_CLIPBOARD = "clipboard"
-        const val TYPE_KEEP_AWAKE = "keep_awake"
-        const val TYPE_FILE_SAVE = "file_save"
+        /** 类型标识与停留时间取值定义在 logic/ImmediateSuggestionTypes；这里以同名常量转出，供协调器与设置读取。 */
+        const val TYPE_FLASHLIGHT = ImmediateSuggestionTypes.FLASHLIGHT
+        const val TYPE_MUSIC = ImmediateSuggestionTypes.MUSIC
+        const val TYPE_APP_INSTALL = ImmediateSuggestionTypes.APP_INSTALL
+        const val TYPE_CLIPBOARD = ImmediateSuggestionTypes.CLIPBOARD
+        const val TYPE_KEEP_AWAKE = ImmediateSuggestionTypes.KEEP_AWAKE
+        const val TYPE_FILE_SAVE = ImmediateSuggestionTypes.FILE_SAVE
 
         /** 建议停留时间：0 = 跟随「气泡停留」设置；-1 = 常驻不计时（见 [KEEP_UNTIL_DISMISSED]）。 */
-        const val USE_BUBBLE_TIMEOUT = 0
+        const val USE_BUBBLE_TIMEOUT = ImmediateSuggestionTypes.USE_BUBBLE_TIMEOUT
 
         /** -1 = 不按「气泡停留」计时，一直挂到场景结束或用户操作（仅手电筒建议）。 */
-        const val KEEP_UNTIL_DISMISSED = -1
+        const val KEEP_UNTIL_DISMISSED = ImmediateSuggestionTypes.KEEP_UNTIL_DISMISSED
 
         private const val TORCH_DELAY_MS = 5_000L
         private const val NATIVE_CLIPBOARD_GRACE_MS = 1_800L
