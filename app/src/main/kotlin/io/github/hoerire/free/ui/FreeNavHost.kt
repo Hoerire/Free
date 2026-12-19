@@ -3,12 +3,10 @@ package io.github.hoerire.free.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -36,166 +34,28 @@ import io.github.hoerire.free.config.RadialGroup
 import io.github.hoerire.free.config.RadialGroupSide
 import io.github.hoerire.free.framework.FrameworkConnectionState
 import io.github.hoerire.free.ui.shell.FreeTab
-import io.github.hoerire.free.ui.shell.FreeTabBar
 import io.github.hoerire.free.ui.shell.FreeTabBarVisibility
 import io.github.hoerire.free.ui.shell.FreeTabContent
 import io.github.hoerire.free.ui.shell.LocalFreeTabBarVisibility
 import io.github.hoerire.free.ui.shell.rememberFreeRouteStack
 import io.github.hoerire.free.update.UpdateState
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.runtime.mutableStateListOf
-import kotlin.math.abs
+import io.github.hoerire.free.logic.TabSwitchSpec
 
 /**
- * 标签切换的过渡参数（只作用于一级标签之间的切换，不影响栈内二级页的 [PageStackHost] 转场）。
- */
-private object TabSwitchSpec {
-    /** 相邻标签点击切换的基础时长（毫秒）。 */
-    const val BASE_MS = 260
-
-    /** 每多跨一个标签增加的时长：跨多页时中间页保持可见，不会一闪而过。 */
-    const val PER_PAGE_MS = 55
-
-    /** 跨多页切换的时长上限，避免从首页点到系统页等太久。 */
-    const val MAX_MS = 420
-}
-
-/**
- * 把拖动进度（0..last 的连续小数页码）同步到 pager。
+ * 底部五个标签的外壳（首页、底角、小窗、通知、系统）：每个标签一条独立返回栈，内容仍由 [PageStackHost] 渲染。
  *
- * 用 [PagerState.scrollToPage] 直接设置分数位置，而不是 animateScrollToPage：
- * 手指移动距离与页面位移一一对应，不会按区域逐个重启整页缓动动画。
- * 松手后再由 [launchPagerAnimation] 做唯一一次落定动画。
- */
-private suspend fun scrollPagerToProgress(pagerState: PagerState, position: Float) {
-    val last = FreeTab.entries.lastIndex
-    if (last <= 0) return
-    val clamped = position.coerceIn(0f, last.toFloat())
-    var page = clamped.toInt().coerceIn(0, last)
-    var fraction = clamped - page
-    // scrollToPage 要求分数偏移在 -0.5..0.5：超过半页就换成下一页的负偏移，保持连续。
-    if (fraction > 0.5f && page < last) {
-        page += 1
-        fraction -= 1f
-    }
-    pagerState.scrollToPage(
-        page = page,
-        pageOffsetFraction = fraction.coerceIn(-0.5f, 0.5f),
-    )
-}
-
-/**
- * 底栏拖动切换的会话状态。
+ * 标签栈底是标签根页，根页永远不弹出；返回键只弹当前标签栈里的二级页。栈在根页时返回键退回上一个访问过的
+ * 标签，停在首页且没有标签历史时交给系统处理。切标签只换显示，五条栈原样保留。
  *
- * 同一时间只允许一个 pager 驱动协程（单次切页 / 区域切换 / 松手落定共用同一个动画入口）：
- * 新操作会递增 [generation] 并取消 [pagerJob]，旧协程发现代数不匹配就不再回写状态。
- * [scrubActive] 在拖动开始到松手提交之间为 true，期间 settledPage 收集器不记历史、
- * 不改 tabIndex；区域切换只更新选中态，页面位置由 [progressChannel] + [driveJob]
- * 按手指连续进度直接驱动（合流通道只保留最新进度，不会积压滞后）。
- * 历史等松手后按「起点 -> 落点」记一次。
- * [scrubOrigin] 是本次拖动开始时的逻辑标签序号，用来在松手时只记一次返回历史。
- */
-private class TabScrubController {
-    var generation = 0
-    var pagerJob: Job? = null
-    var scrubActive = false
-    var scrubOrigin = -1
-    var progressChannel: Channel<Float>? = null
-    var driveJob: Job? = null
-}
-
-/**
- * 应用内的页面路由标识。
- *
- * 每个路由带一个稳定的 [key]：返回栈保存和页面状态都用它，不依赖类名——
- * R8 会把结构相同的路由类合并成同一个类，`javaClass` 不再唯一。
- */
-internal sealed interface AppRoute {
-    /** 稳定标识：新增路由时必须唯一；改动会导致进程重建时旧的返回栈失效。 */
-    val key: String
-
-    object Settings : AppRoute { override val key = "settings" }
-
-    object PinnedApps : AppRoute { override val key = "pinned_apps" }
-
-    object Blacklist : AppRoute { override val key = "blacklist" }
-
-    object BlacklistPicker : AppRoute { override val key = "blacklist_picker" }
-
-    object ZoomOptions : AppRoute { override val key = "zoom_options" }
-
-    object ZoomLaunchScenes : AppRoute { override val key = "zoom_launch_scenes" }
-
-    /** 轻量打开的场景排除列表：指定场景下不改写这些应用。 */
-    object ZoomSceneExcluded : AppRoute { override val key = "zoom_scene_excluded" }
-
-    object PanelHidden : AppRoute { override val key = "panel_hidden" }
-    object PanelHiddenPicker : AppRoute { override val key = "panel_hidden_picker" }
-
-    /** 滚动通知的过滤列表：表内应用的通知不进滚动通知。 */
-    object StatusScrollFilter : AppRoute { override val key = "status_scroll_filter" }
-    object StatusScrollFilterPicker : AppRoute { override val key = "status_scroll_filter_picker" }
-
-    /** 自动贴边：名单内的应用回到桌面时自动收起为贴边浮标。 */
-    object AutoDock : AppRoute { override val key = "auto_dock" }
-    object AutoDockPicker : AppRoute { override val key = "auto_dock_picker" }
-
-    /** 内容拖拽：名单里的应用补通用拖拽白名单。 */
-    object DragUnlock : AppRoute { override val key = "drag_unlock" }
-    object DragUnlockPicker : AppRoute { override val key = "drag_unlock_picker" }
-
-    object ZoomExcluded : AppRoute { override val key = "zoom_excluded" }
-
-    object ZoomExcludedPicker : AppRoute { override val key = "zoom_excluded_picker" }
-
-    object RadialSettings : AppRoute { override val key = "radial_settings" }
-
-    /** 选中光圈进去的流光参数页。 */
-    object RadialShimmer : AppRoute { override val key = "radial_shimmer" }
-
-    /** 外观参数页：命中范围 / 图标大小 / 菜单大小 / 背景遮罩。 */
-    object RadialSize : AppRoute { override val key = "radial_size" }
-
-    /** 选中特效二级页：光圈 / 流光 / 选中放大，流光参数再往里一层。 */
-    object RadialEffect : AppRoute { override val key = "radial_effect" }
-
-    /** 手势交互二级页：快速上滑 / 长按静音 / 关闭方式。 */
-    object ZoomGesture : AppRoute { override val key = "zoom_gesture" }
-
-    /** 系统相关二级页：横条沉浸 / 内容拖拽 / 手势相关 / 更多面板 / 贴边浮标。 */
-    object SystemEnhance : AppRoute { override val key = "system_enhance" }
-
-    /** 灵动通知：气泡通知与滚动通知两个入口（滚动通知还带一层二级页）。 */
-    object Notifications : AppRoute { override val key = "notifications" }
-
-    object About : AppRoute { override val key = "about" }
-
-    /** 关于页里的「开源许可」：展示随 APK 分发的许可文本。 */
-    object Licenses : AppRoute { override val key = "licenses" }
-
-    /** 关于页里的「更新记录」：已发布版本的变更。 */
-    object Changelog : AppRoute { override val key = "changelog" }
-
-}
-
-/**
- * 底部四标签外壳：每个标签一条独立返回栈，内容仍由 [PageStackHost] 渲染。
- *
- * 标签栈底是标签根页（控制 / 增强 / 通知 / 关于），根页永远不弹出；返回键只弹当前
- * 标签栈里的二级页，弹到底交给系统处理。切标签只换显示，四条栈原样保留。
- *
- * **不要换回第三方导航组件。** 这类组件的过场会为每条 entry 挂一层全屏
+ * 不使用第三方导航组件：这类组件的过场会为每条 entry 挂一层全屏
  * `pointerInput` 输入阻断，条件是
  * `blockInputDuringTransition && !isSettled && targetScene != transition.targetState`，
  * 而 settled 由内部 `SeekableTransitionState` 的 animateTo 协程推动。从二级页返回时
- * 该协程未走到位，退出的那一页就永远留在组合树里，视觉上已经透明（停留在设置页），
+ * 该协程未走到位，退出的那一页就永远留在组合树里，视觉上已经透明（画面停留在上级页），
  * 但它的阻断层会拦截后续所有点击——表现为「返回后界面卡住、仅有输入事件、路由不变」。
- * 因此按路由直接切页，转场交给 [PageStackHost] 用 graphicsLayer 实现：
- * 没有可拖动的转场状态机、没有残留组合、没有输入阻断，也不逐帧重排页面。
+ * 按路由直接切页、转场交给 [PageStackHost] 用 graphicsLayer 实现，则没有可拖动的转场状态机、
+ * 没有残留组合、没有输入阻断，也不逐帧重排页面。
  */
 @Composable
 internal fun FreeNavHost(
@@ -282,7 +142,7 @@ internal fun FreeNavHost(
     onDismissUpdate: (String) -> Unit,
 ) {
     // 五个一级标签各一条返回栈：栈底是标签根页，根页永不弹出。
-    // 每条栈独立保存（按类名），旋转/进程重建后逐条恢复，互不影响。
+    // 每条栈按路由 key 独立保存，旋转/进程重建后逐条恢复，互不影响。
     val homeStack = rememberFreeRouteStack(FreeTab.Home.root)
     val gestureStack = rememberFreeRouteStack(FreeTab.Gesture.root)
     val zoomStack = rememberFreeRouteStack(FreeTab.Zoom.root)
@@ -385,11 +245,12 @@ internal fun FreeNavHost(
                 val generation = scrubController.generation
                 scrubController.pagerJob?.cancel()
                 programmaticScrollTarget = target
-                // 固定时长的缓出动画：单页切换轻快，跨多页时按距离略延长但不拖沓。
-                val distance = abs(target - pagerState.currentPage).coerceAtLeast(1)
+                // 固定时长的缓出动画：单页切换用基础时长，跨多页时按页距延长，最长不超过上限。
                 val durationMs =
-                    (TabSwitchSpec.BASE_MS + TabSwitchSpec.PER_PAGE_MS * (distance - 1))
-                        .coerceAtMost(TabSwitchSpec.MAX_MS)
+                    TabSwitchSpec.durationMs(
+                        currentPage = pagerState.currentPage,
+                        targetPage = target,
+                    )
                 val job =
                     pagerScope.launch {
                         try {
@@ -482,7 +343,7 @@ internal fun FreeNavHost(
     val onTabScrubTarget: (Int) -> Unit = { rawTarget ->
         if (scrubController.scrubActive) {
             val target = rawTarget.coerceIn(0, FreeTab.entries.lastIndex)
-            // 选中蓝与页面状态仍按手指所在区域立刻切换；页面位置交给连续进度驱动，
+            // 底栏选中色与页面状态仍按手指所在区域立刻切换；页面位置交给连续进度驱动，
             // 这里不再启动整页动画，避免每跨一个区域就重播一次缓动过场。
             if (target != tabIndex) {
                 tabIndex = target
@@ -525,51 +386,12 @@ internal fun FreeNavHost(
         }
     }
 
-    // 「关于」是首页的二级页：压首页栈，返回即回首页。
-    val navigateToAbout: () -> Unit = remember(pushRoute) { { pushRoute(AppRoute.About) } }
-    // 「开源许可」压在关于页之上：返回回到关于，再返回回首页。
-    val navigateToLicenses: () -> Unit = remember(pushRoute) { { pushRoute(AppRoute.Licenses) } }
-    // 「更新记录」与「开源许可」同级，同样压在关于页之上。
-    val navigateToChangelog: () -> Unit = remember(pushRoute) { { pushRoute(AppRoute.Changelog) } }
-    // 标签根页没有上级：页面自带的返回箭头指向「首页」；系统返回键在栈底交给系统处理。
-    // 只改 onBack 的落点，各页面的签名与回调参数保持不变。
-    val backToHomeTab: () -> Unit = remember(selectTab) { { selectTab(FreeTab.Home) } }
-
-    // 二级页压在**当前标签**的栈上，由来源页面决定它属于哪个标签。
-    val navigateToPinnedApps: () -> Unit = remember(pushRoute) { { pushRoute(AppRoute.PinnedApps) } }
-    val navigateToBlacklist: () -> Unit = remember(pushRoute) { { pushRoute(AppRoute.Blacklist) } }
-    val navigateToBlacklistPicker: () -> Unit =
-        remember(pushRoute) { { pushRoute(AppRoute.BlacklistPicker) } }
-    val navigateToRadialShimmer: () -> Unit =
-        remember(pushRoute) { { pushRoute(AppRoute.RadialShimmer) } }
-    val navigateToRadialSize: () -> Unit =
-        remember(pushRoute) { { pushRoute(AppRoute.RadialSize) } }
-    val navigateToRadialEffect: () -> Unit =
-        remember(pushRoute) { { pushRoute(AppRoute.RadialEffect) } }
-    val navigateToGesture: () -> Unit = remember(pushRoute) { { pushRoute(AppRoute.ZoomGesture) } }
-    val navigateToZoomLaunchScenes: () -> Unit =
-        remember(pushRoute) { { pushRoute(AppRoute.ZoomLaunchScenes) } }
-    val navigateToZoomSceneExcluded: () -> Unit =
-        remember(pushRoute) { { pushRoute(AppRoute.ZoomSceneExcluded) } }
-    val navigateToZoomExcluded: () -> Unit =
-        remember(pushRoute) { { pushRoute(AppRoute.ZoomExcluded) } }
-    val navigateToPanelHidden: () -> Unit =
-        remember(pushRoute) { { pushRoute(AppRoute.PanelHidden) } }
-    val navigateToPanelHiddenPicker: () -> Unit =
-        remember(pushRoute) { { pushRoute(AppRoute.PanelHiddenPicker) } }
-    val navigateToStatusScrollFilter: () -> Unit =
-        remember(pushRoute) { { pushRoute(AppRoute.StatusScrollFilter) } }
-    val navigateToStatusScrollFilterPicker: () -> Unit =
-        remember(pushRoute) { { pushRoute(AppRoute.StatusScrollFilterPicker) } }
-    val navigateToAutoDock: () -> Unit = remember(pushRoute) { { pushRoute(AppRoute.AutoDock) } }
-    val navigateToAutoDockPicker: () -> Unit =
-        remember(pushRoute) { { pushRoute(AppRoute.AutoDockPicker) } }
-    val navigateToDragUnlock: () -> Unit =
-        remember(pushRoute) { { pushRoute(AppRoute.DragUnlock) } }
-    val navigateToDragUnlockPicker: () -> Unit =
-        remember(pushRoute) { { pushRoute(AppRoute.DragUnlockPicker) } }
-    val navigateToZoomExcludedPicker: () -> Unit =
-        remember(pushRoute) { { pushRoute(AppRoute.ZoomExcludedPicker) } }
+    val entries =
+        rememberFreeNavEntries(
+            pushRoute = pushRoute,
+            popBackStack = popBackStack,
+            selectTab = selectTab,
+        )
 
     val route = stack.lastOrNull() ?: tab.root
     // 设置页可能以小窗形式显示，此时生命周期不一定是 RESUMED：状态直接跟随组合收集，
@@ -613,6 +435,88 @@ internal fun FreeNavHost(
     LaunchedEffect(tab, route) { tabBarVisibility.show() }
 
     // 底栏是浮层：内容铺满整屏并从其下方穿过，页面自行留出底部空白，避免最后一行被遮挡。
+    // 各路由页面共用的数据与回调：每次组合重新组装，页面读到的始终是本次组合的值。
+    val routeContent =
+        FreeNavRouteContentParams(
+            state = state,
+            update = update,
+            activeRoute = route,
+            verboseLogEditable = verboseLogEditable,
+            apps = apps,
+            appsLoading = appsLoading,
+            clones = clones,
+            sidebarCatalog = sidebarCatalog,
+            onRefreshClones = onRefreshClones,
+            onRefreshCatalog = onRefreshCatalog,
+            onCancelCatalog = onCancelCatalog,
+            onModuleEnabledChange = onModuleEnabledChange,
+            onCornerSidesChange = onCornerSidesChange,
+            onCornerTriggerRangeChange = onCornerTriggerRangeChange,
+            onRadialHitRangeChange = onRadialHitRangeChange,
+            onRadialIconSizeChange = onRadialIconSizeChange,
+            onRadialExpandDurationChange = onRadialExpandDurationChange,
+            onRadialRetractDurationChange = onRadialRetractDurationChange,
+            onBackdropLevelChange = onBackdropLevelChange,
+            onOutsideTapCloseModeChange = onOutsideTapCloseModeChange,
+            onHandleSwipeUpToMiniEnabledChange = onHandleSwipeUpToMiniEnabledChange,
+            onExternalHandleEnabledChange = onExternalHandleEnabledChange,
+            onDragUnlockPackagesChange = onDragUnlockPackagesChange,
+            onEdgeDragFullScreenChange = onEdgeDragFullScreenChange,
+            onPauseInLandscapeChange = onPauseInLandscapeChange,
+            onPauseInGameModeChange = onPauseInGameModeChange,
+            onPauseInKeyboardChange = onPauseInKeyboardChange,
+            onVerboseLogChange = onVerboseLogChange,
+            onZoomMaxWindowCountChange = onZoomMaxWindowCountChange,
+            onZoomAllowAnyAppChange = onZoomAllowAnyAppChange,
+            onHideZoomInRecentsChange = onHideZoomInRecentsChange,
+            onZoomLaunchNoticeChange = onZoomLaunchNoticeChange,
+            onZoomLaunchHeadsUpChange = onZoomLaunchHeadsUpChange,
+            onZoomLaunchControlCenterChange = onZoomLaunchControlCenterChange,
+            onZoomLaunchInterAppChange = onZoomLaunchInterAppChange,
+            onZoomLaunchClipboardChange = onZoomLaunchClipboardChange,
+            onZoomSceneExcludedChange = onZoomSceneExcludedChange,
+            onAutoCloseWindowChange = onAutoCloseWindowChange,
+            onFloatKeepAliveChange = onFloatKeepAliveChange,
+            onFloatHandleWhiteBarChange = onFloatHandleWhiteBarChange,
+            onFloatHandleWhiteBarAlphaChange = onFloatHandleWhiteBarAlphaChange,
+            onFloatHandleMaxCountChange = onFloatHandleMaxCountChange,
+            onNetSpeedRefreshChange = onNetSpeedRefreshChange,
+            onNotificationIconStyleChange = onNotificationIconStyleChange,
+            onAodIconStyleChange = onAodIconStyleChange,
+            onHideLockIconChange = onHideLockIconChange,
+            onHideKeyguardStatusBarChange = onHideKeyguardStatusBarChange,
+            onHiddenStatusIconsChange = onHiddenStatusIconsChange,
+            onLongPressMuteChange = onLongPressMuteChange,
+            onPredictiveBackModeChange = onPredictiveBackModeChange,
+            onPredictiveBackSwipeDistanceDpChange = onPredictiveBackSwipeDistanceDpChange,
+            onPredictiveBackTiltChange = onPredictiveBackTiltChange,
+            onPredictiveBackDesktopChange = onPredictiveBackDesktopChange,
+            onZoomExcludedChange = onZoomExcludedChange,
+            onPanelHiddenChange = onPanelHiddenChange,
+            onPanelDataSourceChange = onPanelDataSourceChange,
+            onDesktopSwipePanelChange = onDesktopSwipePanelChange,
+            onRadialInteractionEnabledChange = onRadialInteractionEnabledChange,
+            onZoomInteractionEnabledChange = onZoomInteractionEnabledChange,
+            onRadialKeepOpenChange = onRadialKeepOpenChange,
+            onRadialHideMoreChange = onRadialHideMoreChange,
+            onSecondaryGroupSideChange = onSecondaryGroupSideChange,
+            onRadialShimmerEnabledChange = onRadialShimmerEnabledChange,
+            onRadialShimmerChange = onRadialShimmerChange,
+            onRadialRadiusPercentChange = onRadialRadiusPercentChange,
+            onRequestScopes = onRequestScopes,
+            onPinnedTargetsChange = onPinnedTargetsChange,
+            onBlacklistChange = onBlacklistChange,
+            onBubbleSettingsChange = onBubbleSettingsChange,
+            onStatusScrollEnabledChange = onStatusScrollEnabledChange,
+            onStatusScrollRoundsChange = onStatusScrollRoundsChange,
+            onStatusScrollSpeedChange = onStatusScrollSpeedChange,
+            onStatusScrollExcludedChange = onStatusScrollExcludedChange,
+            onAutoDockPackagesChange = onAutoDockPackagesChange,
+            onZoomLandscapeSideChange = onZoomLandscapeSideChange,
+            onCheckUpdate = onCheckUpdate,
+            onDismissUpdate = onDismissUpdate,
+        )
+
     CompositionLocalProvider(LocalFreeTabBarVisibility provides tabBarVisibility) {
         Box(modifier = Modifier.fillMaxSize()) {
             HorizontalPager(
@@ -642,297 +546,30 @@ internal fun FreeNavHost(
                     stack = stacks[page],
                     state = transitions[page],
                     modifier = Modifier.fillMaxSize(),
-                    // 每一页常驻组合，按路由类名区分状态；返回时上级页的滚动位置天然保留。
+                    // 每一页常驻组合，按路由 key 区分状态；返回时上级页的滚动位置天然保留。
                     stateKey = { keyedRoute -> keyedRoute.key },
                 ) { pageRoute ->
-                    when (pageRoute) {
-                        AppRoute.Settings ->
-                            ControlScreen(
-                                state = state,
-                                update = update,
-                                onDismissUpdate = onDismissUpdate,
-                                onModuleEnabledChange = onModuleEnabledChange,
-                                onRequestScopes = onRequestScopes,
-                                onNavigateToBlacklist = navigateToBlacklist,
-                                onNavigateToAbout = navigateToAbout,
-                            )
-                        AppRoute.About ->
-                            AboutScreen(
-                                update = update,
-                                verboseLogEnabled = state.settings.verboseLogEnabled,
-                                optionsEnabled = state.systemSupported,
-                                verboseLogEditable = verboseLogEditable,
-                                onBack = popBackStack,
-                                onVerboseLogChange = onVerboseLogChange,
-                                onCheckUpdate = onCheckUpdate,
-                                onDismissUpdate = onDismissUpdate,
-                                onNavigateToLicenses = navigateToLicenses,
-                                onNavigateToChangelog = navigateToChangelog,
-                            )
-                        AppRoute.Licenses ->
-                            LicensesScreen(onBack = popBackStack)
-                        AppRoute.Changelog ->
-                            ChangelogScreen(onBack = popBackStack)
-                        AppRoute.RadialSettings ->
-                            RadialSettingsScreen(
-                                state = state,
-                                onBack = backToHomeTab,
-                                onCornerSidesChange = onCornerSidesChange,
-                                onCornerTriggerRangeChange = onCornerTriggerRangeChange,
-                                onRadialHitRangeChange = onRadialHitRangeChange,
-                                onRadialInteractionEnabledChange = onRadialInteractionEnabledChange,
-                                onRadialKeepOpenChange = onRadialKeepOpenChange,
-                                onRadialHideMoreChange = onRadialHideMoreChange,
-                                onPauseInLandscapeChange = onPauseInLandscapeChange,
-                                onPauseInGameModeChange = onPauseInGameModeChange,
-                                onPauseInKeyboardChange = onPauseInKeyboardChange,
-                                onNavigateToPinnedApps = navigateToPinnedApps,
-                                onNavigateToRadialSize = navigateToRadialSize,
-                            )
-                        AppRoute.ZoomGesture ->
-                            GestureScreen(
-                                state = state,
-                                onBack = popBackStack,
-                                onHandleSwipeUpToMiniEnabledChange = onHandleSwipeUpToMiniEnabledChange,
-                                onLongPressMuteChange = onLongPressMuteChange,
-                                onOutsideTapCloseModeChange = onOutsideTapCloseModeChange,
-                            )
-                        AppRoute.Notifications ->
-                            NotificationsScreen(
-                                state = state,
-                                active = route == AppRoute.Notifications,
-                                onBack = backToHomeTab,
-                                onStatusScrollEnabledChange = onStatusScrollEnabledChange,
-                                onStatusScrollRoundsChange = onStatusScrollRoundsChange,
-                                onStatusScrollSpeedChange = onStatusScrollSpeedChange,
-                                onNavigateToStatusScrollFilter = navigateToStatusScrollFilter,
-                                apps = apps,
-                                clones = clones,
-                                onRefreshClones = onRefreshClones,
-                                onBubbleSettingsChange = onBubbleSettingsChange,
-                            )
-                        AppRoute.SystemEnhance ->
-                            SystemEnhanceScreen(
-                                state = state,
-                                active = route == AppRoute.SystemEnhance,
-                                onBack = backToHomeTab,
-                                onExternalHandleEnabledChange = onExternalHandleEnabledChange,
-                                onNavigateToDragUnlock = navigateToDragUnlock,
-                                onPredictiveBackModeChange = onPredictiveBackModeChange,
-                                onPredictiveBackSwipeDistanceDpChange = onPredictiveBackSwipeDistanceDpChange,
-                                onPredictiveBackTiltChange = onPredictiveBackTiltChange,
-                                onPredictiveBackDesktopChange = onPredictiveBackDesktopChange,
-                                onNavigateToPanelHidden = navigateToPanelHidden,
-                                onPanelDataSourceChange = onPanelDataSourceChange,
-                                onDesktopSwipePanelChange = onDesktopSwipePanelChange,
-                                // 贴边浮标整组属于本页（不在「灵动小窗」页），回调与路由一并接续。
-                                onFloatKeepAliveChange = onFloatKeepAliveChange,
-                                onFloatHandleWhiteBarChange = onFloatHandleWhiteBarChange,
-                                onFloatHandleWhiteBarAlphaChange = onFloatHandleWhiteBarAlphaChange,
-                                onFloatHandleMaxCountChange = onFloatHandleMaxCountChange,
-                                onNavigateToAutoDock = navigateToAutoDock,
-                                onNetSpeedRefreshChange = onNetSpeedRefreshChange,
-                                onNotificationIconStyleChange = onNotificationIconStyleChange,
-                                onAodIconStyleChange = onAodIconStyleChange,
-                                onHideLockIconChange = onHideLockIconChange,
-                                onHideKeyguardStatusBarChange = onHideKeyguardStatusBarChange,
-                                onHiddenStatusIconsChange = onHiddenStatusIconsChange,
-                            )
-                        AppRoute.RadialEffect ->
-                            RadialEffectScreen(
-                                state = state,
-                                onBack = popBackStack,
-                                onRadialShimmerChange = onRadialShimmerChange,
-                                onNavigateToRadialShimmer = navigateToRadialShimmer,
-                            )
-                        AppRoute.RadialShimmer ->
-                            RadialShimmerScreen(
-                                state = state,
-                                onBack = popBackStack,
-                                onRadialShimmerEnabledChange = onRadialShimmerEnabledChange,
-                                onRadialShimmerChange = onRadialShimmerChange,
-                            )
-                        AppRoute.RadialSize ->
-                            RadialSizeScreen(
-                                state = state,
-                                onBack = popBackStack,
-                                onRadialIconSizeChange = onRadialIconSizeChange,
-                                onRadialRadiusPercentChange = onRadialRadiusPercentChange,
-                                onBackdropLevelChange = onBackdropLevelChange,
-                                onRadialExpandDurationChange = onRadialExpandDurationChange,
-                                onRadialRetractDurationChange = onRadialRetractDurationChange,
-                                onNavigateToRadialEffect = navigateToRadialEffect,
-                            )
-                        AppRoute.ZoomOptions ->
-                            ZoomOptionsScreen(
-                                state = state,
-                                onBack = backToHomeTab,
-                                onZoomInteractionEnabledChange = onZoomInteractionEnabledChange,
-                                onZoomAllowAnyAppChange = onZoomAllowAnyAppChange,
-                                onAutoCloseWindowChange = onAutoCloseWindowChange,
-                                onZoomMaxWindowCountChange = onZoomMaxWindowCountChange,
-                                onZoomLandscapeSideChange = onZoomLandscapeSideChange,
-                                onHideZoomInRecentsChange = onHideZoomInRecentsChange,
-                                onEdgeDragFullScreenChange = onEdgeDragFullScreenChange,
-                                onNavigateToZoomExcluded = navigateToZoomExcluded,
-                                onNavigateToZoomLaunchScenes = navigateToZoomLaunchScenes,
-                                onNavigateToGesture = navigateToGesture,
-                            )
-                        AppRoute.ZoomLaunchScenes ->
-                            ZoomLaunchScenesScreen(
-                                state = state,
-                                onBack = popBackStack,
-                                onZoomLaunchNoticeChange = onZoomLaunchNoticeChange,
-                                onZoomLaunchHeadsUpChange = onZoomLaunchHeadsUpChange,
-                                onZoomLaunchControlCenterChange = onZoomLaunchControlCenterChange,
-                                onZoomLaunchInterAppChange = onZoomLaunchInterAppChange,
-                                onZoomLaunchClipboardChange = onZoomLaunchClipboardChange,
-                                onNavigateToZoomSceneExcluded = navigateToZoomSceneExcluded,
-                            )
-                        AppRoute.ZoomSceneExcluded ->
-                            ZoomSceneExcludedScreen(
-                                state = state,
-                                apps = apps,
-                                appsLoading = appsLoading,
-                                onBack = popBackStack,
-                                onZoomSceneExcludedChange = onZoomSceneExcludedChange,
-                            )
-                        AppRoute.PanelHidden ->
-                            PanelHiddenScreen(
-                                state = state,
-                                apps = apps,
-                                onBack = popBackStack,
-                                onAddApps = navigateToPanelHiddenPicker,
-                                onPanelHiddenChange = onPanelHiddenChange,
-                            )
-                        AppRoute.PanelHiddenPicker ->
-                            PanelHiddenPickerScreen(
-                                state = state,
-                                apps = apps,
-                                appsLoading = appsLoading,
-                                onBack = popBackStack,
-                                onPanelHiddenChange = onPanelHiddenChange,
-                            )
-                        AppRoute.StatusScrollFilter ->
-                            StatusScrollFilterScreen(
-                                state = state,
-                                apps = apps,
-                                clones = clones,
-                                onRefreshClones = onRefreshClones,
-                                onBack = popBackStack,
-                                onAddApps = navigateToStatusScrollFilterPicker,
-                                onStatusScrollExcludedChange = onStatusScrollExcludedChange,
-                            )
-                        AppRoute.StatusScrollFilterPicker ->
-                            StatusScrollFilterPickerScreen(
-                                state = state,
-                                apps = apps,
-                                clones = clones,
-                                appsLoading = appsLoading,
-                                onRefreshClones = onRefreshClones,
-                                onBack = popBackStack,
-                                onStatusScrollExcludedChange = onStatusScrollExcludedChange,
-                            )
-                        AppRoute.AutoDock ->
-                            AutoDockScreen(
-                                state = state,
-                                apps = apps,
-                                onBack = popBackStack,
-                                onAddApps = navigateToAutoDockPicker,
-                                onAutoDockPackagesChange = onAutoDockPackagesChange,
-                            )
-                        AppRoute.AutoDockPicker ->
-                            AutoDockPickerScreen(
-                                state = state,
-                                apps = apps,
-                                appsLoading = appsLoading,
-                                onBack = popBackStack,
-                                onAutoDockPackagesChange = onAutoDockPackagesChange,
-                            )
-                        AppRoute.DragUnlock ->
-                            DragUnlockScreen(
-                                state = state,
-                                apps = apps,
-                                onBack = popBackStack,
-                                onAddApps = navigateToDragUnlockPicker,
-                                onDragUnlockPackagesChange = onDragUnlockPackagesChange,
-                            )
-                        AppRoute.DragUnlockPicker ->
-                            DragUnlockPickerScreen(
-                                state = state,
-                                apps = apps,
-                                appsLoading = appsLoading,
-                                onBack = popBackStack,
-                                onDragUnlockPackagesChange = onDragUnlockPackagesChange,
-                            )
-                        AppRoute.ZoomExcluded ->
-                            ZoomExcludedScreen(
-                                state = state,
-                                apps = apps,
-                                onBack = popBackStack,
-                                onAddApps = navigateToZoomExcludedPicker,
-                                onZoomExcludedChange = onZoomExcludedChange,
-                            )
-                        AppRoute.ZoomExcludedPicker ->
-                            ZoomExcludedPickerScreen(
-                                state = state,
-                                apps = apps,
-                                appsLoading = appsLoading,
-                                onBack = popBackStack,
-                                onZoomExcludedChange = onZoomExcludedChange,
-                            )
-                        AppRoute.Blacklist ->
-                            BlacklistScreen(
-                                state = state,
-                                apps = apps,
-                                onBack = popBackStack,
-                                onAddApps = navigateToBlacklistPicker,
-                                onBlacklistChange = onBlacklistChange,
-                            )
-                        AppRoute.BlacklistPicker ->
-                            BlacklistPickerScreen(
-                                state = state,
-                                apps = apps,
-                                appsLoading = appsLoading,
-                                onBack = popBackStack,
-                                onBlacklistChange = onBlacklistChange,
-                            )
-                        AppRoute.PinnedApps ->
-                            PinnedAppsScreen(
-                                state = state,
-                                apps = apps,
-                                sidebarCatalog = sidebarCatalog,
-                                clones = clones,
-                                onRefreshCatalog = onRefreshCatalog,
-                                onRefreshClones = onRefreshClones,
-                                onCancelCatalog = onCancelCatalog,
-                                onBack = popBackStack,
-                                onPinnedTargetsChange = onPinnedTargetsChange,
-                                onSecondaryGroupSideChange = onSecondaryGroupSideChange,
-                            )
-                    }
+                    FreeNavRouteContent(
+                        route = pageRoute,
+                        params = routeContent,
+                        entries = entries,
+                    )
                 }
             }
             }
-            // 底栏只在标签根页出现：二级页占满整屏，回到标签根页再放出来。
-            AnimatedVisibility(
+            FreeNavTabBarOverlay(
                 visible =
                     stack.size == 1 &&
                         !tabBarVisibility.hidden &&
                         !tabBarVisibility.immersive,
-                enter = fadeIn() + slideInVertically { it },
-                exit = fadeOut() + slideOutVertically { it },
+                selected = FreeTab.of(tabBarIndex),
+                onSelect = selectTab,
+                onScrubStart = onTabScrubStart,
+                onScrubTarget = onTabScrubTarget,
+                onScrubProgress = onTabScrubProgress,
+                onScrubEnd = onTabScrubEnd,
                 modifier = Modifier.align(Alignment.BottomCenter),
-            ) {
-                FreeTabBar(
-                    selected = FreeTab.of(tabBarIndex),
-                    onSelect = selectTab,
-                    onScrubStart = onTabScrubStart,
-                    onScrubTarget = onTabScrubTarget,
-                    onScrubProgress = onTabScrubProgress,
-                    onScrubEnd = onTabScrubEnd,
-                )
-            }
+            )
         }
     }
 }
