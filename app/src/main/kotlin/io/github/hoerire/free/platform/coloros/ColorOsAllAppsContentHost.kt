@@ -64,7 +64,7 @@ internal class ColorOsAllAppsContentHost(
     }
 
     /** 宿主主视图在冷启动的 :ui 进程里尚未建立时，按结构解析出的重建方法让宿主自己创建。 */
-    fun ensureHostPanel(): Boolean {
+    private fun ensureHostPanel(): Boolean {
         if (panelMain() != null) return userPanel() != null
         val builder = panel.viewDataHandler.panelMainBuilder
         if (builder == null) {
