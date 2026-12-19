@@ -10,7 +10,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import io.github.hoerire.free.config.StatusTickerIconMode
-import io.github.hoerire.free.hook.ShadePanelState
+import io.github.hoerire.free.runtime.ShadePanelState
 import io.github.hoerire.free.platform.coloros.ColorOsPlatform
 import io.github.hoerire.free.platform.coloros.ColorOsSupportPolicy
 import io.github.libxposed.api.XposedInterface
@@ -673,11 +673,11 @@ internal class StatusTickerController(
     }
 
     private fun notificationKeyOf(row: Any?): String? {
-        val entry = io.github.hoerire.free.hook.OemReflection.readField(row, "mEntry") ?: return null
-        val direct = io.github.hoerire.free.hook.OemReflection.callNoArg(entry, "getKey") as? String
+        val entry = io.github.hoerire.free.runtime.OemReflection.readField(row, "mEntry") ?: return null
+        val direct = io.github.hoerire.free.runtime.OemReflection.callNoArg(entry, "getKey") as? String
         if (direct != null) return direct
-        val sbn = io.github.hoerire.free.hook.OemReflection.readField(entry, "mSbn") ?: return null
-        return io.github.hoerire.free.hook.OemReflection.readField(sbn, "key") as? String
+        val sbn = io.github.hoerire.free.runtime.OemReflection.readField(entry, "mSbn") ?: return null
+        return io.github.hoerire.free.runtime.OemReflection.readField(sbn, "key") as? String
     }
 
     private companion object {

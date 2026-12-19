@@ -7,6 +7,9 @@ import io.github.libxposed.api.XposedModule
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import io.github.hoerire.free.config.KnownPackages
+import io.github.hoerire.free.runtime.ProcessConfiguration
+import io.github.hoerire.free.runtime.OemReflection
+import io.github.hoerire.free.runtime.OemClasses
 
 /**
  * 系统设置首页入口。

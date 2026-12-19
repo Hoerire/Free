@@ -6,7 +6,7 @@ import android.util.Log
 import android.view.MotionEvent
 import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.config.ModuleSettingsSnapshot
-import io.github.hoerire.free.hook.ModuleEnvironmentState
+import io.github.hoerire.free.runtime.ModuleEnvironmentState
 import io.github.hoerire.free.logic.DesktopSwipePanelPolicy
 import io.github.hoerire.free.logic.DesktopSwipePanelTracker
 import io.github.hoerire.free.logic.PredictiveBackDesktopTracker

@@ -10,7 +10,8 @@ import io.github.hoerire.free.config.KnownPackages
 import io.github.hoerire.free.config.ZoomScenario
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.platform.coloros.OplusZoomWindow
-import io.github.hoerire.free.hook.OemReflection
+import io.github.hoerire.free.runtime.OemReflection
+import io.github.hoerire.free.runtime.ProcessConfiguration
 
 /**
  * 通知点击小窗：ColorOS 在 SystemUI 侧用 setNotificationTypeStarterLog(Bundle, NotificationEntry)

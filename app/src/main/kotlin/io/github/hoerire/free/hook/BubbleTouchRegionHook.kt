@@ -9,6 +9,7 @@ import io.github.libxposed.api.XposedModule
 import io.github.hoerire.free.bubble.BubbleGeometry
 import io.github.hoerire.free.log.ModuleLog
 import java.util.concurrent.atomic.AtomicBoolean
+import io.github.hoerire.free.runtime.OemReflection
 
 /**
  * 气泡窗口的触摸区裁成可见圆形。

@@ -20,8 +20,8 @@ import android.os.UserManager
 import android.provider.Settings
 import android.util.Log
 import io.github.hoerire.free.config.ModuleSettingsSnapshot
-import io.github.hoerire.free.hook.ModuleEnvironmentState
-import io.github.hoerire.free.hook.ProcessConfiguration
+import io.github.hoerire.free.runtime.ModuleEnvironmentState
+import io.github.hoerire.free.runtime.ProcessConfiguration
 import io.github.hoerire.free.window.AllAppsActionHandoff
 import io.github.hoerire.free.config.ColorOsSystemSettings
 

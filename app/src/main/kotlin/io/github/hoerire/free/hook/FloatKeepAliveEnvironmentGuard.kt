@@ -8,6 +8,8 @@ import io.github.hoerire.free.log.ModuleLog
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import java.util.concurrent.ConcurrentHashMap
+import io.github.hoerire.free.runtime.OemReflection
+import io.github.hoerire.free.runtime.OemClasses
 
 /**
  * 贴边挂机的代答守卫：对正在接管的贴边浮标应用伪装成「仍在亮屏前台运行」。

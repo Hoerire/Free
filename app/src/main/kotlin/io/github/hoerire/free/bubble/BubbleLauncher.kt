@@ -12,7 +12,7 @@ import android.os.UserHandle
 import android.provider.Settings
 import io.github.hoerire.free.config.KnownPackages
 import io.github.hoerire.free.config.ModulePreferences
-import io.github.hoerire.free.hook.OemReflection
+import io.github.hoerire.free.runtime.OemReflection
 import io.github.hoerire.free.platform.coloros.OplusZoomWindow
 
 /**

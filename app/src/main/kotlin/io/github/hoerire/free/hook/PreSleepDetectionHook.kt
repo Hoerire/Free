@@ -8,6 +8,8 @@ import android.util.Log
 import io.github.hoerire.free.config.ModulePreferences
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
+import io.github.hoerire.free.runtime.ProcessConfiguration
+import io.github.hoerire.free.runtime.OemReflection
 
 /**
  * system_server 侧的「即将休眠」检测，供常亮建议使用。

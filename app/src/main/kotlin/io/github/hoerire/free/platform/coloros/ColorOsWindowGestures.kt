@@ -8,8 +8,8 @@ import android.os.Handler
 import android.os.UserHandle
 import android.view.MotionEvent
 import android.view.ViewConfiguration
-import io.github.hoerire.free.hook.OemReflection
-import io.github.hoerire.free.hook.ProcessConfiguration
+import io.github.hoerire.free.runtime.OemReflection
+import io.github.hoerire.free.runtime.ProcessConfiguration
 import io.github.hoerire.free.log.ModuleLog
 import java.util.concurrent.ConcurrentHashMap
 

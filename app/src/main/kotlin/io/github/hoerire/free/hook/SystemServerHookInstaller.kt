@@ -6,6 +6,10 @@ import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.hoerire.free.platform.coloros.ColorOsFreeformCoordinator
 import java.util.concurrent.atomic.AtomicBoolean
+import io.github.hoerire.free.runtime.ProcessConfiguration
+import io.github.hoerire.free.runtime.ModuleEnvironmentState
+import io.github.hoerire.free.runtime.OemReflection
+import io.github.hoerire.free.runtime.OemClasses
 
 internal class SystemServerHookInstaller(
     private val module: XposedModule,

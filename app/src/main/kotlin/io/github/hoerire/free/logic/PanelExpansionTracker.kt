@@ -1,4 +1,4 @@
-package io.github.hoerire.free.hook
+package io.github.hoerire.free.logic
 
 /**
  * 面板（通知中心 / 控制中心）展开状态的纯逻辑。

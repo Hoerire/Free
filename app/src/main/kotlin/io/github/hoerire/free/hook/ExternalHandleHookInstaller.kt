@@ -12,6 +12,9 @@ import io.github.libxposed.api.XposedModule
 import io.github.hoerire.free.log.ModuleLog
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
+import io.github.hoerire.free.runtime.ProcessConfiguration
+import io.github.hoerire.free.runtime.OemReflection
+import io.github.hoerire.free.runtime.OemClasses
 
 /**
  * 小窗的底部横条与顶部三点（设置项：灵动小窗 → 横条沉浸）。

@@ -6,9 +6,9 @@ import android.content.pm.ApplicationInfo
 import android.os.Bundle
 import io.github.hoerire.free.config.KnownPackages
 import io.github.hoerire.free.config.ModuleSettingsSnapshot
-import io.github.hoerire.free.hook.ModuleEnvironmentState
-import io.github.hoerire.free.hook.OemReflection
-import io.github.hoerire.free.hook.ProcessConfiguration
+import io.github.hoerire.free.runtime.ModuleEnvironmentState
+import io.github.hoerire.free.runtime.OemReflection
+import io.github.hoerire.free.runtime.ProcessConfiguration
 import io.github.hoerire.free.logic.ZoomLaunchHost
 import io.github.hoerire.free.logic.ZoomLaunchNoticeScene
 import io.github.hoerire.free.logic.ZoomLaunchRequest

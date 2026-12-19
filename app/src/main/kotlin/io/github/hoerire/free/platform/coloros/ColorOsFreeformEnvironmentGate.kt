@@ -1,9 +1,9 @@
 package io.github.hoerire.free.platform.coloros
 
 import io.github.hoerire.free.config.ModuleSettingsSnapshot
-import io.github.hoerire.free.hook.ModuleEnvironmentState
-import io.github.hoerire.free.hook.OemReflection
-import io.github.hoerire.free.hook.OemClasses
+import io.github.hoerire.free.runtime.ModuleEnvironmentState
+import io.github.hoerire.free.runtime.OemReflection
+import io.github.hoerire.free.runtime.OemClasses
 import io.github.hoerire.free.config.KnownPackages
 /**
  * 手势环境门禁：判断此刻是否允许呼出菜单与打开「更多」面板，并给出被拦下的具体原因。

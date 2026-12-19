@@ -7,7 +7,7 @@ import android.view.Gravity
 import android.view.WindowManager
 import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.config.ModuleSettingsSnapshot
-import io.github.hoerire.free.hook.OemReflection
+import io.github.hoerire.free.runtime.OemReflection
 /**
  * 菜单浮层的窗口参数：主窗口与内建「更多」面板窗口的 LayoutParams，以及背景模糊的反射入口。
  *

@@ -4,6 +4,8 @@ import io.github.hoerire.free.log.ModuleLog
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import java.util.concurrent.ConcurrentHashMap
+import io.github.hoerire.free.runtime.OemReflection
+import io.github.hoerire.free.runtime.OemClasses
 
 /**
  * 贴边挂机的贴边浮标列表同步：观察宿主贴边浮标列表的变化，转给可见性放行窗与省电豁免。

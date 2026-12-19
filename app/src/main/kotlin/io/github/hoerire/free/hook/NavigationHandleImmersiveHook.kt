@@ -11,6 +11,8 @@ import io.github.libxposed.api.XposedModule
 import io.github.hoerire.free.log.ModuleLog
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
+import io.github.hoerire.free.runtime.ProcessConfiguration
+import io.github.hoerire.free.runtime.OemReflection
 
 /**
  * 全面屏手势指示条的「沉浸式隐藏」（设置项：灵动小窗 → 横条沉浸）。

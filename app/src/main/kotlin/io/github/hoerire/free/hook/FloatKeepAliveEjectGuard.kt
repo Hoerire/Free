@@ -7,6 +7,8 @@ import io.github.hoerire.free.platform.coloros.ColorOsPlatform
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import java.util.concurrent.ConcurrentHashMap
+import io.github.hoerire.free.runtime.OemReflection
+import io.github.hoerire.free.runtime.OemClasses
 
 /**
  * 贴边挂机的移出守卫：保活期间不把贴边浮标里的任务移出贴边浮标。

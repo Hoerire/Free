@@ -12,6 +12,9 @@ import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.log.VerboseLog
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
+import io.github.hoerire.free.runtime.ProcessConfiguration
+import io.github.hoerire.free.runtime.ModuleEnvironmentState
+import io.github.hoerire.free.runtime.OemReflection
 
 /** 关闭后暂缓改写触摸区：这段空档留给宿主重排剩余贴边浮标。 */
 private const val REGION_SETTLE_MS = 900L

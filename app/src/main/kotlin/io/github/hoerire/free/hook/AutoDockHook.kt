@@ -9,6 +9,8 @@ import io.github.hoerire.free.platform.coloros.ColorOsAutoDock
 import io.github.hoerire.free.platform.coloros.ColorOsPlatform
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
+import io.github.hoerire.free.runtime.ProcessConfiguration
+import io.github.hoerire.free.runtime.OemReflection
 
 /**
  * 「自动贴边」：名单里的应用**全屏**时只要**回到后台**，就自动收成贴边浮标继续运行。

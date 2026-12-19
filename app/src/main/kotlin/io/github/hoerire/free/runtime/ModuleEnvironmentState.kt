@@ -1,4 +1,4 @@
-package io.github.hoerire.free.hook
+package io.github.hoerire.free.runtime
 
 import android.app.KeyguardManager
 import android.content.BroadcastReceiver
@@ -17,6 +17,8 @@ import io.github.hoerire.free.log.LogMirror
 import java.util.concurrent.CopyOnWriteArraySet
 import io.github.hoerire.free.config.KnownPackages
 import io.github.hoerire.free.config.ColorOsSystemSettings
+import io.github.hoerire.free.runtime.ProcessConfiguration
+import io.github.hoerire.free.runtime.ModuleEnvironmentState
 
 /**
  * 进程内共享的运行环境。

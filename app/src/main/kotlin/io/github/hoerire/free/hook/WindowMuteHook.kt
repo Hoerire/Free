@@ -4,6 +4,8 @@ import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.platform.coloros.WindowMuteEvents
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
+import io.github.hoerire.free.runtime.OemReflection
+import io.github.hoerire.free.runtime.OemClasses
 
 /**
  * 任务被移除时向长按静音投递「窗口已消失」事件。

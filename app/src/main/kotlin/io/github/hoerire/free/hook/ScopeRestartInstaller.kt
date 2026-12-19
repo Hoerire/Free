@@ -7,6 +7,7 @@ import io.github.hoerire.free.log.ModuleLog
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import java.util.concurrent.atomic.AtomicBoolean
+import io.github.hoerire.free.runtime.ProcessConfiguration
 
 /**
  * 在任意作用域进程里安装 [ScopeRestartHook]。

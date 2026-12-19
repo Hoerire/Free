@@ -7,6 +7,7 @@ import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
+import io.github.hoerire.free.runtime.ShadePanelState
 
 /**
  * 隐藏图标的下拉比例与面板状态：回答「通知中心 / 控制中心是否已下拉」。

@@ -8,6 +8,8 @@ import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import java.util.Collections
 import java.util.WeakHashMap
+import io.github.hoerire.free.runtime.ProcessConfiguration
+import io.github.hoerire.free.runtime.OemReflection
 
 /**
  * 锁屏页隐藏整条状态栏。

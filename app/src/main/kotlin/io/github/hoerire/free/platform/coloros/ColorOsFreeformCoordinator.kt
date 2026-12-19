@@ -22,14 +22,14 @@ import io.github.hoerire.free.gesture.CornerSide
 import io.github.hoerire.free.gesture.CornerTriggerRegion
 import io.github.hoerire.free.gesture.GestureAction
 import io.github.hoerire.free.gesture.GesturePhase
-import io.github.hoerire.free.hook.ModuleEnvironmentState
-import io.github.hoerire.free.hook.ProcessConfiguration
+import io.github.hoerire.free.runtime.ModuleEnvironmentState
+import io.github.hoerire.free.runtime.ProcessConfiguration
 import io.github.hoerire.free.window.CornerRadialOverlayView
 import io.github.hoerire.free.window.CornerTouchRegionView
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
-import io.github.hoerire.free.hook.OemReflection
+import io.github.hoerire.free.runtime.OemReflection
 import io.github.hoerire.free.platform.coloros.ColorOsFreeformPointerChannel.QueuedPointerEvent
 /**
  * system_server 侧的底角手势协调器，本进程内唯一长期所有者：

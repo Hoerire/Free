@@ -8,7 +8,7 @@ import android.view.Display
 import android.view.MotionEvent
 import io.github.hoerire.free.gesture.PointerStreamGate
 import java.lang.reflect.Proxy
-import io.github.hoerire.free.hook.OemReflection
+import io.github.hoerire.free.runtime.OemReflection
 /**
  * 输入通道：system_server 输入监视器与 WMS 指针监听的注册、注销，以及角区指针流的排队。
  *

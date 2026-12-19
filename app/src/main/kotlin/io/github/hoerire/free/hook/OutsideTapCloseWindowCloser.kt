@@ -8,6 +8,7 @@ import android.view.View
 import io.github.hoerire.free.config.OutsideTapCloseMode
 import io.github.hoerire.free.logic.OutsideTapCloseModePolicy
 import io.github.hoerire.free.log.ModuleLog
+import io.github.hoerire.free.runtime.OemClasses
 
 /** 同一次点击里重复触发关闭的抑制窗口。 */
 internal const val OUTSIDE_TAP_CLOSE_REPEAT_WINDOW_MS = 400L

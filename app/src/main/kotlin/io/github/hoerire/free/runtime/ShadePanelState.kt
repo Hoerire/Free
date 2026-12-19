@@ -1,17 +1,19 @@
-package io.github.hoerire.free.hook
+package io.github.hoerire.free.runtime
 
+import io.github.hoerire.free.logic.PanelExpansionTracker
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * 下拉面板（通知中心 / 控制中心）的展开状态广播。
+ * 下拉面板（通知中心 / 控制中心）展开状态的进程内发布点。
  *
- * 由 [StatusIconHider] 在已有三条通道上更新，状态栏滚动条订阅：
- * 1. ColorOS 的 Oplus fraction 回调（逐帧，负责「下拉即暂停」）；
- * 2. 面板触摸兜底（手指越过阈值即暂停）；
- * 3. PanelExpansionInteractor 的周期采样（负责「彻底收起后才允许恢复」）。
+ * 隐藏图标与滚动通知分属不同包，两者都运行在系统界面进程内，经本对象传递面板是否展开：
+ * 隐藏图标侧的面板比例钩子写入，滚动通知据此决定暂停或恢复滚动。写入来源有三条通道：
+ * 1. ColorOS 的下拉比例回调：逐帧上报，手指开始下拉即通知暂停；
+ * 2. 面板触摸兜底：手指越过位移阈值即通知暂停；
+ * 3. 面板交互对象的周期采样：确认彻底收起后才允许恢复。
  *
- * 回调在主线程同步触发；订阅方只记录状态，不得在此修改视图树，
- * 面板动画可能正处于 layout/draw 过程中。
+ * 回调在主线程同步触发；订阅方只记录状态，不在此修改视图树，
+ * 面板动画可能正处于 layout / draw 过程中。
  */
 internal object ShadePanelState {
     private val tracker = PanelExpansionTracker()

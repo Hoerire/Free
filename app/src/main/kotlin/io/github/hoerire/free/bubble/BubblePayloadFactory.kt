@@ -10,7 +10,7 @@ import android.os.Process
 import android.os.UserHandle
 import android.service.notification.StatusBarNotification
 import android.text.TextUtils
-import io.github.hoerire.free.hook.OemReflection
+import io.github.hoerire.free.runtime.OemReflection
 
 /**
  * 通知 → 气泡内容的唯一转换点。

@@ -4,6 +4,9 @@ import android.graphics.Point
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.hoerire.free.log.ModuleLog
+import io.github.hoerire.free.runtime.ProcessConfiguration
+import io.github.hoerire.free.runtime.OemReflection
+import io.github.hoerire.free.runtime.OemClasses
 
 /**
  * 「左右拖动」：向外拖动小窗左右边时转为全屏。

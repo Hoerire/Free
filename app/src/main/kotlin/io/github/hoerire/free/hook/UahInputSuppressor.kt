@@ -6,6 +6,8 @@ import android.view.MotionEvent
 import io.github.hoerire.free.log.ModuleLog
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
+import io.github.hoerire.free.runtime.ProcessConfiguration
+import io.github.hoerire.free.runtime.ModuleEnvironmentState
 
 /**
  * 在 system_server 的 UAH 输入通道上拦截底角触摸。

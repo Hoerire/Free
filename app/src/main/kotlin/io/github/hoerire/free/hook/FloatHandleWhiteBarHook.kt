@@ -21,6 +21,8 @@ import java.util.WeakHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
+import io.github.hoerire.free.runtime.ProcessConfiguration
+import io.github.hoerire.free.runtime.OemReflection
 
 /**
  * 「贴边白条」：把贴边浮标收起来时的图标外观换成一条白色胶囊竖条。

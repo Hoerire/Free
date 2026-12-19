@@ -13,6 +13,9 @@ import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
+import io.github.hoerire.free.runtime.ProcessConfiguration
+import io.github.hoerire.free.runtime.ModuleEnvironmentState
+import io.github.hoerire.free.runtime.OemClasses
 
 /**
  * 把普通小窗上滑的「关闭」改成原生「变迷你」。

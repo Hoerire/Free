@@ -6,6 +6,8 @@ import io.github.hoerire.free.log.ModuleLog
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import java.util.concurrent.ConcurrentHashMap
+import io.github.hoerire.free.runtime.OemReflection
+import io.github.hoerire.free.runtime.OemClasses
 
 /**
  * 贴边挂机的重排守卫：宿主做整屏可见性重排（横竖屏切换、解锁过渡）时，贴边浮标里的窗口不能重新出现。

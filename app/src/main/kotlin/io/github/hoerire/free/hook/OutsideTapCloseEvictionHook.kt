@@ -7,6 +7,7 @@ import io.github.hoerire.free.platform.coloros.ColorOsFlexibleWindowState
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Method
+import io.github.hoerire.free.runtime.ProcessConfiguration
 
 /** 宿主「该谁退出」裁决可能出现的两个 determineFlexibleTaskToExit 参数个数。 */
 private val DETERMINE_EXIT_ARITIES = intArrayOf(5, 4)

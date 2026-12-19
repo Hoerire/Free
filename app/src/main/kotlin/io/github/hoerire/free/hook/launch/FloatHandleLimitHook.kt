@@ -1,8 +1,8 @@
 package io.github.hoerire.free.hook.launch
 
-import io.github.hoerire.free.hook.ModuleEnvironmentState
-import io.github.hoerire.free.hook.OemClasses
-import io.github.hoerire.free.hook.ProcessConfiguration
+import io.github.hoerire.free.runtime.ModuleEnvironmentState
+import io.github.hoerire.free.runtime.OemClasses
+import io.github.hoerire.free.runtime.ProcessConfiguration
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.platform.coloros.ColorOsPlatform
 import io.github.libxposed.api.XposedInterface

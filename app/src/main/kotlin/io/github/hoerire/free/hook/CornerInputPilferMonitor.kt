@@ -17,6 +17,8 @@ import io.github.hoerire.free.config.ModuleSettingsSnapshot
 import io.github.hoerire.free.gesture.CornerGestureEngine
 import io.github.hoerire.free.gesture.CornerSide
 import io.github.hoerire.free.gesture.CornerTriggerRegion
+import io.github.hoerire.free.runtime.ProcessConfiguration
+import io.github.hoerire.free.runtime.ModuleEnvironmentState
 
 /**
  * 角区“抢流”监听者：用 InputMonitor 替代 SystemUI SPY 窗口方案。

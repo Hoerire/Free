@@ -15,7 +15,7 @@ import android.view.View
 import io.github.hoerire.free.config.CallNotificationGuard
 import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.config.ModuleSettingsSnapshot
-import io.github.hoerire.free.hook.ProcessConfiguration
+import io.github.hoerire.free.runtime.ProcessConfiguration
 import io.github.libxposed.api.XposedModule
 import java.util.concurrent.atomic.AtomicBoolean
 import io.github.hoerire.free.log.ModuleLog

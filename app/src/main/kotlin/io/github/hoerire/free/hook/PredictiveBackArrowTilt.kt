@@ -7,6 +7,7 @@ import android.graphics.RectF
 import android.view.View
 import io.github.hoerire.free.log.ModuleLog
 import kotlin.math.min
+import io.github.hoerire.free.runtime.OemReflection
 
 /**
  * 返回手势箭头的方向提示：侧滑拉出后手指向上/向下移动，箭头绕自身旋转至 ±45°。

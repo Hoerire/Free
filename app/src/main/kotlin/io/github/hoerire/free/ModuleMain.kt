@@ -6,7 +6,7 @@ import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
 import io.github.hoerire.free.hook.LauncherHookInstaller
 import io.github.hoerire.free.hook.MediaProviderFileWatcherInstaller
-import io.github.hoerire.free.hook.ProcessConfiguration
+import io.github.hoerire.free.runtime.ProcessConfiguration
 import io.github.hoerire.free.hook.ScopeRestartInstaller
 import io.github.hoerire.free.hook.SettingsHookInstaller
 import io.github.hoerire.free.hook.SidebarHookInstaller

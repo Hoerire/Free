@@ -20,7 +20,7 @@ import android.graphics.drawable.Drawable
 import android.text.TextPaint
 import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.config.StatusTickerIconMode
-import io.github.hoerire.free.hook.ShadePanelState
+import io.github.hoerire.free.runtime.ShadePanelState
 import io.github.hoerire.free.log.ModuleLog
 import android.util.TypedValue
 import android.view.Choreographer

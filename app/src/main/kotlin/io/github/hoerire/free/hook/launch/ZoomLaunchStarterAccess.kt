@@ -5,7 +5,7 @@ import android.content.pm.ResolveInfo
 import android.os.Bundle
 import io.github.hoerire.free.config.CallNotificationGuard
 import io.github.hoerire.free.config.ModulePreferences
-import io.github.hoerire.free.hook.OemReflection
+import io.github.hoerire.free.runtime.OemReflection
 import io.github.hoerire.free.logic.ZoomLaunchRequest
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.log.VerboseLog

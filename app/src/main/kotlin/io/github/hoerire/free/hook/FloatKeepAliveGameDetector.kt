@@ -6,6 +6,7 @@ import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Method
 import java.util.concurrent.ConcurrentHashMap
+import io.github.hoerire.free.runtime.OemReflection
 
 /**
  * 游戏应用识别：判断包名是不是游戏，供可见性守卫与移出守卫区分游戏与其它应用。

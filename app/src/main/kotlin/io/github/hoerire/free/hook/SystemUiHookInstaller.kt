@@ -10,6 +10,7 @@ import io.github.libxposed.api.XposedModule
 import io.github.hoerire.free.platform.coloros.ColorOsSystemUiApplicationTarget
 import io.github.hoerire.free.platform.coloros.RomFlavor
 import java.util.concurrent.atomic.AtomicBoolean
+import io.github.hoerire.free.runtime.ProcessConfiguration
 
 @SuppressLint("PrivateApi")
 internal class SystemUiHookInstaller(

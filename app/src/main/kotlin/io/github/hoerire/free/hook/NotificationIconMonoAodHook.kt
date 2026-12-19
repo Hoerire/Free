@@ -13,6 +13,7 @@ import io.github.hoerire.free.log.ModuleLog
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import java.util.Collections
+import io.github.hoerire.free.runtime.OemReflection
 
 /**
  * 息屏显示（AOD）通知图标行的接管：定位图标行并挂钩它的两条取图路径。

@@ -8,6 +8,8 @@ import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Method
 import java.util.concurrent.ConcurrentHashMap
+import io.github.hoerire.free.runtime.OemReflection
+import io.github.hoerire.free.runtime.OemClasses
 
 /**
  * 贴边挂机的可见性守卫：贴边浮标任务不做可见性收尾，保持「可见但未置顶」，进程留在 perceptible 档。

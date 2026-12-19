@@ -12,6 +12,7 @@ import io.github.hoerire.free.logic.MonoIconLogic
 import io.github.hoerire.free.logic.MonoIconViewRules
 import io.github.hoerire.free.logic.NotificationIconScope
 import io.github.hoerire.free.log.ModuleLog
+import io.github.hoerire.free.runtime.OemReflection
 
 /**
  * 通知图标视图（ImageView）的替换：为命中作用域的视图渲染单色位图并换上，开关切换时

@@ -1,4 +1,6 @@
-package io.github.hoerire.free.hook
+package io.github.hoerire.free.runtime
+
+import io.github.hoerire.free.runtime.OemClasses
 
 /**
  * 厂商（ColorOS/OPlus）系统类的全限定名。

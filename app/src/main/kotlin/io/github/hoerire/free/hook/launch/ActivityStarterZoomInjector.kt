@@ -5,8 +5,8 @@ import android.os.SystemClock
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.hoerire.free.config.KnownPackages
-import io.github.hoerire.free.hook.ModuleEnvironmentState
-import io.github.hoerire.free.hook.ProcessConfiguration
+import io.github.hoerire.free.runtime.ModuleEnvironmentState
+import io.github.hoerire.free.runtime.ProcessConfiguration
 import io.github.hoerire.free.hook.ZoomLaunchMoment
 import io.github.hoerire.free.logic.ZoomLaunchInjectMemory
 import io.github.hoerire.free.logic.ZoomLaunchInjectPolicy

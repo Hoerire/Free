@@ -1,10 +1,11 @@
-package io.github.hoerire.free.hook
+package io.github.hoerire.free.runtime
 
 import android.content.SharedPreferences
 import io.github.hoerire.free.config.ModuleSettingsSnapshot
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.log.VerboseLog
 import java.util.concurrent.CopyOnWriteArrayList
+import io.github.hoerire.free.runtime.ProcessConfiguration
 
 /**
  * Hook 进程内持有的只读配置快照。

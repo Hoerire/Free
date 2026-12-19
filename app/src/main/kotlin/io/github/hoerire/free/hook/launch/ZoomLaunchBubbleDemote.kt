@@ -4,8 +4,8 @@ import android.content.Context
 import android.os.SystemClock
 import android.provider.Settings
 import io.github.hoerire.free.config.ModulePreferences
-import io.github.hoerire.free.hook.OemReflection
-import io.github.hoerire.free.hook.ProcessConfiguration
+import io.github.hoerire.free.runtime.OemReflection
+import io.github.hoerire.free.runtime.ProcessConfiguration
 import io.github.hoerire.free.logic.ZoomLaunchRules
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.platform.coloros.ColorOsFreeformRuntime

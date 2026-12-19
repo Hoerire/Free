@@ -1,4 +1,4 @@
-package io.github.hoerire.free.hook
+package io.github.hoerire.free.logic
 
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

@@ -11,6 +11,7 @@ import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.util.WeakHashMap
+import io.github.hoerire.free.runtime.ProcessConfiguration
 
 /**
  * 网速刷新（系统相关）。

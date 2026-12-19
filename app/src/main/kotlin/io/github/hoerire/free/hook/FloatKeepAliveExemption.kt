@@ -6,6 +6,7 @@ import java.lang.reflect.Method
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import io.github.hoerire.free.runtime.OemReflection
 
 /**
  * 贴边挂机的省电豁免：贴边浮标出现时给该应用加系统省电白名单（等于「允许完全后台运行」），

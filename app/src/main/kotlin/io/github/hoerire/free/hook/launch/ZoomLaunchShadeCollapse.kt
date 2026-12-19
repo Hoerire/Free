@@ -2,7 +2,7 @@ package io.github.hoerire.free.hook.launch
 
 import android.content.Context
 import android.os.Handler
-import io.github.hoerire.free.hook.OemReflection
+import io.github.hoerire.free.runtime.OemReflection
 import io.github.hoerire.free.log.ModuleLog
 
 /**

@@ -11,6 +11,9 @@ import io.github.libxposed.api.XposedModule
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import io.github.hoerire.free.runtime.ProcessConfiguration
+import io.github.hoerire.free.runtime.OemReflection
+import io.github.hoerire.free.runtime.ShadePanelState
 
 /**
  * 隐藏图标：状态栏收起时隐藏选中的图标，通知中心、控制中心、锁屏时恢复。

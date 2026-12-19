@@ -1,6 +1,6 @@
 package io.github.hoerire.free.platform.coloros
 
-import io.github.hoerire.free.hook.OemReflection
+import io.github.hoerire.free.runtime.OemReflection
 
 /**
  * 浮动窗口的系统形态状态（普通小窗 / 迷你窗 / 贴边悬挂）。

@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.os.Process
 import io.github.hoerire.free.config.KnownPackages
-import io.github.hoerire.free.hook.OemReflection
+import io.github.hoerire.free.runtime.OemReflection
 import io.github.hoerire.free.log.ModuleLog
 import java.io.File
 import java.util.zip.ZipFile

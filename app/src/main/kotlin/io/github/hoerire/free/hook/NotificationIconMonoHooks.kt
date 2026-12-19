@@ -10,6 +10,7 @@ import io.github.hoerire.free.log.ModuleLog
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Method
+import io.github.hoerire.free.runtime.OemReflection
 
 /**
  * 通知图标单色化在 SystemUI 里的挂钩：只注册钩子、转发参数，不做判断。

@@ -6,7 +6,7 @@ import io.github.hoerire.free.logic.FreeformFormTarget
 import android.os.Handler
 import android.util.Log
 import io.github.hoerire.free.config.ModuleSettingsSnapshot
-import io.github.hoerire.free.hook.OemReflection
+import io.github.hoerire.free.runtime.OemReflection
 import io.github.hoerire.free.config.KnownPackages
 /**
  * 返回手势触发的形态切换：在「全屏」与「小窗」之间切换焦点应用。

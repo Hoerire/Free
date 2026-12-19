@@ -11,6 +11,8 @@ import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Constructor
 import java.lang.reflect.Method
+import io.github.hoerire.free.runtime.ProcessConfiguration
+import io.github.hoerire.free.runtime.OemClasses
 
 /** 拦截初期的配置重读配额，用完后只认内存快照。 */
 private const val CONFIG_RELOAD_BUDGET = 3

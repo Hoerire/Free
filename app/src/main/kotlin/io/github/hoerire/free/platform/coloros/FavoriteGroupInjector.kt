@@ -9,7 +9,7 @@ import io.github.hoerire.free.apps.PanelSymbol
 import io.github.hoerire.free.apps.SidebarAutoMap
 import io.github.hoerire.free.apps.panelClassName
 import io.github.hoerire.free.config.ModulePreferences
-import io.github.hoerire.free.hook.OemReflection
+import io.github.hoerire.free.runtime.OemReflection
 import io.github.hoerire.free.logic.FavoriteItemSpec
 import io.github.hoerire.free.logic.PanelFavoriteEntryPolicy
 import java.io.File
@@ -1613,7 +1613,7 @@ internal object FavoriteGroupInjector {
      * 绑定设置来源。
      *
      * 侧边栏进程里由 [io.github.hoerire.free.hook.SidebarHookInstaller] 传进来；
-     * 读的是同一个 [io.github.hoerire.free.hook.ProcessConfiguration] 快照，
+     * 读的是同一个 [io.github.hoerire.free.runtime.ProcessConfiguration] 快照，
      * 因此改设置后不需要重开面板（广播会让快照重读）。
      */
     fun bindSettings(provider: () -> io.github.hoerire.free.config.ModuleSettingsSnapshot) {

@@ -9,6 +9,7 @@ import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.logic.MonoIconLogic
 import io.github.hoerire.free.platform.coloros.ColorOsPlatform
 import io.github.libxposed.api.XposedModule
+import io.github.hoerire.free.runtime.ProcessConfiguration
 
 /**
  * 通知图标（"系统相关 → 状态图标 → 单色图标"）在 SystemUI 侧的安装入口。

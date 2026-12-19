@@ -10,6 +10,8 @@ import java.lang.reflect.Field
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.util.concurrent.ConcurrentHashMap
+import io.github.hoerire.free.runtime.OemReflection
+import io.github.hoerire.free.runtime.OemClasses
 
 /** TouchListener 是内部类，只能按二进制名加载。 */
 internal const val OUTSIDE_TAP_TOUCH_LISTENER_CLASS =

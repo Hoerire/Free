@@ -19,6 +19,7 @@ import io.github.hoerire.free.log.ModuleLog
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import io.github.hoerire.free.runtime.ProcessConfiguration
 
 /**
  * 媒体存储进程里的私有目录文件保存监听。

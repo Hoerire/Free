@@ -4,7 +4,7 @@ import io.github.hoerire.free.logic.FreeformDemotionPolicy
 import io.github.hoerire.free.logic.FreeformOrdinaryWindow
 import android.util.Log
 import io.github.hoerire.free.config.ModuleSettingsSnapshot
-import io.github.hoerire.free.hook.OemReflection
+import io.github.hoerire.free.runtime.OemReflection
 /**
  * 小窗系统入口的执行：就地切普通小窗、切回全屏、切迷你窗、前置已有窗口。
  *

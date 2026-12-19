@@ -4,8 +4,8 @@ import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import io.github.hoerire.free.hook.OemClasses
-import io.github.hoerire.free.hook.OemReflection
+import io.github.hoerire.free.runtime.OemClasses
+import io.github.hoerire.free.runtime.OemReflection
 
 /**
  * 「自动贴边」的系统侧执行器。

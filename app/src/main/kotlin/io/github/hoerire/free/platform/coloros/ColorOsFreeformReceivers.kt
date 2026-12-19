@@ -10,7 +10,7 @@ import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.config.SettingsBridge
 import io.github.hoerire.free.config.ModuleSettingsSnapshot
 import io.github.hoerire.free.config.PinnedTargetCodec
-import io.github.hoerire.free.hook.ProcessConfiguration
+import io.github.hoerire.free.runtime.ProcessConfiguration
 /**
  * system_server 侧的广播接收器：校验发起方、解析载荷，再把动作转交协调器。
  *

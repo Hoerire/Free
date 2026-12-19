@@ -14,6 +14,7 @@ import io.github.hoerire.free.logic.PredictiveBackSwipeTracker
 import io.github.hoerire.free.platform.coloros.ColorOsPlatform
 import java.lang.reflect.Method
 import io.github.hoerire.free.config.KnownPackages
+import io.github.hoerire.free.runtime.ProcessConfiguration
 
 /**
  * 返回手势·侧滑：边缘内滑开始返回手势后，手指**上滑或下拉**超过设定距离执行对应动作。

@@ -11,6 +11,7 @@ import io.github.hoerire.free.config.SettingsBridge
 import io.github.hoerire.free.log.ModuleLog
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import io.github.hoerire.free.runtime.ProcessConfiguration
 
 /**
  * 设置快照的跨进程推送接收器：每个作用域进程只装一份。

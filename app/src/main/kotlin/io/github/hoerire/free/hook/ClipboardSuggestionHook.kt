@@ -12,6 +12,7 @@ import io.github.hoerire.free.config.ModulePreferences
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.hoerire.free.config.KnownPackages
+import io.github.hoerire.free.runtime.OemReflection
 
 /**
  * system_server 侧的剪贴板分类。

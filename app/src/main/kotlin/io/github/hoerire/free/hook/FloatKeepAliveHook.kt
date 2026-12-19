@@ -3,6 +3,8 @@ package io.github.hoerire.free.hook
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.platform.coloros.ColorOsPlatform
 import io.github.libxposed.api.XposedModule
+import io.github.hoerire.free.runtime.ProcessConfiguration
+import io.github.hoerire.free.runtime.OemClasses
 
 /**
  * 「贴边挂机」：小窗收成贴边浮标后，不把它的任务停掉。

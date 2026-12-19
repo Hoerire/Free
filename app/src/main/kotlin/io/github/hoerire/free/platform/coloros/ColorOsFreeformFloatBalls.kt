@@ -1,7 +1,7 @@
 package io.github.hoerire.free.platform.coloros
 
-import io.github.hoerire.free.hook.OemReflection
-import io.github.hoerire.free.hook.OemClasses
+import io.github.hoerire.free.runtime.OemReflection
+import io.github.hoerire.free.runtime.OemClasses
 /**
  * 贴边浮标访问：查询某包是否已收成贴边浮标，并经宿主入口把浮标展开成小窗。
  *

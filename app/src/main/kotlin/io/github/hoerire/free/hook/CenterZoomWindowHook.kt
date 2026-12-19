@@ -7,6 +7,8 @@ import io.github.libxposed.api.XposedModule
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.log.VerboseLog
 import java.util.concurrent.atomic.AtomicInteger
+import io.github.hoerire.free.runtime.ProcessConfiguration
+import io.github.hoerire.free.runtime.OemReflection
 
 /**
  * 最近一次走系统 zoom 入口（startZoomWindow）的启动时刻。

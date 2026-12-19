@@ -3,8 +3,8 @@ package io.github.hoerire.free.hook.launch
 import io.github.hoerire.free.log.ModuleLog
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
-import io.github.hoerire.free.hook.ProcessConfiguration
-import io.github.hoerire.free.hook.OemClasses
+import io.github.hoerire.free.runtime.ProcessConfiguration
+import io.github.hoerire.free.runtime.OemClasses
 import io.github.hoerire.free.platform.coloros.BubbleDemotionGuard
 
 /**
@@ -35,7 +35,7 @@ import io.github.hoerire.free.platform.coloros.BubbleDemotionGuard
 internal class FlexibleWindowLimitHook(
     private val module: XposedModule,
     private val configuration: ProcessConfiguration,
-    private val environment: io.github.hoerire.free.hook.ModuleEnvironmentState? = null,
+    private val environment: io.github.hoerire.free.runtime.ModuleEnvironmentState? = null,
 ) {
     fun install(classLoader: ClassLoader) {
         var total = 0
@@ -408,7 +408,7 @@ internal class FlexibleWindowLimitHook(
         runCatching {
             val controller = controllerRef ?: return 0
             val method =
-                io.github.hoerire.free.hook.OemReflection.requireMethod(
+                io.github.hoerire.free.runtime.OemReflection.requireMethod(
                     controller.javaClass,
                     "getAllFlexibleTask",
                     1,

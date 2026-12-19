@@ -14,6 +14,7 @@ import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.platform.coloros.LauncherRestartSupport
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
+import io.github.hoerire.free.runtime.ProcessConfiguration
 
 /**
  * SystemUI 辅助进程的兜底重启桥。
