@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import io.github.hoerire.free.log.ModuleLog
+import io.github.hoerire.free.logic.NetSpeedRules
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Field
@@ -296,7 +297,7 @@ internal class NetSpeedRefreshHook(
                     val colon = line.indexOf(':')
                     if (colon < 0) continue
                     val name = line.substring(0, colon).trim()
-                    if (!isPhysicalIface(name)) continue
+                    if (!NetSpeedRules.isPhysicalIface(name)) continue
                     val fields = line.substring(colon + 1).trim().split(WHITESPACE)
                     if (fields.size < 9) continue
                     rx += fields[0].toLongOrNull() ?: 0L
@@ -306,14 +307,6 @@ internal class NetSpeedRefreshHook(
         }
         return longArrayOf(rx, tx)
     }
-
-    /**
-     * 物理出口接口：WiFi / 蜂窝 / 有线。隧道、回环、虚拟网桥都不算。
-     * 蜂窝出口有两族前缀：rmnet_data（高通）与 ccmni（MTK/天玑），缺后者则天玑机型蜂窝流量不计。
-     */
-    private fun isPhysicalIface(name: String): Boolean =
-        name.startsWith("wlan") || name.startsWith("rmnet_data") || name.startsWith("eth") ||
-            name.startsWith("ccmni")
 
     // ==================== 重绘 ====================
 

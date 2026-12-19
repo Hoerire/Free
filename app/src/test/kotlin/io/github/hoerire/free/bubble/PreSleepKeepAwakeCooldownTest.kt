@@ -76,4 +76,19 @@ class PreSleepKeepAwakeCooldownTest {
         last = PreSleepKeepAwakeController.cooldownAtEpisodeStart(last, pending)
         assertEquals(7_000_000L, last)
     }
+
+    @Test
+    fun screenOffResetAllowsSuggestionImmediatelyOnNextEpisode() {
+        // SCREEN_OFF 处理器复位 consumedThisProcess / lastSuggestionAt / armedSince /
+        // resetCooldownOnNextEpisode：灭屏后再点亮、下一轮变暗应立刻允许弹建议，
+        // 不受上一轮 10 分钟冷却或「已使用」标记影响。
+        val now = 10_000_000L
+        val justSuggested = now - 1_000L
+        assertFalse(PreSleepKeepAwakeController.suggestionAllowed(false, justSuggested, now))
+        assertFalse(PreSleepKeepAwakeController.suggestionAllowed(true, 0L, now))
+        // 灭屏复位后的纯判定状态：lastSuggestionAt=0、consumed=false、resetPending=false
+        val afterScreenOff = PreSleepKeepAwakeController.cooldownAtEpisodeStart(0L, false)
+        assertEquals(0L, afterScreenOff)
+        assertTrue(PreSleepKeepAwakeController.suggestionAllowed(false, afterScreenOff, now))
+    }
 }
