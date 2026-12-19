@@ -3,11 +3,11 @@ package io.github.hoerire.free.logic
 import kotlin.math.abs
 
 /**
- * 一次外观切换的决定：套白条、恢复原生外观，或不处理。
+ * 一次外观切换的动作：套白条、恢复原生外观，或不处理。
  */
-internal sealed class FloatHandleWhiteBarAppearance {
+internal sealed class FloatHandleWhiteBarAction {
     /** 不处理：拖动中外观交给系统自己的动画，或目标状态不需要切换外观。 */
-    object None : FloatHandleWhiteBarAppearance()
+    object None : FloatHandleWhiteBarAction()
 
     /**
      * 套白条。
@@ -15,7 +15,7 @@ internal sealed class FloatHandleWhiteBarAppearance {
      * @property reposition 是否同时把容器摆到距边 8dp 的位置。收起动画开始时为 false：
      *   位置由系统的 spring 动画负责，不在动画开始时改写 translationX。
      */
-    data class Apply(val reposition: Boolean) : FloatHandleWhiteBarAppearance()
+    data class Apply(val reposition: Boolean) : FloatHandleWhiteBarAction()
 
     /**
      * 恢复原生外观。
@@ -23,7 +23,7 @@ internal sealed class FloatHandleWhiteBarAppearance {
      * @property mode 贴边浮标所处的系统模式。半隐藏态同时回到原生的位置与透明度，其余模式只恢复宽度、背景与图标。
      * @property clear 是否清除「已套白条」的登记。清除后外观不再由贴边白条接管，后续的恢复直接跳过该贴边浮标。
      */
-    data class Restore(val mode: Int, val clear: Boolean) : FloatHandleWhiteBarAppearance()
+    data class Restore(val mode: Int, val clear: Boolean) : FloatHandleWhiteBarAction()
 }
 
 /**
@@ -68,11 +68,11 @@ internal object FloatHandleWhiteBarRules {
      * - 半隐藏态套白条，并摆到距边 8dp 的位置；
      * - 其余模式恢复原生外观并保留登记。
      */
-    fun settle(active: Boolean, dragging: Boolean, mode: Int): FloatHandleWhiteBarAppearance = when {
-        dragging -> FloatHandleWhiteBarAppearance.None
-        !active -> FloatHandleWhiteBarAppearance.Restore(mode, clear = true)
-        isHalfHidden(mode) -> FloatHandleWhiteBarAppearance.Apply(reposition = true)
-        else -> FloatHandleWhiteBarAppearance.Restore(mode, clear = false)
+    fun settle(active: Boolean, dragging: Boolean, mode: Int): FloatHandleWhiteBarAction = when {
+        dragging -> FloatHandleWhiteBarAction.None
+        !active -> FloatHandleWhiteBarAction.Restore(mode, clear = true)
+        isHalfHidden(mode) -> FloatHandleWhiteBarAction.Apply(reposition = true)
+        else -> FloatHandleWhiteBarAction.Restore(mode, clear = false)
     }
 
     /**
@@ -84,10 +84,10 @@ internal object FloatHandleWhiteBarRules {
      * @param mode 贴边浮标当前所处的系统模式。
      * @param dragging 是否正在拖动；贴边白条生效且处于半隐藏态时才读取。
      */
-    fun onSettingChanged(active: Boolean, mode: Int, dragging: () -> Boolean): FloatHandleWhiteBarAppearance = when {
-        !active -> FloatHandleWhiteBarAppearance.Restore(mode, clear = true)
-        isHalfHidden(mode) && !dragging() -> FloatHandleWhiteBarAppearance.Apply(reposition = true)
-        else -> FloatHandleWhiteBarAppearance.None
+    fun onSettingChanged(active: Boolean, mode: Int, dragging: () -> Boolean): FloatHandleWhiteBarAction = when {
+        !active -> FloatHandleWhiteBarAction.Restore(mode, clear = true)
+        isHalfHidden(mode) && !dragging() -> FloatHandleWhiteBarAction.Apply(reposition = true)
+        else -> FloatHandleWhiteBarAction.None
     }
 
     /**
@@ -100,10 +100,10 @@ internal object FloatHandleWhiteBarRules {
      * @param toMode 动画的目标模式。
      * @param dragging 是否正在拖动；目标为半隐藏态时才读取。
      */
-    fun beforeAnimateToMode(toMode: Int, dragging: () -> Boolean): FloatHandleWhiteBarAppearance = when {
-        toMode == MODE_FULL -> FloatHandleWhiteBarAppearance.Restore(MODE_FULL, clear = false)
-        isHalfHidden(toMode) && !dragging() -> FloatHandleWhiteBarAppearance.Apply(reposition = false)
-        else -> FloatHandleWhiteBarAppearance.None
+    fun beforeAnimateToMode(toMode: Int, dragging: () -> Boolean): FloatHandleWhiteBarAction = when {
+        toMode == MODE_FULL -> FloatHandleWhiteBarAction.Restore(MODE_FULL, clear = false)
+        isHalfHidden(toMode) && !dragging() -> FloatHandleWhiteBarAction.Apply(reposition = false)
+        else -> FloatHandleWhiteBarAction.None
     }
 
     /**
@@ -115,9 +115,9 @@ internal object FloatHandleWhiteBarRules {
      * @param dragging 是否正在拖动；先读取，正在拖动时不读取模式。
      * @param mode 贴边浮标当前所处的系统模式；不在拖动时才读取。
      */
-    fun afterOptionRefreshed(dragging: () -> Boolean, mode: () -> Int): FloatHandleWhiteBarAppearance =
-        if (dragging() || !isHalfHidden(mode())) FloatHandleWhiteBarAppearance.None
-        else FloatHandleWhiteBarAppearance.Apply(reposition = true)
+    fun afterOptionRefreshed(dragging: () -> Boolean, mode: () -> Int): FloatHandleWhiteBarAction =
+        if (dragging() || !isHalfHidden(mode())) FloatHandleWhiteBarAction.None
+        else FloatHandleWhiteBarAction.Apply(reposition = true)
 
     /**
      * 位移是否以竖向为主：|dy| >= |dx| 且 dy 不为 0。

@@ -1,8 +1,8 @@
 package io.github.hoerire.free.logic
 
-import io.github.hoerire.free.logic.FloatHandleWhiteBarAppearance.Apply
-import io.github.hoerire.free.logic.FloatHandleWhiteBarAppearance.None
-import io.github.hoerire.free.logic.FloatHandleWhiteBarAppearance.Restore
+import io.github.hoerire.free.logic.FloatHandleWhiteBarAction.Apply
+import io.github.hoerire.free.logic.FloatHandleWhiteBarAction.None
+import io.github.hoerire.free.logic.FloatHandleWhiteBarAction.Restore
 import io.github.hoerire.free.logic.FloatHandleWhiteBarRules.MODE_FREE
 import io.github.hoerire.free.logic.FloatHandleWhiteBarRules.MODE_FULL
 import io.github.hoerire.free.logic.FloatHandleWhiteBarRules.MODE_HALF
