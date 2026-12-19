@@ -10,8 +10,25 @@ import io.github.hoerire.free.apps.SidebarAutoMap
 import io.github.hoerire.free.apps.panelClassName
 import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.runtime.OemReflection
+import io.github.hoerire.free.logic.FavoriteBuildVerdict
+import io.github.hoerire.free.logic.FavoriteGroupDefaultListCollector
+import io.github.hoerire.free.logic.FavoriteGroupFavoriteOrder
+import io.github.hoerire.free.logic.FavoriteGroupRecentRefs
+import io.github.hoerire.free.logic.FavoriteGroupRowCache
+import io.github.hoerire.free.logic.FavoriteGroupRowRules
+import io.github.hoerire.free.logic.FavoriteGroupStaleCheck
+import io.github.hoerire.free.logic.FavoriteGroupTitles
+import io.github.hoerire.free.logic.FavoriteGroupUsagePolicy
 import io.github.hoerire.free.logic.FavoriteItemSpec
+import io.github.hoerire.free.logic.FavoriteOrder
+import io.github.hoerire.free.logic.FavoriteRowLine
+import io.github.hoerire.free.logic.FavoriteRowsDecode
+import io.github.hoerire.free.logic.FavoriteRowsEncoder
 import io.github.hoerire.free.logic.PanelFavoriteEntryPolicy
+import io.github.hoerire.free.logic.RecentRef
+import io.github.hoerire.free.logic.UsageCacheChoice
+import io.github.hoerire.free.logic.UsageSnapshot
+import io.github.hoerire.free.logic.UsageStatRow
 import java.io.File
 import java.lang.reflect.Field
 import java.lang.reflect.Method
@@ -273,8 +290,8 @@ internal object FavoriteGroupInjector {
     /**
      * 行结果落盘：只记「显示什么」（标题文本 + 条目 alias），不记宿主 bean 本身。
      *
-     * 冷启动时按同一套反射重新造 bean，省掉读 XML 与查 UsageStats 这两段。
-     * 收藏段必须整段还原成功才采用，最近段允许个别条目缺失（应用可能已卸载）。
+     * 冷启动时按同一套反射重新造 bean，可以省掉读 XML 与查 UsageStats 两段开销。
+     * 任一行取不到标题文本或 alias 时整份不写：半份缓存会在还原时被当成完整结果。
      */
     private fun persistRows(
         context: android.content.Context?,
@@ -282,31 +299,25 @@ internal object FavoriteGroupInjector {
         rows: List<Any?>,
     ) {
         val file = cacheFile(context, ROWS_CACHE_FILE) ?: return
-        val lines = ArrayList<String>(rows.size + 3)
-        lines.add(ROWS_CACHE_HEADER)
-        lines.add(System.currentTimeMillis().toString())
-        // 收藏段与最近段分开记：还原时只有收藏段要求一条不差（工具条目缺失会掉图标），
-        // 最近段允许个别条目缺失（应用卸载后 alias 无法再构造）。
-        var section = "F"
+        val now = System.currentTimeMillis()
+        val encoder = FavoriteRowsEncoder()
         for (item in rows) {
             if (isTitleRow(item, panel)) {
                 val text = titleTextOf(item, panel) ?: return
-                // 按标题文本切段：只有「最近」后面才是最近段，缺收藏段时也不会记错。
-                section = if (text.contains("最近")) "R" else "F"
                 val type = panel.labels.viewTypeField?.let { field ->
                     (readInstanceField(item!!, field.name) as? Enum<*>)?.name
                 }.orEmpty()
-                lines.add("T\t" + text + "\t" + type)
+                encoder.addTitle(text, type)
             } else {
-                val alias = aliasOf(item, panel) ?: return
-                lines.add(section + "\t" + alias)
+                encoder.addEntry(aliasOf(item, panel) ?: return)
             }
         }
-        val body = lines.subList(2, lines.size).joinToString("\n")
+        val body = encoder.encode()
+        // 内容没变就不写盘：一次打开面板会重算好几次，写盘只落在内容变化的那一次。
         if (body == lastPersistedRows) return
         lastPersistedRows = body
-        writeAtomically(file, lines[0] + "\n" + lines[1] + "\n" + body)
-        d { "rows cache saved=" + (lines.size - 2) }
+        writeAtomically(file, FavoriteGroupRowCache.fileContent(now, body))
+        d { "rows cache saved=" + rows.size }
     }
 
     /** 标题行的文本：优先 text 字段，取不到退回 key（两者都写着分组名）。 */
@@ -362,46 +373,41 @@ internal object FavoriteGroupInjector {
         }
     }
 
-    /** 按落盘的行描述重建列表；格式见 [persistRows]。 */
+    /** 按落盘的行描述重建列表；格式见 [FavoriteGroupRowCache]。 */
     private fun restoreRows(
         lines: List<String>,
         loader: ClassLoader,
         context: android.content.Context?,
         panel: PanelAutoMapResult,
     ): List<Any?>? {
-        if (lines.size < 3 || lines[0] != ROWS_CACHE_HEADER) return null
-        val savedAt = lines[1].toLongOrNull() ?: return null
-        val age = System.currentTimeMillis() - savedAt
-        if (age > ROWS_CACHE_TTL_MS) {
-            d { "rows cache expired age=" + age + "ms" }
-            return null
+        val cached = when (val decoded = FavoriteGroupRowCache.decode(lines, System.currentTimeMillis())) {
+            null -> return null
+            is FavoriteRowsDecode.Expired -> {
+                d { "rows cache expired age=" + decoded.ageMs + "ms" }
+                return null
+            }
+            is FavoriteRowsDecode.Valid -> decoded.lines
         }
         val out = ArrayList<Any?>(lines.size - 2)
         var sawTitle = false
-        for (index in 2 until lines.size) {
-            val line = lines[index]
-            val separator = line.indexOf('\t')
-            if (separator <= 0) continue
-            when (line.substring(0, separator)) {
-                "T" -> {
-                    val parts = line.substring(separator + 1).split('\t')
-                    val title = makeTitle(loader, null, parts[0], panel) ?: return null
-                    if (parts.size > 1 && parts[1].isNotEmpty()) applyTitleViewType(title, parts[1], loader, panel)
+        for (line in cached) {
+            when (line) {
+                is FavoriteRowLine.Title -> {
+                    val title = makeTitle(loader, null, line.text, panel) ?: return null
+                    if (line.viewType.isNotEmpty()) applyTitleViewType(title, line.viewType, loader, panel)
                     out.add(title)
                     sawTitle = true
                 }
-                "F" -> {
-                    // 收藏段：一条都不能少，否则面板会缺图标，宁可退回现场重排。
-                    out.add(buildAliasItem(loader, context, line.substring(separator + 1), panel) ?: return null)
+                is FavoriteRowLine.Entry -> {
+                    val item = buildAliasItem(loader, context, line.alias, panel)
+                    // 收藏段一条都不能少，否则面板会缺图标，宁可退回现场重排；
+                    // 最近段允许个别条目缺失（应用已卸载、快捷入口失效）。
+                    if (item == null && line.favorite) return null
+                    item?.let { out.add(it) }
                 }
-                "R" -> {
-                    // 最近段：允许个别条目缺失（应用已卸载、快捷入口失效）。
-                    buildAliasItem(loader, context, line.substring(separator + 1), panel)?.let { out.add(it) }
-                }
-                else -> Unit
             }
         }
-        if (!sawTitle || out.size < 3) return null
+        if (!sawTitle || out.size < FavoriteGroupRowCache.MIN_ROWS) return null
         return out
     }
 
@@ -573,16 +579,17 @@ internal object FavoriteGroupInjector {
             val current = field.get(adapter) as? List<*> ?: return false
             val good = lastGood
             val itemCount = adapterItemCount(adapter)
+            // 内容比对只在已有上次结果时执行；没有上次结果时视为不一致，必须重排一次。
             val contentSame = good != null && contentMatches(current, good, panel)
-            val countOk = good == null || itemCount == null || itemCount == good.size
-            if (good != null && contentSame && countOk) {
+            val countOk = FavoriteGroupStaleCheck.countMatches(good?.size, itemCount)
+            if (FavoriteGroupStaleCheck.isSettled(contentSame, countOk)) {
                 d { "stale check: 未变化（size=" + current.size + " count=" + itemCount + "），跳过重排" }
                 return false
             }
             val applied = apply(adapter, context)
             val after = runCatching { field.get(adapter) as? List<*> }.getOrNull()
             val afterSame = good != null && after != null && contentMatches(after, good, panel)
-            val needNotify = applied || !contentSame || !countOk || !afterSame
+            val needNotify = FavoriteGroupStaleCheck.needsNotify(applied, contentSame, countOk, afterSame)
             if (needNotify) {
                 d { "stale check: changed size=" + current.size + " count=" + itemCount +
                         " applied=" + applied + " notify=" + needNotify }
@@ -635,13 +642,8 @@ internal object FavoriteGroupInjector {
     private fun adapterItemCount(adapter: Any): Int? =
         runCatching { adapter.javaClass.getMethod("getItemCount").invoke(adapter) as? Int }.getOrNull()
 
-    private fun contentMatches(a: List<*>, b: List<*>, panel: PanelAutoMapResult): Boolean {
-        if (a.size != b.size) return false
-        for (i in a.indices) {
-            if (itemSignature(a[i], panel) != itemSignature(b[i], panel)) return false
-        }
-        return true
-    }
+    private fun contentMatches(a: List<*>, b: List<*>, panel: PanelAutoMapResult): Boolean =
+        FavoriteGroupRowRules.contentMatches(a, b) { itemSignature(it, panel) }
 
     private fun itemSignature(item: Any?, panel: PanelAutoMapResult): String {
         if (item == null) return "null"
@@ -677,21 +679,7 @@ internal object FavoriteGroupInjector {
     }
 
     /**
-     * 收藏顺序来源：用户 XML（权威）→ 系统默认资源（ColorOS 15 未生成 XML 时的实际默认收藏）
-     * → 模块自己的置顶列表（最后兜底）。
-     */
-    private data class FavoriteOrder(
-        val specs: List<FavoriteItemSpec>,
-        val source: String,
-        /**
-         * 用户 XML 是权威顺序：工具代理尚未初始化时造不出工具条目的结果不采用，
-         * 保留旧的「收藏不完整就不缓存」保护；资源/置顶兜底按可用条目降级。
-         */
-        val strictToolCheck: Boolean,
-    )
-
-    /**
-     * 纯数据构造：只看用户设置 XML（或默认资源/置顶兜底）+ 最近使用，不依赖当前列表内容。
+     * 纯数据构造：只看用户设置 XML（或默认资源/置顶兜底）与最近使用，不依赖当前列表内容。
      * 在后台线程调用，主线程只负责把结果原地写进 adapter 的列表。
      */
     private fun buildRows(
@@ -721,21 +709,21 @@ internal object FavoriteGroupInjector {
             if (missing > 0) {
                 d { "buildRows: source=" + candidate.source + " 缺失=" + missing + " 合计=" + order.size }
             }
-            // 进程刚起时工具代理/工具助手还没初始化，会造不出工具类条目（只剩应用类），
-            // 该结果不完整，采用会导致收藏条目缺失且无标签。
-            if (missingTools > 0 && candidate.strictToolCheck) {
-                d { "buildRows: 收藏工具不完整 source=" + candidate.source + " missing=" + missingTools }
+            // 进程刚起时工具代理与工具助手尚未初始化，造不出工具类条目（只剩应用类）；
+            // 权威来源缺工具条目的结果不采用，否则收藏条目缺失且无标签。
+            val verdict = FavoriteGroupFavoriteOrder.verdict(missingTools, built.size, candidate.strictToolCheck)
+            if (verdict == FavoriteBuildVerdict.REJECT) {
+                d { "buildRows: 收藏工具不完整 source=" + candidate.source + " missing=" + missing }
                 return null
             }
-            val distinct = built.distinctBy { aliasOf(it, panel) }
-            if (distinct.isNotEmpty()) {
-                picked = distinct
+            if (verdict == FavoriteBuildVerdict.ACCEPT) {
+                picked = built.distinctBy { aliasOf(it, panel) }
                 usedSource = candidate.source
                 break
             }
         }
         val recent = recentItems(loader, context, panel, forceUsage)
-        // 收藏区先按面板过滤名单剔除应用，再用它的别名去给「最近」去重：
+        // 收藏区先按「面板过滤」名单剔除应用，再用它的别名给「最近」去重：
         // 收藏里已经出现过的条目不该在最近里再出现一次。
         val favoriteRows = dropHidden(picked, panel)
         val favoriteAliases = favoriteRows.mapNotNull { aliasOf(it, panel) }
@@ -750,54 +738,49 @@ internal object FavoriteGroupInjector {
         )
         val out = ArrayList<Any?>(favoriteRows.size + recentKept.size + 2)
         if (favoriteRows.isNotEmpty()) {
-            makeTitle(loader, null, "收藏", panel)?.let { out.add(it) }
+            makeTitle(loader, null, FavoriteGroupTitles.FAVORITE, panel)?.let { out.add(it) }
             out.addAll(favoriteRows)
         }
         if (recentKept.isNotEmpty()) {
-            makeTitle(loader, null, "最近", panel)?.let { out.add(it) }
+            makeTitle(loader, null, FavoriteGroupTitles.RECENT, panel)?.let { out.add(it) }
             out.addAll(recentKept)
         }
         if (out.isEmpty()) {
             d { "buildRows: 收藏与最近均为空 source=" + usedSource }
             return null
         }
-        // 行结果落盘：下次冷启动先用它上屏，不用再等 XML + UsageStats。
+        // 行结果落盘：下次冷启动先用它上屏，不用再等 XML 与 UsageStats。
         persistRows(context, panel, out)
         d { "buildRows: source=" + usedSource + " 收藏=" + picked.size + " 最近=" + recent.size + " 合计=" + out.size }
         return out
     }
 
-    /** 顺序来自用户设置；返回新列表，顺序无需变化时返回 null。 */
+    /** 按收藏顺序来源重排当前列表；没有可用来源或结果为空时返回 null。 */
     private fun reorder(data: List<*>, source: Any, context: android.content.Context?, panel: PanelAutoMapResult): List<Any?>? {
         // 优先复用系统主面板 UserListAdapter 的行数据（结构解析出的数据字段），仅重命名两个分组标题。
         systemPanelRows(panel)?.let { rows ->
             val cleaned = normalize(dropHidden(rows, panel), panel)
             val titles = cleaned.filter { isTitleRow(it, panel) }
             d { "rows=" + cleaned.size + " titles=" + titles.size }
-            // 主面板行数据里没有标题行（日志 titles=0，只有工具区条目和占位项），
+            // 日志显示主面板行数据可能没有分组标题行（titles=0，只有工具区条目和占位项），
             // 只有它确实带分组标题时才整份采用。
-            if (cleaned.size > 1 && titles.size >= 2) {
-                titles.getOrNull(0)?.let { setTitle(it, "收藏", panel) }
-                titles.getOrNull(1)?.let { setTitle(it, "最近", panel) }
+            if (FavoriteGroupRowRules.adoptsSystemRows(cleaned.size, titles.size)) {
+                for ((index, text) in FavoriteGroupRowRules.titleRenames(hasFavoriteSection = true)) {
+                    titles.getOrNull(index)?.let { setTitle(it, text, panel) }
+                }
                 return cleaned
             }
         }
         return reorderByUserXml(data, source, context, panel)
     }
 
-    /** 去掉没有后续条目的空标题；其余原样保留。 */
-    private fun normalize(rows: List<Any?>, panel: PanelAutoMapResult): List<Any?> {
-        val cleaned = ArrayList<Any?>(rows.size)
-        for (i in rows.indices) {
-            val item = rows[i]
-            if (isTitleRow(item, panel)) {
-                val next = rows.getOrNull(i + 1)
-                if (next == null || !isAppRow(next, panel)) continue
-            }
-            cleaned.add(item)
-        }
-        return cleaned
-    }
+    /** 去掉没有后续应用条目的空标题；其余原样保留。 */
+    private fun normalize(rows: List<Any?>, panel: PanelAutoMapResult): List<Any?> =
+        FavoriteGroupRowRules.dropEmptyTitles(
+            rows,
+            isTitle = { isTitleRow(it, panel) },
+            isApp = { isAppRow(it, panel) },
+        )
 
     /** 系统主面板的数据：扫描所有窗口，找结构解析出的 UserListAdapter 数据字段。 */
     private fun systemPanelRows(panel: PanelAutoMapResult): List<Any?>? {
@@ -912,27 +895,20 @@ internal object FavoriteGroupInjector {
                     recentTitle?.let { out.add(it) }
                     out.addAll(recentKept)
                 }
-                // 标题后面没有条目会多出一个可展开箭头，空分组直接去掉。
-                val cleaned = ArrayList<Any?>(out.size)
-                for (i in out.indices) {
-                    val item = out[i]
-                    if (isTitleRow(item, panel)) {
-                        val next = out.getOrNull(i + 1)
-                        if (next == null || !isAppRow(next, panel)) continue
-                    }
-                    cleaned.add(item)
-                }
+                // 标题后面没有应用条目会多出一个可展开箭头，空分组直接去掉。
+                val cleaned = FavoriteGroupRowRules.dropEmptyTitles(
+                    out,
+                    isTitle = { isTitleRow(it, panel) },
+                    isApp = { isAppRow(it, panel) },
+                )
                 if (cleaned.isEmpty()) {
                     d { "reorderByUserXml: source=" + candidate.source + " 结果为空" }
                     continue
                 }
                 // 分组标题：收藏段与最近段。只有确实加入了收藏段时才把第一个标题改为「收藏」。
                 val titles = cleaned.filter { isTitleRow(it, panel) }
-                if (favoriteTitleAdded) {
-                    titles.getOrNull(0)?.let { setTitle(it, "收藏", panel) }
-                    titles.getOrNull(1)?.let { setTitle(it, "最近", panel) }
-                } else {
-                    titles.getOrNull(0)?.let { setTitle(it, "最近", panel) }
+                for ((index, text) in FavoriteGroupRowRules.titleRenames(favoriteTitleAdded)) {
+                    titles.getOrNull(index)?.let { setTitle(it, text, panel) }
                 }
                 return cleaned
             }
@@ -947,10 +923,9 @@ internal object FavoriteGroupInjector {
     /**
      * 用量统计缓存：进程内 → 落盘 → 现场查询。
      *
-     * 现场查询是 7 天窗口（实测 180–320ms），是冷启动 [prepareAsync] 的大头。
-     * 有缓存就立刻用缓存：过期也只是先用旧结果上屏，重查交给 [requestUsageRefresh]
-     * 在后台做，这次打开不必等。完全没有缓存（首次运行/刚清数据）时保持原行为就地查一次，
-     * 否则首屏会缺「最近」分组。
+     * 现场查询是 7 天窗口，日志显示单次耗时 180–320ms，是冷启动 [prepareAsync] 的主要开销。
+     * 有缓存就先用缓存：过期时先用旧结果上屏，重查交给 [requestUsageRefresh] 在后台执行。
+     * 完全没有缓存（首次运行或刚清除数据）时就地查一次，否则首屏会缺「最近」分组。
      */
     private fun cachedRecentRefs(
         manager: android.app.usage.UsageStatsManager,
@@ -959,17 +934,22 @@ internal object FavoriteGroupInjector {
         force: Boolean,
     ): List<RecentRef> {
         val cached = ensureUsageCacheLoaded(context)
-        if (!force) {
-            if (cached != null && end - usageRefsAt < USAGE_CACHE_TTL_MS) {
-                d { "usage cache hit age=" + (end - usageRefsAt) + "ms" }
-                return cached
-            }
-            // 只要手里还有一份旧结果就先上屏，重查交给后台；主线程在这里绝不查 UsageStats。
-            // 没有任何缓存（首次运行/刚清过数据）时保持原行为：就地查一次，否则首屏会缺「最近」。
-            if (cached != null) {
-                d { "usage cache stale age=" + (end - usageRefsAt) + "ms refresh=background" }
-                requestUsageRefresh(context)
-                return cached
+        if (cached != null) {
+            when (FavoriteGroupUsagePolicy.choose(
+                force,
+                cacheFresh = end - usageRefsAt < FavoriteGroupUsagePolicy.CACHE_TTL_MS,
+            )) {
+                UsageCacheChoice.HIT -> {
+                    d { "usage cache hit age=" + (end - usageRefsAt) + "ms" }
+                    return cached
+                }
+                UsageCacheChoice.STALE -> {
+                    // 先用旧结果上屏，重查交给后台；主线程不在这里查 UsageStats。
+                    d { "usage cache stale age=" + (end - usageRefsAt) + "ms refresh=background" }
+                    requestUsageRefresh(context)
+                    return cached
+                }
+                UsageCacheChoice.QUERY -> Unit
             }
         }
         val queried = queryRecentRefs(manager, end)
@@ -992,17 +972,11 @@ internal object FavoriteGroupInjector {
             val file = cacheFile(context, USAGE_CACHE_FILE) ?: return null
             return try {
                 if (!file.exists()) return null
-                val lines = file.readLines()
-                if (lines.size < 3 || lines[0] != USAGE_CACHE_HEADER) return null
-                val savedAt = lines[1].toLongOrNull() ?: return null
-                val refs = ArrayList<RecentRef>(lines.size - 2)
-                for (index in 2 until lines.size) {
-                    parseRecentRef(lines[index])?.let { refs.add(it) }
-                }
-                if (refs.isEmpty()) return null
+                val snapshot = FavoriteGroupUsagePolicy.decode(file.readLines()) ?: return null
+                val refs = snapshot.refs
                 usageRefs = refs
-                usageRefsAt = savedAt
-                d { "usage cache loaded=" + refs.size + " age=" + (System.currentTimeMillis() - savedAt) + "ms" }
+                usageRefsAt = snapshot.savedAt
+                d { "usage cache loaded=" + refs.size + " age=" + (System.currentTimeMillis() - snapshot.savedAt) + "ms" }
                 refs
             } catch (t: Throwable) {
                 d(t) { "usage cache read fail" }
@@ -1015,13 +989,7 @@ internal object FavoriteGroupInjector {
         usageRefs = refs
         usageRefsAt = at
         val file = cacheFile(context, USAGE_CACHE_FILE) ?: return
-        val lines = ArrayList<String>(refs.size + 2)
-        lines.add(USAGE_CACHE_HEADER)
-        lines.add(at.toString())
-        for (ref in refs) {
-            lines.add(ref.packageName + "#" + ref.userId + "#" + (ref.activity ?: ""))
-        }
-        writeAtomically(file, lines.joinToString("\n"))
+        writeAtomically(file, FavoriteGroupUsagePolicy.encode(UsageSnapshot(at, refs)))
     }
 
     /** 后台补一次用量统计：不阻塞当前这次打开，算完会原地覆盖列表。 */
@@ -1042,11 +1010,10 @@ internal object FavoriteGroupInjector {
         manager: android.app.usage.UsageStatsManager,
         end: Long,
     ): List<RecentRef> {
-        val ordered = LinkedHashMap<String, RecentRef>()
+        val hits = ArrayList<Pair<Long, RecentRef>>()
         try {
             val events = manager.queryEvents(end - RECENT_WINDOW_MS, end)
             val event = android.app.usage.UsageEvents.Event()
-            val hits = ArrayList<Pair<Long, RecentRef>>()
             while (events.hasNextEvent()) {
                 events.getNextEvent(event)
                 if (event.eventType == android.app.usage.UsageEvents.Event.MOVE_TO_FOREGROUND) {
@@ -1054,13 +1021,11 @@ internal object FavoriteGroupInjector {
                     hits.add(event.timeStamp to RecentRef(pkg, 0, null))
                 }
             }
-            hits.sortByDescending { it.first }
-            hits.forEach { (_, ref) -> ordered.putIfAbsent(ref.key, ref) }
         } catch (t: Throwable) {
             d(t) { "recent: queryEvents fail" }
         }
-        if (ordered.size < 3) {
-            // 合并结果不足三项时补充聚合统计；按最近使用时间排序，保留已有优先级。
+        // 合并结果不足三项时补充聚合统计；按最近使用时间排序，保留已有优先级。
+        return FavoriteGroupUsagePolicy.order(hits) {
             val stats = try {
                 manager.queryUsageStats(
                     android.app.usage.UsageStatsManager.INTERVAL_DAILY,
@@ -1070,22 +1035,17 @@ internal object FavoriteGroupInjector {
             } catch (t: Throwable) {
                 null
             } ?: emptyList()
-            stats.asSequence()
-                .filter { it.lastTimeUsed > 0 && it.totalTimeInForeground > 0 }
-                .sortedByDescending { it.lastTimeUsed }
-                .forEach { stat ->
-                    val ref = RecentRef(stat.packageName, 0, null)
-                    ordered.putIfAbsent(ref.key, ref)
-                }
+            stats.map { stat ->
+                UsageStatRow(stat.packageName, stat.lastTimeUsed, stat.totalTimeInForeground)
+            }
         }
-        return ordered.values.toList()
     }
 
     /**
      * 「最近打开的应用」：侧边栏本身就是按「使用情况访问权限」统计的，
-     * 这里直接用同一个 UsageStatsManager 查，按最后使用时间倒序，再映射成面板条目。
+     * 本实现用同一个 UsageStatsManager 查，按最后使用时间倒序，再映射成面板条目。
      *
-     * 分身（u998 / u999）与主应用**包名相同**：UsageStats 的事件只带包名，分身在这一步
+     * 分身（u998 / u999）与主应用包名相同：UsageStats 的事件只带包名，分身在这一步
      * 就会和主应用合并。因此分身只能靠 system_server 推送的那一份（带 userId）补齐。
      */
     private fun recentItems(
@@ -1104,57 +1064,20 @@ internal object FavoriteGroupInjector {
             return emptyList()
         }
         val end = System.currentTimeMillis()
-        // 用「切到前台」事件排真实先后；queryUsageStats 的 lastTimeUsed 是按桶聚合的，排序会变成近似字母序。
-        // 键是 `包名#userId`：主用户 0，分身是自己的 userId，不能并成一条。
-        val ordered = LinkedHashMap<String, RecentRef>()
-        // 先放 system_server 推来的最近任务：ColorOS 不把游戏写进 UsageStats，靠它补；
-        // 分身也只有这条路带得上 userId。
-        sidebarRecents.forEach { raw ->
-            parseRecentRef(raw)?.let { ordered.putIfAbsent(it.key, it) }
-        }
+        // 合并规则见 FavoriteGroupRecentRefs.merge：推送在前补齐游戏与分身，用量统计在后。
         // 用量统计走缓存（进程内 + 落盘）：过期后先用旧结果上屏，重查交给后台 prepareAsync。
-        cachedRecentRefs(manager, context, end, forceUsage).forEach { ref ->
-            ordered.putIfAbsent(ref.key, ref)
-        }
-        ordered.remove("com.coloros.smartsidebar#0")
-        ordered.remove("android#0")
-        d { "usage pkgs=" + ordered.size + " " + ordered.keys.take(12) }
+        val ordered = FavoriteGroupRecentRefs.merge(sidebarRecents, cachedRecentRefs(manager, context, end, forceUsage))
+        d { "usage pkgs=" + ordered.size + " " + ordered.map { it.key }.take(12) }
         val self = context.packageName
-        val picked = ordered.values.asSequence()
+        val picked = ordered.asSequence()
+            // 侧边栏进程自身不出现在「最近」里。
             .filterNot { it.packageName == self }
             .mapNotNull { ref -> buildRecentItem(loader, context, ref, panel) }
             .toList()
-            // 分身与主应用的 alias 必须不同：分身的 alias 是 `包名#userId`，主应用是 `包名#activity`。
+            // 分身与主应用的 alias 必须不同：分身的 alias 是 包名#userId，主应用是 包名#activity。
             .distinctBy { aliasOf(it, panel) }
         d { "recent built=" + picked.size + " " + picked.mapNotNull { aliasOf(it, panel) }.take(12) }
         return picked
-    }
-
-    /** 一条「最近」引用：主用户 `包名`，分身 `包名#userId`（可带 activity 提示）。 */
-    private data class RecentRef(
-        val packageName: String,
-        val userId: Int,
-        val activity: String?,
-    ) {
-        val key: String get() = "$packageName#$userId"
-    }
-
-    /**
-     * 解析 system_server 推来的条目。
-     *
-     * 三种形态：`包名`（主用户）、`包名#userId`（分身，activity 自己解析）、
-     * `包名#userId#activity`（分身，activity 由推送方给出）。
-     */
-    private fun parseRecentRef(raw: String): RecentRef? {
-        val parts = raw.split('#')
-        val pkg = parts.firstOrNull()?.takeIf { it.isNotEmpty() } ?: return null
-        if (parts.size >= 2) {
-            val userId = parts[1].toIntOrNull()
-            if (userId != null && userId > 0) {
-                return RecentRef(pkg, userId, parts.getOrNull(2)?.takeIf { it.isNotEmpty() })
-            }
-        }
-        return RecentRef(pkg, 0, null)
     }
 
     private fun buildRecentItem(
@@ -1625,31 +1548,14 @@ internal object FavoriteGroupInjector {
         settings?.invoke()?.panelHiddenPackages ?: emptyList()
 
     /** 按允许的别名白名单保留条目，顺序跟随原列表。 */
-    private fun keepByAlias(items: List<Any?>, allowed: List<String>, panel: PanelAutoMapResult): List<Any?> {
-        if (allowed.isEmpty()) return emptyList()
-        val keep = allowed.toHashSet()
-        return items.filter { item ->
-            val alias = aliasOf(item, panel) ?: return@filter true
-            keep.contains(alias)
-        }
-    }
+    private fun keepByAlias(items: List<Any?>, allowed: List<String>, panel: PanelAutoMapResult): List<Any?> =
+        FavoriteGroupRowRules.keepByAlias(items, allowed) { aliasOf(it, panel) }
 
     /** 按面板过滤名单剔除应用；非应用条目（分组标题、工具）原样保留。 */
     private fun dropHidden(items: List<Any?>, panel: PanelAutoMapResult): List<Any?> {
-        val hidden = hiddenPackages()
-        if (hidden.isEmpty()) return items
-        val out = ArrayList<Any?>(items.size)
-        var dropped = 0
-        for (item in items) {
-            // 只有应用条目带包名；标题与工具取不到，上游返回 null 时一律保留。
-            if (io.github.hoerire.free.logic.PanelListPolicy.isHidden(packageOf(item, panel), hidden)) {
-                dropped++
-                continue
-            }
-            out.add(item)
-        }
-        if (dropped > 0) d { "hidden dropped=" + dropped }
-        return out
+        val kept = FavoriteGroupRowRules.dropHidden(items, hiddenPackages()) { packageOf(it, panel) }
+        if (kept.dropped > 0) d { "hidden dropped=" + kept.dropped }
+        return kept.rows
     }
 
     private fun isTitleRow(item: Any?, panel: PanelAutoMapResult): Boolean {
@@ -1751,18 +1657,14 @@ internal object FavoriteGroupInjector {
     }
 
     /**
-     * 收藏顺序候选列表，按优先级：
-     * 1. 用户 XML（系统侧边栏编辑过收藏后写出的权威顺序）；
-     * 2. 系统资源里的默认用户列表（ColorOS 15 从未写过 XML 时，系统自身也回退到这里）；
-     * 3. 模块自己的置顶项（系统资源也拿不到时的兜底）。
+     * 收藏顺序候选列表，按优先级排列；三个来源各读取一次，顺序见 [FavoriteGroupFavoriteOrder.candidates]。
      */
-    private fun favoriteOrders(context: android.content.Context?): List<FavoriteOrder> {
-        val out = ArrayList<FavoriteOrder>(3)
-        readUserXmlOrder(context)?.let { out.add(FavoriteOrder(it, "userXml", strictToolCheck = true)) }
-        readDefaultResourceOrder(context)?.let { out.add(FavoriteOrder(it, "defaultResource", strictToolCheck = false)) }
-        readPinnedOrder()?.let { out.add(FavoriteOrder(it, "modulePinned", strictToolCheck = false)) }
-        return out
-    }
+    private fun favoriteOrders(context: android.content.Context?): List<FavoriteOrder> =
+        FavoriteGroupFavoriteOrder.candidates(
+            userXml = { readUserXmlOrder(context) },
+            defaultResource = { readDefaultResourceOrder(context) },
+            modulePinned = { readPinnedOrder() },
+        )
 
     private fun userXmlFile(context: android.content.Context?): File =
         context?.filesDir?.let { File(it, "edge_panel/coloros_ep_entry_user.xml") } ?: XML
@@ -1788,9 +1690,9 @@ internal object FavoriteGroupInjector {
     }
 
     /**
-     * 读取侧边栏 APK 自带的默认 `coloros_ep_entry_user` 资源（ColorOS 15/17 都在，
-     * 15 的默认收藏就是这份；`<list type="normal|exp|light">` 优先取 normal）。
-     * 不按包名硬编码：用当前侧边栏上下文自己的 packageName 查资源。
+     * 读取侧边栏 APK 自带的默认 coloros_ep_entry_user 资源（ColorOS 15/17 都在，
+     * 15 的默认收藏就是这份；list 的 type 为 normal / exp / light 时优先取 normal）。
+     * 资源按当前侧边栏上下文自己的 packageName 查找，不按包名硬编码。
      */
     private fun readDefaultResourceOrder(context: android.content.Context?): List<FavoriteItemSpec>? {
         val ctx = context ?: return null
@@ -1806,54 +1708,40 @@ internal object FavoriteGroupInjector {
         return try {
             val parser = res.getXml(id)
             opened = parser
-            val lists = LinkedHashMap<String, ArrayList<FavoriteItemSpec>>()
-            var listType: String? = null
-            var attrs: HashMap<String, String>? = null
-            var body = StringBuilder()
+            val collector = FavoriteGroupDefaultListCollector()
             var event = parser.eventType
             while (event != XmlPullParser.END_DOCUMENT) {
                 when (event) {
                     XmlPullParser.START_TAG -> {
                         when (parser.name?.lowercase().orEmpty()) {
-                            "list" -> listType = parser.getAttributeValue(null, "type")?.lowercase().orEmpty()
+                            "list" -> collector.onListStart(
+                                parser.getAttributeValue(null, "type")?.lowercase().orEmpty(),
+                            )
                             "item" -> {
                                 val map = HashMap<String, String>()
                                 for (i in 0 until parser.attributeCount) {
                                     map[parser.getAttributeName(i).lowercase()] = parser.getAttributeValue(i)
                                 }
-                                attrs = map
-                                body = StringBuilder()
+                                collector.onItemStart(map)
                             }
                         }
                     }
-                    XmlPullParser.TEXT -> {
-                        if (attrs != null) body.append(parser.text.orEmpty())
-                    }
+                    XmlPullParser.TEXT -> collector.onText(parser.text.orEmpty())
                     XmlPullParser.END_TAG -> {
                         when (parser.name?.lowercase().orEmpty()) {
-                            "item" -> {
-                                val map = attrs
-                                if (map != null) {
-                                    val spec = PanelFavoriteEntryPolicy.specFromAttributes(map, body.toString())
-                                    if (spec != null) {
-                                        lists.getOrPut(listType ?: "") { ArrayList() }.add(spec)
-                                    }
-                                }
-                                attrs = null
-                                body = StringBuilder()
-                            }
-                            "list" -> listType = null
+                            "item" -> collector.onItemEnd()
+                            "list" -> collector.onListEnd()
                         }
                     }
                 }
                 event = parser.next()
             }
-            val chosen = PanelFavoriteEntryPolicy.selectDefaultList(lists)
+            val chosen = collector.result()
             if (chosen == null) {
-                d { "default xml resource empty keys=" + lists.keys }
+                d { "default xml resource empty keys=" + collector.keys() }
                 null
             } else {
-                d { "default xml resource specs=" + chosen.size + " lists=" + lists.mapValues { it.value.size } }
+                d { "default xml resource specs=" + chosen.size + " lists=" + collector.sizes() }
                 chosen
             }
         } catch (t: Throwable) {
