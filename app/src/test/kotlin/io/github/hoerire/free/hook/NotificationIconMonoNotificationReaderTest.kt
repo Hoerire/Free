@@ -3,6 +3,7 @@ package io.github.hoerire.free.hook
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import io.github.hoerire.free.hook.icon.NotificationIconMonoNotificationReader
 
 /**
  * 通知对象反射读取的回归：手绘字形表识别特例只需要 category / tag / channel，

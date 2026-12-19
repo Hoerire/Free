@@ -1,10 +1,11 @@
 package io.github.hoerire.free.logic
 
-import io.github.hoerire.free.logic.AllAppsEndpointGate.Pulse
+import io.github.hoerire.free.logic.sidebar.AllAppsEndpointGate.Pulse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.sidebar.AllAppsEndpointGate
 
 /** 更多面板会话准入判定的纯逻辑：开窗与提交的前置条件、脉冲的处置顺序与环境许可的组成。 */
 class AllAppsEndpointGateTest {

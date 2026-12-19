@@ -4,6 +4,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.ticker.TickerPanelRules
+import io.github.hoerire.free.logic.ticker.TickerPanelSkipLatch
 
 /** 面板展开期间滚动通知暂停规则的用例。 */
 class TickerPanelRulesTest {

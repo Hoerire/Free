@@ -4,6 +4,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.bubble.ImmediateSuggestionFileSaveDedupe
+import io.github.hoerire.free.logic.bubble.ImmediateSuggestionClipboardDedupe
 
 /**
  * 即时建议去重窗口的单测：文件保存按路径去重，复制内容按整批签名去重。

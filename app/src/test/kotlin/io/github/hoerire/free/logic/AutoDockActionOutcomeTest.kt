@@ -1,8 +1,9 @@
 package io.github.hoerire.free.logic
 
-import io.github.hoerire.free.logic.AutoDockActionOutcome.FailedMigration
+import io.github.hoerire.free.logic.window.AutoDockActionOutcome.FailedMigration
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import io.github.hoerire.free.logic.window.AutoDockActionOutcome
 
 class AutoDockActionOutcomeTest {
 

@@ -1,11 +1,12 @@
 package io.github.hoerire.free.bubble
 
-import io.github.hoerire.free.logic.ClipboardKinds
+import io.github.hoerire.free.logic.bubble.ClipboardKinds
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.bubble.suggestion.ClipboardClassifier
 
 /** 分享链接要能认到具体应用，而不是一律落到浏览器。 */
 class ClipboardClassifierTest {

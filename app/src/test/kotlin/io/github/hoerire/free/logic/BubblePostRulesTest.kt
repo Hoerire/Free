@@ -5,6 +5,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.bubble.BubblePostVerdict
+import io.github.hoerire.free.logic.bubble.BubblePostRules
 
 class BubblePostRulesTest {
     @Test

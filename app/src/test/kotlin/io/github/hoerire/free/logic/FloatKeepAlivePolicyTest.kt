@@ -1,12 +1,13 @@
 package io.github.hoerire.free.logic
 
-import io.github.hoerire.free.logic.FloatKeepAlivePolicy.DockBasis
-import io.github.hoerire.free.logic.FloatKeepAlivePolicy.StateAction
-import io.github.hoerire.free.logic.FloatKeepAlivePolicy.VisibilityAction
+import io.github.hoerire.free.logic.window.FloatKeepAlivePolicy.DockBasis
+import io.github.hoerire.free.logic.window.FloatKeepAlivePolicy.StateAction
+import io.github.hoerire.free.logic.window.FloatKeepAlivePolicy.VisibilityAction
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.window.FloatKeepAlivePolicy
 
 /** 贴边挂机判定的回归用例：每个分支对应一条宿主调用链。 */
 class FloatKeepAlivePolicyTest {

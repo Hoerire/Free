@@ -7,6 +7,12 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.window.ZoomLaunchRequest
+import io.github.hoerire.free.logic.window.ZoomLaunchNoticeScene
+import io.github.hoerire.free.logic.window.ZoomLaunchReason
+import io.github.hoerire.free.logic.window.ZoomLaunchLog
+import io.github.hoerire.free.logic.window.ZoomLaunchHost
+import io.github.hoerire.free.logic.window.ZoomLaunchInjectPolicy
 
 /** 补参数路径的判定顺序、门禁、场景识别与日志码；宿主状态由可记录调用顺序的替身提供。 */
 class ZoomLaunchInjectPolicyTest {

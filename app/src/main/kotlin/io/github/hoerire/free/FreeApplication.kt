@@ -2,9 +2,9 @@ package io.github.hoerire.free
 
 import android.app.Application
 import android.util.Log
-import io.github.hoerire.free.apps.LauncherAppRepository
-import io.github.hoerire.free.bubble.CloneCatalogRepository
-import io.github.hoerire.free.apps.SidebarEntryRepository
+import io.github.hoerire.free.apps.repository.LauncherAppRepository
+import io.github.hoerire.free.bubble.clone.CloneCatalogRepository
+import io.github.hoerire.free.apps.repository.SidebarEntryRepository
 import io.github.hoerire.free.framework.FrameworkConnectionRepository
 import io.github.hoerire.free.log.LogPolicy
 import io.github.hoerire.free.log.ModuleLog

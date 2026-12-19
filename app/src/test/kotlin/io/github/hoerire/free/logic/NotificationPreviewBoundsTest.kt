@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.bubble.NotificationPreviewBounds
 
 /** 内容卡的整数像素边界：宽度、中心与包含、相交的判定与 android.graphics.Rect 保持一致。 */
 class NotificationPreviewBoundsTest {

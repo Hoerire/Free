@@ -1,10 +1,11 @@
 package io.github.hoerire.free.logic
 
-import io.github.hoerire.free.logic.SidebarClientBindGate.Handshake
+import io.github.hoerire.free.logic.sidebar.SidebarClientBindGate.Handshake
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Test
+import io.github.hoerire.free.logic.sidebar.SidebarClientBindGate
 
 class SidebarClientBindGateTest {
     private var toggleReads = 0

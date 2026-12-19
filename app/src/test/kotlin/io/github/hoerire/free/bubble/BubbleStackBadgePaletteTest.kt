@@ -6,6 +6,7 @@ import org.junit.Test
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import io.github.hoerire.free.bubble.surface.BubbleStackBadgePalette
 
 class BubbleStackBadgePaletteTest {
     @Test

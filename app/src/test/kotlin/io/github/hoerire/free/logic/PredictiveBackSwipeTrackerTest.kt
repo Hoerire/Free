@@ -8,6 +8,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.radial.PredictiveBackDesktopTracker
+import io.github.hoerire.free.logic.radial.PredictiveBackSwipeTracker
 
 class PredictiveBackSwipeTrackerTest {
     private val density = 3f

@@ -3,6 +3,7 @@ package io.github.hoerire.free.logic
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.ticker.TickerRoundGuard
 
 /** 滚动轮次令牌的用例：只有最新一轮的结束回调生效。 */
 class TickerRoundGuardTest {

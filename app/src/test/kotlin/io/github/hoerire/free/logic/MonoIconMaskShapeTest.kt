@@ -7,6 +7,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.icon.MonoIconMaskShape
 
 /**
  * alpha 掩码整形与形状判定的纯逻辑回归：

@@ -1,15 +1,16 @@
 package io.github.hoerire.free.logic
 
-import io.github.hoerire.free.logic.SidebarToolCatalogRules.descriptorOf
-import io.github.hoerire.free.logic.SidebarToolCatalogRules.isCatalogProxy
-import io.github.hoerire.free.logic.SidebarToolCatalogRules.isEntryBean
-import io.github.hoerire.free.logic.SidebarToolCatalogRules.preloadNameOf
-import io.github.hoerire.free.logic.SidebarToolCatalogRules.proxyKindOf
+import io.github.hoerire.free.logic.sidebar.SidebarToolCatalogRules.descriptorOf
+import io.github.hoerire.free.logic.sidebar.SidebarToolCatalogRules.isCatalogProxy
+import io.github.hoerire.free.logic.sidebar.SidebarToolCatalogRules.isEntryBean
+import io.github.hoerire.free.logic.sidebar.SidebarToolCatalogRules.preloadNameOf
+import io.github.hoerire.free.logic.sidebar.SidebarToolCatalogRules.proxyKindOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.sidebar.SidebarToolProxyKind
 
 /** 目录读取中的纯判断：代理归类、预加载方法名取舍与目录条目对象识别。 */
 class SidebarToolCatalogRulesTest {

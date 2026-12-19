@@ -3,6 +3,7 @@ package io.github.hoerire.free.bubble
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.bubble.surface.BubbleBounce
 
 /** 「跳动」曲线：起止都在静止位，抬起/压扁方向正确，幅度随参数收缩。 */
 class BubbleBounceTest {

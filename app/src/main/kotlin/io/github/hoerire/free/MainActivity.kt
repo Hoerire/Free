@@ -12,8 +12,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import io.github.hoerire.free.agreement.AgreementStore
-import io.github.hoerire.free.ui.FreeNavHost
-import io.github.hoerire.free.ui.UserAgreementScreen
+import io.github.hoerire.free.ui.navigation.FreeNavHost
+import io.github.hoerire.free.ui.screen.system.UserAgreementScreen
 import io.github.hoerire.free.theme.FreeTheme
 
 class MainActivity : ComponentActivity() {

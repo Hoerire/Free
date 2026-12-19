@@ -4,6 +4,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.bubble.coordinator.BubblePayload
+import io.github.hoerire.free.bubble.coordinator.BubbleItem
+import io.github.hoerire.free.bubble.coordinator.BubbleIdentity
+import io.github.hoerire.free.bubble.coordinator.BubbleTimeoutStep
+import io.github.hoerire.free.bubble.coordinator.BubbleTimeoutPolicy
+import io.github.hoerire.free.bubble.suggestion.ImmediateSuggestionController
 
 class BubbleTimeoutPolicyTest {
     @Test

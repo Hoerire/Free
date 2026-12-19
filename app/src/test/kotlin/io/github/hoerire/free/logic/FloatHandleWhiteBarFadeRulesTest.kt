@@ -1,14 +1,16 @@
 package io.github.hoerire.free.logic
 
-import io.github.hoerire.free.logic.FloatHandleWhiteBarRules.MODE_FREE
-import io.github.hoerire.free.logic.FloatHandleWhiteBarRules.MODE_FULL
-import io.github.hoerire.free.logic.FloatHandleWhiteBarRules.MODE_HALF
+import io.github.hoerire.free.logic.window.FloatHandleWhiteBarRules.MODE_FREE
+import io.github.hoerire.free.logic.window.FloatHandleWhiteBarRules.MODE_FULL
+import io.github.hoerire.free.logic.window.FloatHandleWhiteBarRules.MODE_HALF
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.window.FloatHandleWhiteBarFadeRange
+import io.github.hoerire.free.logic.window.FloatHandleWhiteBarFadeRules
 
 class FloatHandleWhiteBarFadeRulesTest {
 

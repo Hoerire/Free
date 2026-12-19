@@ -1,13 +1,18 @@
 package io.github.hoerire.free.logic
 
-import io.github.hoerire.free.apps.DexAutoMapConstants
-import io.github.hoerire.free.logic.SidebarAutoMapDex.AutoMapException
+import io.github.hoerire.free.apps.automap.DexAutoMapConstants
+import io.github.hoerire.free.logic.sidebar.SidebarAutoMapDex.AutoMapException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.sidebar.SidebarAutoMapCode
+import io.github.hoerire.free.logic.sidebar.SidebarAutoMapDexFormat
+import io.github.hoerire.free.logic.sidebar.SidebarAutoMapDex
+import io.github.hoerire.free.logic.sidebar.SidebarDexCursor
+import io.github.hoerire.free.logic.sidebar.SidebarDexMethodInfo
 
 /**
  * 合成 dex 夹具：按 dex 格式排布各表、类数据与 code item，供侧边栏入口解析的 JVM 测试使用，不依赖真机 APK。

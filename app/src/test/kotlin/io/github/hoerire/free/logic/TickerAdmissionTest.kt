@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.ticker.TickerAdmission
 
 /** 滚动通知准入判定的用例：常驻标志、去重输入、正在滚动时的处置与入场筛查的读取顺序。 */
 class TickerAdmissionTest {

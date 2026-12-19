@@ -3,6 +3,8 @@ package io.github.hoerire.free.logic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.bubble.BubbleSurfaceLandingFrame
+import io.github.hoerire.free.logic.bubble.BubbleSurfaceCurves
 
 class BubbleSurfaceCurvesTest {
     @Test

@@ -8,6 +8,8 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import io.github.hoerire.free.logic.radial.RadialItemPose
+import io.github.hoerire.free.logic.radial.RadialItemPlacement
 
 class RadialItemPlacementTest {
     private val originX = 400f

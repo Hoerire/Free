@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.sidebar.AllAppsEndpointAdapterSchedule
 
 /** 更多面板适配器补绑的轮询间隔。 */
 class AllAppsEndpointAdapterScheduleTest {

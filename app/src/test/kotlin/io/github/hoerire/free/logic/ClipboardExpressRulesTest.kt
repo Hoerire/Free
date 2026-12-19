@@ -3,6 +3,7 @@ package io.github.hoerire.free.logic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import io.github.hoerire.free.logic.bubble.ClipboardExpressRules
 
 /** 快递单号的识别范围保持不变：既有的单号格式继续被识别，普通数字不产生建议。 */
 class ClipboardExpressRulesTest {

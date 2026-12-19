@@ -9,6 +9,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.settings.FrameworkConnectionSettingsMerge
 
 /** 写入前的内容合并与版本号维护，以及各设置项提交内容的规整。 */
 class FrameworkConnectionSettingsMergeTest {

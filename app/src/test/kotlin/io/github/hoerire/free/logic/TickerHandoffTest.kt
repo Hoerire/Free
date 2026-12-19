@@ -1,10 +1,11 @@
 package io.github.hoerire.free.logic
 
-import io.github.hoerire.free.logic.TickerHandoff.Finished
-import io.github.hoerire.free.logic.TickerHandoff.Located
-import io.github.hoerire.free.logic.TickerHandoff.Stop
+import io.github.hoerire.free.logic.ticker.TickerHandoff.Finished
+import io.github.hoerire.free.logic.ticker.TickerHandoff.Located
+import io.github.hoerire.free.logic.ticker.TickerHandoff.Stop
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import io.github.hoerire.free.logic.ticker.TickerHandoff
 
 /** 滚动通知轮换规则的用例：停止、一轮结束与容器定位完成时，排队项如何接续。 */
 class TickerHandoffTest {

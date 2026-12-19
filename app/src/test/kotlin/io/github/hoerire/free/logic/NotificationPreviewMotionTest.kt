@@ -3,6 +3,8 @@ package io.github.hoerire.free.logic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.bubble.NotificationPreviewEntranceFrame
+import io.github.hoerire.free.logic.bubble.NotificationPreviewMotion
 
 /** 内容卡展开、收回的进度曲线：分段点、幅度与端点取值。 */
 class NotificationPreviewMotionTest {

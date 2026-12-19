@@ -6,6 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.radial.RadialSelectionTracker
 
 /**
  * 选中跟踪的输出有三类：选中格、日志码、震动次数。

@@ -2,6 +2,7 @@ package io.github.hoerire.free.logic
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import io.github.hoerire.free.logic.settings.FrameworkConnectionPushTargets
 
 /** 推送目标：静态兜底在前，其后是模块作用域与运行中的作用域包；伪条目与空白条目不参与。 */
 class FrameworkConnectionPushTargetsTest {

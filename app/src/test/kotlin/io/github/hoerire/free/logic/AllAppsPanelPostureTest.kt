@@ -1,8 +1,9 @@
 package io.github.hoerire.free.logic
 
-import io.github.hoerire.free.logic.AllAppsPanelPosture.Posture
+import io.github.hoerire.free.logic.sidebar.AllAppsPanelPosture.Posture
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import io.github.hoerire.free.logic.sidebar.AllAppsPanelPosture
 
 /** 更多面板摆放姿态的纯逻辑：姿态来源的优先级与按需调用。 */
 class AllAppsPanelPostureTest {

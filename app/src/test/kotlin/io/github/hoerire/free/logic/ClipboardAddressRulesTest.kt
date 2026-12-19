@@ -3,6 +3,7 @@ package io.github.hoerire.free.logic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import io.github.hoerire.free.logic.bubble.ClipboardAddressRules
 
 /** 地址与坐标的识别门槛保持不变：地图应用复制的内容继续被识别，普通句子不产生地址建议。 */
 class ClipboardAddressRulesTest {

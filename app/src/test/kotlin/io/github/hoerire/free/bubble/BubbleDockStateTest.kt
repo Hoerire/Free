@@ -5,6 +5,11 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.bubble.coordinator.BubbleDockState
+import io.github.hoerire.free.bubble.coordinator.BubbleDockPolicy
+import io.github.hoerire.free.bubble.coordinator.BubbleTimeoutStep
+import io.github.hoerire.free.bubble.coordinator.BubbleTimeoutPolicy
+import io.github.hoerire.free.bubble.surface.BubbleGeometry
 
 class BubbleDockStateTest {
     @Test

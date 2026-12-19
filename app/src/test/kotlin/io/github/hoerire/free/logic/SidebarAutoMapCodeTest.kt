@@ -11,6 +11,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.sidebar.SidebarAutoMapCode
+import io.github.hoerire.free.logic.sidebar.SidebarAutoMapDex
+import io.github.hoerire.free.logic.sidebar.SidebarDexClass
 
 /** 侧边栏入口解析的方法体解码。 */
 class SidebarAutoMapCodeTest {

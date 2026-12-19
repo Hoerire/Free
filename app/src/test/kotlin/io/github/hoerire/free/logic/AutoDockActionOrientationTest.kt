@@ -1,15 +1,16 @@
 package io.github.hoerire.free.logic
 
-import io.github.hoerire.free.logic.AutoDockActionOrientation.LANDSCAPE
-import io.github.hoerire.free.logic.AutoDockActionOrientation.PORTRAIT
-import io.github.hoerire.free.logic.AutoDockActionOrientation.SOURCE_BOUNDS
-import io.github.hoerire.free.logic.AutoDockActionOrientation.SOURCE_CONFIGURATION
-import io.github.hoerire.free.logic.AutoDockActionOrientation.SOURCE_DECLARED
-import io.github.hoerire.free.logic.AutoDockActionOrientation.SOURCE_NONE
-import io.github.hoerire.free.logic.AutoDockActionOrientation.SOURCE_REMEMBERED
-import io.github.hoerire.free.logic.AutoDockActionOrientation.UNSPECIFIED
+import io.github.hoerire.free.logic.window.AutoDockActionOrientation.LANDSCAPE
+import io.github.hoerire.free.logic.window.AutoDockActionOrientation.PORTRAIT
+import io.github.hoerire.free.logic.window.AutoDockActionOrientation.SOURCE_BOUNDS
+import io.github.hoerire.free.logic.window.AutoDockActionOrientation.SOURCE_CONFIGURATION
+import io.github.hoerire.free.logic.window.AutoDockActionOrientation.SOURCE_DECLARED
+import io.github.hoerire.free.logic.window.AutoDockActionOrientation.SOURCE_NONE
+import io.github.hoerire.free.logic.window.AutoDockActionOrientation.SOURCE_REMEMBERED
+import io.github.hoerire.free.logic.window.AutoDockActionOrientation.UNSPECIFIED
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import io.github.hoerire.free.logic.window.AutoDockActionOrientation
 
 class AutoDockActionOrientationTest {
 

@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.lang.reflect.Modifier
+import io.github.hoerire.free.bubble.preview.NotificationPreviewView
 
 /**
  * 气泡通知内容卡视图对外入口的回归清单。

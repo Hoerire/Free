@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.icon.StatusIconPanelPolicy
 
 /**
  * 面板展开判定与显现目标的纯逻辑回归。

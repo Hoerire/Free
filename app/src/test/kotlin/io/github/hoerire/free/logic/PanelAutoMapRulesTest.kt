@@ -5,6 +5,16 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.sidebar.PanelDexFieldAccess
+import io.github.hoerire.free.logic.sidebar.PanelDexBody
+import io.github.hoerire.free.logic.sidebar.PanelDexInsn
+import io.github.hoerire.free.logic.sidebar.PanelAutoMapDexFormat
+import io.github.hoerire.free.logic.sidebar.PanelDex
+import io.github.hoerire.free.logic.sidebar.PanelDexFieldRef
+import io.github.hoerire.free.logic.sidebar.PanelDexMethodRef
+import io.github.hoerire.free.logic.sidebar.PanelDexMethodInfo
+import io.github.hoerire.free.logic.sidebar.PanelDexClass
+import io.github.hoerire.free.logic.sidebar.PanelAutoMapRules
 
 class PanelAutoMapRulesTest {
     private val s = "Ljava/lang/String;"

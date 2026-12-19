@@ -1,12 +1,13 @@
 package io.github.hoerire.free.logic
 
 import io.github.hoerire.free.config.PinnedTarget
-import io.github.hoerire.free.logic.SidebarToolEntryRules.decode
-import io.github.hoerire.free.logic.SidebarToolEntryRules.kindOf
-import io.github.hoerire.free.logic.SidebarToolUserIds.MAX_USER_ID
+import io.github.hoerire.free.logic.sidebar.SidebarToolEntryRules.decode
+import io.github.hoerire.free.logic.sidebar.SidebarToolEntryRules.kindOf
+import io.github.hoerire.free.logic.sidebar.SidebarToolUserIds.MAX_USER_ID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import io.github.hoerire.free.logic.sidebar.SidebarToolEntryRules
 
 /** 目录条目的类别判定与字段整理：读取顺序、短路条件、分身固定项与展示字段的上限。 */
 class SidebarToolEntryRulesTest {

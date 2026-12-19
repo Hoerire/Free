@@ -3,6 +3,7 @@ package io.github.hoerire.free.logic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import io.github.hoerire.free.logic.radial.RadialEntryTiming
 
 /**
  * 入场时间预算只回答两件事：首帧迟到多少才放弃补偿，以及从哪个进度起播。

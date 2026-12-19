@@ -3,6 +3,7 @@ package io.github.hoerire.free.bubble
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.bubble.ticker.TextRasterTiles
 
 /** 滚动文字的位图切片：片数、每片宽度与可见范围。 */
 class TextRasterTilesTest {

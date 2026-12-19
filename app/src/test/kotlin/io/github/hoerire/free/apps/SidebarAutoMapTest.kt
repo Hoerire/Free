@@ -17,6 +17,11 @@ import java.io.FileOutputStream
 import java.lang.reflect.Field
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import io.github.hoerire.free.apps.automap.PanelAutoMap
+import io.github.hoerire.free.apps.automap.DexAutoMapConstants
+import io.github.hoerire.free.apps.automap.PanelAutoMapResult
+import io.github.hoerire.free.apps.automap.SidebarAutoMap
+import io.github.hoerire.free.apps.automap.SidebarAutoMapDexSource
 
 /**
  * 侧边栏入口解析的 APK 读取与入口对象：在 JVM 上用合成 dex 打成的临时 APK 核对读取上限、
@@ -46,7 +51,7 @@ class SidebarAutoMapTest {
     /** 入口对象与「更多」面板解析都按进程记住结果与失败，逐例清空。 */
     private fun resetCaches() {
         for (name in listOf("SidebarAutoMap", "PanelAutoMap")) {
-            val cls = Class.forName("io.github.hoerire.free.apps." + name)
+            val cls = Class.forName("io.github.hoerire.free.apps.automap." + name)
             for (fieldName in listOf("cached", "failed", "pendingReason")) {
                 val field = runCatching { cls.getDeclaredField(fieldName) }.getOrNull() ?: continue
                 field.isAccessible = true

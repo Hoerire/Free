@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.window.FloatKeepAliveGamePolicy
 
 /** 游戏应用识别的回归用例。 */
 class FloatKeepAliveGamePolicyTest {

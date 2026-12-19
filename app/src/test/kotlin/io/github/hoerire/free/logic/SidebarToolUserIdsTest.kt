@@ -1,8 +1,8 @@
 package io.github.hoerire.free.logic
 
-import io.github.hoerire.free.logic.SidebarToolUserIds.isCloneUserId
-import io.github.hoerire.free.logic.SidebarToolUserIds.uidOfUserId
-import io.github.hoerire.free.logic.SidebarToolUserIds.userIdOfUid
+import io.github.hoerire.free.logic.sidebar.SidebarToolUserIds.isCloneUserId
+import io.github.hoerire.free.logic.sidebar.SidebarToolUserIds.uidOfUserId
+import io.github.hoerire.free.logic.sidebar.SidebarToolUserIds.userIdOfUid
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

@@ -5,6 +5,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.bubble.ClipboardKinds
+import io.github.hoerire.free.logic.bubble.ClipboardLinkApps
+import io.github.hoerire.free.logic.bubble.ClipboardLinkRules
 
 /** 链接的提取、正文与归属应用保持不变，分享链接继续落到对应应用而不是浏览器。 */
 class ClipboardLinkRulesTest {

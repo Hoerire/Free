@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.bubble.suggestion.PreSleepKeepAwakeController
 
 /**
  * 常亮建议冷却/划掉复位的纯逻辑单测（无 Android 依赖）。

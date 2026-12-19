@@ -5,6 +5,7 @@ import io.github.hoerire.free.config.PredictiveBackMode
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.radial.FreeformSettingsPlanPolicy
 
 class FreeformSettingsPlanTest {
     private val enabled = ModuleSettingsSnapshot(enabled = true)

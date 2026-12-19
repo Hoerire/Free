@@ -1,12 +1,13 @@
 package io.github.hoerire.free.platform.coloros
 
-import io.github.hoerire.free.platform.coloros.ColorOsFlexibleWindowState.MINI
-import io.github.hoerire.free.platform.coloros.ColorOsFlexibleWindowState.ORDINARY
-import io.github.hoerire.free.platform.coloros.ColorOsFlexibleWindowState.READY
-import io.github.hoerire.free.platform.coloros.ColorOsFlexibleWindowState.UNREADABLE
+import io.github.hoerire.free.platform.coloros.freeform.ColorOsFlexibleWindowState.MINI
+import io.github.hoerire.free.platform.coloros.freeform.ColorOsFlexibleWindowState.ORDINARY
+import io.github.hoerire.free.platform.coloros.freeform.ColorOsFlexibleWindowState.READY
+import io.github.hoerire.free.platform.coloros.freeform.ColorOsFlexibleWindowState.UNREADABLE
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.platform.coloros.freeform.ColorOsFlexibleWindowState
 
 class ColorOsFlexibleWindowStateTest {
 

@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.bubble.NotificationPreviewTextFit
 
 /** 内容卡文本的截断判定：先压缩字号，仍放不下才省略。 */
 class NotificationPreviewTextFitTest {

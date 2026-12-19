@@ -2,6 +2,7 @@ package io.github.hoerire.free.apps
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import io.github.hoerire.free.apps.repository.AppSelectionPolicy
 
 class AppSelectionPolicyTest {
     @Test

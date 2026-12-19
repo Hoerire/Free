@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.icon.MonoIconInkExtraction
 
 /**
  * 墨迹提取候选算法的纯逻辑回归：

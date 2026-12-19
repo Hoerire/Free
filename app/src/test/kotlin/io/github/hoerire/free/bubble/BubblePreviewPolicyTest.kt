@@ -6,6 +6,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.bubble.coordinator.BubbleSettings
+import io.github.hoerire.free.bubble.coordinator.BubblePreviewPolicy
 
 class BubblePreviewPolicyTest {
     @Test

@@ -6,6 +6,14 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import io.github.hoerire.free.hook.outside.OUTSIDE_TAP_TOUCH_LISTENER_CLASS
+import io.github.hoerire.free.hook.outside.outsideTapField
+import io.github.hoerire.free.hook.outside.outsideTapMethod
+import io.github.hoerire.free.hook.outside.OutsideTapCloseTaskAccess
+import io.github.hoerire.free.hook.outside.requireOutsideTapField
+import io.github.hoerire.free.hook.outside.requireOutsideTapMethod
+import io.github.hoerire.free.hook.outside.requireOutsideTapArity
+import io.github.hoerire.free.hook.outside.invokeOutsideTap
 
 /** 「关闭小窗」反射查找与任务取值的回归用例：只用 JDK 类型，不实例化宿主类。 */
 class OutsideTapCloseReflectionTest {

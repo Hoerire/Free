@@ -6,6 +6,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.sidebar.AllAppsClickPolicy
+import io.github.hoerire.free.logic.sidebar.AllAppsLabelKey
 
 /** 更多面板条目点击的纯逻辑：行对齐、点击目标回查、当前前台应用判定与标签键解析。 */
 class AllAppsClickPolicyTest {

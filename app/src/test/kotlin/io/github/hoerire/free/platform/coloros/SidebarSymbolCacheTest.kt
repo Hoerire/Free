@@ -5,6 +5,7 @@ import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import io.github.hoerire.free.platform.coloros.sidebar.SidebarSymbolCache
 
 class SidebarSymbolCacheTest {
     @get:Rule

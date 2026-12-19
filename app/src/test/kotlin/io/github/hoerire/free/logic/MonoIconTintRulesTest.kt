@@ -6,6 +6,8 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.icon.MonoIconPackageRules
+import io.github.hoerire.free.logic.icon.MonoIconTintRules
 
 /**
  * 目标色上色与灰度映射的纯逻辑回归：

@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.sidebar.AllAppsGroupTitles
 
 /** 更多面板分组标题改写的纯逻辑：哪一段改写、何时停止重试。 */
 class AllAppsGroupTitlesTest {

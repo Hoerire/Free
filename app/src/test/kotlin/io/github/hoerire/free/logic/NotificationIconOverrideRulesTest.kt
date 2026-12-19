@@ -4,6 +4,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.icon.NotificationIconOverrideGlyphData
+import io.github.hoerire.free.logic.icon.NotificationIconOverrideGlyph
+import io.github.hoerire.free.logic.icon.NotificationIconOverrideSelection
+import io.github.hoerire.free.logic.icon.NotificationIconOverrideRules
+import io.github.hoerire.free.logic.icon.NotificationIconPackages
 
 /** 通知图标字形的选择规则：候选顺序、未接来电与软件更新的元数据识别、按包名匹配。 */
 class NotificationIconOverrideRulesTest {

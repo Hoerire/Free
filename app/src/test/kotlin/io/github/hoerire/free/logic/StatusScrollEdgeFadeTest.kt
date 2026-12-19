@@ -6,6 +6,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.ticker.StatusScrollEdgeFade
 
 class StatusScrollEdgeFadeTest {
     private val clipWidth = 300f

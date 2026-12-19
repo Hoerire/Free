@@ -1,0 +1,3344 @@
+package io.github.hoerire.free.ui.screen.system
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import io.github.hoerire.free.config.PanelDataSource
+import io.github.hoerire.free.config.StatusTickerIconMode
+import io.github.hoerire.free.config.PredictiveBackMode
+import io.github.hoerire.free.framework.FrameworkConnectionState
+import io.github.hoerire.free.platform.coloros.core.ColorOsPlatform
+import io.github.hoerire.free.platform.coloros.core.ColorOsSupport
+import io.github.hoerire.free.platform.coloros.core.ColorOsSupportPolicy
+import io.github.hoerire.free.ui.shell.LocalFreeTabBarVisibility
+import androidx.compose.ui.res.stringResource
+import io.github.hoerire.free.R
+import io.github.hoerire.free.ui.component.ArrowPreference
+import io.github.hoerire.free.ui.component.FreeIcons
+import io.github.hoerire.free.ui.component.PreferenceIcon
+import io.github.hoerire.free.ui.component.SettingsGroup
+import io.github.hoerire.free.ui.component.SwitchPreference
+import io.github.hoerire.free.ui.component.ListChoicePreference
+import io.github.hoerire.free.config.StatusIconOption
+import io.github.hoerire.free.ui.screen.notification.BubbleSettingsTransform
+import io.github.hoerire.free.ui.navigation.PageStackHost
+import io.github.hoerire.free.ui.navigation.RouteTransitionState
+import io.github.hoerire.free.ui.navigation.SettingsPage
+import io.github.hoerire.free.config.ModulePreferences
+import io.github.hoerire.free.ui.component.SupportNoticeRow
+import io.github.hoerire.free.logic.icon.SystemEnhanceHiddenIcons
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.dp
+import io.github.hoerire.free.theme.FreeUI
+import android.content.ActivityNotFoundException
+import androidx.compose.ui.platform.LocalUriHandler
+import io.github.hoerire.free.BuildConfig
+import io.github.hoerire.free.ui.component.BasicComponent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
+import io.github.hoerire.free.theme.FreeIconSpec
+import io.github.hoerire.free.ui.component.SliderRow
+import kotlin.math.roundToInt
+import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedVisibility
+import io.github.hoerire.free.framework.FrameworkConnectionIssue
+import io.github.hoerire.free.framework.FrameworkConnectionStatus
+import io.github.hoerire.free.theme.FreeText
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import io.github.hoerire.free.ui.component.FreeAlertDialog
+import io.github.hoerire.free.ui.component.FreeDialogButtonBar
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.SystemClock
+import android.widget.Toast
+import io.github.hoerire.free.config.ScopeRestartProtocol
+import io.github.hoerire.free.framework.ScopeRestartClient
+import io.github.hoerire.free.log.ModuleLog
+import io.github.hoerire.free.logic.settings.ScopeRestartBlock
+import io.github.hoerire.free.logic.settings.ScopeRestartPolicy
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeoutOrNull
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import io.github.hoerire.free.ui.component.HomeScaffold
+import io.github.hoerire.free.update.UpdateState
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Alignment
+import io.github.hoerire.free.apps.repository.SelectableEntry
+import io.github.hoerire.free.config.PinnedTarget
+import io.github.hoerire.free.ui.component.AppEntryRemoveButton
+import io.github.hoerire.free.ui.component.AppEntryRow
+import io.github.hoerire.free.ui.component.FreeTextField
+import io.github.hoerire.free.theme.FreeIcon
+import io.github.hoerire.free.config.OutsideTapCloseMode
+import android.net.Uri
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
+import androidx.core.content.FileProvider
+import io.github.hoerire.free.log.ModuleLogStore
+import io.github.hoerire.free.logic.icon.LauncherIcon
+import io.github.hoerire.free.ui.component.SettingsPage
+import io.github.hoerire.free.ui.component.PreferenceVectorIcon
+import java.io.File
+import java.io.FileOutputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.width
+import io.github.hoerire.free.config.Changelog
+import io.github.hoerire.free.ui.component.SectionTitle
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.runtime.produceState
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.sp
+import io.github.hoerire.free.agreement.AgreementBlock
+import io.github.hoerire.free.agreement.AgreementGate
+import io.github.hoerire.free.agreement.AgreementText
+
+/**
+ * 系统相关。
+ *
+ * 总览页**只有一张卡片**：一功能一行，参数一律进二级页，否则页面长度会超出可浏览范围。
+ * 状态图标二级页 `SystemEnhancePage.StatusIcons`：网速刷新位于该二级页，总览只留一行入口。
+ * 贴边浮标那一组（不在「灵动小窗」页）同样收为一个入口，入口指向二级页
+ * `SystemEnhancePage.FloatHandle`，**行序是用户定稿的**：自动贴边 → 贴边挂机 →
+ * 贴边白条 → 透明程度 → 贴边数量（自动贴边在最上面）。
+ * 这一组**不受小窗「启用交互」总闸管理**（只跟模块总开关走），所以用 `floatEnabled`，
+ * 不是「灵动小窗」页那个 `sub = enabled && zoomInteractionEnabled`。
+ *
+ * 二级页走与顶层路由同一套滑动转场：graphicsLayer 平移，不重排页面、不产生输入阻断层。
+ *
+ * 各页的卡片与入口摘要在同包的 `SystemScreens.kt` 中；
+ * 可用性门禁集中为 [SystemEnhanceGates]，在入口计算一次后下发。
+ */
+internal enum class SystemEnhancePage {
+    Overview,
+    StatusIcons,
+    /** 息屏锁屏：单色通知（息屏显示）、锁定标识与隐藏状态。 */
+    LockScreen,
+    HiddenIcons,
+    PredictiveBack,
+    FloatHandle,
+    /** 更多面板：面板过滤与数据来源（系统相关下的二级页）。 */
+    MorePanel,
+}
+
+@Composable
+internal fun SystemEnhanceScreen(
+    state: FrameworkConnectionState,
+    /** 本页是否为当前顶层路由：只有为 true 时才接管返回键。 */
+    active: Boolean,
+    onBack: () -> Unit,
+    onExternalHandleEnabledChange: (Boolean) -> Unit,
+    onNavigateToDragUnlock: () -> Unit,
+    onPredictiveBackModeChange: (PredictiveBackMode) -> Unit,
+    onPredictiveBackSwipeDistanceDpChange: (Int) -> Unit,
+    onPredictiveBackTiltChange: (Boolean) -> Unit,
+    onPredictiveBackDesktopChange: (Boolean) -> Unit,
+    onNavigateToPanelHidden: () -> Unit,
+    // 更多面板的数据来源：系统原生 / 模块数据（默认模块数据）。
+    onPanelDataSourceChange: (PanelDataSource) -> Unit,
+    // 手势相关的桌面手势：桌面下快速上滑再折返下滑打开面板。
+    onDesktopSwipePanelChange: (Boolean) -> Unit,
+    // 贴边浮标整组属于本页（不在「灵动小窗」页）；它只跟模块总开关走，见下方 floatEnabled。
+    onFloatKeepAliveChange: (Boolean) -> Unit,
+    onFloatHandleWhiteBarChange: (Boolean) -> Unit,
+    onFloatHandleWhiteBarAlphaChange: (Int) -> Unit,
+    onFloatHandleMaxCountChange: (Int) -> Unit,
+    onNavigateToAutoDock: () -> Unit,
+    onNetSpeedRefreshChange: (Boolean) -> Unit,
+    // 通知图标单色：跟随系统当前通知图标颜色，压掉应用自带的彩色。
+    onNotificationIconStyleChange: (StatusTickerIconMode) -> Unit,
+    // 息屏显示：息屏时钟下方通知图标的显示方式，与上面那条互不影响。
+    onAodIconStyleChange: (StatusTickerIconMode) -> Unit,
+    // 锁定标识：锁屏顶部的锁标识（上锁 / 解锁两种状态）都不显示。
+    onHideLockIconChange: (Boolean) -> Unit,
+    // 隐藏状态：锁屏页面下隐藏整条状态栏。
+    onHideKeyguardStatusBarChange: (Boolean) -> Unit,
+    // 隐藏图标：收起时隐藏选中的状态图标，下拉面板展开后恢复。
+    onHiddenStatusIconsChange: (BubbleSettingsTransform) -> Unit,
+) {
+    val pageStack = remember { mutableStateListOf(SystemEnhancePage.Overview) }
+    val transition = remember { RouteTransitionState(SystemEnhancePage.Overview) }
+    val page = pageStack.last()
+    // 标签页内部的二级页：栈里不再是根页时，悬浮底栏让位（顶层栈的二级页由外壳判断）。
+    val tabBar = LocalFreeTabBarVisibility.current
+    DisposableEffect(active, page, tabBar) {
+        val immersive = active && page != SystemEnhancePage.Overview
+        if (immersive && tabBar != null) {
+            tabBar.pushImmersive()
+            onDispose { tabBar.popImmersive() }
+        } else {
+            onDispose {}
+        }
+    }
+    val navigateTo: (SystemEnhancePage) -> Unit = { target ->
+        if (pageStack.last() != target) {
+            pageStack.add(target)
+            transition.switchTo(target, forward = true)
+        }
+    }
+    // 逐级返回：栈里目前最多两层，但统一退回「上一页」而不是硬编码总览，后续加层级不用再改。
+    val backOne: () -> Unit = {
+        if (pageStack.size > 1) {
+            pageStack.removeAt(pageStack.lastIndex)
+            transition.switchTo(
+                pageStack.lastOrNull() ?: SystemEnhancePage.Overview,
+                forward = false,
+            )
+        }
+    }
+    val goBack: () -> Unit = { if (page == SystemEnhancePage.Overview) onBack() else backOne() }
+    val colorOsSupport = remember { ColorOsPlatform.support }
+    // 门禁只由连接状态与系统版本推出：按这两个输入 remember 缓存，内容不变时保持同一实例，
+    // 页面容器的路由分发据此跳过；输入变化时重建，门禁不会停在旧值上。
+    val gates = remember(state, colorOsSupport) { systemEnhanceGates(state, colorOsSupport) }
+
+    // 二级页在顶层路由之内：系统返回键必须先退出二级页，再退出本页。
+    // **必须同时判 active**：本页在 PageStackHost 里常驻组合，若压了别的路由（如气泡通知），
+    // 只判 page 会让这里的 BackHandler 抢走返回键——表现为「按返回没反应、再按直接回总览」。
+    BackHandler(enabled = active && page != SystemEnhancePage.Overview) { backOne() }
+
+    PageStackHost(
+        stack = pageStack,
+        state = transition,
+        modifier = Modifier.fillMaxWidth(),
+        stateKey = { route -> route.name },
+    ) { current ->
+        gates.SystemEnhanceRouteContent(
+            page = current,
+            state = state,
+            goBack = goBack,
+            navigateTo = navigateTo,
+            onExternalHandleEnabledChange = onExternalHandleEnabledChange,
+            onNavigateToDragUnlock = onNavigateToDragUnlock,
+            onPredictiveBackModeChange = onPredictiveBackModeChange,
+            onPredictiveBackSwipeDistanceDpChange = onPredictiveBackSwipeDistanceDpChange,
+            onPredictiveBackTiltChange = onPredictiveBackTiltChange,
+            onPredictiveBackDesktopChange = onPredictiveBackDesktopChange,
+            onNavigateToPanelHidden = onNavigateToPanelHidden,
+            onPanelDataSourceChange = onPanelDataSourceChange,
+            onDesktopSwipePanelChange = onDesktopSwipePanelChange,
+            onFloatKeepAliveChange = onFloatKeepAliveChange,
+            onFloatHandleWhiteBarChange = onFloatHandleWhiteBarChange,
+            onFloatHandleWhiteBarAlphaChange = onFloatHandleWhiteBarAlphaChange,
+            onFloatHandleMaxCountChange = onFloatHandleMaxCountChange,
+            onNavigateToAutoDock = onNavigateToAutoDock,
+            onNetSpeedRefreshChange = onNetSpeedRefreshChange,
+            onNotificationIconStyleChange = onNotificationIconStyleChange,
+            onAodIconStyleChange = onAodIconStyleChange,
+            onHideLockIconChange = onHideLockIconChange,
+            onHideKeyguardStatusBarChange = onHideKeyguardStatusBarChange,
+            onHiddenStatusIconsChange = onHiddenStatusIconsChange,
+        )
+    }
+}
+
+/**
+ * 系统相关各页共用的可用性门禁：全部由模块总开关与 ColorOS 版本推出，版本判断取自 [ColorOsSupportPolicy]。
+ *
+ * 门禁在入口组合时计算一次再下发，原因有两条：
+ * - 同一门禁被多页共用（例如 [enabled]），逐页各算一份会在版本线调整时漏改；
+ * - 各页 composable 以本类为扩展接收者，页内沿用门禁的同名字段，搬移的函数体不必改写。
+ *
+ * 入口按连接状态与系统支持 remember 缓存本实例；字段都没变时保持同一实例（[Stable]），
+ * 页面容器因此可以跳过路由分发。
+ */
+@Stable
+internal class SystemEnhanceGates(
+    /** 模块总开关已开且设置可写。 */
+    val enabled: Boolean,
+    /** 返回手势「版本不支持」：非 ColorOS 17（含非 ColorOS 与 ColorOS 15/16）。 */
+    val predictiveBackUnsupported: Boolean,
+    /** 非 ColorOS：总览的贴边浮标入口提示「系统不支持」，而不是「版本不支持」。 */
+    val systemUnsupported: Boolean,
+    /** 贴边「版本不支持」：ColorOS 15 与非 ColorOS。 */
+    val dockingUnsupported: Boolean,
+    /** 单色通知图标（状态栏 / AOD / 滚动通知）仅 ColorOS 17+ 可用。 */
+    val monoIconSupported: Boolean,
+    /** 单色图标控件可用：模块总开关成立且 ColorOS 17+。 */
+    val monoIconEnabled: Boolean,
+    /** ColorOS 17+：网速刷新、锁定标识、隐藏状态的 SystemUI hook 只在这一版本线安装。 */
+    val systemUiEnhance17Supported: Boolean,
+    /** 网速刷新开关可用：模块总开关成立且 ColorOS 17+。 */
+    val netSpeedRefreshEnabled: Boolean,
+    /** 锁定标识、隐藏状态开关可用：模块总开关成立且 ColorOS 17+。 */
+    val lockScreenHideEnabled: Boolean,
+    /** 返回手势各控件可用：模块总开关成立且 ColorOS 17+。 */
+    val predictiveBackEnabled: Boolean,
+    /** 方向提示、滑动距离、桌面支持可用：返回手势已接管，未选「跟随系统」。 */
+    val swipeSub: Boolean,
+    /** 自动贴边、贴边挂机、贴边数量控件可用：模块总开关成立且 ColorOS 16+。 */
+    val floatDockEnabled: Boolean,
+    /** 贴边白条「版本不支持」：非 ColorOS 17（含非 ColorOS 与 ColorOS 15/16）。 */
+    val floatHandleWhiteBarUnsupported: Boolean,
+    /** 贴边白条开关可用：模块总开关成立且 ColorOS 17+。 */
+    val whiteBarEnabled: Boolean,
+)
+
+/**
+ * 按当前连接状态与系统版本推出各页门禁。
+ *
+ * 只做纯计算、不持有状态，每次组合重新计算：门禁随设置与系统版本即时更新，
+ * 不引入额外的状态持有者。
+ */
+private fun systemEnhanceGates(
+    state: FrameworkConnectionState,
+    colorOsSupport: ColorOsSupport,
+): SystemEnhanceGates {
+    val predictiveBackUnsupported =
+        ColorOsSupportPolicy.predictiveBackVersionUnsupported(colorOsSupport)
+    val floatHandleWhiteBarUnsupported =
+        ColorOsSupportPolicy.floatHandleWhiteBarVersionUnsupported(colorOsSupport)
+    // 贴边全部逻辑只在 ColorOS 16+ 可用：日志显示 ColorOS 15 贴边不可用，整组置灰并提示版本不支持。
+    val dockingUnsupported = ColorOsSupportPolicy.dockingVersionUnsupported(colorOsSupport)
+    // 单色通知图标（状态栏 / AOD / 滚动通知）仅 ColorOS 17+ 可用。
+    val monoIconSupported = ColorOsSupportPolicy.monoIconSupported(colorOsSupport)
+    val enabled = state.settingsEditable && state.settings.enabled
+    val monoIconEnabled =
+        ColorOsSupportPolicy.monoIconControlsEnabled(enabled, colorOsSupport)
+    // 网速刷新、锁定标识、隐藏状态的 SystemUI hook 只在 ColorOS 17+ 安装，
+    // 页面按同一版本线置灰并提示版本不支持，避免低版本可开不生效。
+    val systemUiEnhance17Supported = colorOsSupport.isColorOs17OrNewer
+    val netSpeedRefreshEnabled = enabled && systemUiEnhance17Supported
+    val lockScreenHideEnabled = enabled && systemUiEnhance17Supported
+    // 「手势相关」页不单独设总开关，返回手势这一组直接跟模块总开关走。
+    // 「返回手势」选「跟随系统」时，下方所有选项（方向提示、滑动距离、桌面支持）
+    // 一起置灰，界面与行为同步停用；选任一接管方案后按各自开关恢复可用。
+    // 返回手势只支持 ColorOS 17+：非 17（含非 ColorOS 与旧版 ColorOS）整组置灰并提示版本不支持。
+    val predictiveBackEnabled =
+        ColorOsSupportPolicy.predictiveBackControlsEnabled(enabled, colorOsSupport)
+    val swipeSub =
+        predictiveBackEnabled && state.settings.predictiveBackMode != PredictiveBackMode.Disabled
+    // 贴边浮标整组**不受小窗「启用交互」总闸管理**（只跟模块总开关走，与其它系统相关项一致）：
+    // 它管理的是窗口收起为贴边浮标后的生命周期与绘制；关闭「启用交互」不影响这组开关。
+    val floatEnabled = enabled
+    // 贴边整组（自动贴边 / 贴边挂机 / 贴边数量 + 入口）只在 ColorOS 16+ 可用。
+    val floatDockEnabled =
+        ColorOsSupportPolicy.dockingControlsEnabled(floatEnabled, colorOsSupport)
+    // 贴边白条只支持 ColorOS 17+：在贴边组的基础上再要求 17。
+    val whiteBarEnabled =
+        ColorOsSupportPolicy.floatHandleWhiteBarControlsEnabled(floatEnabled, colorOsSupport)
+    return SystemEnhanceGates(
+        enabled = enabled,
+        predictiveBackUnsupported = predictiveBackUnsupported,
+        systemUnsupported = !colorOsSupport.isColorOs,
+        dockingUnsupported = dockingUnsupported,
+        monoIconSupported = monoIconSupported,
+        monoIconEnabled = monoIconEnabled,
+        systemUiEnhance17Supported = systemUiEnhance17Supported,
+        netSpeedRefreshEnabled = netSpeedRefreshEnabled,
+        lockScreenHideEnabled = lockScreenHideEnabled,
+        predictiveBackEnabled = predictiveBackEnabled,
+        swipeSub = swipeSub,
+        floatDockEnabled = floatDockEnabled,
+        floatHandleWhiteBarUnsupported = floatHandleWhiteBarUnsupported,
+        whiteBarEnabled = whiteBarEnabled,
+    )
+}
+
+/**
+ * 路由到页面的分发，分支顺序与 [SystemEnhancePage] 的声明顺序一致。
+ *
+ * 页面 composable 以 [SystemEnhanceGates] 为扩展接收者，
+ * 因此这里只转发状态、返回、页内导航与各页自己的回调。
+ */
+@Composable
+private fun SystemEnhanceGates.SystemEnhanceRouteContent(
+    page: SystemEnhancePage,
+    state: FrameworkConnectionState,
+    goBack: () -> Unit,
+    navigateTo: (SystemEnhancePage) -> Unit,
+    onExternalHandleEnabledChange: (Boolean) -> Unit,
+    onNavigateToDragUnlock: () -> Unit,
+    onPredictiveBackModeChange: (PredictiveBackMode) -> Unit,
+    onPredictiveBackSwipeDistanceDpChange: (Int) -> Unit,
+    onPredictiveBackTiltChange: (Boolean) -> Unit,
+    onPredictiveBackDesktopChange: (Boolean) -> Unit,
+    onNavigateToPanelHidden: () -> Unit,
+    onPanelDataSourceChange: (PanelDataSource) -> Unit,
+    onDesktopSwipePanelChange: (Boolean) -> Unit,
+    onFloatKeepAliveChange: (Boolean) -> Unit,
+    onFloatHandleWhiteBarChange: (Boolean) -> Unit,
+    onFloatHandleWhiteBarAlphaChange: (Int) -> Unit,
+    onFloatHandleMaxCountChange: (Int) -> Unit,
+    onNavigateToAutoDock: () -> Unit,
+    onNetSpeedRefreshChange: (Boolean) -> Unit,
+    onNotificationIconStyleChange: (StatusTickerIconMode) -> Unit,
+    onAodIconStyleChange: (StatusTickerIconMode) -> Unit,
+    onHideLockIconChange: (Boolean) -> Unit,
+    onHideKeyguardStatusBarChange: (Boolean) -> Unit,
+    onHiddenStatusIconsChange: (BubbleSettingsTransform) -> Unit,
+) {
+    when (page) {
+        SystemEnhancePage.Overview ->
+            SystemEnhanceOverviewPage(
+                state = state,
+                goBack = goBack,
+                navigateTo = navigateTo,
+                onExternalHandleEnabledChange = onExternalHandleEnabledChange,
+                onNavigateToDragUnlock = onNavigateToDragUnlock,
+            )
+        SystemEnhancePage.StatusIcons ->
+            SystemEnhanceStatusIconsPage(
+                state = state,
+                goBack = goBack,
+                navigateTo = navigateTo,
+                onNetSpeedRefreshChange = onNetSpeedRefreshChange,
+                onNotificationIconStyleChange = onNotificationIconStyleChange,
+            )
+        SystemEnhancePage.LockScreen ->
+            SystemEnhanceLockScreenPage(
+                state = state,
+                goBack = goBack,
+                onAodIconStyleChange = onAodIconStyleChange,
+                onHideLockIconChange = onHideLockIconChange,
+                onHideKeyguardStatusBarChange = onHideKeyguardStatusBarChange,
+            )
+        SystemEnhancePage.HiddenIcons ->
+            SystemEnhanceHiddenIconsPage(
+                state = state,
+                goBack = goBack,
+                onHiddenStatusIconsChange = onHiddenStatusIconsChange,
+            )
+        SystemEnhancePage.FloatHandle ->
+            SystemEnhanceFloatHandlePage(
+                state = state,
+                goBack = goBack,
+                onNavigateToAutoDock = onNavigateToAutoDock,
+                onFloatKeepAliveChange = onFloatKeepAliveChange,
+                onFloatHandleWhiteBarChange = onFloatHandleWhiteBarChange,
+                onFloatHandleWhiteBarAlphaChange = onFloatHandleWhiteBarAlphaChange,
+                onFloatHandleMaxCountChange = onFloatHandleMaxCountChange,
+            )
+        SystemEnhancePage.MorePanel ->
+            SystemEnhanceMorePanelPage(
+                state = state,
+                goBack = goBack,
+                onNavigateToPanelHidden = onNavigateToPanelHidden,
+                onPanelDataSourceChange = onPanelDataSourceChange,
+            )
+        SystemEnhancePage.PredictiveBack ->
+            SystemEnhancePredictiveBackPage(
+                state = state,
+                goBack = goBack,
+                onPredictiveBackModeChange = onPredictiveBackModeChange,
+                onPredictiveBackSwipeDistanceDpChange = onPredictiveBackSwipeDistanceDpChange,
+                onPredictiveBackTiltChange = onPredictiveBackTiltChange,
+                onPredictiveBackDesktopChange = onPredictiveBackDesktopChange,
+                onDesktopSwipePanelChange = onDesktopSwipePanelChange,
+            )
+    }
+}
+
+/**
+ * 系统相关的总览页：只有一张无标题卡片，每个功能一行，参数一律放进二级页。
+ *
+ * 页面长度随行数增长，参数留在总览会超出可浏览范围，因此各行只放开关或入口；
+ * 可用性门禁取自扩展接收者 [SystemEnhanceGates]。
+ */
+@Composable
+internal fun SystemEnhanceGates.SystemEnhanceOverviewPage(
+    state: FrameworkConnectionState,
+    goBack: () -> Unit,
+    navigateTo: (SystemEnhancePage) -> Unit,
+    onExternalHandleEnabledChange: (Boolean) -> Unit,
+    onNavigateToDragUnlock: () -> Unit,
+) {
+    SettingsPage(
+        title = stringResource(R.string.system_enhance_title),
+        onBack = goBack,
+        showBack = false,
+    ) {
+        // 总览页只有一张无标题大卡：不显示分组名，行与行之间也不保留卡片间距，
+        // 否则同一张卡片内会多出空白。
+        item(key = "overview") {
+            SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+                SwitchPreference(
+                    checked = state.settings.externalHandleEnabled,
+                    onCheckedChange = onExternalHandleEnabledChange,
+                    title = stringResource(R.string.external_handle_title),
+                    summary = stringResource(R.string.external_handle_summary),
+                    enabled = enabled,
+                    startAction = { PreferenceIcon(FreeIcons.NavBarImmersive, enabled) },
+                )
+                ArrowPreference(
+                    title = stringResource(R.string.predictive_back_title),
+                    summary = gestureEnhanceSummary(state, predictiveBackUnsupported),
+                    onClick = { navigateTo(SystemEnhancePage.PredictiveBack) },
+                    enabled = enabled,
+                    startAction = { PreferenceIcon(FreeIcons.PredictiveBack, enabled) },
+                )
+                // 内容拖拽：按应用开启，默认关闭。参数（生效应用名单）在二级页。
+                ArrowPreference(
+                    title = stringResource(R.string.drag_unlock_title),
+                    summary = dragUnlockSummary(state),
+                    onClick = onNavigateToDragUnlock,
+                    enabled = enabled,
+                    startAction = { PreferenceIcon(FreeIcons.LockOpen, enabled) },
+                )
+                // 网速刷新的开关在「状态图标」二级页，总览只保留该二级页的入口。
+                ArrowPreference(
+                    title = stringResource(R.string.status_icons_title),
+                    summary = stringResource(R.string.status_icons_entry_summary),
+                    onClick = { navigateTo(SystemEnhancePage.StatusIcons) },
+                    enabled = enabled,
+                    startAction = { PreferenceIcon(FreeIcons.SignalCellularAlt, enabled) },
+                )
+                // 息屏锁屏：息屏通知、锁定标识、隐藏状态，都只作用于息屏与锁屏。
+                ArrowPreference(
+                    title = stringResource(R.string.lock_screen_title),
+                    summary = stringResource(R.string.lock_screen_entry_summary),
+                    onClick = { navigateTo(SystemEnhancePage.LockScreen) },
+                    enabled = enabled,
+                    startAction = { PreferenceIcon(FreeIcons.Lock, enabled) },
+                )
+                // 贴边浮标整组只跟模块总开关走，不受小窗「启用交互」总闸管理。
+                ArrowPreference(
+                    title = stringResource(R.string.float_group_title),
+                    summary =
+                        when {
+                            systemUnsupported ->
+                                stringResource(R.string.system_unsupported_title)
+                            dockingUnsupported ->
+                                stringResource(R.string.version_unsupported_title)
+                            else -> stringResource(R.string.float_entry_summary)
+                        },
+                    onClick = { navigateTo(SystemEnhancePage.FloatHandle) },
+                    enabled = floatDockEnabled,
+                    startAction = {
+                        PreferenceIcon(FreeIcons.PictureInPicture, floatDockEnabled)
+                    },
+                )
+                // 更多面板的二级页承载面板过滤与数据来源，入口排在贴边浮标之后。
+                ArrowPreference(
+                    title = stringResource(R.string.more_panel_title),
+                    summary = morePanelSummary(state),
+                    onClick = { navigateTo(SystemEnhancePage.MorePanel) },
+                    enabled = enabled,
+                    startAction = {
+                        PreferenceIcon(FreeIcons.Widgets, enabled)
+                    },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 更多面板二级页：面板过滤、数据来源同处一张卡片。
+ *
+ * 可用性门禁取自扩展接收者 [SystemEnhanceGates]。
+ */
+@Composable
+internal fun SystemEnhanceGates.SystemEnhanceMorePanelPage(
+    state: FrameworkConnectionState,
+    goBack: () -> Unit,
+    onNavigateToPanelHidden: () -> Unit,
+    onPanelDataSourceChange: (PanelDataSource) -> Unit,
+) {
+    SettingsPage(
+        title = stringResource(R.string.more_panel_title),
+        onBack = goBack,
+    ) {
+        item(key = "morePanel") {
+            SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+                // 面板过滤：配置不出现在更多面板里的应用。
+                ArrowPreference(
+                    title = stringResource(R.string.panel_hidden_title),
+                    summary = panelFilterSummary(state),
+                    onClick = onNavigateToPanelHidden,
+                    enabled = enabled,
+                    startAction = {
+                        PreferenceIcon(FreeIcons.VisibilityOff, enabled)
+                    },
+                )
+                // 数据来源：系统原生 / 模块数据，默认模块数据。
+                ListChoicePreference(
+                    title = stringResource(R.string.panel_data_source_title),
+                    icon = { PreferenceIcon(FreeIcons.Layers, enabled) },
+                    selected = state.settings.panelDataSource,
+                    values = PanelDataSource.entries,
+                    valueText = { stringResource(panelDataSourceLabelRes(it)) },
+                    onSelected = onPanelDataSourceChange,
+                    enabled = enabled,
+                    description = stringResource(R.string.panel_data_source_summary),
+                )
+            }
+        }
+    }
+}
+
+/** 返回手势动作的文案资源：按 [PredictiveBackMode] 取设置界面文案。 */
+internal fun predictiveBackModeLabelRes(mode: PredictiveBackMode): Int =
+    when (mode) {
+        PredictiveBackMode.ZoomUpMoreDown -> R.string.predictive_back_mode_both
+        PredictiveBackMode.ZoomDownMoreUp -> R.string.predictive_back_mode_more_up
+        PredictiveBackMode.OnlyUpZoom -> R.string.predictive_back_mode_up_zoom
+        PredictiveBackMode.OnlyUpMore -> R.string.predictive_back_mode_up_more
+        PredictiveBackMode.OnlyDownZoom -> R.string.predictive_back_mode_down_zoom
+        PredictiveBackMode.OnlyDownMore -> R.string.predictive_back_mode_down_more
+        PredictiveBackMode.Disabled -> R.string.predictive_back_mode_off
+    }
+
+/** 内容拖拽入口摘要：已配置时显示生效的应用数，未配置时显示功能说明。 */
+@Composable
+internal fun dragUnlockSummary(state: FrameworkConnectionState): String {
+    val count = state.settings.dragUnlockPackages.size
+    return if (count == 0) {
+        stringResource(R.string.drag_unlock_summary)
+    } else {
+        stringResource(R.string.drag_unlock_summary_active, count)
+    }
+}
+
+/** 自动贴边入口：显示条数；未配置时为「关」。 */
+@Composable
+internal fun autoDockSummary(state: FrameworkConnectionState): String {
+    val count = state.settings.autoDockPackages.size
+    return if (count == 0) stringResource(R.string.entry_off) else "$count 个应用"
+}
+
+/** 面板过滤入口摘要：显示已过滤的应用数，未过滤应用时显示未过滤文案。 */
+@Composable
+internal fun panelFilterSummary(state: FrameworkConnectionState): String {
+    val count = state.settings.panelHiddenPackages.size
+    return if (count == 0) {
+        stringResource(R.string.panel_filter_summary_none)
+    } else {
+        stringResource(R.string.panel_filter_summary_count, count)
+    }
+}
+
+/** 更多面板入口：摘要直接显示当前数据来源。 */
+@Composable
+internal fun morePanelSummary(state: FrameworkConnectionState): String =
+    stringResource(
+        R.string.more_panel_entry_summary,
+        stringResource(panelDataSourceLabelRes(state.settings.panelDataSource)),
+    )
+
+/** 数据来源选项文案：入口摘要与二级页共用一份映射。 */
+internal fun panelDataSourceLabelRes(source: PanelDataSource): Int =
+    when (source) {
+        PanelDataSource.SystemNative -> R.string.panel_data_source_system
+        PanelDataSource.ModuleData -> R.string.panel_data_source_module
+    }
+
+/** 隐藏图标入口摘要：显示已隐藏的图标个数，一个图标都未隐藏时显示说明文案。 */
+@Composable
+internal fun hiddenIconsSummary(state: FrameworkConnectionState): String {
+    val count = state.settings.hiddenStatusIcons.size
+    return if (count == 0) {
+        stringResource(R.string.hidden_icons_summary_off)
+    } else {
+        stringResource(R.string.hidden_icons_summary_on, count)
+    }
+}
+
+/** 图标项 → 文案。枚举顺序与 ColorOS 自带「状态栏图标」页一致。 */
+internal fun StatusIconOption.titleRes(): Int =
+    when (this) {
+        StatusIconOption.StatusBar -> R.string.hidden_icon_statusbar
+        StatusIconOption.Signal -> R.string.hidden_icon_signal
+        StatusIconOption.NetworkActivity -> R.string.hidden_icon_activity
+        StatusIconOption.NetworkType -> R.string.hidden_icon_type
+        StatusIconOption.NetSpeed -> R.string.hidden_icon_netspeed
+        StatusIconOption.Battery -> R.string.hidden_icon_battery
+        StatusIconOption.Clock -> R.string.hidden_icon_clock
+        StatusIconOption.Bluetooth -> R.string.hidden_icon_bluetooth
+        StatusIconOption.Hd -> R.string.hidden_icon_hd
+        StatusIconOption.Volume -> R.string.hidden_icon_volume
+        StatusIconOption.Nfc -> R.string.hidden_icon_nfc
+        StatusIconOption.Headset -> R.string.hidden_icon_headset
+        StatusIconOption.Alarm -> R.string.hidden_icon_alarm
+        StatusIconOption.Saver -> R.string.hidden_icon_saver
+        StatusIconOption.Performance -> R.string.hidden_icon_performance
+        StatusIconOption.Zen -> R.string.hidden_icon_zen
+        StatusIconOption.Vpn -> R.string.hidden_icon_vpn
+        StatusIconOption.Location -> R.string.hidden_icon_location
+    }
+
+/**
+ * 手势相关入口摘要：返回手势与桌面手势的开、关状态依次列出，桌面支持生效时在返回手势后标出；
+ * 二级页的说明不在此重复。
+ *
+ * 桌面手势只跟模块总开关走，不受返回手势的版本门禁约束，所以返回手势「版本不支持」时
+ * 仍报出它的状态；此时只显示「版本不支持」会让入口显得整页不可用。
+ *
+ * @param predictiveBackUnsupported 返回手势在当前系统版本上不可用。
+ */
+@Composable
+internal fun gestureEnhanceSummary(
+    state: FrameworkConnectionState,
+    predictiveBackUnsupported: Boolean,
+): String {
+    val backState = entryState(state.settings.predictiveBackSwipeActive)
+    val back =
+        when {
+            predictiveBackUnsupported -> stringResource(R.string.version_unsupported_title)
+            state.settings.predictiveBackDesktopEffective ->
+                stringResource(R.string.gesture_enhance_summary_desktop_back, backState)
+            else -> stringResource(R.string.gesture_enhance_summary, backState)
+        }
+    return stringResource(
+        R.string.gesture_enhance_entry_summary,
+        back,
+        entryState(state.settings.desktopSwipePanelEffective),
+    )
+}
+
+/** 入口摘要里的开关状态文案：「开」或「关」。 */
+@Composable
+private fun entryState(active: Boolean): String =
+    stringResource(if (active) R.string.entry_on else R.string.entry_off)
+
+/**
+ * 贴边浮标二级页：页内顶部按需显示版本提示，其后依次是自动贴边、贴边挂机、贴边白条、透明程度、贴边数量。
+ *
+ * 行序是用户定稿的，不得调整；贴边整组只跟模块总开关走，不受小窗「启用交互」总闸管理。
+ * 可用性门禁取自扩展接收者 [SystemEnhanceGates]。
+ */
+@Composable
+internal fun SystemEnhanceGates.SystemEnhanceFloatHandlePage(
+    state: FrameworkConnectionState,
+    goBack: () -> Unit,
+    onNavigateToAutoDock: () -> Unit,
+    onFloatKeepAliveChange: (Boolean) -> Unit,
+    onFloatHandleWhiteBarChange: (Boolean) -> Unit,
+    onFloatHandleWhiteBarAlphaChange: (Int) -> Unit,
+    onFloatHandleMaxCountChange: (Int) -> Unit,
+) {
+    SettingsPage(
+        title = stringResource(R.string.float_group_title),
+        onBack = goBack,
+    ) {
+        item(key = "floatHandle") {
+            SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+                // 贴边在 ColorOS 15 与非 ColorOS 上全部不可用（仅 ColorOS 16+ 支持）：
+                // 页内顶部提示，下面的贴边项全部置灰。
+                if (dockingUnsupported) {
+                    SupportNoticeRow(
+                        title = stringResource(R.string.version_unsupported_title),
+                        summary = stringResource(
+                            R.string.version_unsupported_coloros16_summary,
+                        ),
+                    )
+                }
+                DockBehaviorRows(
+                    state = state,
+                    onNavigateToAutoDock = onNavigateToAutoDock,
+                    onFloatKeepAliveChange = onFloatKeepAliveChange,
+                )
+                FloatHandleDisplayRows(
+                    state = state,
+                    onFloatHandleWhiteBarChange = onFloatHandleWhiteBarChange,
+                    onFloatHandleWhiteBarAlphaChange = onFloatHandleWhiteBarAlphaChange,
+                    onFloatHandleMaxCountChange = onFloatHandleMaxCountChange,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 贴边行为两行：自动贴边、贴边挂机。
+ *
+ * 两行受 ColorOS 16+ 门禁控制，与受 ColorOS 17+ 门禁控制的贴边白条分属不同版本线；
+ * 卡片内容分两个函数声明，否则页面函数超过单函数 120 行的上限。
+ */
+@Composable
+private fun SystemEnhanceGates.DockBehaviorRows(
+    state: FrameworkConnectionState,
+    onNavigateToAutoDock: () -> Unit,
+    onFloatKeepAliveChange: (Boolean) -> Unit,
+) {
+        // 自动贴边：名单非空即开启，名单在它自己的二级页维护；贴边不支持时置灰。
+        ArrowPreference(
+            title = stringResource(R.string.auto_dock_title),
+            summary =
+                if (dockingUnsupported) {
+                    stringResource(
+                        R.string.version_unsupported_coloros16_row_summary,
+                    )
+                } else {
+                    autoDockSummary(state)
+                },
+            onClick = onNavigateToAutoDock,
+            enabled = floatDockEnabled,
+            startAction = {
+                PreferenceIcon(FreeIcons.SwipeRight, floatDockEnabled)
+            },
+        )
+        // 贴边挂机：应用收起为贴边浮标后保持继续运行；贴边不支持时置灰。
+        SwitchPreference(
+            checked = state.settings.floatKeepAlive,
+            onCheckedChange = onFloatKeepAliveChange,
+            title = stringResource(R.string.float_keep_alive_title),
+            summary =
+                if (dockingUnsupported) {
+                    stringResource(
+                        R.string.version_unsupported_coloros16_row_summary,
+                    )
+                } else {
+                    stringResource(R.string.float_keep_alive_summary)
+                },
+            enabled = floatDockEnabled,
+            startAction = {
+                PreferenceIcon(FreeIcons.ElectricalServices, floatDockEnabled)
+            },
+        )
+}
+
+/** 贴边浮标的显示参数三行：贴边白条、透明程度、贴边数量。 */
+@Composable
+private fun SystemEnhanceGates.FloatHandleDisplayRows(
+    state: FrameworkConnectionState,
+    onFloatHandleWhiteBarChange: (Boolean) -> Unit,
+    onFloatHandleWhiteBarAlphaChange: (Int) -> Unit,
+    onFloatHandleMaxCountChange: (Int) -> Unit,
+) {
+        // 贴边白条：仅改变贴边浮标收起态的外观，点开仍走系统逻辑。
+        // 仅 ColorOS 17+ 可用，其它情况提示版本不支持并置灰。
+        SwitchPreference(
+            checked = state.settings.floatHandleWhiteBar,
+            onCheckedChange = onFloatHandleWhiteBarChange,
+            title = stringResource(R.string.float_handle_white_bar_title),
+            summary =
+                if (floatHandleWhiteBarUnsupported) {
+                    stringResource(R.string.version_unsupported_row_summary)
+                } else {
+                    stringResource(R.string.float_handle_white_bar_summary)
+                },
+            enabled = whiteBarEnabled,
+            startAction = {
+                PreferenceIcon(FreeIcons.CropPortrait, whiteBarEnabled)
+            },
+        )
+        // 透明程度：与贴边白条绑定，白条关掉时没有可绘制的对象；版本不支持时一并置灰。
+        RemoteDpSliderPreference(
+            icon = FreeIcons.CropPortrait,
+            confirmedValue = state.settings.floatHandleWhiteBarAlpha,
+            isUpdating = state.isUpdating,
+            enabled = whiteBarEnabled && state.settings.floatHandleWhiteBar,
+            title =
+                stringResource(R.string.float_handle_white_bar_alpha_title),
+            summary =
+                if (floatHandleWhiteBarUnsupported) {
+                    stringResource(R.string.version_unsupported_row_summary)
+                } else {
+                    stringResource(R.string.float_handle_white_bar_alpha_summary)
+                },
+            minDp = ModulePreferences.MIN_FLOAT_HANDLE_WHITE_BAR_ALPHA,
+            maxDp = ModulePreferences.MAX_FLOAT_HANDLE_WHITE_BAR_ALPHA,
+            coerceDp = ModulePreferences::coerceFloatHandleWhiteBarAlpha,
+            onPreviewChange = {},
+            onCommit = onFloatHandleWhiteBarAlphaChange,
+            valueUnitRes = R.string.percent_value,
+        )
+        // 贴边数量：同时保留的贴边浮标个数；贴边不支持时一并置灰。
+        RemoteDpSliderPreference(
+            icon = FreeIcons.SwipeRight,
+            confirmedValue = state.settings.floatHandleMaxCount,
+            isUpdating = state.isUpdating,
+            enabled = floatDockEnabled,
+            title = stringResource(R.string.float_handle_max_title),
+            summary =
+                if (dockingUnsupported) {
+                    stringResource(
+                        R.string.version_unsupported_coloros16_row_summary,
+                    )
+                } else {
+                    stringResource(R.string.float_handle_max_summary)
+                },
+            minDp = ModulePreferences.MIN_FLOAT_HANDLE_MAX_COUNT,
+            maxDp = ModulePreferences.MAX_FLOAT_HANDLE_MAX_COUNT,
+            coerceDp = ModulePreferences::coerceFloatHandleMaxCount,
+            onPreviewChange = {},
+            onCommit = onFloatHandleMaxCountChange,
+            showDpUnit = false,
+        )
+}
+
+/**
+ * 隐藏图标二级页：每个图标项一行开关，名单经 [onHiddenStatusIconsChange] 以 transform 写回。
+ *
+ * 可用性门禁取自扩展接收者 [SystemEnhanceGates]。
+ */
+@Composable
+internal fun SystemEnhanceGates.SystemEnhanceHiddenIconsPage(
+    state: FrameworkConnectionState,
+    goBack: () -> Unit,
+    onHiddenStatusIconsChange: (BubbleSettingsTransform) -> Unit,
+) {
+    SettingsPage(
+        title = stringResource(R.string.hidden_icons_title),
+        onBack = goBack,
+    ) {
+        item(key = "hiddenIcons") {
+            SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+                // 「信号」已隐藏时，WiFi / 制式 / 网络指示由它统一接管：
+                // 对应行置灰并显示为已隐藏，已保存的单独勾选不改动（「信号」未隐藏时照常可用）。
+                val signalOn =
+                    state.settings.hiddenStatusIcons.contains(
+                        StatusIconOption.Signal.key,
+                    )
+                StatusIconOption.entries.forEach { option ->
+                    val implied = SystemEnhanceHiddenIcons.impliedBySignal(signalOn, option)
+                    SwitchPreference(
+                        checked =
+                            state.settings.hiddenStatusIcons.contains(option.key) ||
+                                implied,
+                        onCheckedChange = { hide ->
+                            // 勾选结果按 transform 收到的最新名单计算：若使用组合期捕获的旧名单，
+                            // 快速连续拨动会丢失其中的更新。
+                            onHiddenStatusIconsChange { snapshot ->
+                                snapshot.copy(
+                                    hiddenStatusIcons =
+                                        SystemEnhanceHiddenIcons.toggled(
+                                            snapshot.hiddenStatusIcons,
+                                            option.key,
+                                            hide,
+                                        ),
+                                )
+                            }
+                        },
+                        title = stringResource(option.titleRes()),
+                        summary =
+                            when {
+                                option == StatusIconOption.Signal ->
+                                    stringResource(R.string.hidden_icon_signal_summary)
+                                implied ->
+                                    stringResource(R.string.hidden_icon_follows_signal)
+                                else -> null
+                            },
+                        enabled = enabled && !implied,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 息屏锁屏二级页：息屏通知、锁定标识、隐藏状态同处一张卡片，都只作用于息屏与锁屏。
+ *
+ * 可用性门禁取自扩展接收者 [SystemEnhanceGates]。
+ */
+@Composable
+internal fun SystemEnhanceGates.SystemEnhanceLockScreenPage(
+    state: FrameworkConnectionState,
+    goBack: () -> Unit,
+    onAodIconStyleChange: (StatusTickerIconMode) -> Unit,
+    onHideLockIconChange: (Boolean) -> Unit,
+    onHideKeyguardStatusBarChange: (Boolean) -> Unit,
+) {
+    SettingsPage(
+        title = stringResource(R.string.lock_screen_title),
+        onBack = goBack,
+    ) {
+        item(key = "lockScreen") {
+            SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+                // 息屏通知：息屏显示（AOD）时钟下方一排通知图标的显示方式，
+                // 与通知图标分别保存、互不影响。
+                ListChoicePreference(
+                    title = stringResource(R.string.aod_icon_mono_title),
+                    icon = { PreferenceIcon(FreeIcons.Contrast, monoIconEnabled) },
+                    selected = state.settings.aodIconStyle,
+                    values = StatusTickerIconMode.entries,
+                    valueText = {
+                        stringResource(
+                            when (it) {
+                                StatusTickerIconMode.FollowSystem ->
+                                    R.string.notification_icon_style_system
+                                StatusTickerIconMode.Monochrome ->
+                                    R.string.notification_icon_style_mono
+                            },
+                        )
+                    },
+                    onSelected = onAodIconStyleChange,
+                    enabled = monoIconEnabled,
+                    description =
+                        if (monoIconSupported) {
+                            stringResource(R.string.aod_icon_mono_summary)
+                        } else {
+                            stringResource(R.string.version_unsupported_row_summary)
+                        },
+                )
+                // 锁定标识：锁屏页面顶部的锁图标，上锁与解锁两种状态都不显示。
+                // 仅 ColorOS 17+ 可用，其它版本提示版本不支持并置灰。
+                SwitchPreference(
+                    checked = state.settings.hideLockIcon,
+                    onCheckedChange = onHideLockIconChange,
+                    title = stringResource(R.string.hide_lock_icon_title),
+                    summary =
+                        if (systemUiEnhance17Supported) {
+                            stringResource(R.string.hide_lock_icon_summary)
+                        } else {
+                            stringResource(R.string.version_unsupported_row_summary)
+                        },
+                    enabled = lockScreenHideEnabled,
+                    startAction = {
+                        PreferenceIcon(FreeIcons.Lock, lockScreenHideEnabled)
+                    },
+                )
+                // 隐藏状态：锁屏页面下隐藏整条状态栏。
+                // 仅 ColorOS 17+ 可用，其它版本提示版本不支持并置灰。
+                SwitchPreference(
+                    checked = state.settings.hideKeyguardStatusBar,
+                    onCheckedChange = onHideKeyguardStatusBarChange,
+                    title = stringResource(R.string.hide_keyguard_statusbar_title),
+                    summary =
+                        if (systemUiEnhance17Supported) {
+                            stringResource(R.string.hide_keyguard_statusbar_summary)
+                        } else {
+                            stringResource(R.string.version_unsupported_row_summary)
+                        },
+                    enabled = lockScreenHideEnabled,
+                    startAction = {
+                        PreferenceIcon(
+                            FreeIcons.VisibilityOff,
+                            lockScreenHideEnabled,
+                        )
+                    },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 手势相关二级页：返回手势、方向提示、滑动距离、桌面支持、桌面手势直接放在本页，不单开二级页。
+ *
+ * 可用性门禁取自扩展接收者 [SystemEnhanceGates]。
+ */
+@Composable
+internal fun SystemEnhanceGates.SystemEnhancePredictiveBackPage(
+    state: FrameworkConnectionState,
+    goBack: () -> Unit,
+    onPredictiveBackModeChange: (PredictiveBackMode) -> Unit,
+    onPredictiveBackSwipeDistanceDpChange: (Int) -> Unit,
+    onPredictiveBackTiltChange: (Boolean) -> Unit,
+    onPredictiveBackDesktopChange: (Boolean) -> Unit,
+    onDesktopSwipePanelChange: (Boolean) -> Unit,
+) {
+    SettingsPage(
+        title = stringResource(R.string.predictive_back_title),
+        onBack = goBack,
+    ) {
+        item(key = "predictiveBack") {
+            SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+                // 返回手势只支持 ColorOS 17+：页内顶部明确提示，下面所有选项置灰不可操作。
+                if (predictiveBackUnsupported) {
+                    SupportNoticeRow(
+                        title = stringResource(R.string.version_unsupported_title),
+                        summary = stringResource(R.string.version_unsupported_summary),
+                    )
+                }
+                // 返回手势：模式 / 方向提示 / 滑动距离直接放在本页，不单开二级页。
+                ListChoicePreference(
+                    title = stringResource(R.string.predictive_back_mode_title),
+                    icon = {
+                        PreferenceIcon(FreeIcons.PredictiveBack, predictiveBackEnabled)
+                    },
+                    selected = state.settings.predictiveBackMode,
+                    values = PredictiveBackMode.entries,
+                    valueText = { stringResource(predictiveBackModeLabelRes(it)) },
+                    onSelected = onPredictiveBackModeChange,
+                    enabled = predictiveBackEnabled,
+                    description = stringResource(R.string.predictive_back_mode_summary),
+                )
+                // 方向提示：返回手势的可选绘制；「返回手势」选「跟随系统」时一并置灰。
+                SwitchPreference(
+                    checked = state.settings.predictiveBackTilt,
+                    onCheckedChange = onPredictiveBackTiltChange,
+                    title = stringResource(R.string.predictive_back_tilt_title),
+                    summary = stringResource(R.string.predictive_back_tilt_summary),
+                    enabled = swipeSub,
+                    startAction = {
+                        PreferenceIcon(FreeIcons.SwapVert, swipeSub)
+                    },
+                )
+                // 滑动距离只在返回手势接管时才有意义，「跟随系统」时置灰。
+                RemoteDpSliderPreference(
+                    icon = FreeIcons.SwipeDown,
+                    confirmedValue = state.settings.predictiveBackSwipeDistanceDp,
+                    isUpdating = state.isUpdating,
+                    enabled = swipeSub,
+                    title = stringResource(R.string.predictive_back_swipe_distance_title),
+                    summary = stringResource(R.string.predictive_back_swipe_distance_summary),
+                    minDp = ModulePreferences.MIN_PREDICTIVE_BACK_SWIPE_DISTANCE_DP,
+                    maxDp = ModulePreferences.MAX_PREDICTIVE_BACK_SWIPE_DISTANCE_DP,
+                    coerceDp = ModulePreferences::coercePredictiveBackSwipeDistanceDp,
+                    // 距离没有屏幕叠加预览，回调只为满足滑条接口。
+                    onPreviewChange = {},
+                    onCommit = onPredictiveBackSwipeDistanceDpChange,
+                )
+                // 桌面支持：桌面没有返回目标，系统不会开始返回手势；开启后由模块补上识别。
+                // 「返回手势」跟随系统时同样置灰。
+                SwitchPreference(
+                    checked = state.settings.predictiveBackDesktop,
+                    onCheckedChange = onPredictiveBackDesktopChange,
+                    title = stringResource(R.string.predictive_back_desktop_title),
+                    summary = stringResource(R.string.predictive_back_desktop_summary),
+                    enabled = swipeSub,
+                    startAction = {
+                        PreferenceIcon(FreeIcons.Gesture, swipeSub)
+                    },
+                )
+                // 桌面手势：桌面下快速上滑再折返下滑打开更多面板。
+                // 只跟模块总开关走，不受底角手势、返回手势开关影响：虽排在「桌面支持」下方，
+                // 但不用 swipeSub，返回手势选「跟随系统」或版本不支持时仍可开启。
+                SwitchPreference(
+                    checked = state.settings.desktopSwipePanel,
+                    onCheckedChange = onDesktopSwipePanelChange,
+                    title = stringResource(R.string.desktop_swipe_title),
+                    summary = stringResource(R.string.desktop_swipe_summary),
+                    enabled = enabled,
+                    startAction = { PreferenceIcon(FreeIcons.SwipeDown, enabled) },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 状态图标二级页：网速刷新、通知图标、隐藏图标入口同处一张卡片。
+ *
+ * 隐藏图标的名单在其二级页维护，本页只保留入口；可用性门禁取自扩展接收者 [SystemEnhanceGates]。
+ */
+@Composable
+internal fun SystemEnhanceGates.SystemEnhanceStatusIconsPage(
+    state: FrameworkConnectionState,
+    goBack: () -> Unit,
+    navigateTo: (SystemEnhancePage) -> Unit,
+    onNetSpeedRefreshChange: (Boolean) -> Unit,
+    onNotificationIconStyleChange: (StatusTickerIconMode) -> Unit,
+) {
+    SettingsPage(
+        title = stringResource(R.string.status_icons_title),
+        onBack = goBack,
+    ) {
+        item(key = "statusIcons") {
+            SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+                // 网速刷新：每秒自行采样（只统计物理网卡），只改数值与刷新频率，
+                // 不负责创建图标——原厂网速显示仍要用户自行在系统设置里打开。
+                // 仅在 ColorOS 17+ 可用：其它版本提示版本不支持并置灰。
+                SwitchPreference(
+                    checked = state.settings.netSpeedRefresh,
+                    onCheckedChange = onNetSpeedRefreshChange,
+                    title = stringResource(R.string.net_speed_refresh_title),
+                    summary =
+                        if (systemUiEnhance17Supported) {
+                            stringResource(R.string.net_speed_refresh_summary)
+                        } else {
+                            stringResource(R.string.version_unsupported_row_summary)
+                        },
+                    enabled = netSpeedRefreshEnabled,
+                    startAction = {
+                        PreferenceIcon(FreeIcons.Speed, netSpeedRefreshEnabled)
+                    },
+                )
+                // 通知图标：颜色直接复用系统当前通知图标的 tint，不自行判定壁纸。
+                // 可选值为跟随系统 / 单色图标。
+                // 与滚动通知的通知图标共用同一组取值，但设置相互独立
+                // （各自保存到不同的偏好键）。
+                ListChoicePreference(
+                    title = stringResource(R.string.mono_notification_icons_title),
+                    icon = { PreferenceIcon(FreeIcons.Image, monoIconEnabled) },
+                    selected = state.settings.notificationIconStyle,
+                    values = StatusTickerIconMode.entries,
+                    valueText = {
+                        stringResource(
+                            when (it) {
+                                StatusTickerIconMode.FollowSystem ->
+                                    R.string.notification_icon_style_system
+                                StatusTickerIconMode.Monochrome ->
+                                    R.string.notification_icon_style_mono
+                            },
+                        )
+                    },
+                    onSelected = onNotificationIconStyleChange,
+                    enabled = monoIconEnabled,
+                    description =
+                        if (monoIconSupported) {
+                            stringResource(R.string.mono_notification_icons_summary)
+                        } else {
+                            stringResource(R.string.version_unsupported_row_summary)
+                        },
+                )
+                // 隐藏图标：状态栏收起时隐藏选中的图标，面板展开后恢复显示；名单在二级页维护。
+                ArrowPreference(
+                    title = stringResource(R.string.hidden_icons_title),
+                    summary = hiddenIconsSummary(state),
+                    onClick = { navigateTo(SystemEnhancePage.HiddenIcons) },
+                    enabled = enabled,
+                    startAction = {
+                        PreferenceIcon(FreeIcons.VisibilityOff, enabled)
+                    },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 底角手势「触发范围」滑条拖动期间的叠加预览：按当前取值在左右底角各画一段虚线圆弧，
+ * 未启用的一侧降低不透明度。
+ */
+@Composable
+internal fun CornerRangePreview(
+    rangeDp: Int,
+    leftEnabled: Boolean,
+    rightEnabled: Boolean,
+) {
+    val activeColor = FreeUI.colors.primary
+    val inactiveColor = FreeUI.colors.labelSecondary
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val radius = rangeDp.dp.toPx()
+        val arcSize = Size(radius * 2f, radius * 2f)
+        val strokeWidth = 2.dp.toPx()
+        val dash = PathEffect.dashPathEffect(floatArrayOf(7.dp.toPx(), 5.dp.toPx()))
+
+        fun drawCorner(startAngle: Float, topLeft: Offset, enabled: Boolean) {
+            val color = if (enabled) activeColor else inactiveColor
+            drawArc(
+                color = color.copy(alpha = if (enabled) 0.22f else 0.08f),
+                startAngle = startAngle,
+                sweepAngle = 90f,
+                useCenter = true,
+                topLeft = topLeft,
+                size = arcSize,
+            )
+            drawArc(
+                color = color.copy(alpha = if (enabled) 0.82f else 0.30f),
+                startAngle = startAngle,
+                sweepAngle = 90f,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = strokeWidth, pathEffect = dash),
+            )
+        }
+
+        drawCorner(
+            startAngle = 270f,
+            topLeft = Offset(-radius, size.height - radius),
+            enabled = leftEnabled,
+        )
+        drawCorner(
+            startAngle = 180f,
+            topLeft = Offset(size.width - radius, size.height - radius),
+            enabled = rightEnabled,
+        )
+    }
+}
+
+/**
+ * 首页卡片：首页整页只有这一张卡片，模块状态、排除列表与版本信息合在同一张卡片里。
+ *
+ * 不拆成两张卡片：两张卡片之间的间距在浅色主题下显得突兀。
+ * 连接状态在「框架服务」行内显示。
+ */
+@Composable
+internal fun ControlHomeCard(
+    state: FrameworkConnectionState,
+    systemSupported: Boolean,
+    systemUnsupported: Boolean,
+    featuresEnabled: Boolean,
+    waitingForConnection: Boolean,
+    onModuleEnabledChange: (Boolean) -> Unit,
+    onRequestScopes: () -> Unit,
+    onNavigateToBlacklist: () -> Unit,
+    onNavigateToAbout: () -> Unit,
+) {
+    val info = remember { versionInfo() }
+    val uriHandler = LocalUriHandler.current
+    SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+        // 非 ColorOS 系统在首页直接提示「系统不支持」；ColorOS 不提示。
+        if (systemUnsupported) {
+            SupportNoticeRow(
+                title = stringResource(R.string.system_unsupported_title),
+                summary = stringResource(R.string.system_unsupported_summary),
+            )
+        }
+        RuntimeSettings(
+            state = state,
+            waitingForConnection = waitingForConnection,
+            onModuleEnabledChange = onModuleEnabledChange,
+            onRequestScopes = onRequestScopes,
+        )
+        // 「排除列表」决定模块对哪些应用整体停用，与模块状态同属一层，因此紧跟「框架服务」。
+        ArrowPreference(
+            title = stringResource(R.string.blacklist_title),
+            summary = stringResource(R.string.blacklist_summary),
+            onClick = onNavigateToBlacklist,
+            enabled = featuresEnabled,
+            startAction = { PreferenceIcon(FreeIcons.Block, featuresEnabled) },
+        )
+        BasicComponent(
+            title = stringResource(R.string.about_feedback_title),
+            summary = stringResource(R.string.about_feedback_summary),
+            startAction = { PreferenceIcon(FreeIcons.Forum, systemSupported) },
+            enabled = systemSupported,
+            onClick = {
+                try {
+                    uriHandler.openUri(FEEDBACK_GROUP_URL)
+                } catch (_: IllegalArgumentException) {
+                } catch (_: ActivityNotFoundException) {
+                }
+            },
+        )
+        BasicComponent(
+            title = stringResource(R.string.software_version_title),
+            summary = BuildConfig.VERSION_NAME,
+            startAction = { PreferenceIcon(FreeIcons.Inventory2) },
+        )
+        BasicComponent(
+            title = stringResource(R.string.device_name_title),
+            summary = info.model,
+            // 手机图标：与下方「系统版本」的 SystemUpdate 图标区分。
+            startAction = { PreferenceIcon(FreeIcons.PhoneAndroid) },
+        )
+        BasicComponent(
+            title = stringResource(R.string.system_version_title),
+            summary = info.colorOs,
+            startAction = { PreferenceIcon(FreeIcons.SystemUpdate) },
+        )
+        BasicComponent(
+            title = stringResource(R.string.kernel_version_title),
+            summary = info.kernel,
+            startAction = { PreferenceIcon(FreeIcons.Memory) },
+        )
+        ArrowPreference(
+            title = stringResource(R.string.about_app_title),
+            summary = stringResource(R.string.about_entry_summary),
+            onClick = onNavigateToAbout,
+            startAction = { PreferenceIcon(FreeIcons.Info) },
+        )
+    }
+}
+
+/**
+ * 带确认时机的整数滑条行：拖动只经 [onPreviewChange] 预览，抬手才触发 [onCommit]。
+ *
+ * 参数是「整数 + 区间 + 钳位函数」，单位由调用方决定：尺寸项用默认的 dp 文案，
+ * 时长项传 [valueUnitRes]（如 `%1$d ms`），数量类传 `showDpUnit = false`。
+ */
+@Composable
+internal fun RemoteDpSliderPreference(
+    icon: FreeIconSpec,
+    confirmedValue: Int,
+    isUpdating: Boolean,
+    enabled: Boolean,
+    title: String,
+    summary: String,
+    /** 数值区间与钳位：单位由调用方约定，见函数注释。 */
+    minDp: Int,
+    maxDp: Int,
+    coerceDp: (Int) -> Int,
+    onPreviewChange: (Int?) -> Unit,
+    onCommit: (Int) -> Unit,
+    /** false 时只显示数值，不带 dp 单位（用于「个数」等非尺寸项）。 */
+    showDpUnit: Boolean = true,
+    /** 单位文案资源（如 `%1$d ms`）：给定时优先于 [showDpUnit]，用于非 dp 的数值项。 */
+    valueUnitRes: Int? = null,
+) {
+    var draftValue by remember { mutableFloatStateOf(coerceDp(confirmedValue).toFloat()) }
+    var pressed by remember { mutableStateOf(false) }
+    LaunchedEffect(confirmedValue, isUpdating, enabled) {
+        if (!enabled && pressed) {
+            pressed = false
+            onPreviewChange(null)
+        }
+        if (!pressed && !isUpdating) draftValue = coerceDp(confirmedValue).toFloat()
+    }
+    val commit =
+        {
+            onPreviewChange(null)
+            val committed = coerceDp(draftValue.roundToInt())
+            draftValue = committed.toFloat()
+            if (committed != confirmedValue) onCommit(committed)
+        }
+    val latestCommit by rememberUpdatedState(commit)
+    // Initial 阶段只观察不消费；按下才允许改值，抬手才提交。
+    Box(
+        modifier =
+            Modifier.pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.type == PointerEventType.Press) {
+                            pressed = true
+                        } else if (pressed && event.changes.none { it.pressed }) {
+                            // 抬手或被系统手势打断都算结束，避免按下状态卡住。
+                            pressed = false
+                            latestCommit()
+                        }
+                    }
+                }
+            },
+    ) {
+        SliderRow(
+            title = title,
+            summary = summary,
+            value = draftValue,
+            valueRange = minDp.toFloat()..maxDp.toFloat(),
+            onValueChange = { value ->
+                // 只认真实按下时的回调。滑条在数值同步时也会推送数值，
+                // 将那些帧误判为拖动会写入配置，导致数值持续漂移。
+                if (pressed) {
+                    draftValue = value.coerceIn(minDp.toFloat(), maxDp.toFloat())
+                    onPreviewChange(coerceDp(draftValue.roundToInt()))
+                }
+            },
+            onValueChangeFinished = {},
+            valueText =
+                when {
+                    valueUnitRes != null ->
+                        stringResource(valueUnitRes, coerceDp(draftValue.roundToInt()))
+                    showDpUnit ->
+                        stringResource(R.string.dp_value, coerceDp(draftValue.roundToInt()))
+                    else -> coerceDp(draftValue.roundToInt()).toString()
+                },
+            icon = { PreferenceIcon(icon, enabled) },
+            enabled = enabled,
+        )
+    }
+}
+
+/** 「启用模块」开关、框架服务与「模块作用域」入口：配置能否写入取决于这里的连接结果。 */
+@Composable
+internal fun RuntimeSettings(
+    state: FrameworkConnectionState,
+    waitingForConnection: Boolean,
+    onModuleEnabledChange: (Boolean) -> Unit,
+    onRequestScopes: () -> Unit,
+) {
+    val presentation = frameworkPresentation(state)
+    // 写入配置期间不切换摘要文案：改用更短的文案会改变该行行数，整页高度随之跳动。
+    val moduleSummary =
+        when {
+            // 「诊断模式」开启时优先显示这条，不等下次更新或重启；连接状态不影响这条文案。
+            state.settings.verboseLogEnabled ->
+                stringResource(R.string.module_enabled_summary_diagnostic)
+            state.status == FrameworkConnectionStatus.Waiting && state.serviceAvailable ->
+                stringResource(R.string.module_enabled_summary_process_waiting)
+            !state.canChangeSettings && state.status != FrameworkConnectionStatus.Connected ->
+                stringResource(R.string.module_enabled_summary_waiting)
+            state.missingScopes.isNotEmpty() -> stringResource(R.string.module_enabled_summary_scope)
+            state.settings.enabled -> stringResource(R.string.module_enabled_summary_on)
+            else -> stringResource(R.string.module_enabled_summary_off)
+        }
+    // 等待连接（Waiting）时「启用模块」与「排除列表」一律强制置灰，诊断模式也不例外；
+    // 诊断模式的临时编辑只适用于其它设置项（它们仍只由 settingsEditable 控制）。
+    val moduleEditable = state.settingsEditable && !waitingForConnection
+    // 「模块作用域」的授权申请只依赖框架服务，等待注入进程时也必须可操作。
+    val showScopeAction = state.serviceAvailable && state.missingScopes.isNotEmpty()
+    SwitchPreference(
+        checked = state.settings.enabled,
+        onCheckedChange = onModuleEnabledChange,
+        title = stringResource(R.string.module_enabled_title),
+        summary = moduleSummary,
+        enabled = moduleEditable,
+        startAction = {
+            PreferenceIcon(FreeIcons.PowerSettingsNew, moduleEditable)
+        },
+    )
+    BasicComponent(
+        title = stringResource(R.string.framework_service_title),
+        summary = presentation.summary,
+        onClick = null,
+        enabled = !waitingForConnection,
+        startAction = { PreferenceIcon(FreeIcons.Extension, enabled = !waitingForConnection) },
+        endActions = {
+            FreeText(
+                text = presentation.label,
+                color = if (waitingForConnection) {
+                    FreeUI.colors.labelTertiary
+                } else {
+                    FreeUI.colors.labelSecondary
+                },
+                style = FreeUI.textStyles.bodyS,
+            )
+        },
+
+    )
+    AnimatedVisibility(visible = showScopeAction) {
+        ArrowPreference(
+            title = stringResource(R.string.scope_title),
+            summary =
+                if (state.isRequestingScope) stringResource(R.string.scope_requesting)
+                else if (state.issue == FrameworkConnectionIssue.ScopeRequestFailed) {
+                    stringResource(R.string.scope_request_failed)
+                } else {
+                    stringResource(
+                        R.string.scope_missing,
+                        state.missingScopes.joinToString(" · "),
+                    )
+                },
+            onClick = onRequestScopes,
+            enabled = state.canRequestScope,
+            startAction = { PreferenceIcon(FreeIcons.AccountTree, state.canRequestScope) },
+        )
+    }
+}
+
+@Composable
+private fun frameworkPresentation(state: FrameworkConnectionState): FrameworkPresentation =
+    when (state.status) {
+        FrameworkConnectionStatus.Waiting -> FrameworkPresentation(stringResource(R.string.framework_status_waiting), stringResource(R.string.framework_waiting_summary))
+        FrameworkConnectionStatus.Connected -> {
+            val unknown = stringResource(R.string.framework_unknown_value)
+            FrameworkPresentation(
+                stringResource(R.string.framework_status_connected),
+                stringResource(
+                    R.string.framework_connected_summary,
+                    state.frameworkName ?: unknown,
+                    state.frameworkVersion ?: unknown,
+                    state.apiVersion?.toString() ?: unknown,
+                ),
+            )
+        }
+        FrameworkConnectionStatus.Incompatible -> FrameworkPresentation(stringResource(R.string.framework_status_incompatible), stringResource(state.issue.incompatibleSummary()))
+        FrameworkConnectionStatus.Error -> FrameworkPresentation(stringResource(R.string.framework_status_error), stringResource(state.issue.errorSummary()))
+    }
+
+@StringRes
+private fun FrameworkConnectionIssue?.incompatibleSummary(): Int =
+    when (this) {
+        FrameworkConnectionIssue.ServiceApiTooOld -> R.string.framework_api_too_old_summary
+        FrameworkConnectionIssue.RemoteCapabilityMissing -> R.string.framework_remote_missing_summary
+        FrameworkConnectionIssue.SystemCapabilityMissing -> R.string.framework_system_missing_summary
+        FrameworkConnectionIssue.MultipleServices -> R.string.framework_multiple_services_summary
+        else -> R.string.framework_connection_failed_summary
+    }
+
+@StringRes
+private fun FrameworkConnectionIssue?.errorSummary(): Int =
+    when (this) {
+        FrameworkConnectionIssue.WriteFailed -> R.string.framework_write_failed_summary
+        else -> R.string.framework_connection_failed_summary
+    }
+
+private data class FrameworkPresentation(val label: String, val summary: String)
+
+/**
+ * 「重启所有作用域」执行前的确认弹窗：重启会中断全部模块作用域进程，先确认再执行。
+ */
+@Composable
+internal fun ControlScopeRestartDialog(
+    show: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    FreeAlertDialog(
+        show = show,
+        title = stringResource(R.string.scope_restart_title),
+        onDismissRequest = onDismiss,
+    ) {
+        FreeText(
+            text = stringResource(R.string.scope_restart_message),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp),
+            style = FreeUI.textStyles.bodyS,
+            color = FreeUI.colors.labelSecondary,
+        )
+        Spacer(Modifier.height(12.dp))
+        FreeDialogButtonBar(
+            negativeText = stringResource(R.string.scope_restart_cancel),
+            onNegative = onDismiss,
+            positiveText = stringResource(R.string.scope_restart_confirm),
+            onPositive = onConfirm,
+        )
+    }
+}
+
+private const val SCOPE_RESTART_ACK_WINDOW_MS = 1_000L
+private const val SCOPE_RESTART_PROBE_DELAY_MS = 800L
+private const val SCOPE_RESTART_PROBE_INTERVAL_MS = 700L
+private const val SCOPE_RESTART_PID_TIMEOUT_MS = 15_000L
+
+/** 重启全部作用域的结果：[completed] 为已确认拿到新 PID 的目标数，[total] 为目标总数。 */
+internal data class ScopeRestartResult(val completed: Int, val total: Int)
+
+/**
+ * 一次性重启所有可重启作用域，并等待新 PID 确认。
+ *
+ * 1. 向每个作用域包发显式重启广播；新版模块回执 accepted 后记录旧 PID；
+ * 2. SystemUI 若在回执窗口内没有响应（更新后仍是旧版模块），启动其导出辅助 Activity，
+ *    由 :tuner 进程（同 UID，已加载新版模块）触发 SystemUI 自带重启入口；
+ * 3. 桌面（HOME/Launcher）同样需要真正重启：新版 hook 受理后 500ms 自行退出、由系统/SystemUI
+ *    绑定自动拉起；旧版无 hook 时由同一辅助进程直接停止桌面包进程，由系统自动重新拉起；
+ * 4. 对每个已受理的目标轮询探测，收到新 PID 回执才算完成；超时则计为未响应。
+ */
+internal suspend fun runScopeRestartFlow(
+    client: ScopeRestartClient,
+    acks: Channel<ScopeRestartClient.Ack>,
+    packages: List<String>,
+    launcherPackages: Set<String>,
+    requestIds: AtomicLong,
+): ScopeRestartResult {
+    while (acks.tryReceive().isSuccess) {
+        // 清除上一轮残留回执。
+    }
+    val expected = packages.toSet()
+    ModuleLog.debug("Free") {
+        "SCOPE_RESTART_TARGETS_" + packages.joinToString(",") +
+            "_LAUNCHERS_" + launcherPackages.joinToString(",")
+    }
+    val restartIds = mutableMapOf<String, Long>()
+    val oldPids = mutableMapOf<String, MutableSet<Int>>()
+    val accepted = mutableSetOf<String>()
+    val completed = mutableSetOf<String>()
+    val failed = mutableSetOf<String>()
+    for (pkg in packages) {
+        val id = requestIds.getAndIncrement()
+        restartIds[pkg] = id
+        if (!client.requestRestart(pkg, id)) failed += pkg
+    }
+    val systemUi = ScopeRestartProtocol.SYSTEM_UI_PACKAGE
+    val systemUiNeedsHelper = systemUi in expected && systemUi !in failed
+    val ackWindowEnd = SystemClock.elapsedRealtime() + SCOPE_RESTART_ACK_WINDOW_MS
+    while (SystemClock.elapsedRealtime() < ackWindowEnd) {
+        val wait = (ackWindowEnd - SystemClock.elapsedRealtime()).coerceIn(1L, 100L)
+        val ack = withTimeoutOrNull(wait) { acks.receive() } ?: continue
+        if (ack.kind != ScopeRestartProtocol.KIND_RESTART) continue
+        if (ack.packageName !in expected || ack.requestId != restartIds[ack.packageName]) continue
+        if (ack.accepted) {
+            accepted += ack.packageName
+            if (ack.pid > 0) {
+                oldPids.getOrPut(ack.packageName) { mutableSetOf() }.add(ack.pid)
+            }
+        } else {
+            failed += ack.packageName
+        }
+    }
+    // SystemUI 未回执（更新后仍为旧版模块）时，才经导出辅助 Activity 兜底；
+    // 新版 hook 已受理时不再触发 SystemUI 重启。
+    val systemUiHelperWanted = systemUiNeedsHelper && systemUi !in accepted
+    val helperLaunched = systemUiHelperWanted && client.startSystemUiHelper()
+    if (systemUiHelperWanted) {
+        ModuleLog.debug("Free") {
+            "SCOPE_RESTART_SYSTEMUI_HELPER_" + if (helperLaunched) "STARTED" else "FAILED"
+        }
+    }
+    val pollTargets = accepted.toMutableSet()
+    // 无旧 PID 可比的兜底目标（旧版无 hook）：收到任意新进程探测回执即算完成。
+    val directProbeTargets = mutableSetOf<String>()
+    if (helperLaunched && systemUi in expected) {
+        pollTargets += systemUi
+        directProbeTargets += systemUi
+    }
+    val helperLaunchedLaunchers = mutableSetOf<String>()
+    for (launcher in launcherPackages) {
+        if (launcher !in expected) continue
+        if (launcher in accepted) continue
+        if (launcher in failed) continue
+        // 旧版桌面没有新 hook：由辅助进程直接停止桌面进程，系统自动重新拉起新进程。
+        val helperStarted = client.startLauncherHelper(launcher)
+        ModuleLog.debug("Free") {
+            "SCOPE_RESTART_LAUNCHER_HELPER_" +
+                (if (helperStarted) "STARTED_" else "FAILED_") + launcher
+        }
+        if (helperStarted) {
+            helperLaunchedLaunchers += launcher
+        }
+    }
+    pollTargets += helperLaunchedLaunchers
+    directProbeTargets += helperLaunchedLaunchers
+    val pollDeadline = SystemClock.elapsedRealtime() + SCOPE_RESTART_PID_TIMEOUT_MS
+    var nextProbe = SystemClock.elapsedRealtime() + SCOPE_RESTART_PROBE_DELAY_MS
+    while (pollTargets.any { it !in completed } && SystemClock.elapsedRealtime() < pollDeadline) {
+        val now = SystemClock.elapsedRealtime()
+        if (now >= nextProbe) {
+            for (pkg in pollTargets) {
+                if (pkg in completed) continue
+                client.probe(pkg, requestIds.getAndIncrement())
+            }
+            nextProbe = now + SCOPE_RESTART_PROBE_INTERVAL_MS
+        }
+        val wait =
+            minOf(
+                100L,
+                (pollDeadline - now).coerceAtLeast(1L),
+                (nextProbe - now).coerceAtLeast(1L),
+            )
+        val ack = withTimeoutOrNull(wait.coerceAtLeast(1L)) { acks.receive() } ?: continue
+        if (ack.kind != ScopeRestartProtocol.KIND_PROBE) continue
+        if (ack.packageName !in pollTargets || ack.pid <= 0) continue
+        val olds = oldPids[ack.packageName]
+        val isNew =
+            when {
+                !olds.isNullOrEmpty() -> ScopeRestartPolicy.isNewProcess(olds, ack.pid)
+                ack.packageName in directProbeTargets -> true
+                else -> false
+            }
+        if (isNew) completed += ack.packageName
+    }
+    return ScopeRestartResult(completed = completed.size, total = expected.size)
+}
+
+/** 重启全部作用域被拦截的原因对应的提示文案；[block] 为空表示没有需要提示的原因。 */
+@StringRes
+internal fun scopeRestartBlockMessage(block: ScopeRestartBlock?): Int? =
+    when (block) {
+        ScopeRestartBlock.FrameworkUnavailable ->
+            R.string.scope_restart_block_framework
+        ScopeRestartBlock.ModuleDisabled ->
+            R.string.scope_restart_block_disabled
+        ScopeRestartBlock.NoScopes ->
+            R.string.scope_restart_block_no_scopes
+        ScopeRestartBlock.RequestInFlight ->
+            R.string.scope_restart_in_progress
+        null -> null
+    }
+
+/** 重启全部作用域结束时的结果提示：全部完成、部分完成、全部未响应分别使用不同文案。 */
+internal fun showScopeRestartResult(context: Context, result: ScopeRestartResult) {
+    when {
+        ScopeRestartPolicy.isAllRestarted(result.completed, result.total) ->
+            Toast.makeText(
+                context,
+                R.string.scope_restart_done,
+                Toast.LENGTH_SHORT,
+            ).show()
+        result.completed > 0 ->
+            Toast.makeText(
+                context,
+                context.getString(
+                    R.string.scope_restart_partial,
+                    result.completed,
+                ),
+                Toast.LENGTH_SHORT,
+            ).show()
+        else ->
+            Toast.makeText(
+                context,
+                R.string.scope_restart_failed,
+                Toast.LENGTH_SHORT,
+            ).show()
+    }
+}
+
+/** 桌面（HOME/Launcher）包名；查询失败时返回空集合，重启目标只能按包名段识别桌面。 */
+internal fun queryHomePackages(context: Context): Set<String> =
+    runCatching {
+        val homeIntent =
+            Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_HOME) }
+        context.packageManager
+            .queryIntentActivities(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+            .mapNotNull { it.activityInfo?.packageName }
+            .toSet()
+    }.getOrDefault(emptySet())
+
+/**
+ * 首页：标题是「重启所有作用域」的入口，正文只有一张卡片。
+ *
+ * 重启流程的状态与回执通道都由本函数持有，确认弹窗与首页卡片只接收参数：
+ * 进行中标记、确认弹窗与标题点击因此读到同一份状态，不会各持一份而相互脱节。
+ */
+@Composable
+internal fun ControlScreen(
+    state: FrameworkConnectionState,
+    update: UpdateState,
+    onDismissUpdate: (String) -> Unit,
+    onModuleEnabledChange: (Boolean) -> Unit,
+    onRequestScopes: () -> Unit,
+    onNavigateToBlacklist: () -> Unit,
+    onNavigateToAbout: () -> Unit,
+) {
+    val context = LocalContext.current
+    // 系统门禁与写入门禁统一由状态里的 systemSupported 提供：非 ColorOS 时所有可改选项置灰。
+    val systemSupported = state.systemSupported
+    val systemUnsupported = !systemSupported
+    val restartClient = remember(context) { ScopeRestartClient(context) }
+    val restartAcks = remember { Channel<ScopeRestartClient.Ack>(Channel.UNLIMITED) }
+    val restartRequestIds = remember { AtomicLong(1L) }
+    val restartScope = rememberCoroutineScope()
+    var receiverReady by remember { mutableStateOf(false) }
+    var showRestartConfirm by remember { mutableStateOf(false) }
+    var restarting by remember { mutableStateOf(false) }
+    val homePackages = remember(context) { queryHomePackages(context) }
+    val restartableScopes =
+        remember(state.moduleScopes, state.runningScopePackages, homePackages) {
+            // 运行列表可能漏掉较早启动的旧版桌面进程：桌面（HOME/Launcher）始终作为目标。
+            ScopeRestartPolicy.restartTargets(
+                scopes = state.moduleScopes,
+                runningScopes = state.runningScopePackages,
+                homePackages = homePackages,
+            )
+        }
+    val launcherPackages =
+        remember(restartableScopes, homePackages) {
+            ScopeRestartPolicy.launcherScopes(restartableScopes, homePackages)
+        }
+    val allowedScopePackages = rememberUpdatedState(restartableScopes.toSet())
+
+    val restartReadiness =
+        ScopeRestartPolicy.evaluate(
+            serviceAvailable = state.serviceAvailable,
+            moduleEnabled = state.settings.enabled,
+            scopes = restartableScopes,
+            requestInFlight = restarting,
+        )
+
+    val showRestartBlockedToast: (ScopeRestartBlock?) -> Unit = { block ->
+        val resId = scopeRestartBlockMessage(block)
+        if (resId != null) {
+            Toast.makeText(context, resId, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    DisposableEffect(restartClient) {
+        receiverReady =
+            restartClient.register(
+                allowed = { allowedScopePackages.value },
+                onAck = { restartAcks.trySend(it) },
+            )
+        onDispose {
+            receiverReady = false
+            restartClient.unregister()
+        }
+    }
+
+    val onHomeTitleClick: () -> Unit = {
+        if (restartReadiness.canRestart) {
+            showRestartConfirm = true
+        } else {
+            showRestartBlockedToast(restartReadiness.block)
+        }
+    }
+
+    val confirmRestart: () -> Unit = {
+        showRestartConfirm = false
+        if (ScopeRestartPolicy.acceptsRestart(confirmed = true, readiness = restartReadiness)) {
+            if (!receiverReady) {
+                Toast.makeText(context, R.string.scope_restart_failed, Toast.LENGTH_SHORT).show()
+            } else {
+                val packages = restartableScopes
+                restarting = true
+                Toast.makeText(
+                    context,
+                    R.string.scope_restart_in_progress,
+                    Toast.LENGTH_SHORT,
+                ).show()
+                restartScope.launch {
+                    val result = runScopeRestartFlow(
+                        client = restartClient,
+                        acks = restartAcks,
+                        packages = packages,
+                        launcherPackages = launcherPackages,
+                        requestIds = restartRequestIds,
+                    )
+                    restarting = false
+                    showScopeRestartResult(context, result)
+                }
+            }
+        } else {
+            showRestartBlockedToast(restartReadiness.block)
+        }
+    }
+
+    // Waiting（模块刚更新、尚未重启）时强制置灰「启用模块」与「排除列表」两项，
+    // 即使诊断模式下 settingsEditable 为 true 也不放行：这两项必须等框架重启后才生效。
+    // 诊断模式的临时编辑只对其它设置项开放（仍由 settingsEditable 控制）。
+    val waitingForConnection = state.status == FrameworkConnectionStatus.Waiting
+    val featuresEnabled =
+        state.settingsEditable && state.settings.enabled && !waitingForConnection
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        HomeScaffold(
+            title = stringResource(R.string.app_name),
+            // 重启全部作用域属于可操作入口：非 ColorOS 时标题不再响应点击。
+            onTitleClick = if (systemSupported) onHomeTitleClick else null,
+            titleClickLabel =
+                if (systemSupported) stringResource(R.string.scope_restart_label) else null,
+            overlay = {
+                UpdateOverlay(
+                    update = update,
+                    onDismissUpdate = onDismissUpdate,
+                )
+                ControlScopeRestartDialog(
+                    show = showRestartConfirm,
+                    onDismiss = { showRestartConfirm = false },
+                    onConfirm = confirmRestart,
+                )
+            },
+        ) {
+            item(key = "home") {
+                ControlHomeCard(
+                    state = state,
+                    systemSupported = systemSupported,
+                    systemUnsupported = systemUnsupported,
+                    featuresEnabled = featuresEnabled,
+                    waitingForConnection = waitingForConnection,
+                    onModuleEnabledChange = onModuleEnabledChange,
+                    onRequestScopes = onRequestScopes,
+                    onNavigateToBlacklist = onNavigateToBlacklist,
+                    onNavigateToAbout = onNavigateToAbout,
+                )
+            }
+        }
+    }
+}
+
+internal const val OWN_REPO_URL = "https://github.com/Hoerire/Free"
+
+/** 交流反馈：QQ 群邀请链接，点击后交给系统/QQ 打开。 */
+internal const val FEEDBACK_GROUP_URL = "https://qm.qq.com/q/OrRJTQDcsw"
+
+internal val ScreenHorizontalMargin = 12.dp
+internal val ScreenContentMaxWidth = 600.dp
+
+/** 手机名称、系统版本与内核版本：进页面时读一次，不随重组刷新。 */
+internal data class VersionInfo(
+    val model: String,
+    val colorOs: String,
+    val kernel: String,
+)
+
+internal fun versionInfo(): VersionInfo =
+    VersionInfo(
+        model = deviceModel(),
+        colorOs = colorOsVersion(),
+        kernel = kernelVersion(),
+    )
+
+/**
+ * 内核版本优先取系统属性 `os.version`（等价于 `uname -r`）。
+ *
+ * 应用进程读 `/proc/version` 在部分 SELinux 策略下会被拒绝，因此只作兜底，读不到时显示 `-`。
+ */
+private fun kernelVersion(): String {
+    System.getProperty("os.version")?.takeIf { it.isNotBlank() }?.let { return it }
+    // 兜底同样返回完整一行：内核串含编译机与工具链信息，截断后无法体现差异。
+    return runCatching {
+        java.io.File("/proc/version").readText().lineSequence().firstOrNull().orEmpty()
+            .ifBlank { "-" }
+    }.getOrDefault("-")
+}
+
+/**
+ * 系统版本读厂商属性，不取 `Build.VERSION.RELEASE`：后者是安卓版本（如 17），不是系统版本（如 V17.0.0）。
+ *
+ * 反射读取被隐藏 API 策略拒绝时退回 getprop，最后才退回安卓版本。
+ */
+private fun colorOsVersion(): String {
+    // 与系统「关于手机 → 版本信息」显示的是同一个值（如 PLQ110_17.0.1.200(CN01)）。
+    val vendor =
+        readSystemProperty("ro.build.display.id")
+            ?: readSystemProperty("ro.build.version.oplusrom")
+            ?: readSystemProperty("ro.build.version.oplusrom.display")
+    return vendor?.takeIf { it.isNotBlank() } ?: android.os.Build.VERSION.RELEASE
+}
+
+/**
+ * 手机名称优先取厂商属性：ColorOS / 一加把机型名放在 `ro.vendor.oplus.market.name`（如「一加 Ace 6」），
+ * `Build.MODEL` 只有代号（如 PLQ110）。
+ *
+ * 属性读不到时退回「厂商 + 型号」。
+ */
+private fun deviceModel(): String {
+    val vendor =
+        readSystemProperty("ro.vendor.oplus.market.name")
+            ?: readSystemProperty("ro.product.marketname")
+            ?: readSystemProperty("ro.oplus.product.marketname")
+    if (!vendor.isNullOrBlank()) return vendor
+    return (android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL).trim()
+}
+
+/**
+ * 读系统属性：先经 SystemProperties 反射，取不到或为空时退回 getprop；两步都失败返回 null。
+ */
+private fun readSystemProperty(key: String): String? {
+    val reflected =
+        runCatching {
+            Class.forName("android.os.SystemProperties")
+                .getMethod("get", String::class.java)
+                .invoke(null, key) as? String
+        }.getOrNull()
+    if (!reflected.isNullOrBlank()) return reflected
+    return runCatching {
+        val process = Runtime.getRuntime().exec(arrayOf("getprop", key))
+        process.inputStream.bufferedReader().use { it.readText().trim() }
+            .takeIf { it.isNotEmpty() }
+    }.getOrNull()
+}
+
+/** 名单键归一化：与设置写入口同一套键规（校验、去重、上限），供各名单页的写入 transform 复用。 */
+internal fun normalizedPackages(packages: List<String>): List<String> =
+    ModulePreferences.decodePackages(ModulePreferences.encodePackages(packages))
+
+/**
+ * 包名列表页：排除列表与「禁用浮窗」共用这一套骨架，只有文案与数据源不同。
+ *
+ * 行样式与「底角应用」页里的列表保持一致；数据由调用方按各自语义取。
+ */
+@Composable
+internal fun PackageListScreen(
+    state: FrameworkConnectionState,
+    apps: List<SelectableEntry>,
+    onBack: () -> Unit,
+    onAddApps: () -> Unit,
+    packages: List<String>,
+    /** 名单编辑：edit 在写入 transform 内按最新名单计算，避免组合期旧名单在快速连续操作时丢更新。 */
+    onEdit: (edit: (List<String>) -> List<String>) -> Unit,
+    title: String,
+    addAction: String,
+    addSummary: String,
+    emptyTitle: String,
+    emptySummary: String,
+    subtitle: String? = null,
+    /** 额外功能门禁（例如自动贴边在 ColorOS 15 不可用）：与 settingsEditable 及模块总开关取与。 */
+    featureEnabled: Boolean = true,
+) {
+    val blacklist = packages
+    val enabled = state.settingsEditable && state.settings.enabled && featureEnabled
+    val byPackage = remember(apps) {
+        apps.filter { it.pinned is PinnedTarget.App }.associateBy { it.pkg }
+    }
+    SettingsPage(
+        title = title,
+        onBack = onBack,
+        subtitle = subtitle,
+    ) {
+        item(key = "add") {
+            SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+                BasicComponent(
+                    title = addAction,
+                    summary = addSummary,
+                    enabled = enabled,
+                    onClick = onAddApps,
+                )
+            }
+        }
+        item(key = "list") {
+            SettingsGroup(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                if (blacklist.isEmpty()) {
+                    BasicComponent(
+                        title = emptyTitle,
+                        summary = emptySummary,
+                        enabled = false,
+                    )
+                } else {
+                    blacklist.forEach { pkg ->
+                        val entry = byPackage[pkg]
+                        AppEntryRow(
+                            title = entry?.title ?: pkg,
+                            packageName = pkg,
+                            entry = entry,
+                            enabled = enabled,
+                            trailing = {
+                                AppEntryRemoveButton(
+                                    contentDescription = stringResource(R.string.blacklist_remove_action),
+                                    enabled = enabled,
+                                    onClick = { onEdit { it - pkg } },
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 排除列表：这些应用在前台时，底角手势不会呼出菜单。 */
+@Composable
+internal fun BlacklistScreen(
+    state: FrameworkConnectionState,
+    apps: List<SelectableEntry>,
+    onBack: () -> Unit,
+    onAddApps: () -> Unit,
+    onBlacklistChange: (BubbleSettingsTransform) -> Unit,
+) {
+    PackageListScreen(
+        state = state,
+        apps = apps,
+        onBack = onBack,
+        onAddApps = onAddApps,
+        packages = state.settings.blacklistPackages,
+        onEdit = { edit ->
+            onBlacklistChange { it.copy(blacklistPackages = normalizedPackages(edit(it.blacklistPackages))) }
+        },
+        title = stringResource(R.string.blacklist_screen_title),
+        addAction = stringResource(R.string.blacklist_add_action),
+        addSummary = stringResource(R.string.blacklist_add_summary),
+        emptyTitle = stringResource(R.string.blacklist_empty_title),
+        emptySummary = stringResource(R.string.blacklist_empty_summary),
+    )
+}
+
+/**
+ * 「禁用浮窗」：这些应用不会被以任何形式的自由浮窗打开。
+ *
+ * 与排除列表共用列表骨架，但数据独立——排除列表暂停的是模块增强，这份只关启动改写。
+ */
+@Composable
+internal fun ZoomExcludedScreen(
+    state: FrameworkConnectionState,
+    apps: List<SelectableEntry>,
+    onBack: () -> Unit,
+    onAddApps: () -> Unit,
+    onZoomExcludedChange: (BubbleSettingsTransform) -> Unit,
+) {
+    PackageListScreen(
+        state = state,
+        apps = apps,
+        onBack = onBack,
+        onAddApps = onAddApps,
+        packages = state.settings.zoomExcludedPackages,
+        onEdit = { edit ->
+            onZoomExcludedChange { it.copy(zoomExcludedPackages = normalizedPackages(edit(it.zoomExcludedPackages))) }
+        },
+        title = stringResource(R.string.zoom_excluded_screen_title),
+        addAction = stringResource(R.string.zoom_excluded_add_action),
+        addSummary = stringResource(R.string.zoom_excluded_add_summary),
+        emptyTitle = stringResource(R.string.zoom_excluded_empty_title),
+        emptySummary = stringResource(R.string.zoom_excluded_empty_summary),
+    )
+}
+
+/** 应用选择页：排除列表与「禁用浮窗」共用。 */
+@Composable
+internal fun PackagePickerScreen(
+    state: FrameworkConnectionState,
+    apps: List<SelectableEntry>,
+    appsLoading: Boolean,
+    onBack: () -> Unit,
+    packages: List<String>,
+    /** 名单编辑：edit 在写入 transform 内按最新名单计算，避免组合期旧名单在快速连续操作时丢更新。 */
+    onEdit: (edit: (List<String>) -> List<String>) -> Unit,
+    title: String,
+    /** 额外功能门禁（例如自动贴边在 ColorOS 15 不可用）：与 settingsEditable 及模块总开关取与。 */
+    featureEnabled: Boolean = true,
+) {
+    val blacklist = packages
+    val enabled = state.settingsEditable && state.settings.enabled && featureEnabled
+    var query by remember { mutableStateOf("") }
+    val appEntries = remember(apps) { apps.filter { it.pinned is PinnedTarget.App } }
+    val candidates =
+        remember(appEntries, query) {
+            if (query.isBlank()) {
+                appEntries
+            } else {
+                appEntries.filter {
+                    it.title.contains(query, ignoreCase = true) ||
+                        it.pkg.contains(query, ignoreCase = true)
+                }
+            }
+        }
+    SettingsPage(
+        title = title,
+        onBack = onBack,
+    ) {
+        item(key = "search") {
+            FreeTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                label = stringResource(R.string.search_apps_only_placeholder),
+                singleLine = true,
+            )
+        }
+        item(key = "list") {
+            SettingsGroup(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                if (appsLoading) {
+                    // 首次扫描需为数百个应用重建图标；先给出正在加载的行，避免列表表现为无响应。
+                    BasicComponent(
+                        title = stringResource(R.string.available_apps_loading),
+                        enabled = false,
+                    )
+                } else if (candidates.isEmpty()) {
+                    BasicComponent(
+                        title = stringResource(R.string.no_matching_apps),
+                        enabled = false,
+                    )
+                } else {
+                    candidates.forEach { entry ->
+                        val added = entry.pkg in blacklist
+                        AppEntryRow(
+                            title = entry.title,
+                            packageName = entry.pkg,
+                            entry = entry,
+                            added = added,
+                            enabled = enabled,
+                            onClick = {
+                                // 增删按 transform 内的最新名单判定：组合期捕获的旧名单在快速连续勾选时会丢更新。
+                                onEdit { list ->
+                                    if (entry.pkg in list) list - entry.pkg else list + entry.pkg
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 排除列表的应用选择页。 */
+@Composable
+internal fun BlacklistPickerScreen(
+    state: FrameworkConnectionState,
+    apps: List<SelectableEntry>,
+    appsLoading: Boolean,
+    onBack: () -> Unit,
+    onBlacklistChange: (BubbleSettingsTransform) -> Unit,
+) {
+    PackagePickerScreen(
+        state = state,
+        apps = apps,
+        appsLoading = appsLoading,
+        onBack = onBack,
+        packages = state.settings.blacklistPackages,
+        onEdit = { edit ->
+            onBlacklistChange { it.copy(blacklistPackages = normalizedPackages(edit(it.blacklistPackages))) }
+        },
+        title = stringResource(R.string.blacklist_add_action),
+    )
+}
+
+/** 「禁用浮窗」的应用选择页。 */
+@Composable
+internal fun ZoomExcludedPickerScreen(
+    state: FrameworkConnectionState,
+    apps: List<SelectableEntry>,
+    appsLoading: Boolean,
+    onBack: () -> Unit,
+    onZoomExcludedChange: (BubbleSettingsTransform) -> Unit,
+) {
+    PackagePickerScreen(
+        state = state,
+        apps = apps,
+        appsLoading = appsLoading,
+        onBack = onBack,
+        packages = state.settings.zoomExcludedPackages,
+        onEdit = { edit ->
+            onZoomExcludedChange { it.copy(zoomExcludedPackages = normalizedPackages(edit(it.zoomExcludedPackages))) }
+        },
+        title = stringResource(R.string.zoom_excluded_add_action),
+    )
+}
+
+/** 面板过滤：不出现在「更多」面板里。 */
+@Composable
+internal fun PanelHiddenScreen(
+    state: FrameworkConnectionState,
+    apps: List<SelectableEntry>,
+    onBack: () -> Unit,
+    onAddApps: () -> Unit,
+    onPanelHiddenChange: (BubbleSettingsTransform) -> Unit,
+) {
+    PackageListScreen(
+        state = state,
+        apps = apps,
+        onBack = onBack,
+        onAddApps = onAddApps,
+        packages = state.settings.panelHiddenPackages,
+        onEdit = { edit ->
+            onPanelHiddenChange { it.copy(panelHiddenPackages = normalizedPackages(edit(it.panelHiddenPackages))) }
+        },
+        title = stringResource(R.string.panel_hidden_screen_title),
+        addAction = stringResource(R.string.panel_hidden_add_action),
+        addSummary = stringResource(R.string.panel_hidden_add_summary),
+        emptyTitle = stringResource(R.string.panel_hidden_empty_title),
+        emptySummary = stringResource(R.string.panel_hidden_empty_summary),
+    )
+}
+
+/** 面板过滤的应用选择页。 */
+@Composable
+internal fun PanelHiddenPickerScreen(
+    state: FrameworkConnectionState,
+    apps: List<SelectableEntry>,
+    appsLoading: Boolean,
+    onBack: () -> Unit,
+    onPanelHiddenChange: (BubbleSettingsTransform) -> Unit,
+) {
+    PackagePickerScreen(
+        state = state,
+        apps = apps,
+        appsLoading = appsLoading,
+        onBack = onBack,
+        packages = state.settings.panelHiddenPackages,
+        onEdit = { edit ->
+            onPanelHiddenChange { it.copy(panelHiddenPackages = normalizedPackages(edit(it.panelHiddenPackages))) }
+        },
+        title = stringResource(R.string.panel_hidden_add_action),
+    )
+}
+
+/**
+ * 自动贴边：名单内的应用被「返回桌面」遮挡时，自动收起为贴边浮标。
+ *
+ * 与「面板过滤」同一套列表骨架，键为普通包名（此处不区分分身：分身回桌面同样收起）。
+ * 无独立开关——名单为空即关闭。
+ */
+@Composable
+internal fun AutoDockScreen(
+    state: FrameworkConnectionState,
+    apps: List<SelectableEntry>,
+    onBack: () -> Unit,
+    onAddApps: () -> Unit,
+    onAutoDockPackagesChange: (BubbleSettingsTransform) -> Unit,
+) {
+    val dockingSupported = ColorOsPlatform.isDockingSupported
+    PackageListScreen(
+        state = state,
+        apps = apps,
+        onBack = onBack,
+        onAddApps = onAddApps,
+        packages = state.settings.autoDockPackages,
+        onEdit = { edit ->
+            onAutoDockPackagesChange { it.copy(autoDockPackages = normalizedPackages(edit(it.autoDockPackages))) }
+        },
+        title = stringResource(R.string.auto_dock_screen_title),
+        addAction = stringResource(R.string.auto_dock_add_action),
+        addSummary =
+            if (dockingSupported) {
+                stringResource(R.string.auto_dock_add_summary)
+            } else {
+                stringResource(R.string.version_unsupported_coloros16_row_summary)
+            },
+        emptyTitle = stringResource(R.string.auto_dock_empty_title),
+        emptySummary =
+            if (dockingSupported) {
+                stringResource(R.string.auto_dock_empty_summary)
+            } else {
+                stringResource(R.string.version_unsupported_coloros16_row_summary)
+            },
+        subtitle =
+            if (dockingSupported) {
+                null
+            } else {
+                stringResource(R.string.version_unsupported_coloros16_row_summary)
+            },
+        featureEnabled = dockingSupported,
+    )
+}
+
+/** 自动贴边的应用选择页。 */
+@Composable
+internal fun AutoDockPickerScreen(
+    state: FrameworkConnectionState,
+    apps: List<SelectableEntry>,
+    appsLoading: Boolean,
+    onBack: () -> Unit,
+    onAutoDockPackagesChange: (BubbleSettingsTransform) -> Unit,
+) {
+    PackagePickerScreen(
+        state = state,
+        apps = apps,
+        appsLoading = appsLoading,
+        onBack = onBack,
+        packages = state.settings.autoDockPackages,
+        onEdit = { edit ->
+            onAutoDockPackagesChange { it.copy(autoDockPackages = normalizedPackages(edit(it.autoDockPackages))) }
+        },
+        title = stringResource(R.string.auto_dock_add_action),
+        featureEnabled = ColorOsPlatform.isDockingSupported,
+    )
+}
+
+/**
+ * 内容拖拽：为名单内应用补充通用拖拽白名单，任意页面均可长按拖起文字/图片。
+ *
+ * 与「自动贴边」共用列表骨架，键为普通包名，名单为空即关闭。
+ * 不对全部应用注入：配置随 ApplicationInfo 经 Binder 传递，部分应用可能在 bind 阶段崩溃。
+ */
+@Composable
+internal fun DragUnlockScreen(
+    state: FrameworkConnectionState,
+    apps: List<SelectableEntry>,
+    onBack: () -> Unit,
+    onAddApps: () -> Unit,
+    onDragUnlockPackagesChange: (BubbleSettingsTransform) -> Unit,
+) {
+    PackageListScreen(
+        state = state,
+        apps = apps,
+        onBack = onBack,
+        onAddApps = onAddApps,
+        packages = state.settings.dragUnlockPackages,
+        onEdit = { edit ->
+            onDragUnlockPackagesChange { it.copy(dragUnlockPackages = normalizedPackages(edit(it.dragUnlockPackages))) }
+        },
+        title = stringResource(R.string.drag_unlock_screen_title),
+        subtitle = stringResource(R.string.drag_unlock_subtitle),
+        addAction = stringResource(R.string.drag_unlock_add_action),
+        addSummary = stringResource(R.string.drag_unlock_add_summary) + "；" + stringResource(R.string.drag_unlock_restart_tip),
+        emptyTitle = stringResource(R.string.drag_unlock_empty_title),
+        emptySummary = stringResource(R.string.drag_unlock_empty_summary),
+    )
+}
+
+/** 内容拖拽的应用选择页。 */
+@Composable
+internal fun DragUnlockPickerScreen(
+    state: FrameworkConnectionState,
+    apps: List<SelectableEntry>,
+    appsLoading: Boolean,
+    onBack: () -> Unit,
+    onDragUnlockPackagesChange: (BubbleSettingsTransform) -> Unit,
+) {
+    PackagePickerScreen(
+        state = state,
+        apps = apps,
+        appsLoading = appsLoading,
+        onBack = onBack,
+        packages = state.settings.dragUnlockPackages,
+        onEdit = { edit ->
+            onDragUnlockPackagesChange { it.copy(dragUnlockPackages = normalizedPackages(edit(it.dragUnlockPackages))) }
+        },
+        title = stringResource(R.string.drag_unlock_add_action),
+    )
+}
+
+/**
+ * 手势交互二级页：快速上滑、长按静音、关闭方式。
+ *
+ * 一级页只保留一行入口；入口行的 summary 只列条目名，不复述本页的说明文字，
+ * 依据是重复描述会让同一屏出现两份同样的信息。
+ */
+@Composable
+internal fun GestureScreen(
+    state: FrameworkConnectionState,
+    onBack: () -> Unit,
+    onHandleSwipeUpToMiniEnabledChange: (Boolean) -> Unit,
+    onLongPressMuteChange: (Boolean) -> Unit,
+    onOutsideTapCloseModeChange: (OutsideTapCloseMode) -> Unit,
+) {
+    // 灵动小窗总开关关闭时整页置灰：这些项只在小窗链路上生效。
+    val enabled = state.settingsEditable && state.settings.enabled && state.settings.zoomInteractionEnabled
+    val outsideTapModes = OutsideTapCloseMode.entries
+    val outsideTapItems =
+        listOf(
+            stringResource(R.string.outside_tap_mode_disabled),
+            stringResource(R.string.outside_tap_mode_single),
+            stringResource(R.string.outside_tap_mode_double),
+            stringResource(R.string.outside_tap_mode_bottom),
+        )
+    SettingsPage(
+        title = stringResource(R.string.zoom_group_gesture_title),
+        onBack = onBack,
+    ) {
+        item(key = "gestureGroup") {
+            SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+                SwitchPreference(
+                    checked = state.settings.handleSwipeUpToMiniEnabled,
+                    onCheckedChange = onHandleSwipeUpToMiniEnabledChange,
+                    title = stringResource(R.string.handle_swipe_up_to_mini_title),
+                    summary = stringResource(R.string.handle_swipe_up_to_mini_summary),
+                    enabled = enabled,
+                    startAction = { PreferenceIcon(FreeIcons.SwipeUp, enabled) },
+                )
+                SwitchPreference(
+                    checked = state.settings.longPressMuteEnabled,
+                    onCheckedChange = onLongPressMuteChange,
+                    title = stringResource(R.string.mini_long_press_title),
+                    summary = stringResource(R.string.mini_long_press_summary),
+                    enabled = enabled,
+                    startAction = { PreferenceIcon(FreeIcons.PictureInPicture, enabled) },
+                )
+                ListChoicePreference(
+                    title = stringResource(R.string.outside_tap_close_title),
+                    icon = { PreferenceIcon(FreeIcons.TouchApp, enabled) },
+                    selected =
+                        outsideTapModes
+                            .indexOf(state.settings.outsideTapCloseMode)
+                            .coerceIn(0, outsideTapItems.lastIndex),
+                    values = outsideTapItems.indices.toList(),
+                    valueText = { outsideTapItems[it] },
+                    onSelected = { index ->
+                        outsideTapModes.getOrNull(index)?.let(onOutsideTapCloseModeChange)
+                    },
+                    enabled = enabled,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 关于页。
+ *
+ * 版本号、更新检测、诊断开关、日志导出与两个仓库地址集中在同一张卡片内；
+ * 有新版本时，更新动作插在检测结果之后。
+ */
+@Composable
+internal fun AboutScreen(
+    update: UpdateState,
+    verboseLogEnabled: Boolean,
+    /** 是否允许修改选项：非 ColorOS 时所有可改开关/操作置灰，只读查看与外部链接保持可用。 */
+    optionsEnabled: Boolean,
+    /** 诊断开关是否可写：框架服务可用且必需作用域齐全时才允许切换，否则仓库会静默拒绝。 */
+    verboseLogEditable: Boolean,
+    onBack: () -> Unit,
+    onVerboseLogChange: (Boolean) -> Unit,
+    onCheckUpdate: () -> Unit,
+    onDismissUpdate: (String) -> Unit,
+    onNavigateToLicenses: () -> Unit,
+    onNavigateToChangelog: () -> Unit,
+) {
+    SettingsPage(
+        title = stringResource(R.string.about_title),
+        onBack = onBack,
+        overlay = {
+            UpdateOverlay(
+                update = update,
+                onDismissUpdate = onDismissUpdate,
+            )
+        },
+    ) {
+        item(key = "about") {
+            SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+                AboutSettings(
+                    update = update,
+                    verboseLogEnabled = verboseLogEnabled,
+                    optionsEnabled = optionsEnabled,
+                    verboseLogEditable = verboseLogEditable,
+                    onVerboseLogChange = onVerboseLogChange,
+                    onCheckUpdate = onCheckUpdate,
+                    onDismissUpdate = onDismissUpdate,
+                    onNavigateToLicenses = onNavigateToLicenses,
+                    onNavigateToChangelog = onNavigateToChangelog,
+                )
+            }
+        }
+    }
+}
+
+/** 检查更新这一行的小字：随检测状态变化。 */
+@Composable
+private fun updateSummary(update: UpdateState): String =
+    when (update) {
+        UpdateState.Idle -> stringResource(R.string.about_check_update_summary_idle)
+        UpdateState.Checking -> stringResource(R.string.about_check_update_summary_checking)
+        UpdateState.UpToDate -> stringResource(R.string.about_check_update_summary_latest)
+        UpdateState.Failed -> stringResource(R.string.about_check_update_summary_failed)
+        is UpdateState.Available ->
+            stringResource(R.string.about_check_update_summary_available, update.version)
+    }
+
+/** 关于页的全部设置行：首页「关于」分组与独立关于页共用同一份。 */
+@Composable
+internal fun AboutSettings(
+    update: UpdateState,
+    verboseLogEnabled: Boolean,
+    /** 是否允许修改选项：非 ColorOS 时隐藏图标 / 日志导出置灰；诊断开关另受 [verboseLogEditable] 控制。 */
+    optionsEnabled: Boolean,
+    /** 诊断开关是否可写：需框架服务可用且必需作用域齐全。 */
+    verboseLogEditable: Boolean,
+    onVerboseLogChange: (Boolean) -> Unit,
+    onCheckUpdate: () -> Unit,
+    onDismissUpdate: (String) -> Unit,
+    onNavigateToLicenses: () -> Unit,
+    onNavigateToChangelog: () -> Unit,
+) {
+    val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val verboseEnabled = rememberUpdatedState(verboseLogEnabled)
+    // 导出经由系统分享：日志先写入应用私有缓存，再经 FileProvider 以只读 URI 交给分享目标，
+    // 不需要存储权限，也不需要 root；文件方式避免大日志经 Binder 传递 EXTRA_TEXT 时超限。
+    val onExportLog: () -> Unit = {
+        scope.launch {
+            // 诊断模式关闭时不再写入任何日志，导出前先提醒开启，避免用户拿到空/过期文件。
+            if (!verboseEnabled.value) {
+                Toast.makeText(
+                    context,
+                    R.string.about_export_log_requires_verbose,
+                    Toast.LENGTH_SHORT,
+                ).show()
+                return@launch
+            }
+            val hasLogs =
+                withContext(Dispatchers.IO) {
+                    runCatching { ModuleLogStore.hasLogs(context) }.getOrDefault(false)
+                }
+            if (!hasLogs) {
+                Toast.makeText(
+                    context,
+                    R.string.about_export_log_empty,
+                    Toast.LENGTH_SHORT,
+                ).show()
+                return@launch
+            }
+            val shareUri =
+                withContext(Dispatchers.IO) {
+                    runCatching { prepareLogShareFile(context, verboseEnabled.value) }
+                        .getOrNull()
+                }
+            if (shareUri == null) {
+                Toast.makeText(
+                    context,
+                    R.string.about_export_log_failed,
+                    Toast.LENGTH_SHORT,
+                ).show()
+                return@launch
+            }
+            try {
+                val send =
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_STREAM, shareUri)
+                        putExtra(Intent.EXTRA_SUBJECT, shareUri.lastPathSegment ?: "Free-logs.txt")
+                        clipData =
+                            android.content.ClipData.newRawUri("Free logs", shareUri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                val chooser =
+                    Intent.createChooser(
+                        send,
+                        context.getString(R.string.about_export_log_chooser_title),
+                    ).apply {
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                context.startActivity(chooser)
+                // 分享选择器已成功拉起后再清空历史日志：若拉起失败则保留日志以便重试。
+                // 刚写入 cacheDir/log_export 的导出文件保持不动，确保分享目标仍能读取；
+                // 清空只影响 filesDir/logs 中供下一次导出使用的历史日志。
+                withContext(Dispatchers.IO) {
+                    runCatching { ModuleLogStore.clearLogs(context) }
+                }
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(
+                    context,
+                    R.string.about_export_log_failed,
+                    Toast.LENGTH_SHORT,
+                ).show()
+            } catch (_: RuntimeException) {
+                Toast.makeText(
+                    context,
+                    R.string.about_export_log_failed,
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+    val available = update as? UpdateState.Available
+    BasicComponent(
+        title = stringResource(R.string.about_check_update_title),
+        summary = updateSummary(update),
+        onClick = onCheckUpdate,
+        startAction = { PreferenceIcon(FreeIcons.Refresh) },
+    )
+    if (available != null) {
+        BasicComponent(
+            title = stringResource(R.string.update_available_title, available.version),
+            summary =
+                stringResource(
+                    R.string.update_available_summary,
+                    BuildConfig.VERSION_NAME,
+                ),
+            startAction = { PreferenceIcon(FreeIcons.SystemUpdate) },
+        )
+        BasicComponent(
+            title = stringResource(R.string.update_open_action),
+            summary = stringResource(R.string.update_open_summary),
+            onClick = {
+                try {
+                    uriHandler.openUri(available.pageUrl)
+                } catch (_: IllegalArgumentException) {
+                } catch (_: ActivityNotFoundException) {
+                }
+            },
+        )
+        BasicComponent(
+            title = stringResource(R.string.update_dismiss_action),
+            summary = stringResource(R.string.update_dismiss_summary),
+            onClick = { onDismissUpdate(available.version) },
+        )
+    }
+    BasicComponent(
+        title = stringResource(R.string.about_own_repo_title),
+        summary = stringResource(R.string.about_own_repo_summary),
+        onClick = {
+            try {
+                uriHandler.openUri(OWN_REPO_URL)
+            } catch (_: IllegalArgumentException) {
+            } catch (_: ActivityNotFoundException) {
+            }
+        },
+        startAction = {
+            PreferenceVectorIcon(R.drawable.ic_github)
+        },
+    )
+    ArrowPreference(
+        title = stringResource(R.string.changelog_title),
+        summary = stringResource(R.string.changelog_summary),
+        onClick = onNavigateToChangelog,
+        startAction = { PreferenceIcon(FreeIcons.Changelog) },
+    )
+    ArrowPreference(
+        title = stringResource(R.string.about_licenses_title),
+        summary = stringResource(R.string.about_licenses_summary),
+        onClick = onNavigateToLicenses,
+        startAction = { PreferenceIcon(FreeIcons.Description) },
+    )
+    // 隐藏图标与诊断是排障/进阶项，固定放在关于页最下面；隐藏图标放在诊断模式上方。
+    var launcherHidden by remember { mutableStateOf(LauncherIcon.isHidden(context)) }
+    SwitchPreference(
+        checked = launcherHidden,
+        onCheckedChange = { hidden ->
+            launcherHidden = hidden
+            LauncherIcon.setHidden(context, hidden)
+        },
+        title = stringResource(R.string.hide_launcher_icon_title),
+        summary = stringResource(R.string.hide_launcher_icon_summary),
+        enabled = optionsEnabled,
+        startAction = {
+            PreferenceIcon(FreeIcons.VisibilityOff, optionsEnabled)
+        },
+    )
+    SwitchPreference(
+        checked = verboseLogEnabled,
+        onCheckedChange = onVerboseLogChange,
+        title = stringResource(R.string.verbose_log_title),
+        summary = stringResource(R.string.verbose_log_summary),
+        enabled = verboseLogEditable,
+        startAction = {
+            PreferenceIcon(FreeIcons.Diagnostics, verboseLogEditable)
+        },
+    )
+    BasicComponent(
+        title = stringResource(R.string.about_export_log_title),
+        summary =
+            stringResource(
+                if (verboseLogEnabled) {
+                    R.string.about_export_log_summary
+                } else {
+                    R.string.about_export_log_summary_verbose_off
+                },
+            ),
+        onClick = onExportLog,
+        // 导出依赖诊断模式：关闭时整行禁用（标题/说明/图标灰显且不可点），
+        // 与项目内其他禁用行一致；非 ColorOS 时选项整体禁用；onExportLog 内仍保留运行时保护。
+        enabled = optionsEnabled && verboseLogEnabled,
+        startAction = {
+            PreferenceIcon(FreeIcons.Share, optionsEnabled && verboseLogEnabled)
+        },
+    )
+}
+
+/**
+ * 把当前日志导出文本写入应用私有缓存目录，并返回可供分享目标只读访问的 FileProvider URI。
+ * 日志文件本身仍由 [ModuleLogStore] 按原有容量与轮转策略保存；这里只保留最近一次导出的缓存副本。
+ */
+private fun prepareLogShareFile(context: Context, verboseEnabled: Boolean): Uri? {
+    val text = ModuleLogStore.buildExportText(context, verboseEnabled) ?: return null
+    val dir = File(context.cacheDir, ModuleLogStore.EXPORT_CACHE_DIR)
+    if (!dir.exists() && !dir.mkdirs()) return null
+    val fileName = ModuleLogStore.suggestedFileName()
+    dir.listFiles()?.forEach { stale ->
+        if (stale.isFile && stale.name != fileName) {
+            runCatching { stale.delete() }
+        }
+    }
+    val target = File(dir, fileName)
+    val temp = File(dir, fileName + ".tmp")
+    FileOutputStream(temp).use { stream ->
+        stream.write(text.toByteArray(Charsets.UTF_8))
+    }
+    if (!temp.renameTo(target)) {
+        temp.copyTo(target, overwrite = true)
+        temp.delete()
+    }
+    return FileProvider.getUriForFile(context, context.packageName + ".fileprovider", target)
+}
+
+/**
+ * 更新弹窗的统一入口。
+ *
+ * 用自研的 `FreeAlertDialog`（警告弹窗），按钮经 `FreeDialogButtonBar`：
+ * 文案放不下时它会自动从横排翻成纵排，不再挤压文字。
+ * 弹窗由页面骨架的 `overlay` 槽位承载。
+ *
+ * 弹窗常驻组合，仅切换可见性，以保留关闭动画；
+ * 关闭或跳转后记录版本号，同一版本不再重复弹出。
+ */
+@Composable
+internal fun UpdateOverlay(
+    update: UpdateState,
+    onDismissUpdate: (String) -> Unit,
+) {
+    val available = update as? UpdateState.Available
+    var closedVersion by rememberSaveable { mutableStateOf<String?>(null) }
+    val pending = available?.takeIf { it.version != closedVersion }
+    val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
+    // 说明文本可滚动：每次弹出都回到顶部，避免沿用上次的滚动位置把开头截掉。
+    val notesScroll = rememberScrollState()
+    LaunchedEffect(pending) { notesScroll.scrollTo(0) }
+
+    FreeAlertDialog(
+        show = pending != null,
+        title =
+            pending?.let {
+                stringResource(R.string.update_available_title, it.version)
+            },
+        onDismissRequest = {
+            pending?.let {
+                closedVersion = it.version
+                onDismissUpdate(it.version)
+            }
+        },
+    ) {
+        // 自研弹窗的 content 插槽不带内边距（组件约定），
+        // 所以说明文字要自己左右各留 24dp（与标题/摘要的内边距对齐），
+        // 否则文字会贴着弹窗圆角边缘。按钮条已有自己的内边距，这里只补文字与按钮之间的间距。
+        val notes = pending?.notes?.takeIf { it.isNotBlank() }
+        if (notes != null) {
+            FreeText(
+                text = notes,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp)
+                        .heightIn(max = 300.dp)
+                        .verticalScroll(notesScroll),
+                style = FreeUI.textStyles.bodyS,
+                color = FreeUI.colors.labelSecondary,
+            )
+            Spacer(Modifier.height(8.dp))
+        }
+        FreeDialogButtonBar(
+            negativeText = stringResource(R.string.update_dismiss_action),
+            onNegative = {
+                pending?.let {
+                    closedVersion = it.version
+                    onDismissUpdate(it.version)
+                }
+            },
+            positiveText = stringResource(R.string.update_open_action),
+            onPositive = {
+                pending?.let {
+                    val opened = runCatching { uriHandler.openUri(it.pageUrl) }.isSuccess
+                    if (opened) {
+                        // 跳转成功同样记为已关闭，避免下次启动或另一入口重复弹出同一版本。
+                        closedVersion = it.version
+                        onDismissUpdate(it.version)
+                    } else {
+                        Toast.makeText(
+                            context,
+                            "无法打开链接，请手动前往发布页",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }
+            },
+        )
+    }
+}
+
+/**
+ * 更新记录页：按版本倒序列出已发布的变更。
+ *
+ * 每个版本 = 一个分组标题 + 一张卡片；正文来自 [Changelog]（纯 Kotlin 常量），
+ * 发版时只改那一处。
+ */
+@Composable
+internal fun ChangelogScreen(onBack: () -> Unit) {
+    SettingsPage(title = stringResource(R.string.changelog_title), onBack = onBack) {
+        Changelog.ENTRIES.forEach { entry ->
+            item(key = "version_" + entry.version) {
+                SectionTitle(text = entry.version)
+            }
+            item(key = "body_" + entry.version) {
+                VersionCard(entry)
+            }
+        }
+    }
+}
+
+/** 一个版本的变更卡片：分组标题用主色，条目用次级色，条目前统一一个圆点。 */
+@Composable
+private fun VersionCard(entry: Changelog.Entry) {
+    SettingsGroup {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            entry.groups.forEachIndexed { groupIndex, group ->
+                if (groupIndex > 0) Spacer(modifier = Modifier.height(10.dp))
+                group.title?.let { title ->
+                    FreeText(
+                        text = title,
+                        modifier = Modifier.padding(bottom = 4.dp),
+                        style = FreeUI.textStyles.bodyM,
+                        color = FreeUI.colors.labelPrimary,
+                    )
+                }
+                group.items.forEach { line ->
+                    Row(
+                        modifier = Modifier.padding(vertical = 3.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        FreeText(
+                            text = "·",
+                            modifier = Modifier.width(12.dp),
+                            style = FreeUI.textStyles.bodyS,
+                            color = FreeUI.colors.labelSecondary,
+                        )
+                        FreeText(
+                            text = line,
+                            modifier = Modifier.weight(1f),
+                            style = FreeUI.textStyles.bodyS,
+                            color = FreeUI.colors.labelSecondary,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 随 APK 分发的许可文本：本项目在前，其次直接依赖。 */
+private val LicenseAssets =
+    listOf(
+        "licenses/GPL-3.0.txt" to "GNU General Public License v3.0",
+        "licenses/dexkit-APACHE-2.0.txt" to "DexKit · Apache License 2.0",
+        "licenses/dexkit-LGPL-3.0.txt" to "DexKit Core · GNU LGPL v3.0",
+        "licenses/coloros-enhance-MIT.txt" to "coloros-mod 参考 · MIT License",
+    )
+
+/**
+ * 开源许可页：展示随 APK 一起分发的许可文本。
+ *
+ * 文本来自 assets/licenses，和 APK 里的文件是同一份；不在代码里重复粘贴，
+ * 升级依赖时只替换 assets 即可。段落按空行拆成多个 LazyColumn 条目，
+ * GPL 这种长文本也不会成为单个超高 item。
+ */
+@Composable
+internal fun LicensesScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val licenses by
+        produceState<List<Pair<String, String>>?>(initialValue = null) {
+            value =
+                withContext(Dispatchers.IO) {
+                    LicenseAssets.mapNotNull { (path, label) ->
+                        runCatching {
+                            label to
+                                context.assets.open(path).bufferedReader().use { it.readText() }
+                        }.getOrNull()
+                    }
+                }
+        }
+    SettingsPage(title = stringResource(R.string.licenses_title), onBack = onBack) {
+        item(key = "intro") {
+            FreeText(
+                text = stringResource(R.string.licenses_intro),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                style = FreeUI.textStyles.bodyS,
+                color = FreeUI.colors.labelSecondary,
+            )
+        }
+        licenses?.forEach { (label, body) ->
+            item(key = "title_$label") {
+                SectionTitle(text = label)
+            }
+            // 许可文本自带 70 列硬换行；先合并为自然段，交由 Compose 自动折行，
+            // 否则窄屏上会出现「copy and distribute verbatim / copies / of this…」这类错误断句。
+            body.split(Regex("\\n\\s*\\n")).forEachIndexed { index, paragraph ->
+                val text =
+                    paragraph
+                        .lineSequence()
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                        .joinToString(" ")
+                if (text.isNotEmpty()) {
+                    item(key = "${label}_$index") {
+                        SelectionContainer {
+                            FreeText(
+                                text = text,
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                style = FreeUI.textStyles.bodyS,
+                                color = FreeUI.colors.labelPrimary,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 协议正文的加载状态。 */
+private sealed interface AgreementUiState {
+    data object Loading : AgreementUiState
+
+    data object Failed : AgreementUiState
+
+    data class Loaded(val blocks: List<AgreementBlock>) : AgreementUiState
+}
+
+/**
+ * 首次启动的用户协议页。
+ *
+ * 全屏展示（不进入主界面），协议正文来自 res/raw/user_agreement.txt：顶部标题、中部可滚动正文、
+ * 底部操作栏。正文必须滚动到最底部（带少量像素容错）后「同意并继续」才可用；在同意之前
+ * 点击返回与点击「不同意并退出」一样退出应用，不能绕过。
+ */
+@Composable
+internal fun UserAgreementScreen(
+    onAgree: () -> Unit,
+    onDecline: () -> Unit,
+) {
+    BackHandler(onBack = onDecline)
+
+    val context = LocalContext.current
+    var reloadToken by remember { mutableIntStateOf(0) }
+    val uiState by
+        produceState<AgreementUiState>(AgreementUiState.Loading, reloadToken) {
+            value = AgreementUiState.Loading
+            value =
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.resources
+                            .openRawResource(R.raw.user_agreement)
+                            .bufferedReader(Charsets.UTF_8)
+                            .use { reader -> AgreementText.parse(reader.readText()) }
+                    }.fold(
+                        onSuccess = { blocks ->
+                            if (blocks.isEmpty()) {
+                                AgreementUiState.Failed
+                            } else {
+                                AgreementUiState.Loaded(blocks)
+                            }
+                        },
+                        onFailure = { AgreementUiState.Failed },
+                    )
+                }
+        }
+    val loadedBlocks = (uiState as? AgreementUiState.Loaded)?.blocks
+
+    val colors = FreeUI.colors
+    val scrollState = rememberScrollState()
+    // 视口高度始终等于滚动容器自身高度；正文高度必须取滚动容器内层内容节点，
+    // 否则会被外层视口约束成同高，导致 maxScrollPx 恒为 0、门禁失效。
+    var viewportHeight by remember { mutableIntStateOf(0) }
+    var contentHeight by remember { mutableIntStateOf(0) }
+    val canAgree by
+        remember(loadedBlocks) {
+            derivedStateOf {
+                AgreementGate.canAccept(
+                    contentLoaded = loadedBlocks != null && viewportHeight > 0 && contentHeight > 0,
+                    scrollOffsetPx = scrollState.value,
+                    maxScrollPx = (contentHeight - viewportHeight).coerceAtLeast(0),
+                    tolerancePx = AgreementGate.DEFAULT_BOTTOM_TOLERANCE_PX,
+                )
+            }
+        }
+
+    Column(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(colors.background)
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 12.dp),
+        ) {
+            FreeText(
+                text = stringResource(R.string.user_agreement_title),
+                style = FreeUI.textStyles.pageTitle,
+                color = colors.labelPrimary,
+                modifier = Modifier.semantics { heading() },
+            )
+            Spacer(Modifier.height(8.dp))
+            FreeText(
+                text = stringResource(R.string.user_agreement_subtitle),
+                style = FreeUI.textStyles.bodyS,
+                color = colors.labelSecondary,
+            )
+        }
+
+        Box(
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .onSizeChanged { viewportHeight = it.height },
+        ) {
+            when (val state = uiState) {
+                AgreementUiState.Loading -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        FreeText(
+                            text = stringResource(R.string.user_agreement_loading),
+                            style = FreeUI.textStyles.bodyM,
+                            color = colors.labelSecondary,
+                        )
+                    }
+                }
+                AgreementUiState.Failed -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.padding(horizontal = 24.dp),
+                        ) {
+                            FreeText(
+                                text = stringResource(R.string.user_agreement_load_failed),
+                                style = FreeUI.textStyles.bodyM,
+                                color = colors.labelSecondary,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            AgreementActionButton(
+                                text = stringResource(R.string.user_agreement_retry_action),
+                                onClick = { reloadToken += 1 },
+                                modifier = Modifier.width(140.dp),
+                            )
+                        }
+                    }
+                }
+                is AgreementUiState.Loaded -> {
+                    // 与「更新记录」同一套排版：章节标题 + 一张圆角卡片，条目带序号列。
+                    // 只把滚动偏移交给 derivedStateOf 读取：滚动时不会逐帧重组整页内容。
+                    val sections = remember(state.blocks) { agreementSections(state.blocks) }
+                    Column(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(scrollState),
+                    ) {
+                        // 内层节点不受滚动视口高度约束，测得的才是正文完整高度。
+                        Column(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .onSizeChanged { contentHeight = it.height },
+                        ) {
+                            sections.forEach { section ->
+                                section.heading?.let { heading -> SectionTitle(text = heading) }
+                                SettingsGroup {
+                                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                                        section.paragraphs.forEachIndexed { index, paragraph ->
+                                            if (index > 0) Spacer(Modifier.height(10.dp))
+                                            AgreementParagraph(paragraph)
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(12.dp))
+                        }
+                    }
+                }
+            }
+        }
+
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 12.dp),
+        ) {
+            if (loadedBlocks != null && !canAgree) {
+                FreeText(
+                    text = stringResource(R.string.user_agreement_scroll_hint),
+                    style = FreeUI.textStyles.bodyS,
+                    color = colors.labelSecondary,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    textAlign = TextAlign.Center,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                AgreementActionButton(
+                    text = stringResource(R.string.user_agreement_decline_action),
+                    onClick = onDecline,
+                    modifier = Modifier.weight(1f),
+                )
+                AgreementActionButton(
+                    text = stringResource(R.string.user_agreement_agree_action),
+                    onClick = onAgree,
+                    modifier = Modifier.weight(1f),
+                    enabled = canAgree,
+                    primary = true,
+                    disabledStateDescription =
+                        stringResource(R.string.user_agreement_agree_disabled_a11y),
+                )
+            }
+        }
+    }
+}
+
+/** 协议的一个章节：标题为空表示正文开头那段没有章节的引导语。 */
+private data class AgreementSection(val heading: String?, val paragraphs: List<String>)
+
+/** 把解析结果按章节标题切成若干段，供排版成「标题 + 卡片」。 */
+private fun agreementSections(blocks: List<AgreementBlock>): List<AgreementSection> {
+    val sections = ArrayList<AgreementSection>()
+    var heading: String? = null
+    val paragraphs = ArrayList<String>()
+    for (block in blocks) {
+        if (block.heading) {
+            if (heading != null || paragraphs.isNotEmpty()) {
+                sections.add(AgreementSection(heading, paragraphs.toList()))
+            }
+            heading = block.text
+            paragraphs.clear()
+        } else {
+            paragraphs.add(block.text)
+        }
+    }
+    if (heading != null || paragraphs.isNotEmpty()) {
+        sections.add(AgreementSection(heading, paragraphs.toList()))
+    }
+    return sections
+}
+
+/** 条款序号前缀：「1.」「2、」这种。 */
+private val AGREEMENT_NUMBER = Regex("^(\\d+)[.、]\\s*")
+
+/** 一条正文：带序号的排成「序号列 + 正文」，没有序号的整段排版。 */
+@Composable
+private fun AgreementParagraph(text: String) {
+    val colors = FreeUI.colors
+    val match = AGREEMENT_NUMBER.find(text)
+    if (match == null) {
+        FreeText(
+            text = text,
+            style = FreeUI.textStyles.bodyM,
+            color = colors.labelPrimary,
+            lineHeight = 22.sp,
+        )
+        return
+    }
+    Row(verticalAlignment = Alignment.Top) {
+        FreeText(
+            text = match.groupValues[1] + ".",
+            modifier = Modifier.width(20.dp),
+            style = FreeUI.textStyles.bodyS,
+            color = colors.labelSecondary,
+        )
+        FreeText(
+            text = text.substring(match.range.last + 1),
+            modifier = Modifier.weight(1f),
+            style = FreeUI.textStyles.bodyM,
+            color = colors.labelPrimary,
+            lineHeight = 22.sp,
+        )
+    }
+}
+
+/**
+ * 协议页操作按钮：等宽 48dp 高。「同意」主按钮禁用时整块转为灰色并带无障碍禁用语义，
+ * 与可用状态有明确区分。
+ */
+@Composable
+private fun AgreementActionButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    primary: Boolean = false,
+    disabledStateDescription: String? = null,
+) {
+    val colors = FreeUI.colors
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val background =
+        when {
+            primary && enabled -> colors.primary
+            primary -> colors.switchOff
+            else -> Color.Transparent
+        }
+    val pressedOverlay by
+        animateColorAsState(
+            targetValue =
+                when {
+                    !enabled || !pressed -> Color.Transparent
+                    primary -> colors.onPrimary.copy(alpha = 0.12f)
+                    else -> colors.labelPrimary.copy(alpha = 0.06f)
+                },
+            label = "agreement-button-press",
+        )
+    val contentColor =
+        when {
+            primary && enabled -> colors.onPrimary
+            primary -> colors.labelSecondary
+            enabled -> colors.labelSecondary
+            else -> colors.disabledNeutral
+        }
+    val lockedHint = disabledStateDescription.orEmpty()
+    Box(
+        modifier =
+            modifier
+                .height(48.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(background)
+                .background(pressedOverlay)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    enabled = enabled,
+                    role = Role.Button,
+                    onClick = onClick,
+                )
+                .semantics {
+                    if (!enabled) {
+                        disabled()
+                        if (lockedHint.isNotEmpty()) stateDescription = lockedHint
+                    }
+                },
+        contentAlignment = Alignment.Center,
+    ) {
+        FreeText(text = text, style = FreeUI.textStyles.bodyM, color = contentColor)
+    }
+}

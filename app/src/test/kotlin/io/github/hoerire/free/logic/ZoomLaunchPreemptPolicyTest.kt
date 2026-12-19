@@ -7,6 +7,13 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.window.ZoomLaunchRequest
+import io.github.hoerire.free.logic.window.ZoomLaunchNoticeScene
+import io.github.hoerire.free.logic.window.ZoomLaunchLog
+import io.github.hoerire.free.logic.window.ZoomLaunchHost
+import io.github.hoerire.free.logic.window.ZoomLaunchInjectMemory
+import io.github.hoerire.free.logic.window.ZoomLaunchPreempt
+import io.github.hoerire.free.logic.window.ZoomLaunchPreemptPolicy
 
 /** 抢占路径的判定顺序、门禁与日志码；宿主状态由可记录调用顺序的替身提供。 */
 class ZoomLaunchPreemptPolicyTest {

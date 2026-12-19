@@ -2,6 +2,9 @@ package io.github.hoerire.free.logic
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import io.github.hoerire.free.logic.sidebar.FavoriteBuildVerdict
+import io.github.hoerire.free.logic.sidebar.FavoriteGroupFavoriteOrder
+import io.github.hoerire.free.logic.sidebar.FavoriteItemSpec
 
 class FavoriteGroupFavoriteOrderTest {
 

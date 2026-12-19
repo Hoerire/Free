@@ -3,6 +3,7 @@ package io.github.hoerire.free.logic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import io.github.hoerire.free.logic.bubble.NotificationPreviewMetrics
 
 /** 内容卡布局与尺寸换算的边界：不透明度收口、文本可用宽度、缩放比例、内边距与自适应宽度。 */
 class NotificationPreviewMetricsTest {

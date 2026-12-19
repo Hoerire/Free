@@ -3,6 +3,7 @@ package io.github.hoerire.free.logic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import io.github.hoerire.free.logic.window.FloatHandleWhiteBarGeometry
 
 class FloatHandleWhiteBarGeometryTest {
 

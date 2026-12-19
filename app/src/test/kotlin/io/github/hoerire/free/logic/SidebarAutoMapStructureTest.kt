@@ -1,6 +1,6 @@
 package io.github.hoerire.free.logic
 
-import io.github.hoerire.free.apps.DexAutoMapConstants
+import io.github.hoerire.free.apps.automap.DexAutoMapConstants
 import io.github.hoerire.free.logic.SidebarAutoMapDexFixture.ABSTRACT
 import io.github.hoerire.free.logic.SidebarAutoMapDexFixture.CONSTRUCTOR
 import io.github.hoerire.free.logic.SidebarAutoMapDexFixture.CONTEXT
@@ -20,6 +20,10 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.sidebar.SidebarAutoMapDexFormat
+import io.github.hoerire.free.logic.sidebar.SidebarAutoMapDex
+import io.github.hoerire.free.logic.sidebar.SidebarDexClass
+import io.github.hoerire.free.logic.sidebar.SidebarAutoMapStructure
 
 /**
  * 合成的侧边栏宿主 dex：按真机侧边栏的结构特征布置助手、代理、入口、工具、快捷方式与平台启动类，

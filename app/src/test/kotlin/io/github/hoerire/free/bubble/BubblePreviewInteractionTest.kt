@@ -5,6 +5,10 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.bubble.coordinator.BubblePayload
+import io.github.hoerire.free.bubble.coordinator.BubbleItem
+import io.github.hoerire.free.bubble.coordinator.BubbleIdentity
+import io.github.hoerire.free.bubble.coordinator.BubblePreviewPolicy
 
 class BubblePreviewInteractionTest {
     private fun item(pkg: String, key: String): BubbleItem =

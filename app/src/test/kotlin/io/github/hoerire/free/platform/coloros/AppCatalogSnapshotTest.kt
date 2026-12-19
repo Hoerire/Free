@@ -6,6 +6,7 @@ import io.github.hoerire.free.config.RadialGroupSide
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.platform.coloros.sidebar.AppCatalogSnapshot
 
 /**
  * 已准备好的目录快照与「最新一次请求」是否算同一份配置。

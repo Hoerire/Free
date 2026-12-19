@@ -1,8 +1,8 @@
 package io.github.hoerire.free.logic
 
-import io.github.hoerire.free.logic.SidebarToolIconRules.MAX_ICON_BYTES
-import io.github.hoerire.free.logic.SidebarToolIconRules.isDecodableSize
-import io.github.hoerire.free.logic.SidebarToolIconRules.sampleSize
+import io.github.hoerire.free.logic.sidebar.SidebarToolIconRules.MAX_ICON_BYTES
+import io.github.hoerire.free.logic.sidebar.SidebarToolIconRules.isDecodableSize
+import io.github.hoerire.free.logic.sidebar.SidebarToolIconRules.sampleSize
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

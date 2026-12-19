@@ -2,6 +2,11 @@ package io.github.hoerire.free.logic
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import io.github.hoerire.free.logic.radial.WindowForm
+import io.github.hoerire.free.logic.radial.CloseDecision
+import io.github.hoerire.free.logic.radial.ClosePolicy
+import io.github.hoerire.free.logic.radial.FanLaunchAction
+import io.github.hoerire.free.logic.radial.FanLaunchPolicy
 
 /**
  * 契约测试：把 ARCHITECTURE.md 契约 B 的纯逻辑部分钉住。

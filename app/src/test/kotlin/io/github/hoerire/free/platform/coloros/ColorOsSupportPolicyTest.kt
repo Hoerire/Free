@@ -5,6 +5,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.platform.coloros.core.ColorOsSupport
+import io.github.hoerire.free.platform.coloros.core.ColorOsSupportPolicy
 
 /**
  * ColorOS 识别与版本门禁的纯逻辑契约。

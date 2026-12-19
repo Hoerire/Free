@@ -2,6 +2,7 @@ package io.github.hoerire.free.logic
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import io.github.hoerire.free.logic.sidebar.AllAppsSearchQuery
 
 /** 面板搜索框当前查询词的纯逻辑。 */
 class AllAppsSearchQueryTest {

@@ -1,11 +1,13 @@
 package io.github.hoerire.free.logic
 
-import io.github.hoerire.free.logic.AllAppsEndpointPhase.Loading
-import io.github.hoerire.free.logic.AllAppsEndpointPhase.Live
+import io.github.hoerire.free.logic.sidebar.AllAppsEndpointPhase.Loading
+import io.github.hoerire.free.logic.sidebar.AllAppsEndpointPhase.Live
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.sidebar.AllAppsEndpointNativeState
+import io.github.hoerire.free.logic.sidebar.AllAppsEndpointPhase
 
 /** 宿主原生侧栏状态变化的判定：状态写入的拦截条件、中止会话的条件与日志码的组成。 */
 class AllAppsEndpointNativeStateTest {

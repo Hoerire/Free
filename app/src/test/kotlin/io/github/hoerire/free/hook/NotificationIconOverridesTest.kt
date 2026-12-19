@@ -1,6 +1,6 @@
 package io.github.hoerire.free.hook
 
-import io.github.hoerire.free.logic.MonoIconLogic
+import io.github.hoerire.free.logic.icon.MonoIconLogic
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,6 +8,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.hook.icon.NotificationIconOverrides
 
 /**
  * 豆包已从手绘/描摹字形表移除：pathFor 不再命中 override，改由主链路从原应用图标

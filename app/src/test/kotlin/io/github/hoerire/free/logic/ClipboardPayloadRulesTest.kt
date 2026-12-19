@@ -4,6 +4,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.bubble.ClipboardKinds
+import io.github.hoerire.free.logic.bubble.ClipboardPayloadRules
 
 /** 载荷判定、条目合并与类别标签保持不变：两条来路据此得到同一份文本与同一组类别数值。 */
 class ClipboardPayloadRulesTest {

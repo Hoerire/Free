@@ -5,6 +5,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.sidebar.FavoriteGroupTitles
+import io.github.hoerire.free.logic.sidebar.FavoriteGroupRowRules
 
 class FavoriteGroupRowRulesTest {
 

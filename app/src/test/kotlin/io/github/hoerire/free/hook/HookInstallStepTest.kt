@@ -7,6 +7,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import io.github.hoerire.free.hook.system.installStep
 
 /**
  * 安装项统一入口的行为：成功时原样执行安装块且不产生日志；失败时只记录失败码与异常，不向外抛出，

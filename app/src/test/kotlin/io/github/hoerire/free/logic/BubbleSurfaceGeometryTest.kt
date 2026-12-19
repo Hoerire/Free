@@ -4,6 +4,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.bubble.BubbleSurfaceDragLanding
+import io.github.hoerire.free.logic.bubble.BubbleSurfacePixelBounds
+import io.github.hoerire.free.logic.bubble.BubbleSurfaceGeometry
 
 class BubbleSurfaceGeometryTest {
     /** 1dp = 3px，便于把 dp 阈值换算成整数像素。 */

@@ -5,6 +5,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.bubble.BubbleSurfaceGeometry
+import io.github.hoerire.free.logic.bubble.BubbleSurfaceSwipe
+import io.github.hoerire.free.logic.bubble.BubbleSurfaceGestureRules
 
 class BubbleSurfaceGestureRulesTest {
     /** 1dp = 3px，便于把 dp 阈值换算成整数像素。 */

@@ -7,6 +7,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.sidebar.FavoriteItemSpec
+import io.github.hoerire.free.logic.sidebar.PanelFavoriteEntryPolicy
+import io.github.hoerire.free.logic.sidebar.PanelListPolicy
 
 class PanelFavoriteEntryPolicyTest {
 

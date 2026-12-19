@@ -3,6 +3,7 @@ package io.github.hoerire.free.hook
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.hook.icon.findNotificationBindMethods
 
 /**
  * 通知绑定入口定位的回归（不实例化 ImageView / XposedModule）。

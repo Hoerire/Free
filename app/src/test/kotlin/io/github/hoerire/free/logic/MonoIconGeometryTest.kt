@@ -6,6 +6,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.icon.MonoIconGeometry
 
 /**
  * 通知图标尺寸与缩放计算的纯逻辑回归：

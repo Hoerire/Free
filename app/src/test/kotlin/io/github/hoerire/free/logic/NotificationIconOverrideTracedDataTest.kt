@@ -3,6 +3,9 @@ package io.github.hoerire.free.logic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.icon.NotificationIconOverrideGlyphData
+import io.github.hoerire.free.logic.icon.NotificationIconOverrideTracedData
+import io.github.hoerire.free.logic.icon.NotificationIconPackages
 
 /** 通知图标描摹数据串的解析：环的分隔、两种数据格式、不成环的数据丢弃。 */
 class NotificationIconOverrideTracedDataTest {

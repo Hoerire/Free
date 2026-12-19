@@ -5,6 +5,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.icon.StatusIconSelection
+import io.github.hoerire.free.logic.icon.StatusIconSlotMatch
 
 /**
  * 「隐藏图标」选中判定的纯逻辑回归：「状态栏」与「信号」两个整组选项的作用范围。

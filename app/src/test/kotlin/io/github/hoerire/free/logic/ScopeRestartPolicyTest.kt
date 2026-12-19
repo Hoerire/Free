@@ -5,6 +5,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.settings.ScopeRestartBlock
+import io.github.hoerire.free.logic.settings.ScopeRestartReadiness
+import io.github.hoerire.free.logic.settings.ScopeRestartPolicy
 
 class ScopeRestartPolicyTest {
     private fun readiness(

@@ -3,6 +3,8 @@ package io.github.hoerire.free.logic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.bubble.ImmediateSuggestionTorchStep
+import io.github.hoerire.free.logic.bubble.ImmediateSuggestionTorchState
 
 /**
  * 手电筒开启状态跟踪与「打开手电」建议撤回条件的单测（无 Android 依赖）。

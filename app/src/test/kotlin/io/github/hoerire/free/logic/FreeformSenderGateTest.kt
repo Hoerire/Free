@@ -5,6 +5,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.radial.FREEFORM_SENDER_UID_UNRESOLVED
+import io.github.hoerire.free.logic.radial.FreeformSenderGate
 
 class FreeformSenderGateTest {
     private val systemUid = 1000

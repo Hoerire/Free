@@ -4,6 +4,8 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Test
+import io.github.hoerire.free.logic.icon.MonoIconSupersampling
+import io.github.hoerire.free.logic.icon.MonoIconLogic
 
 /**
  * 超采样参数与预乘下采样的纯逻辑回归：

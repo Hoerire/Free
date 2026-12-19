@@ -7,6 +7,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.apps.automap.DexAutoMapConstants
 
 /** EntryBean Parcel 形态表：现代 17 字段与 ColorOS 15 的 18 次读取都必须按完整类型序列识别。 */
 class DexAutoMapConstantsTest {

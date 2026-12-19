@@ -3,6 +3,7 @@ package io.github.hoerire.free.platform.coloros
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Test
+import io.github.hoerire.free.platform.coloros.core.ColorOsTaskImeBoundsAccess
 
 class ColorOsTaskImeBoundsAccessTest {
     @Test

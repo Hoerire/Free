@@ -3,6 +3,7 @@ package io.github.hoerire.free.logic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import io.github.hoerire.free.logic.bubble.ClipboardPhoneRules
 
 /** 电话号码的判定与规整保持不变：建议里给出的号码必须仍可直接拨出。 */
 class ClipboardPhoneRulesTest {

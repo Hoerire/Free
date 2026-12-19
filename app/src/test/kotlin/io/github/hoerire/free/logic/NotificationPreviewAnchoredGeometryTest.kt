@@ -3,6 +3,11 @@ package io.github.hoerire.free.logic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import io.github.hoerire.free.logic.bubble.NotificationPreviewWindowFrame
+import io.github.hoerire.free.logic.bubble.NotificationPreviewTriangle
+import io.github.hoerire.free.logic.bubble.NotificationPreviewAnchoredGeometry
+import io.github.hoerire.free.logic.bubble.NotificationPreviewBounds
+import io.github.hoerire.free.logic.bubble.NotificationPreviewPlacement
 
 /** 内容卡贴着气泡展开、收回时的窗口边界与楔形裁剪。 */
 class NotificationPreviewAnchoredGeometryTest {

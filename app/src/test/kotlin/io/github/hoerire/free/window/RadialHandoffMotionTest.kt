@@ -3,6 +3,7 @@ package io.github.hoerire.free.window
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.window.radial.RadialHandoffMotion
 
 /**
  * 松手交接只做两件事：几何冻结、内容淡出。

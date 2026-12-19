@@ -1,9 +1,10 @@
 package io.github.hoerire.free.window
 
-import io.github.hoerire.free.platform.coloros.SidebarProtocol
-import io.github.hoerire.free.window.MorePanelSession.Effect
+import io.github.hoerire.free.platform.coloros.sidebar.SidebarProtocol
+import io.github.hoerire.free.window.radial.MorePanelSession.Effect
 import org.junit.Assert.assertSame
 import org.junit.Test
+import io.github.hoerire.free.window.radial.MorePanelSession
 
 class MorePanelSessionTest {
     private fun session(id: String = REQUEST, budget: Long = 100L) = MorePanelSession(id, budget)

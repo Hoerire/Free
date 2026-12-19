@@ -3,6 +3,8 @@ package io.github.hoerire.free.logic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import io.github.hoerire.free.logic.radial.FreeformPanelBlock
+import io.github.hoerire.free.logic.radial.FreeformPanelGate
 
 class FreeformPanelGateTest {
     private val noEnvironment = { null }

@@ -6,6 +6,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.radial.RadialReleaseTarget
+import io.github.hoerire.free.logic.radial.RadialTouchRegionAction
+import io.github.hoerire.free.logic.radial.RadialHitRules
+import io.github.hoerire.free.logic.radial.RadialSelectionTracker
 
 class RadialHitRulesTest {
     @Test

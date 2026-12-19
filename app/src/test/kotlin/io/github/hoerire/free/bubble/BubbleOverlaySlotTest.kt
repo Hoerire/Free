@@ -6,6 +6,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.bubble.coordinator.BubbleOverlaySlot
+import io.github.hoerire.free.bubble.coordinator.BubblePreviewPolicy
 
 class BubbleOverlaySlotTest {
     private fun previewSkip(stackOpen: Boolean): BubblePreviewPolicy.SkipReason? =

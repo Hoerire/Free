@@ -7,6 +7,7 @@ import org.junit.Test
 import org.luckypray.dexkit.DexKitBridge
 import java.io.File
 import java.io.InterruptedIOException
+import io.github.hoerire.free.platform.coloros.sidebar.SidebarDexQuery
 
 /**
  * 用真机夹具核对 [SidebarDexQuery] 产出的描述符表。

@@ -3,6 +3,9 @@ package io.github.hoerire.free.bubble
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.bubble.preview.FluidCloudRules
+import io.github.hoerire.free.bubble.ticker.StatusTickerBounds
+import io.github.hoerire.free.bubble.ticker.HorizontalTickerMotion
 
 class FluidCloudRulesTest {
     private val maxHeight = 480f
@@ -43,7 +46,7 @@ class FluidCloudRulesTest {
     fun `自身滚动条和内容卡视图不会误判为流体云`() {
         assertFalse(
             FluidCloudRules.isCapsuleCandidate(
-                identity = "io.github.hoerire.free.bubble.StatusScrollOverlay",
+                identity = "io.github.hoerire.free.bubble.ticker.StatusScrollOverlay",
                 width = 600,
                 height = 96,
                 maxHeightPx = maxHeight,
@@ -52,7 +55,7 @@ class FluidCloudRulesTest {
         )
         assertFalse(
             FluidCloudRules.isCapsuleCandidate(
-                identity = "io.github.hoerire.free.bubble.NotificationPreviewView capsule",
+                identity = "io.github.hoerire.free.bubble.preview.NotificationPreviewView capsule",
                 width = 600,
                 height = 96,
                 maxHeightPx = maxHeight,

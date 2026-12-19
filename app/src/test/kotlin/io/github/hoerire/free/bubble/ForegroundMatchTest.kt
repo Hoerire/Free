@@ -3,6 +3,7 @@ package io.github.hoerire.free.bubble
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.bubble.coordinator.BubbleEnvironmentGate
 
 /**
  * 前台豁免必须区分「主应用」与「分身应用」：两者包名相同、userId 不同。

@@ -5,6 +5,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.bubble.coordinator.BubblePayload
+import io.github.hoerire.free.bubble.coordinator.BubbleItem
+import io.github.hoerire.free.bubble.coordinator.BubbleRemovalPolicy
+import io.github.hoerire.free.bubble.coordinator.BubbleQueue
+import io.github.hoerire.free.bubble.coordinator.BubbleSettings
+import io.github.hoerire.free.bubble.coordinator.BubbleIdentity
+import io.github.hoerire.free.bubble.coordinator.BubbleKey
 
 class BubbleQueueTest {
     @Test

@@ -3,6 +3,11 @@ package io.github.hoerire.free.logic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import io.github.hoerire.free.logic.sidebar.RecentRef
+import io.github.hoerire.free.logic.sidebar.UsageCacheChoice
+import io.github.hoerire.free.logic.sidebar.UsageStatRow
+import io.github.hoerire.free.logic.sidebar.UsageSnapshot
+import io.github.hoerire.free.logic.sidebar.FavoriteGroupUsagePolicy
 
 class FavoriteGroupUsagePolicyTest {
 

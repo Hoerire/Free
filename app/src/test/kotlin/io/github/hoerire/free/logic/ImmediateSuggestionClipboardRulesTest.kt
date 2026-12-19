@@ -5,6 +5,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.bubble.ImmediateSuggestionClipItem
+import io.github.hoerire.free.logic.bubble.ImmediateSuggestionClipboardRules
 
 /** 「复制内容」建议纯判定的单测：整批签名、建议编号、正文与标题、链接打开目标的优先级。 */
 class ImmediateSuggestionClipboardRulesTest {

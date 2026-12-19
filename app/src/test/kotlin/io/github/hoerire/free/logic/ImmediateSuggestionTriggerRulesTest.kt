@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.bubble.ImmediateSuggestionTriggerRules
 
 /**
  * 即时建议各场景触发与撤回条件的单测。

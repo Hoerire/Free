@@ -3,6 +3,8 @@ package io.github.hoerire.free.logic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.icon.NotificationIconOverrideGlyphData
+import io.github.hoerire.free.logic.icon.NotificationIconPackages
 
 /** 通知图标字形数据表：描摹数据与包名表一致，手写轮廓的坐标成对且落在 24 网格内。 */
 class NotificationIconOverrideGlyphDataTest {

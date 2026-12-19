@@ -4,6 +4,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.icon.MonoIconViewRules
+import io.github.hoerire.free.logic.icon.NotificationIconScope
 
 /** 单色通知图标作用域：只命中主状态栏通知区，通知中心/控制中心/通知架/系统图标都不命中。 */
 class NotificationIconScopeTest {

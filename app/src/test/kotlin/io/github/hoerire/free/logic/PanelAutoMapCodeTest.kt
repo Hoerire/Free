@@ -1,9 +1,14 @@
 package io.github.hoerire.free.logic
 
-import io.github.hoerire.free.apps.DexAutoMapConstants
+import io.github.hoerire.free.apps.automap.DexAutoMapConstants
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.sidebar.PanelAutoMapCode
+import io.github.hoerire.free.logic.sidebar.PanelAutoMapDexFormat
+import io.github.hoerire.free.logic.sidebar.PanelDex
+import io.github.hoerire.free.logic.sidebar.PanelDexMethodInfo
+import io.github.hoerire.free.logic.sidebar.PanelDexClass
 
 class PanelAutoMapCodeTest {
     private val s = "Ljava/lang/String;"

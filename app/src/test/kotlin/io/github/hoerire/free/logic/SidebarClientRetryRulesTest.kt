@@ -3,6 +3,8 @@ package io.github.hoerire.free.logic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import io.github.hoerire.free.logic.sidebar.MorePanelRetryPolicy
+import io.github.hoerire.free.logic.sidebar.SidebarClientRetryRules
 
 class SidebarClientRetryRulesTest {
     private val prepareTimeoutMs = 700L

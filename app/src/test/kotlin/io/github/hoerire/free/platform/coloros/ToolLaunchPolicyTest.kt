@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.platform.coloros.sidebar.ToolLaunchPolicy
 
 class ToolLaunchPolicyTest {
     private fun facts(

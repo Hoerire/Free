@@ -5,6 +5,9 @@ import io.github.hoerire.free.gesture.GesturePoint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.window.radial.OverlaySafeInsets
+import io.github.hoerire.free.window.radial.CornerRadialLayoutRequest
+import io.github.hoerire.free.window.radial.CornerRadialLayoutResolver
 
 /**
  * 布局换算只做两件事：把宿主数据交给几何计算，再把结果原样交回。

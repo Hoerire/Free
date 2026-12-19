@@ -8,6 +8,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.radial.FreeformPointerAction
+import io.github.hoerire.free.logic.radial.FreeformPointerSample
+import io.github.hoerire.free.logic.radial.FreeformGestureSessionState
+import io.github.hoerire.free.logic.radial.FreeformGestureEventPolicy
+import io.github.hoerire.free.logic.radial.FreeformEngineFeed
+import io.github.hoerire.free.logic.radial.FreeformGestureEnginePolicy
 
 class FreeformGestureSessionTest {
     private val config =

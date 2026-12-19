@@ -5,6 +5,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeNotNull
 import org.junit.Test
+import io.github.hoerire.free.apps.automap.SidebarAutoMap
 
 /**
  * 用真机侧边栏 APK 夹具核对 [SidebarAutoMap]/[PanelAutoMap] 的入口与面板结构解析。
@@ -24,7 +25,7 @@ class SidebarAutoMapFixtureTest {
 
     private fun resetCaches() {
         for (name in listOf("SidebarAutoMap", "PanelAutoMap")) {
-            val cls = Class.forName("io.github.hoerire.free.apps." + name)
+            val cls = Class.forName("io.github.hoerire.free.apps.automap." + name)
             for (fieldName in listOf("cached", "failed", "pendingReason")) {
                 val field = runCatching { cls.getDeclaredField(fieldName) }.getOrNull() ?: continue
                 field.isAccessible = true

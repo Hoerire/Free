@@ -2,6 +2,7 @@ package io.github.hoerire.free.bubble
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import io.github.hoerire.free.bubble.ticker.StatusTickerBounds
 
 class StatusTickerBoundsTest {
     @Test fun portraitUsesScreenMidpoint() {

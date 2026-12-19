@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.window.FloatKeepAliveFreezeMatch
 
 /** 冻结入口识别与参数匹配的回归用例。 */
 class FloatKeepAliveFreezeMatchTest {

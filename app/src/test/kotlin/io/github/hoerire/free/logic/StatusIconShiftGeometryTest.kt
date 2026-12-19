@@ -1,8 +1,9 @@
 package io.github.hoerire.free.logic
 
-import io.github.hoerire.free.logic.StatusIconShiftGeometry.Hole
+import io.github.hoerire.free.logic.icon.StatusIconShiftGeometry.Hole
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import io.github.hoerire.free.logic.icon.StatusIconShiftGeometry
 
 /**
  * 状态图标补位的几何回归：位于空档左侧的格子右移，位移为它右侧全部空档的宽度之和，

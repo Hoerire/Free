@@ -3,6 +3,8 @@ package io.github.hoerire.free.bubble
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.bubble.ticker.MusicNotificationPolicy
+import io.github.hoerire.free.bubble.ticker.StatusTickerRepeatGate
 
 class StatusTickerRepeatPolicyTest {
     @Test

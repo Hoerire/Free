@@ -7,6 +7,10 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.window.ZoomLaunchRequest
+import io.github.hoerire.free.logic.window.ZoomLaunchNoticeScene
+import io.github.hoerire.free.logic.window.ZoomLaunchNoticeSteps
+import io.github.hoerire.free.logic.window.ZoomLaunchRules
 
 /** 纯判定规则：场景识别、名单与门禁、目标包名解析；不触碰 Android 类。 */
 class ZoomLaunchRulesTest {

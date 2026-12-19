@@ -2,6 +2,8 @@ package io.github.hoerire.free.logic
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import io.github.hoerire.free.logic.bubble.BubbleLanding
+import io.github.hoerire.free.logic.bubble.BubbleLandingRules
 
 class BubbleLandingRulesTest {
     private var reads = 0

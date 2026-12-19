@@ -3,6 +3,7 @@ package io.github.hoerire.free.bubble
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.lang.reflect.Modifier
+import io.github.hoerire.free.bubble.surface.BubbleSurfaceView
 
 /**
  * 气泡视图对外入口的回归清单。

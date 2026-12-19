@@ -1,11 +1,11 @@
 package io.github.hoerire.free.apps
 
-import io.github.hoerire.free.apps.SidebarLocalToolReflection.callNoArgVoid
-import io.github.hoerire.free.apps.SidebarLocalToolReflection.declaredMethod
-import io.github.hoerire.free.apps.SidebarLocalToolReflection.findField
-import io.github.hoerire.free.apps.SidebarLocalToolReflection.findFieldOfType
-import io.github.hoerire.free.apps.SidebarLocalToolReflection.fieldValue
-import io.github.hoerire.free.apps.SidebarLocalToolReflection.unwrap
+import io.github.hoerire.free.apps.sidebar.SidebarLocalToolReflection.callNoArgVoid
+import io.github.hoerire.free.apps.sidebar.SidebarLocalToolReflection.declaredMethod
+import io.github.hoerire.free.apps.sidebar.SidebarLocalToolReflection.findField
+import io.github.hoerire.free.apps.sidebar.SidebarLocalToolReflection.findFieldOfType
+import io.github.hoerire.free.apps.sidebar.SidebarLocalToolReflection.fieldValue
+import io.github.hoerire.free.apps.sidebar.SidebarLocalToolReflection.unwrap
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

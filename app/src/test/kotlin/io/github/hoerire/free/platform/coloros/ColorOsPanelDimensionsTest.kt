@@ -1,10 +1,11 @@
 package io.github.hoerire.free.platform.coloros
 
-import io.github.hoerire.free.window.AllAppsPanelGeometry
+import io.github.hoerire.free.window.radial.AllAppsPanelGeometry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.platform.coloros.sidebar.ColorOsPanelDimensions
 
 /** 侧边栏全部面板尺寸的资源解析与宿主回退策略（ColorOS 17 原样读取 / 15 按屏幕比例回退）。 */
 class ColorOsPanelDimensionsTest {

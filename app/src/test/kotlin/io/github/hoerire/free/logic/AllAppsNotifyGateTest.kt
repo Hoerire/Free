@@ -3,6 +3,7 @@ package io.github.hoerire.free.logic
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.sidebar.AllAppsNotifyGate
 
 /** 适配器刷新请求的合并状态。 */
 class AllAppsNotifyGateTest {

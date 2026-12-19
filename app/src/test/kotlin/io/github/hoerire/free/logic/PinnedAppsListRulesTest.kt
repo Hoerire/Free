@@ -6,6 +6,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.radial.PinnedAppsGroup
+import io.github.hoerire.free.logic.radial.PinnedAppsListRules
 
 /** 测试用条目：只带规则读取的字段，不依赖图标位图。 */
 private data class Entry(

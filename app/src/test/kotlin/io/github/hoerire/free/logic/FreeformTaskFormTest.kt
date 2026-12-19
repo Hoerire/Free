@@ -1,13 +1,16 @@
 package io.github.hoerire.free.logic
 
-import io.github.hoerire.free.logic.FreeformZoomState.FULLSCREEN
-import io.github.hoerire.free.logic.FreeformZoomState.MINI
-import io.github.hoerire.free.logic.FreeformZoomState.ORDINARY
-import io.github.hoerire.free.logic.FreeformZoomState.READY
+import io.github.hoerire.free.logic.radial.FreeformZoomState.FULLSCREEN
+import io.github.hoerire.free.logic.radial.FreeformZoomState.MINI
+import io.github.hoerire.free.logic.radial.FreeformZoomState.ORDINARY
+import io.github.hoerire.free.logic.radial.FreeformZoomState.READY
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.radial.FreeformTaskForm
+import io.github.hoerire.free.logic.radial.FreeformTaskFormPolicy
+import io.github.hoerire.free.logic.radial.WindowForm
 
 class FreeformTaskFormTest {
     private fun form(

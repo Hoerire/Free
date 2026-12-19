@@ -4,6 +4,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.bubble.NotificationPreviewRules
+import io.github.hoerire.free.logic.bubble.NotificationPreviewTiming
 
 /** 内容卡展开、收回与正文滚动的条件。 */
 class NotificationPreviewRulesTest {

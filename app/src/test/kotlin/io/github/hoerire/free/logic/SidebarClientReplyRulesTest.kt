@@ -1,9 +1,10 @@
 package io.github.hoerire.free.logic
 
-import io.github.hoerire.free.logic.SidebarClientReplyRules.Kind
-import io.github.hoerire.free.logic.SidebarClientReplyRules.Route
+import io.github.hoerire.free.logic.sidebar.SidebarClientReplyRules.Kind
+import io.github.hoerire.free.logic.sidebar.SidebarClientReplyRules.Route
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import io.github.hoerire.free.logic.sidebar.SidebarClientReplyRules
 
 class SidebarClientReplyRulesTest {
     @Test

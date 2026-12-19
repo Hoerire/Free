@@ -1,6 +1,6 @@
 package io.github.hoerire.free.hook.launch
 
-import io.github.hoerire.free.logic.ZoomLaunchNoticeScene
+import io.github.hoerire.free.logic.window.ZoomLaunchNoticeScene
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

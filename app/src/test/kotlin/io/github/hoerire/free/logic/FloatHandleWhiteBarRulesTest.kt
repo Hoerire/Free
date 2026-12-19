@@ -1,16 +1,17 @@
 package io.github.hoerire.free.logic
 
-import io.github.hoerire.free.logic.FloatHandleWhiteBarAction.Apply
-import io.github.hoerire.free.logic.FloatHandleWhiteBarAction.None
-import io.github.hoerire.free.logic.FloatHandleWhiteBarAction.Restore
-import io.github.hoerire.free.logic.FloatHandleWhiteBarRules.MODE_FREE
-import io.github.hoerire.free.logic.FloatHandleWhiteBarRules.MODE_FULL
-import io.github.hoerire.free.logic.FloatHandleWhiteBarRules.MODE_HALF
-import io.github.hoerire.free.logic.FloatHandleWhiteBarRules.MODE_NONE
+import io.github.hoerire.free.logic.window.FloatHandleWhiteBarAction.Apply
+import io.github.hoerire.free.logic.window.FloatHandleWhiteBarAction.None
+import io.github.hoerire.free.logic.window.FloatHandleWhiteBarAction.Restore
+import io.github.hoerire.free.logic.window.FloatHandleWhiteBarRules.MODE_FREE
+import io.github.hoerire.free.logic.window.FloatHandleWhiteBarRules.MODE_FULL
+import io.github.hoerire.free.logic.window.FloatHandleWhiteBarRules.MODE_HALF
+import io.github.hoerire.free.logic.window.FloatHandleWhiteBarRules.MODE_NONE
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.window.FloatHandleWhiteBarRules
 
 class FloatHandleWhiteBarRulesTest {
 

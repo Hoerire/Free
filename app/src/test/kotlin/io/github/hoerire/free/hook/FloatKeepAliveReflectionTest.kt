@@ -3,6 +3,7 @@ package io.github.hoerire.free.hook
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.hook.float.FloatKeepAliveReflection
 
 /** 贴边挂机共用反射读取的回归用例：只用 JDK 类型，不实例化宿主类。 */
 class FloatKeepAliveReflectionTest {

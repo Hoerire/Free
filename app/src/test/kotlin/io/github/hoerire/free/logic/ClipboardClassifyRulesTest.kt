@@ -3,6 +3,8 @@ package io.github.hoerire.free.logic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.bubble.ClipboardClassifyRules
+import io.github.hoerire.free.logic.bubble.ClipboardKinds
 
 /** 分类的先后顺序、早退条件与去重上限保持固定，气泡通知才按既有方式逐条给出剪贴板建议。 */
 class ClipboardClassifyRulesTest {

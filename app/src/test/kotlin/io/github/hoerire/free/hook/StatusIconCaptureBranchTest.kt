@@ -1,6 +1,6 @@
 package io.github.hoerire.free.hook
 
-import io.github.hoerire.free.logic.StatusIconSlotMatch
+import io.github.hoerire.free.logic.icon.StatusIconSlotMatch
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test

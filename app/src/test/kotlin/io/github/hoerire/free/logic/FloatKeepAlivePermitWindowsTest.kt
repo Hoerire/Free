@@ -3,6 +3,7 @@ package io.github.hoerire.free.logic
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.window.FloatKeepAlivePermitWindows
 
 /** 贴边挂机可见性放行窗的回归用例：时刻由用例直接给出。 */
 class FloatKeepAlivePermitWindowsTest {

@@ -5,6 +5,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.icon.StatusIconSelection
+import io.github.hoerire.free.logic.icon.SystemEnhanceHiddenIcons
 
 /**
  * 「隐藏图标」二级页联动与名单写回的回归：页内规则与 [StatusIconSelection] 的整组判定分开验证。

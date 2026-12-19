@@ -1,10 +1,12 @@
 package io.github.hoerire.free.logic
 
-import io.github.hoerire.free.logic.AllAppsEndpointPhase.Loading
+import io.github.hoerire.free.logic.sidebar.AllAppsEndpointPhase.Loading
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.sidebar.AllAppsEndpointPhase
+import io.github.hoerire.free.logic.sidebar.AllAppsEndpointSessionRules
 
 /** 更多面板会话的接纳与终结规则：新请求何时取代现有会话，会话结束时的终结结果与日志码。 */
 class AllAppsEndpointSessionRulesTest {

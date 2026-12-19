@@ -3,6 +3,7 @@ package io.github.hoerire.free.logic
 import io.github.hoerire.free.config.KnownPackages
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import io.github.hoerire.free.logic.bubble.BubbleScreenListRules
 
 /** 测试用候选：只带规则读取的字段，不依赖图标位图。 */
 private data class Candidate(

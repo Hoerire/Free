@@ -3,6 +3,7 @@ package io.github.hoerire.free.logic
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.sidebar.AllAppsSidebarState
 
 /** 宿主主面板状态名的纯逻辑判定。 */
 class AllAppsSidebarStateTest {

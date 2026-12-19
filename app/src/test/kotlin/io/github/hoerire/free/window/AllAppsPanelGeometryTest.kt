@@ -3,6 +3,7 @@ package io.github.hoerire.free.window
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.window.radial.AllAppsPanelGeometry
 
 class AllAppsPanelGeometryTest {
     private val dimensions = AllAppsPanelGeometry.Dimensions(

@@ -2,6 +2,8 @@ package io.github.hoerire.free.bubble
 
 import org.junit.Assert.*
 import org.junit.Test
+import io.github.hoerire.free.bubble.coordinator.BubbleIdentity
+import io.github.hoerire.free.bubble.preview.PreviewTickerGate
 
 class PreviewTickerGateTest {
     @Test fun previewBlocksEveryNotificationFromSameAppAndUser() {

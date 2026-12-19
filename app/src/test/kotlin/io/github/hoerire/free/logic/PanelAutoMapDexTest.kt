@@ -5,6 +5,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.sidebar.AutoMapException
+import io.github.hoerire.free.logic.sidebar.PanelDexCursor
+import io.github.hoerire.free.logic.sidebar.PanelAutoMapDex
 
 /** 合成 dex 夹具：按 dex 格式排布各表、类数据与 code item，供解码与规则的 JVM 测试使用，不依赖真机 APK。 */
 internal object PanelAutoMapDexFixture {

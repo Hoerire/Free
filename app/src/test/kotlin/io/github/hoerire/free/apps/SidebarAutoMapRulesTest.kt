@@ -1,21 +1,28 @@
 package io.github.hoerire.free.apps
 
-import io.github.hoerire.free.logic.SidebarAutoMapDex
+import io.github.hoerire.free.logic.sidebar.SidebarAutoMapDex
 import io.github.hoerire.free.logic.SidebarAutoMapDexFixture
 import io.github.hoerire.free.logic.SidebarAutoMapFixture
 import io.github.hoerire.free.logic.SidebarAutoMapDexFixture.Clazz
 import io.github.hoerire.free.logic.SidebarAutoMapDexFixture.Method
 import io.github.hoerire.free.logic.SidebarAutoMapFixture.ABS_TOOL
 import io.github.hoerire.free.logic.SidebarAutoMapFixture.SECOND_HANDLE
-import io.github.hoerire.free.logic.SidebarAutoMapStructure
-import io.github.hoerire.free.logic.SidebarDexClass
-import io.github.hoerire.free.logic.SidebarStructure
+import io.github.hoerire.free.logic.sidebar.SidebarAutoMapStructure
+import io.github.hoerire.free.logic.sidebar.SidebarDexClass
+import io.github.hoerire.free.logic.sidebar.SidebarStructure
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.apps.automap.DexAutoMapConstants
+import io.github.hoerire.free.apps.automap.SidebarAutoMapClassGraph
+import io.github.hoerire.free.apps.automap.SidebarAutoMapHelperRules
+import io.github.hoerire.free.apps.automap.SidebarDataProxyApi
+import io.github.hoerire.free.apps.automap.SidebarAutoMapProxyRules
+import io.github.hoerire.free.apps.automap.SidebarAutoMapShortcutRules
+import io.github.hoerire.free.apps.automap.SidebarAutoMapToolRules
 
 /** 侧边栏入口解析的类图与各组定位规则：在合成的宿主 dex 上核对定位结果、方法体缓存与日志出口。 */
 class SidebarAutoMapRulesTest {

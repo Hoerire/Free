@@ -3,6 +3,7 @@ package io.github.hoerire.free.logic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import io.github.hoerire.free.logic.bubble.ClipboardSearchRules
 
 /** 普通文字搜索的范围保持不变：一个词或一小段话可搜，口令样式的片段与无意义文本不产生建议。 */
 class ClipboardSearchRulesTest {

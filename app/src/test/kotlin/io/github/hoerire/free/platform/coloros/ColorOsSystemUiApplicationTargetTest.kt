@@ -3,6 +3,7 @@ package io.github.hoerire.free.platform.coloros
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Test
+import io.github.hoerire.free.platform.coloros.sidebar.ColorOsSystemUiApplicationTarget
 
 class ColorOsSystemUiApplicationTargetTest {
     @Test

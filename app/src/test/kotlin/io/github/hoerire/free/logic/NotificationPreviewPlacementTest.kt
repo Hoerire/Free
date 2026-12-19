@@ -3,6 +3,9 @@ package io.github.hoerire.free.logic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import io.github.hoerire.free.logic.bubble.NotificationPreviewBounds
+import io.github.hoerire.free.logic.bubble.NotificationPreviewLanding
+import io.github.hoerire.free.logic.bubble.NotificationPreviewPlacement
 
 /** 内容卡落点求解的回归清单：候选顺序、完整候选的取舍，以及宿主读取按需求值。 */
 class NotificationPreviewPlacementTest {

@@ -5,6 +5,9 @@ import io.github.hoerire.free.gesture.RadialGeometry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.window.radial.OverlaySafeInsets
+import io.github.hoerire.free.window.radial.AdaptiveOverlayMetrics
+import io.github.hoerire.free.window.radial.AdaptiveOverlayGeometry
 
 class AdaptiveOverlayGeometryTest {
     private val phoneInsets = OverlaySafeInsets(left = 176f, top = 176f, right = 176f, bottom = 176f)

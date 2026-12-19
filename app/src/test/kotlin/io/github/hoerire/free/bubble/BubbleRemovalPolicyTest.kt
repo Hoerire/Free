@@ -3,6 +3,7 @@ package io.github.hoerire.free.bubble
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.bubble.coordinator.BubbleRemovalPolicy
 
 /**
  * 通知移除原因 → 气泡是否收回的纯函数用例。

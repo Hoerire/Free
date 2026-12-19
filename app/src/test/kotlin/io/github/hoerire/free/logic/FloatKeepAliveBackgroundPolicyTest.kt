@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.window.FloatKeepAliveBackgroundPolicy
 
 /** 贴边挂机后台运行保障判定的回归用例。 */
 class FloatKeepAliveBackgroundPolicyTest {

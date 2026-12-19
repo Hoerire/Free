@@ -1,10 +1,11 @@
 package io.github.hoerire.free.logic
 
 import io.github.hoerire.free.config.StatusIconOption
-import io.github.hoerire.free.logic.StatusIconSlotMatch.CaptureBranch
+import io.github.hoerire.free.logic.icon.StatusIconSlotMatch.CaptureBranch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import io.github.hoerire.free.logic.icon.StatusIconSlotMatch
 
 /**
  * 状态图标归属的纯逻辑回归：slot → 选项 key，以及窗口扫描的归属分支顺序。

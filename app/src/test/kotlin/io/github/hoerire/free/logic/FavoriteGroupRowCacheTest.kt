@@ -1,11 +1,14 @@
 package io.github.hoerire.free.logic
 
-import io.github.hoerire.free.logic.FavoriteRowLine.Entry
-import io.github.hoerire.free.logic.FavoriteRowLine.Title
+import io.github.hoerire.free.logic.sidebar.FavoriteRowLine.Entry
+import io.github.hoerire.free.logic.sidebar.FavoriteRowLine.Title
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.sidebar.FavoriteRowsDecode
+import io.github.hoerire.free.logic.sidebar.FavoriteGroupRowCache
+import io.github.hoerire.free.logic.sidebar.FavoriteRowsEncoder
 
 class FavoriteGroupRowCacheTest {
 

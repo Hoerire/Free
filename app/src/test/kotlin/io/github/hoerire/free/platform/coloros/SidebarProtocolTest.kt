@@ -3,6 +3,7 @@ package io.github.hoerire.free.platform.coloros
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.platform.coloros.sidebar.SidebarProtocol
 
 class SidebarProtocolTest {
     @Test

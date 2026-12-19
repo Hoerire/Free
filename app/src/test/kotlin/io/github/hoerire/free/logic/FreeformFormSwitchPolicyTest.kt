@@ -3,6 +3,10 @@ package io.github.hoerire.free.logic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import io.github.hoerire.free.logic.radial.FreeformFormReject
+import io.github.hoerire.free.logic.radial.FreeformFormTarget
+import io.github.hoerire.free.logic.radial.FreeformFormSwitchPolicy
+import io.github.hoerire.free.logic.radial.FreeformZoomState
 
 class FreeformFormSwitchPolicyTest {
     private val launchers = setOf("com.android.launcher")

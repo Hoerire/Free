@@ -1,17 +1,18 @@
 package io.github.hoerire.free.logic
 
-import io.github.hoerire.free.logic.AutoDockActionFallback.Entry
-import io.github.hoerire.free.logic.AutoDockActionFallback.MAX_INVOKES
-import io.github.hoerire.free.logic.AutoDockActionFallback.MAX_WAIT_MS
-import io.github.hoerire.free.logic.AutoDockActionFallback.Route
-import io.github.hoerire.free.logic.AutoDockActionFallback.Step
-import io.github.hoerire.free.logic.FreeformZoomState.FULLSCREEN
-import io.github.hoerire.free.logic.FreeformZoomState.MINI
-import io.github.hoerire.free.logic.FreeformZoomState.ORDINARY
-import io.github.hoerire.free.logic.FreeformZoomState.READY
+import io.github.hoerire.free.logic.window.AutoDockActionFallback.Entry
+import io.github.hoerire.free.logic.window.AutoDockActionFallback.MAX_INVOKES
+import io.github.hoerire.free.logic.window.AutoDockActionFallback.MAX_WAIT_MS
+import io.github.hoerire.free.logic.window.AutoDockActionFallback.Route
+import io.github.hoerire.free.logic.window.AutoDockActionFallback.Step
+import io.github.hoerire.free.logic.radial.FreeformZoomState.FULLSCREEN
+import io.github.hoerire.free.logic.radial.FreeformZoomState.MINI
+import io.github.hoerire.free.logic.radial.FreeformZoomState.ORDINARY
+import io.github.hoerire.free.logic.radial.FreeformZoomState.READY
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.window.AutoDockActionFallback
 
 class AutoDockActionFallbackTest {
 

@@ -9,6 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.lang.reflect.Field
+import io.github.hoerire.free.apps.sidebar.SidebarLocalToolHelpers
 
 /**
  * 宿主助手类单例的获取：静态单例字段、静态工厂与公开无参构造三级尝试，取不到时每个类只报一次。

@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.ticker.TickerScanPolicy
 
 /** 状态栏容器定位重试规则的用例。 */
 class TickerScanPolicyTest {

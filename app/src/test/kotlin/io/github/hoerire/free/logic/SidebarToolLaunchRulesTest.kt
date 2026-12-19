@@ -1,8 +1,8 @@
 package io.github.hoerire.free.logic
 
 import io.github.hoerire.free.config.KnownPackages
-import io.github.hoerire.free.logic.SidebarToolLaunchRules.addDeclaredPackages
-import io.github.hoerire.free.logic.SidebarToolLaunchRules.coldStart
+import io.github.hoerire.free.logic.sidebar.SidebarToolLaunchRules.addDeclaredPackages
+import io.github.hoerire.free.logic.sidebar.SidebarToolLaunchRules.coldStart
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test

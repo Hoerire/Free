@@ -1,9 +1,9 @@
 package io.github.hoerire.free.apps
 
-import io.github.hoerire.free.logic.PanelAutoMapDex
-import io.github.hoerire.free.logic.PanelAutoMapDexFormat
+import io.github.hoerire.free.logic.sidebar.PanelAutoMapDex
+import io.github.hoerire.free.logic.sidebar.PanelAutoMapDexFormat
 import io.github.hoerire.free.logic.PanelAutoMapDexFixture
-import io.github.hoerire.free.logic.PanelDexClass
+import io.github.hoerire.free.logic.sidebar.PanelDexClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -13,6 +13,11 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import io.github.hoerire.free.apps.automap.DexAutoMapConstants
+import io.github.hoerire.free.apps.automap.PanelAutoMapDexSource
+import io.github.hoerire.free.apps.automap.panelClassName
+import io.github.hoerire.free.apps.automap.PanelAutoMapClassGraph
+import io.github.hoerire.free.apps.automap.PanelAutoMapCoreRules
 
 /** 更多面板的侧边栏 dex 解析在 JVM 上的结构核对：APK 读取、类图与 EntryBean / 代理类的定位规则。 */
 class PanelAutoMapClassGraphTest {

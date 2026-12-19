@@ -2,6 +2,7 @@ package io.github.hoerire.free.window
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import io.github.hoerire.free.window.radial.IconContentMetrics
 
 class IconContentMetricsTest {
     /** 生成一张 [size]×[size] 的 ARGB 像素表，内容区域由 [content] 决定。 */

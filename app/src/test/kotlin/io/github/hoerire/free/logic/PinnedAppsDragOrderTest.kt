@@ -3,6 +3,7 @@ package io.github.hoerire.free.logic
 import io.github.hoerire.free.config.PinnedTarget
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import io.github.hoerire.free.logic.radial.PinnedAppsDragOrder
 
 class PinnedAppsDragOrderTest {
     private val first = PinnedTarget.App("com.a", "com.a.Main")

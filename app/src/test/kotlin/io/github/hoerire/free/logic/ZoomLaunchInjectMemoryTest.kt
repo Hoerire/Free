@@ -4,6 +4,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.window.ZoomLaunchRules
+import io.github.hoerire.free.logic.window.ZoomLaunchInjectMemory
 
 /** 上一次注入的记录与「中转页二次发起同一目标」的时间窗判定。 */
 class ZoomLaunchInjectMemoryTest {

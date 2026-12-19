@@ -6,6 +6,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.sidebar.AllAppsHostPanelProbe
 
 /** 宿主全部视图按全屏规格测量后，内层卡片矩形与直接子视图选取的纯逻辑。 */
 class AllAppsHostPanelProbeTest {

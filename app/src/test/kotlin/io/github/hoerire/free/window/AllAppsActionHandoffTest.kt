@@ -1,10 +1,11 @@
 package io.github.hoerire.free.window
 
-import io.github.hoerire.free.window.AllAppsActionHandoff.Action
+import io.github.hoerire.free.window.radial.AllAppsActionHandoff.Action
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.window.radial.AllAppsActionHandoff
 
 /**
  * 「全部应用」面板的一次选择只执行一次：应用立即执行，取屏类要等面板隐藏，取消后不再补执行。

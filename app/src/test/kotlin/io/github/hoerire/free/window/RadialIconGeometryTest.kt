@@ -6,6 +6,8 @@ import kotlin.math.hypot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.window.radial.OverlaySafeInsets
+import io.github.hoerire.free.window.radial.RadialIconGeometry
 
 class RadialIconGeometryTest {
     private fun radial(

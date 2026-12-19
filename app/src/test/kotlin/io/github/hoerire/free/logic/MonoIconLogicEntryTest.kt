@@ -6,6 +6,12 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.icon.MonoIconMaskShape
+import io.github.hoerire.free.logic.icon.MonoIconSupersampling
+import io.github.hoerire.free.logic.icon.MonoIconLogic
+import io.github.hoerire.free.logic.icon.MonoIconPackageRules
+import io.github.hoerire.free.logic.icon.MonoIconPixelMath
+import io.github.hoerire.free.logic.icon.MonoIconTintRules
 
 /**
  * 取图入口的转发回归：

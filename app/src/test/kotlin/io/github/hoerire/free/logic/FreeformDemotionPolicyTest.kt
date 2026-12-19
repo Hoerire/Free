@@ -5,6 +5,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.radial.FreeformOrdinaryWindow
+import io.github.hoerire.free.logic.radial.FreeformDemotionPolicy
 
 class FreeformDemotionPolicyTest {
     @Test

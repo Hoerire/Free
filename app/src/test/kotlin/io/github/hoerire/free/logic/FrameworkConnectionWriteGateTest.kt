@@ -3,6 +3,7 @@ package io.github.hoerire.free.logic
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.settings.FrameworkConnectionWriteGate
 
 /** 写入门禁：普通门禁放行的写入不再计算诊断模式放行；诊断模式只放行「关 → 开」那一次。 */
 class FrameworkConnectionWriteGateTest {

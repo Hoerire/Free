@@ -4,6 +4,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.icon.MonoIconCandidates
+import io.github.hoerire.free.logic.icon.MonoIconCandidate
+import io.github.hoerire.free.logic.icon.MonoIconLogic
 
 /**
  * 图标候选选择顺序的纯逻辑回归：线稿候选只在允许时出现；白底分割与任意底色分割

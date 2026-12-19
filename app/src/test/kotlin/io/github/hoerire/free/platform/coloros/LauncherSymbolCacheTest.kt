@@ -6,6 +6,8 @@ import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import io.github.hoerire.free.platform.coloros.launcher.LauncherDexQuery
+import io.github.hoerire.free.platform.coloros.launcher.LauncherSymbolCache
 
 class LauncherSymbolCacheTest {
     @get:Rule

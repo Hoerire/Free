@@ -2,6 +2,7 @@ package io.github.hoerire.free.hook
 
 import org.junit.Assert.*
 import org.junit.Test
+import io.github.hoerire.free.hook.input.InputEventCompletionGuard
 
 class InputEventCompletionGuardTest {
     @Test fun successfulCompletionAllowsSuppressionOncePerEvent() {

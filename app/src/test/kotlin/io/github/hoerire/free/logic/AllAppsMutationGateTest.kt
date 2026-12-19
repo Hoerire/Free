@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.sidebar.AllAppsMutationGate
 
 /** 适配器数据变化通知的合并状态。 */
 class AllAppsMutationGateTest {

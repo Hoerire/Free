@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.sidebar.AllAppsEntryLaunchPolicy
 
 /** 更多面板条目启动顺序的纯逻辑：工具通道与 EntryBean 启动的先后、旧布局下的分身识别。 */
 class AllAppsEntryLaunchPolicyTest {

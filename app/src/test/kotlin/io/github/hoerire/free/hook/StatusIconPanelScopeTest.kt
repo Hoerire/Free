@@ -1,11 +1,12 @@
 package io.github.hoerire.free.hook
 
-import io.github.hoerire.free.logic.StatusIconPanelPolicy
+import io.github.hoerire.free.logic.icon.StatusIconPanelPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.hook.icon.findQsFractionMethods
 
 /**
  * 隐藏图标作用域回归：ColorOS 17 的分离式控制中心不应被当作收起态隐藏。

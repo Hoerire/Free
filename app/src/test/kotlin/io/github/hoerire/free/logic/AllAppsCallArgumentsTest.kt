@@ -6,6 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.sidebar.AllAppsCallArguments
 
 /** 调用宿主成员时的占位实参：描述符零值与宿主内联工厂的实参。 */
 class AllAppsCallArgumentsTest {

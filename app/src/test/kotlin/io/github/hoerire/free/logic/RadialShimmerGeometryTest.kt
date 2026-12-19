@@ -5,6 +5,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.logic.radial.RadialShimmerFrame
+import io.github.hoerire.free.logic.radial.RadialShimmerGeometry
+import io.github.hoerire.free.logic.radial.RadialMeteorTail
 
 class RadialShimmerGeometryTest {
     private fun frame(angle: Float, ring: Float = 0.6f, alpha: Float = 0.8f) =

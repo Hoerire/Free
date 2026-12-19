@@ -3,6 +3,7 @@ package io.github.hoerire.free.bubble
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.hoerire.free.bubble.ticker.TickerTextRange
 
 /** 超长文字的可见字符范围：只画与视口相交的那一段。 */
 class TickerTextRangeTest {

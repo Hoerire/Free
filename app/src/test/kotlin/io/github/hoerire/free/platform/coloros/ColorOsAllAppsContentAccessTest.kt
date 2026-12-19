@@ -1,12 +1,16 @@
 package io.github.hoerire.free.platform.coloros
 
-import io.github.hoerire.free.logic.AllAppsCallArguments
+import io.github.hoerire.free.logic.sidebar.AllAppsCallArguments
 import java.lang.reflect.InvocationTargetException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import io.github.hoerire.free.platform.coloros.allapps.runtimeDescriptor
+import io.github.hoerire.free.platform.coloros.allapps.defaultValue
+import io.github.hoerire.free.platform.coloros.allapps.failureDescription
+import io.github.hoerire.free.platform.coloros.allapps.invokeUnwrappingError
 
 /** 「更多」面板内容在 JVM 上可验证的结构成员访问规则：描述符、占位值、诊断描述与反射调用。 */
 class ColorOsAllAppsContentAccessTest {
