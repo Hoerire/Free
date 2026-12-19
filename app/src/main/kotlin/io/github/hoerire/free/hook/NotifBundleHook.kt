@@ -8,6 +8,7 @@ import io.github.libxposed.api.XposedModule
 import io.github.hoerire.free.config.CallNotificationGuard
 import io.github.hoerire.free.config.KnownPackages
 import io.github.hoerire.free.config.ZoomScenario
+import io.github.hoerire.free.logic.ZoomLaunchRules
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.platform.coloros.OplusZoomWindow
 import io.github.hoerire.free.runtime.OemReflection
@@ -25,6 +26,10 @@ import io.github.hoerire.free.runtime.ProcessConfiguration
  * 同时必须删除 Bundle 中所有 remote + animation/transition 键。这些键使 SystemUI
  * 将本次启动的转场交给横幅层处理；删除后横幅不再参与转场，窗口直接在自由窗层创建，
  * 因此不会被横幅遮挡。这是「点开后不被横幅覆盖」的关键。
+ *
+ * 主应用与分身应用的通知走同一段处理（移除通知横幅、剥离转场、收起通知中心、场景判定），
+ * 只有写入小窗启动参数按通知所属用户区分：这些参数只对主用户成立，分身应用的灵动小窗由
+ * system_server 侧的抢占路径按分身用户经系统小窗入口代发。各步骤的取值见 [ZoomLaunchRules.noticeSteps]。
  */
 internal class NotifBundleHook(
     private val module: XposedModule,
@@ -82,13 +87,6 @@ internal class NotifBundleHook(
             ModuleLog.info("NOTIF_BUNDLE_SKIP_CALL")
             return
         }
-        // 分身用户的通知不改写：小窗启动参数只对主用户成立，
-        // 写进分身启动会让窗口建不出来（system_server 侧有同一道闸门）。
-        val entryUserId = userIdOf(entry)
-        if (entryUserId != 0) {
-            ModuleLog.info("NOTIF_BUNDLE_SKIP_OTHER_USER_u" + entryUserId)
-            return
-        }
         val pkg = packageOf(entry)
         if (pkg != null && pkg in SKIP_PACKAGES) return
         // 排除列表（暂停增强）与「禁用浮窗」名单均保持系统原有启动方式。
@@ -126,19 +124,32 @@ internal class NotifBundleHook(
             return
         }
 
+        // 主应用与分身应用的通知执行同一套步骤，只有写入小窗启动参数按通知所属用户区分。
+        val notificationUser = userIdOf(entry)
+        val steps = ZoomLaunchRules.noticeSteps(headsUp = headsUp, notificationUser = notificationUser)
+
+        // 通知横幅场景在启动前移除横幅：不移除时，灵动小窗打开后横幅仍留在屏幕上。
+        val dismissed = steps.removeHeadsUp && dismissHeadsUp(key)
+
         // remote 转场按全屏目标计算动画尺寸；与小窗启动同时存在时会先铺满整屏再缩回小窗。
         // 此处一律剥离，改由模块侧自行收起通知中心，使窗口直接以最终尺寸出现。
-        val dismissed = headsUp && dismissHeadsUp(key)
         val dropped = dropRemoteTransition(bundle)
 
-        bundle.putInt(KEY_EXTRA_WINDOW_MODE, VALUE_FREEFORM)
-        bundle.putInt(KEY_ZOOM_LAUNCH_FLAGS, VALUE_ZOOM_LAUNCH_FLAGS)
-        bundle.putInt(KEY_LAUNCH_SCENARIO, 1)
-        bundle.putInt(KEY_WINDOWING_MODE, VALUE_FREEFORM)
+        // 小窗启动参数只对主用户成立，写进分身启动会让窗口建不出来（system_server 侧的补参数路径
+        // 同样不改写分身启动）；分身应用的灵动小窗由 system_server 侧的抢占路径按分身用户经系统小窗入口代发，
+        // 不依赖这里的参数。
+        if (steps.writeZoomParams) {
+            bundle.putInt(KEY_EXTRA_WINDOW_MODE, VALUE_FREEFORM)
+            bundle.putInt(KEY_ZOOM_LAUNCH_FLAGS, VALUE_ZOOM_LAUNCH_FLAGS)
+            bundle.putInt(KEY_LAUNCH_SCENARIO, 1)
+            bundle.putInt(KEY_WINDOWING_MODE, VALUE_FREEFORM)
+        } else {
+            ModuleLog.info("NOTIF_BUNDLE_SKIP_ZOOM_PARAMS_u" + notificationUser)
+        }
 
         // 剥离转场后系统须等新窗口获得焦点才收起面板，导致应用先启动而面板仍展开。
         // 横幅场景面板本未展开，无需收起。
-        val collapsed = if (headsUp) false else collapseShadeForActivityStart(starter)
+        val collapsed = if (steps.collapseShade) collapseShadeForActivityStart(starter) else false
 
         ModuleLog.debug(TAG) { "NOTIF_BUNDLE_ZOOM pkg=" + pkg +
                 " headsUp=" + headsUp +

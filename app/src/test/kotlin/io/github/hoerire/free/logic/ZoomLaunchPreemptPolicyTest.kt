@@ -204,6 +204,54 @@ class ZoomLaunchPreemptPolicyTest {
     }
 
     @Test
+    fun `分身应用的通知横幅与通知中心点击各受自身开关与场景排除约束`() {
+        val cloneClick =
+            ZoomLaunchRequest(
+                componentPackage = "com.tencent.mm",
+                launchUser = 999,
+                hasPendingIntent = true,
+                callingUid = SYSTEM_UI_UID,
+            )
+
+        // 通知横幅点击：只认通知横幅开关与其场景排除列表，通知中心开关不代为接管。
+        val headsUpOff = Run()
+        headsUpOff.host.noticeSceneValue = ZoomLaunchNoticeScene.HeadsUp
+        headsUpOff.host.settings = activeSettings(notice = true, headsUp = false)
+        assertFalse(headsUpOff.preempt(cloneClick).eligible)
+        assertTrue("notificationScene" in headsUpOff.host.calls)
+
+        val headsUpExcluded = Run()
+        headsUpExcluded.host.noticeSceneValue = ZoomLaunchNoticeScene.HeadsUp
+        headsUpExcluded.host.settings =
+            activeSettings().copy(zoomSceneExcluded = mapOf(ZoomScenario.HeadsUp to listOf("com.tencent.mm")))
+        assertFalse(headsUpExcluded.preempt(cloneClick).eligible)
+
+        // 通知中心点击：只认通知中心开关与其场景排除列表。
+        val noticeOff = Run()
+        noticeOff.host.noticeSceneValue = ZoomLaunchNoticeScene.Notice
+        noticeOff.host.settings = activeSettings(notice = false, headsUp = true)
+        assertFalse(noticeOff.preempt(cloneClick).eligible)
+
+        val noticeExcluded = Run()
+        noticeExcluded.host.noticeSceneValue = ZoomLaunchNoticeScene.Notice
+        noticeExcluded.host.settings =
+            activeSettings().copy(zoomSceneExcluded = mapOf(ZoomScenario.Notice to listOf("com.tencent.mm")))
+        assertFalse(noticeExcluded.preempt(cloneClick).eligible)
+
+        // 通知横幅的场景排除不连坐通知中心。
+        val headsUpExcludedOnly = Run()
+        headsUpExcludedOnly.host.noticeSceneValue = ZoomLaunchNoticeScene.Notice
+        headsUpExcludedOnly.host.settings =
+            activeSettings().copy(zoomSceneExcluded = mapOf(ZoomScenario.HeadsUp to listOf("com.tencent.mm")))
+        assertTrue(headsUpExcludedOnly.preempt(cloneClick).eligible)
+
+        // 取不到场景标记的点击（不经系统界面的启动组装入口）退回任一开关开启即接管。
+        val unknownScene = Run()
+        unknownScene.host.settings = activeSettings(notice = false, headsUp = true)
+        assertTrue(unknownScene.preempt(cloneClick).eligible)
+    }
+
+    @Test
     fun `发往分身的其余启动仍不改写`() {
         val click =
             ZoomLaunchRequest(
