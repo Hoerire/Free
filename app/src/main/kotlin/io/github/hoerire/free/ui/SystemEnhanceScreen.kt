@@ -59,7 +59,7 @@ internal fun SystemEnhanceScreen(
     onNavigateToPanelHidden: () -> Unit,
     // 更多面板的数据来源：系统原生 / 模块数据（默认模块数据）。
     onPanelDataSourceChange: (PanelDataSource) -> Unit,
-    // 更多面板的桌面手势：桌面下快速上滑再折返下滑打开面板。
+    // 手势相关的桌面手势：桌面下快速上滑再折返下滑打开面板。
     onDesktopSwipePanelChange: (Boolean) -> Unit,
     // 贴边浮标整组属于本页（不在「灵动小窗」页）；它只跟模块总开关走，见下方 floatEnabled。
     onFloatKeepAliveChange: (Boolean) -> Unit,
@@ -332,7 +332,6 @@ private fun SystemEnhanceGates.SystemEnhanceRouteContent(
                 goBack = goBack,
                 onNavigateToPanelHidden = onNavigateToPanelHidden,
                 onPanelDataSourceChange = onPanelDataSourceChange,
-                onDesktopSwipePanelChange = onDesktopSwipePanelChange,
             )
         SystemEnhancePage.PredictiveBack ->
             SystemEnhancePredictiveBackPage(
@@ -342,6 +341,7 @@ private fun SystemEnhanceGates.SystemEnhanceRouteContent(
                 onPredictiveBackSwipeDistanceDpChange = onPredictiveBackSwipeDistanceDpChange,
                 onPredictiveBackTiltChange = onPredictiveBackTiltChange,
                 onPredictiveBackDesktopChange = onPredictiveBackDesktopChange,
+                onDesktopSwipePanelChange = onDesktopSwipePanelChange,
             )
     }
 }

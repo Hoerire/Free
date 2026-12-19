@@ -45,12 +45,7 @@ internal fun SystemEnhanceGates.SystemEnhanceOverviewPage(
                 )
                 ArrowPreference(
                     title = stringResource(R.string.predictive_back_title),
-                    summary =
-                        if (predictiveBackUnsupported) {
-                            stringResource(R.string.version_unsupported_title)
-                        } else {
-                            gestureEnhanceSummary(state)
-                        },
+                    summary = gestureEnhanceSummary(state, predictiveBackUnsupported),
                     onClick = { navigateTo(SystemEnhancePage.PredictiveBack) },
                     enabled = enabled,
                     startAction = { PreferenceIcon(FreeIcons.PredictiveBack, enabled) },

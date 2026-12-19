@@ -16,7 +16,7 @@ import io.github.hoerire.free.ui.component.SupportNoticeRow
 import io.github.hoerire.free.ui.component.SwitchPreference
 
 /**
- * 手势相关二级页：返回手势、方向提示、滑动距离、桌面支持直接放在本页，不单开二级页。
+ * 手势相关二级页：返回手势、方向提示、滑动距离、桌面支持、桌面手势直接放在本页，不单开二级页。
  *
  * 可用性门禁取自扩展接收者 [SystemEnhanceGates]。
  */
@@ -28,6 +28,7 @@ internal fun SystemEnhanceGates.SystemEnhancePredictiveBackPage(
     onPredictiveBackSwipeDistanceDpChange: (Int) -> Unit,
     onPredictiveBackTiltChange: (Boolean) -> Unit,
     onPredictiveBackDesktopChange: (Boolean) -> Unit,
+    onDesktopSwipePanelChange: (Boolean) -> Unit,
 ) {
     SettingsPage(
         title = stringResource(R.string.predictive_back_title),
@@ -92,6 +93,17 @@ internal fun SystemEnhanceGates.SystemEnhancePredictiveBackPage(
                     startAction = {
                         PreferenceIcon(FreeIcons.Gesture, swipeSub)
                     },
+                )
+                // 桌面手势：桌面下快速上滑再折返下滑打开更多面板。
+                // 只跟模块总开关走，不受底角手势、返回手势开关影响：虽排在「桌面支持」下方，
+                // 但不用 swipeSub，返回手势选「跟随系统」或版本不支持时仍可开启。
+                SwitchPreference(
+                    checked = state.settings.desktopSwipePanel,
+                    onCheckedChange = onDesktopSwipePanelChange,
+                    title = stringResource(R.string.desktop_swipe_title),
+                    summary = stringResource(R.string.desktop_swipe_summary),
+                    enabled = enabled,
+                    startAction = { PreferenceIcon(FreeIcons.SwipeDown, enabled) },
                 )
             }
         }
