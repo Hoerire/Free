@@ -23,25 +23,36 @@ internal object FreeformZoomState {
 /**
  * 单个任务此刻的形态判定输入。
  *
+ * 三项宿主读取经 lambda 按需求值，读到后复用：判据按「zoom 状态 → 可见性 → 浮动场景」的顺序求值，
+ * 排在前面的判据足以定论时，后面的读取不会发生；同一轮判定内已读到的值不再重复读取。
  * 字段全部由注入侧从宿主读出后传入，本层不读反射；形态判断集中在派生属性上，
  * 可以在 JVM 单测中直接验证。
  *
- * @param visible 任务此刻在屏幕上可见。
- * @param flexibleScenario 宿主判定该任务属于浮动窗口场景（普通小窗、迷你窗、贴边悬挂）。
- * @param zoomState 宿主的 [FreeformZoomState] 取值。
+ * @param readZoomState 宿主的 [FreeformZoomState] 取值。
+ * @param readVisible 任务此刻在屏幕上可见。
+ * @param readFlexibleScenario 宿主判定该任务属于浮动窗口场景（普通小窗、迷你窗、贴边悬挂）。
  * @param focused 任务是焦点任务。
  * @param fillsScreen 任务的 bounds 铺满整屏。
  */
-internal data class FreeformTaskForm(
-    val visible: Boolean,
-    val flexibleScenario: Boolean,
-    val zoomState: Int,
+internal class FreeformTaskForm(
+    private val readZoomState: () -> Int,
+    private val readVisible: () -> Boolean,
+    private val readFlexibleScenario: () -> Boolean,
     val focused: Boolean = false,
     val fillsScreen: Boolean = false,
 ) {
+    /** 宿主的 [FreeformZoomState] 取值。 */
+    val zoomState: Int by lazy(LazyThreadSafetyMode.NONE) { readZoomState() }
+
+    /** 任务此刻在屏幕上可见。 */
+    val visible: Boolean by lazy(LazyThreadSafetyMode.NONE) { readVisible() }
+
+    /** 宿主判定该任务属于浮动窗口场景。 */
+    val flexibleScenario: Boolean by lazy(LazyThreadSafetyMode.NONE) { readFlexibleScenario() }
+
     /** 必须经系统恢复入口处理的任务：迷你窗、贴边悬挂，或不可见的浮动任务。 */
     val needsSystemRestore: Boolean
-        get() = FreeformTaskFormPolicy.needsSystemRestore(visible, flexibleScenario, zoomState)
+        get() = FreeformTaskFormPolicy.needsSystemRestore(zoomState, { visible }, { flexibleScenario })
 
     /** 迷你窗或贴边悬挂：点一下即恢复为普通小窗的任务。 */
     val restorable: Boolean
@@ -76,9 +87,15 @@ internal object FreeformTaskFormPolicy {
      *
      * 迷你窗与贴边悬挂同样处于可见状态，只按可见性前置不会改变形态，
      * 因此这两种状态优先于可见性判定；不可见的浮动任务（退出中、挂起）也一并计入。
+     * 可见性与浮动场景按需求值：zoom 状态已是迷你窗或贴边悬挂时不读取，
+     * 任务可见时也不读取浮动场景。
      */
-    fun needsSystemRestore(visible: Boolean, flexibleScenario: Boolean, zoomState: Int): Boolean =
-        isRestorable(zoomState) || (!visible && flexibleScenario)
+    fun needsSystemRestore(
+        zoomState: Int,
+        visible: () -> Boolean,
+        flexibleScenario: () -> Boolean,
+    ): Boolean =
+        isRestorable(zoomState) || (!visible() && flexibleScenario())
 
     /** 迷你窗或贴边悬挂：宿主点一下即恢复为普通小窗的两种状态。 */
     fun isRestorable(zoomState: Int): Boolean =
@@ -126,6 +143,9 @@ internal object FreeformTaskFormPolicy {
      *
      * 判定顺序不能调整：迷你窗与贴边悬挂同样是可见任务，先判可见会把它们当成普通可见窗口，
      * 只前置而不改变形态；可见窗口优先于不可见的浮动任务；三者都不是即为后台任务。
+     *
+     * 每个任务的三项宿主读取按需求值：前一轮判定已读到的值直接复用，任一轮有任务满足判据即停止，
+     * 其后的任务不再读取。
      *
      * @param forms 目标包名下的全部任务；任务树取不到时传 null。
      */

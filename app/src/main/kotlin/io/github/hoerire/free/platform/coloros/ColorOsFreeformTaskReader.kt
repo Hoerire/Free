@@ -68,12 +68,17 @@ internal class ColorOsFreeformTaskReader(
 
     internal fun windowFormOf(packageName: String): WindowForm = windowFormOf(taskSnapshot(), packageName)
 
-    /** 单个任务的形态判定输入；可见性、浮动场景与 zoom 状态都取自宿主。 */
+    /**
+     * 单个任务的形态判定输入；可见性、浮动场景与 zoom 状态都取自宿主。
+     *
+     * 三项读取经 lambda 传入、按判定顺序求值：窗口形态靠 zoom 状态即可定论时，
+     * 可见性与浮动场景不会被读取。
+     */
     internal fun formOf(task: Any): FreeformTaskForm =
         FreeformTaskForm(
-            visible = isTaskVisible(task),
-            flexibleScenario = isFlexibleScenario(task),
-            zoomState = flexZoomStateOf(task),
+            readZoomState = { flexZoomStateOf(task) },
+            readVisible = { isTaskVisible(task) },
+            readFlexibleScenario = { isFlexibleScenario(task) },
         )
 
     internal fun windowFormOf(tasks: List<Any>?, packageName: String): WindowForm =

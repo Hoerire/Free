@@ -15,13 +15,14 @@ import io.github.hoerire.free.logic.PredictiveBackDesktopTrigger
  * 桌面手势识别：桌面前台时的返回手势（「返回手势 → 桌面支持」）与「上下滑动」打开「更多」面板。
  *
  * 两条识别都只在 system_server 的输入监视器线程上运行，全程只观察、不抢流；
- * 是否抢流由协调器按返回值决定。起手门禁在 logic/（DesktopSwipePanelPolicy），
- * 动作执行前的校验与执行交给「更多」面板、形态切换与协调器。
+ * 是否抢流由监视线程上的事件分发（ColorOsFreeformMonitorDispatch）按返回值决定。
+ * 起手门禁在 logic/（DesktopSwipePanelPolicy），动作执行前的校验与执行交给「更多」面板、
+ * 形态切换与协调器。
  *
  * @param environment 环境监视器；用来读取前台应用是否为桌面。
  * @param overlayPresent 屏幕上是否已有菜单浮层；已有浮层时不开始跟踪。
  * @param inCornerZone 按下是否落在底角手势的热区内（可外扩 margin 倍）；热区内的流归底角手势。
- * @param releaseCornerStream 这条流归桌面返回手势：通知协调器放弃它的角区归属。
+ * @param releaseCornerStream 这条流归桌面返回手势：通知监视线程上的事件分发放弃它的角区归属。
  * @param performAction 执行返回手势动作：打开「更多」面板或切换焦点应用的形态。
  * @param currentSettings 协调器的设置快照；每次读取都取最新值。
  */

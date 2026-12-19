@@ -16,7 +16,7 @@ class FreeformTaskFormTest {
         zoomState: Int = ORDINARY,
         focused: Boolean = false,
         fillsScreen: Boolean = false,
-    ) = FreeformTaskForm(visible, flexibleScenario, zoomState, focused, fillsScreen)
+    ) = FreeformTaskForm({ zoomState }, { visible }, { flexibleScenario }, focused, fillsScreen)
 
     @Test
     fun miniAndReadyAlwaysNeedSystemRestore() {
@@ -89,6 +89,49 @@ class FreeformTaskFormTest {
     }
 
     @Test
+    fun taskFormReadsZoomStateFirstAndStopsWhenItSettlesTheCheck() {
+        val reads = mutableListOf<String>()
+        // 迷你窗与贴边悬挂：zoom 状态已足以认定需要恢复，可见性与浮动场景不读取。
+        val mini = FreeformTaskForm({ reads.add("zoom"); MINI }, { reads.add("visible"); true }, { reads.add("flex"); true })
+        assertTrue(mini.needsSystemRestore)
+        assertEquals(listOf("zoom"), reads.toList())
+    }
+
+    @Test
+    fun taskFormReadsVisibilityBeforeFlexibleScenario() {
+        val reads = mutableListOf<String>()
+        val visibleOrdinary =
+            FreeformTaskForm({ reads.add("zoom"); ORDINARY }, { reads.add("visible"); true }, { reads.add("flex"); true })
+        assertFalse(visibleOrdinary.needsSystemRestore)
+        // 可见的任务不需要恢复：可见性已足以定论，浮动场景不读取。
+        assertEquals(listOf("zoom", "visible"), reads.toList())
+    }
+
+    @Test
+    fun taskFormReadsFlexibleScenarioOnlyForInvisibleTasks() {
+        val reads = mutableListOf<String>()
+        val hidden =
+            FreeformTaskForm({ reads.add("zoom"); ORDINARY }, { reads.add("visible"); false }, { reads.add("flex"); true })
+        assertTrue(hidden.needsSystemRestore)
+        assertEquals(listOf("zoom", "visible", "flex"), reads.toList())
+    }
+
+    @Test
+    fun taskFormReadsEachValueOncePerDecision() {
+        var zoomReads = 0
+        var visibleReads = 0
+        val form =
+            FreeformTaskForm({ zoomReads++; MINI }, { visibleReads++; true }, { true })
+        assertTrue(form.needsSystemRestore)
+        assertTrue(form.restorable)
+        assertFalse(form.ordinaryZoomWindow)
+        assertTrue(form.visible)
+        // zoom 状态与可见性各读取一次，其后的判定复用已读到的值。
+        assertEquals(1, zoomReads)
+        assertEquals(1, visibleReads)
+    }
+
+    @Test
     fun fillsScreenRequiresBothSidesToReachTheRatio() {
         assertTrue(FreeformTaskFormPolicy.fillsScreen(1272, 2800, 1272, 2800))
         assertTrue(FreeformTaskFormPolicy.fillsScreen(1272, 2530, 1272, 2800))
@@ -129,5 +172,30 @@ class FreeformTaskFormTest {
                 listOf(form(visible = false, flexibleScenario = false, zoomState = FULLSCREEN))
             ),
         )
+    }
+
+    @Test
+    fun windowFormStopsAtTheFirstTaskThatSettlesTheRestoreCheck() {
+        val reads = mutableListOf<String>()
+        fun traced(zoom: Int, visible: Boolean, flexible: Boolean) =
+            FreeformTaskForm({ reads.add("zoom"); zoom }, { reads.add("visible"); visible }, { reads.add("flex"); flexible })
+        // 第一个任务是迷你窗：读完 zoom 状态即定为「需要恢复」，其后的任务不再读取。
+        val forms = listOf(traced(MINI, true, true), traced(ORDINARY, true, true))
+        assertEquals(WindowForm.FlexibleHidden, FreeformTaskFormPolicy.windowForm(forms))
+        assertEquals(listOf("zoom"), reads.toList())
+    }
+
+    @Test
+    fun windowFormReusesTheValuesReadByTheEarlierChecks() {
+        val reads = mutableListOf<String>()
+        // 可见的普通小窗排在不可见的后台任务之前。
+        val forms =
+            listOf(
+                FreeformTaskForm({ reads.add("zoomA"); ORDINARY }, { reads.add("visibleA"); true }, { reads.add("flexA"); true }),
+                FreeformTaskForm({ reads.add("zoomB"); FULLSCREEN }, { reads.add("visibleB"); false }, { reads.add("flexB"); false }),
+            )
+        assertEquals(WindowForm.VisibleWindow, FreeformTaskFormPolicy.windowForm(forms))
+        // 第一轮已读到前一个任务可见，第二轮判定可见窗口时不再读取。
+        assertEquals(listOf("zoomA", "visibleA", "zoomB", "visibleB", "flexB"), reads.toList())
     }
 }
