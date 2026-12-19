@@ -207,9 +207,14 @@ internal class ColorOsFreeformWindowActions(
         }
         // 气泡所属「实例」自己已经有普通小窗：这次是前置它，不是新开，不能把它缩小。
         // 主应用与分身共用包名，必须连用户一起比，否则会把另一个微信实例的窗口留下。
+        // 任务号、包名与用户经 lambda 传入：名额已满才走到这里，读取时再按判定的需要逐项取值。
         val candidates =
             ordinary.map { task ->
-                FreeformOrdinaryWindow(taskReader.taskIdOf(task), taskReader.packageOfTask(task), taskReader.taskUserIdOf(task))
+                FreeformOrdinaryWindow(
+                    readTaskId = { taskReader.taskIdOf(task) },
+                    readPackageName = { taskReader.packageOfTask(task) },
+                    readUserId = { taskReader.taskUserIdOf(task) },
+                )
             }
         val targetIndex =
             FreeformDemotionPolicy.demotionTargetIndex(candidates, excludedPackage, excludedUserId)

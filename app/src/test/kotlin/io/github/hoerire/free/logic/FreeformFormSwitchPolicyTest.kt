@@ -45,7 +45,69 @@ class FreeformFormSwitchPolicyTest {
         fullscreen: Boolean = false,
         flexible: Boolean = false,
         zoomState: Int = FreeformZoomState.ORDINARY,
-    ) = FreeformFormSwitchPolicy.target(pkg, launchers, 7, fullscreen, flexible, zoomState)
+    ) =
+        FreeformFormSwitchPolicy.target(
+            focusedPackage = pkg,
+            launcherPackages = launchers,
+            focusedUserId = { 7 },
+            focusedFullscreenTask = { fullscreen },
+            focusedFlexibleScenario = { flexible },
+            focusedZoomState = { zoomState },
+        )
+
+    @Test
+    fun rejectedPackageReadsNothingBeyondThePackageName() {
+        val reads = mutableListOf<String>()
+        fun rejected(pkg: String?) =
+            FreeformFormSwitchPolicy.target(
+                focusedPackage = pkg,
+                launcherPackages = launchers,
+                focusedUserId = { reads.add("user"); 7 },
+                focusedFullscreenTask = { reads.add("fullscreen"); true },
+                focusedFlexibleScenario = { reads.add("flex"); true },
+                focusedZoomState = { reads.add("zoom"); 1 },
+            )
+        // 包名为空或属于桌面：读完包名即被拒绝，用户、焦点任务、浮动场景与 zoom 状态都不读取。
+        rejected(null)
+        rejected("com.android.launcher")
+        assertEquals(emptyList<String>(), reads)
+    }
+
+    @Test
+    fun fullscreenTaskReadsTheUserOnceAndSkipsTheLaterChecks() {
+        var userReads = 0
+        var flexibleReads = 0
+        var zoomReads = 0
+        val target =
+            FreeformFormSwitchPolicy.target(
+                focusedPackage = "com.example.app",
+                launcherPackages = launchers,
+                focusedUserId = { userReads++; 7 },
+                focusedFullscreenTask = { true },
+                focusedFlexibleScenario = { flexibleReads++; true },
+                focusedZoomState = { zoomReads++; 1 },
+            )
+        assertEquals(FreeformFormTarget.ToZoom("com.example.app", 7), target)
+        assertEquals(1, userReads)
+        assertEquals(0, flexibleReads)
+        assertEquals(0, zoomReads)
+    }
+
+    @Test
+    fun targetChecksFullscreenTaskBeforeFlexibleScenario() {
+        val reads = mutableListOf<String>()
+        val target =
+            FreeformFormSwitchPolicy.target(
+                focusedPackage = "com.example.app",
+                launcherPackages = launchers,
+                focusedUserId = { 7 },
+                focusedFullscreenTask = { reads.add("fullscreen"); false },
+                focusedFlexibleScenario = { reads.add("flex"); false },
+                focusedZoomState = { reads.add("zoom"); 3 },
+            )
+        assertEquals(FreeformFormTarget.Unsupported("com.example.app", 3), target)
+        assertEquals(listOf("fullscreen", "flex", "zoom"), reads.toList())
+    }
 
     @Test
     fun launcherAndUnknownPackageAreRejected() {

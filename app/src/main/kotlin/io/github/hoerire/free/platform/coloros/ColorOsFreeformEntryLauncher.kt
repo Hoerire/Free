@@ -115,24 +115,29 @@ internal class ColorOsFreeformEntryLauncher(
         // 「前台全屏 → 小窗」就地切换：走系统的 switchFocusedTaskToZoom，不启动 Activity、
         // 不建新任务、不出起始窗口，只是同一个窗口改形态。重新拉起要走 ActivityStarter
         // 加 OPEN 转场（转场结束前不可交互，约数百毫秒），差别就在这里。
-        // 适用哪些系统入口由 FreeformEntryPolicy 按任务形态决定，三项依次尝试，
-        // 前一项没有执行成功时才轮到后一项。
-        val form = taskReader.windowFormOf(tasks, target.packageName)
-        val entries =
-            FreeformEntryPolicy.decide(
-                form = form,
-                focusedFullscreenTask = taskReader.findFocusedFullscreenTaskOf(tasks, target.packageName) != null,
-                visibleOrdinaryZoomTask = taskReader.visibleOrdinaryZoomTaskOf(tasks, target.packageName) != null,
-                restorableTaskCount = taskReader.restorableWindowsOf(tasks, target.packageName).size,
-            )
-        if (entries.switchFocusedToZoom && actions.switchFocusedFullscreenToZoom(tasks, target.packageName)) {
+        // 三项系统入口依次尝试，前一项没有执行成功时才轮到后一项；后两项是否适用由
+        // FreeformEntryPolicy 按任务形态决定。就地切换排在最前：入口自身按「小窗服务 →
+        // 切换动画 → 全屏任务」的顺序校验，宿主不具备条件时不遍历任务树。
+        if (actions.switchFocusedFullscreenToZoom(tasks, target.packageName)) {
             debug("SYSTEM_SWITCH_TO_ZOOM_" + target.packageName + "_" + (SystemClock.uptimeMillis() - startedAt))
             return
         }
+        // 其余入口用到的宿主读取都按需求值，同一轮判定内各读取一次：窗口形态在就地切换没有执行后
+        // 才读取；可见普通小窗只在窗口形态为「可见窗口」时查找；可恢复的任务在前两项都没有执行后读取。
+        val ordinaryZoomTask =
+            lazy(LazyThreadSafetyMode.NONE) { taskReader.visibleOrdinaryZoomTaskOf(tasks, target.packageName) }
+        val restorableWindows =
+            lazy(LazyThreadSafetyMode.NONE) { taskReader.restorableWindowsOf(tasks, target.packageName) }
+        val entries =
+            FreeformEntryPolicy.decide(
+                form = { taskReader.windowFormOf(tasks, target.packageName) },
+                visibleOrdinaryZoomTask = { ordinaryZoomTask.value != null },
+                restorableTaskCount = { restorableWindows.value.size },
+            )
         // 目标已经是一个可见的小窗：菜单再点它 → 切成迷你窗
         // （等于在小窗底部横条上快速上滑）。不处理会让这一下「点了没反应」。
         if (entries.switchToMini) {
-            val zoomTask = taskReader.visibleOrdinaryZoomTaskOf(tasks, target.packageName)
+            val zoomTask = ordinaryZoomTask.value
             if (zoomTask != null && actions.switchTaskToMini(zoomTask)) {
                 debug("SYSTEM_ZOOM_TO_MINI_" + target.packageName)
                 return
@@ -152,9 +157,9 @@ internal class ColorOsFreeformEntryLauncher(
             }
             debug("SYSTEM_FORM_" + target.packageName + "_n" + candidates.size + "_" + detail)
         }
-        val restorable = taskReader.restorableWindowsOf(tasks, target.packageName)
+        val restorable = restorableWindows.value
         debug(
-            "SYSTEM_DECISION_" + target.packageName + "_form" + form +
+            "SYSTEM_DECISION_" + target.packageName + "_form" + entries.form +
                 "_restorable" + restorable.size,
         )
         // 迷你窗/浮标都不该"新建任务"（每点一次多一个任务，任务栈会持续累积）。
@@ -187,7 +192,7 @@ internal class ColorOsFreeformEntryLauncher(
         val launchResult = launcher.launch(
             android.content.ComponentName(target.packageName, target.className),
             atLeft = overlayHost.overlayAtLeft,
-            knownForm = form,
+            knownForm = entries.form,
         )
         when (val result = launchResult) {
             FreeformLaunchResult.Started -> debug("SYSTEM_LAUNCH_APP_OK_" + target.packageName)

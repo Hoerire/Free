@@ -52,27 +52,31 @@ internal object FreeformFormSwitchPolicy {
      * 桌面上焦点任务往往就是启动器自身：既不是可切小窗的全屏应用，也不该被当成普通目标
      * 切成小窗，因此启动器一律拒绝。
      *
+     * 包名为空或属于桌面时读完包名即拒绝，其后的宿主读取都不会发生。
+     *
      * @param focusedPackage 焦点任务所属包；读不到时拒绝执行。
      * @param launcherPackages 被当作桌面的包名。
-     * @param focusedUserId 焦点任务所属用户。分身与主应用包名相同，切换时按它定位到同一份实例。
-     * @param focusedFullscreenTask 焦点任务满足全屏判据，见 [FreeformTaskForm.focusedFullscreen]。
-     * @param focusedFlexibleScenario 宿主判定焦点任务属于浮动窗口场景。
-     * @param focusedZoomState 焦点任务的 zoom 状态；仅在两种入口都不适用时用于诊断。
+     * @param focusedUserId 焦点任务所属用户。分身与主应用包名相同，切换时按它定位到同一份实例；
+     *   焦点任务满足全屏判据时才读取。
+     * @param focusedFullscreenTask 焦点任务满足全屏判据，见 [FreeformTaskForm.focusedFullscreen]；
+     *   包名通过校验后才读取，入参是焦点任务所属包。
+     * @param focusedFlexibleScenario 宿主判定焦点任务属于浮动窗口场景；焦点任务不满足全屏判据时才读取。
+     * @param focusedZoomState 焦点任务的 zoom 状态；仅在两种入口都不适用时读取，用于诊断。
      */
     fun target(
         focusedPackage: String?,
         launcherPackages: Collection<String>,
-        focusedUserId: Int,
-        focusedFullscreenTask: Boolean,
-        focusedFlexibleScenario: Boolean,
-        focusedZoomState: Int,
+        focusedUserId: () -> Int,
+        focusedFullscreenTask: (packageName: String) -> Boolean,
+        focusedFlexibleScenario: () -> Boolean,
+        focusedZoomState: () -> Int,
     ): FreeformFormTarget =
         when {
             focusedPackage == null -> FreeformFormTarget.Rejected(FreeformFormReject.NO_PACKAGE)
             focusedPackage in launcherPackages -> FreeformFormTarget.Rejected(FreeformFormReject.LAUNCHER)
-            focusedFullscreenTask -> FreeformFormTarget.ToZoom(focusedPackage, focusedUserId)
-            focusedFlexibleScenario -> FreeformFormTarget.ToFullscreen(focusedPackage)
-            else -> FreeformFormTarget.Unsupported(focusedPackage, focusedZoomState)
+            focusedFullscreenTask(focusedPackage) -> FreeformFormTarget.ToZoom(focusedPackage, focusedUserId())
+            focusedFlexibleScenario() -> FreeformFormTarget.ToFullscreen(focusedPackage)
+            else -> FreeformFormTarget.Unsupported(focusedPackage, focusedZoomState())
         }
 
     /**

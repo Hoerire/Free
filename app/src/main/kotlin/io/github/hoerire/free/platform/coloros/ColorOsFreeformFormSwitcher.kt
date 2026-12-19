@@ -40,18 +40,23 @@ internal class ColorOsFreeformFormSwitcher(
         val focused =
             tasks.firstOrNull { taskReader.isTaskFocused(it) && taskReader.isTaskVisible(it) }
                 ?: return FreeformFormReject.NO_FOCUSED_TASK.blockReason
-        val service = actions.flexibleWindowService()
+        // 小窗服务经 lambda 传入：只有切换目标需要校验宿主入口时才读取，同一轮判定内读取一次。
+        val service = lazy(LazyThreadSafetyMode.NONE) { actions.flexibleWindowService() }
         return FreeformFormSwitchPolicy.blockReason(
             target = focusedFormTarget(tasks, focused),
-            servicePresent = { service != null },
-            animatingSwitchToZoom = { service != null && actions.isAnimatingSwitchToZoom(service) },
+            servicePresent = { service.value != null },
+            animatingSwitchToZoom = {
+                service.value?.let { actions.isAnimatingSwitchToZoom(it) } == true
+            },
             zoomSwitchMethodPresent = {
-                service != null &&
-                    OemReflection.findMethodByArity(service.javaClass, "switchFocusedTaskToZoom", 1) != null
+                service.value?.let {
+                    OemReflection.findMethodByArity(it.javaClass, "switchFocusedTaskToZoom", 1) != null
+                } == true
             },
             fullscreenMethodPresent = {
-                service != null &&
-                    OemReflection.findMethodByArity(service.javaClass, "moveFocusedTaskToFullscreen", 1) != null
+                service.value?.let {
+                    OemReflection.findMethodByArity(it.javaClass, "moveFocusedTaskToFullscreen", 1) != null
+                } == true
             },
         )
     }
@@ -60,18 +65,20 @@ internal class ColorOsFreeformFormSwitcher(
      * 焦点任务的形态切换目标；任务树与焦点任务的读取在这里，判断在 FreeformFormSwitchPolicy。
      *
      * 分身与主应用包名相同：按焦点任务自己的用户定位，不切换到另一份实例。
+     * 用户、全屏任务、浮动场景与 zoom 状态都经 lambda 传入：包名为空或属于桌面时读完包名即被拒绝，
+     * 这些读取都不会发生；其余读取按判定的先后顺序执行，用户在同一轮判定内只读取一次。
      */
     private fun focusedFormTarget(tasks: List<Any>, focused: Any): FreeformFormTarget {
-        val userId = taskReader.userIdOf(focused)
-        val packageName = taskReader.packageOfTask(focused)
+        val userId = lazy(LazyThreadSafetyMode.NONE) { taskReader.userIdOf(focused) }
         return FreeformFormSwitchPolicy.target(
-            focusedPackage = packageName,
+            focusedPackage = taskReader.packageOfTask(focused),
             launcherPackages = LAUNCHER_PACKAGES,
-            focusedUserId = userId,
-            focusedFullscreenTask =
-                packageName?.let { taskReader.findFocusedFullscreenTaskOf(tasks, it, userId) != null } == true,
-            focusedFlexibleScenario = taskReader.isFlexibleScenario(focused),
-            focusedZoomState = taskReader.flexZoomStateOf(focused),
+            focusedUserId = { userId.value },
+            focusedFullscreenTask = { packageName ->
+                taskReader.findFocusedFullscreenTaskOf(tasks, packageName, userId.value) != null
+            },
+            focusedFlexibleScenario = { taskReader.isFlexibleScenario(focused) },
+            focusedZoomState = { taskReader.flexZoomStateOf(focused) },
         )
     }
 
