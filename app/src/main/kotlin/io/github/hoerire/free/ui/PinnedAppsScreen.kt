@@ -318,7 +318,7 @@ internal fun PinnedAppsScreen(
                     candidates
                         .filter { (it.pinned as? PinnedTarget.Sidebar)?.kind == PinnedTarget.Kind.CloneApp }
                         .selectedFirst(),
-                // 只列可启动的应用：系统服务在豁免/黑名单里可选，但没有启动入口，不能进菜单。
+                // 只列可启动的应用：系统服务在豁免/排除列表里可选，但没有启动入口，不能进菜单。
                 R.string.entry_group_apps to
                     candidates
                         .filter { (it.pinned as? PinnedTarget.App)?.className?.isNotEmpty() == true }

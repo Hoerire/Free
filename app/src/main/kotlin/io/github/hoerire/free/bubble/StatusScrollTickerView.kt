@@ -16,7 +16,7 @@ import io.github.hoerire.free.logic.StatusScrollWidthTable
 import io.github.hoerire.free.log.ModuleLog
 
 /**
- * 滚动通知的纯文本滚动条：自己算基线、自己裁可视区，不经过 TextView 的排版。
+ * 滚动通知的纯文本视图：自己算基线、自己裁可视区，不经过 TextView 的排版。
  *
  * TextView 在宽度被父级反复改动时会把 Layout 建在旧宽度上，出现换行、文字被顶到顶部、
  * 只显示一截；因此直接 drawText：基线固定垂直居中，横向位移由 [offsetX] 控制，几何完全可控。
@@ -99,7 +99,7 @@ internal class StatusScrollTickerView(
             widthTextSize == paint.textSize && widthTypeface === paint.typeface
         if (sameShape) return
         // 长通知不整条 measureText：那一趟字形排版在主线程上是几毫秒到十几毫秒，
-        // 正好压在挂载滚动条、隐藏邻居的同一帧上，因此改为按需测量（见 ensureWidthsCovering）。
+        // 正好压在挂载滚动通知、隐藏邻居的同一帧上，因此改为按需测量（见 ensureWidthsCovering）。
         lazyWidths = lazy
         resetWidthIndex()
         if (lazyWidths) {
@@ -199,7 +199,7 @@ internal class StatusScrollTickerView(
 
     override fun onDraw(canvas: Canvas) {
         // 面板展开的那一帧起就不再画：清理动作可能排到下一个主线程消息，
-        // 这里覆盖「两帧之间滚动条覆盖在面板/时钟上」的窗口。
+        // 这里覆盖「两帧之间滚动通知覆盖在面板/时钟上」的窗口。
         if (isPanelBlocked()) return
         val slot = iconSlot()
         icon?.let { bitmap ->

@@ -115,7 +115,7 @@ internal object ColorOsSupportPolicy {
 
     /**
      * 贴边能力（贴边浮标整组、自动贴边、气泡贴边/贴边浮层等）：ColorOS 16 及以上支持；
-     * ColorOS 15 实测贴边全部不可用，非 ColorOS 也不支持。贴边白条仍额外要求 ColorOS 17+。
+     * 日志显示 ColorOS 15 贴边全部不可用，非 ColorOS 也不支持。贴边白条仍额外要求 ColorOS 17+。
      */
     fun dockingSupported(support: ColorOsSupport): Boolean =
         support.isColorOs && (support.majorVersion ?: 0) >= 16
@@ -123,7 +123,7 @@ internal object ColorOsSupportPolicy {
     /** 贴边「版本不支持」：ColorOS 15 / 非 ColorOS。 */
     fun dockingVersionUnsupported(support: ColorOsSupport): Boolean = !dockingSupported(support)
 
-    /** 自动贴边：ColorOS 16 及以上支持；ColorOS 15 实测不可用，非 ColorOS 也不支持。 */
+    /** 自动贴边：ColorOS 16 及以上支持；日志显示 ColorOS 15 不可用，非 ColorOS 也不支持。 */
     fun autoDockSupported(support: ColorOsSupport): Boolean = dockingSupported(support)
 
     /** 滚动通知：ColorOS 15/16/17 均可用，不做版本门禁；仅非 ColorOS 走全局禁用。 */
@@ -213,7 +213,7 @@ internal object ColorOsSupportPolicy {
         if (monoIconSupported(support)) configured else StatusTickerIconMode.FollowSystem
 
     /**
-     * 气泡「贴边浮层」逻辑：气泡通知自己的贴边/贴边浮层不属于系统浮标贴边限制范围，
+     * 气泡「贴边浮层」逻辑：气泡通知自己的贴边/贴边浮层不属于系统贴边浮标限制范围，
      * ColorOS 15/16/17 均可用；仅非 ColorOS 走全局禁用。
      */
     fun bubbleEdgePreviewActive(edgeOnly: Boolean, support: ColorOsSupport): Boolean =

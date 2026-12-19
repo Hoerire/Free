@@ -9,7 +9,7 @@ import io.github.hoerire.free.logic.ScopeRestartPolicy
 /**
  * 系统桌面（HOME/Launcher）重启辅助（无 root）。
  *
- * 模块更新后旧版桌面进程可能还没有新版 ScopeRestartHook（日志实测重启 SystemUI 不会自动重启桌面）。
+ * 模块更新后旧版桌面进程可能还没有新版 ScopeRestartHook（日志显示重启 SystemUI 不会自动重启桌面）。
  * 兜底路径：在 SystemUI 辅助进程（同 UID 10240，持有 MANAGE_ACTIVITY_TASKS）里调用
  * ActivityManager.stopPackageForUser 直接停止桌面包的所有进程（不设置 stopped 状态，不改组件），
  * 由系统自动重新拉起桌面进程并加载新版模块：

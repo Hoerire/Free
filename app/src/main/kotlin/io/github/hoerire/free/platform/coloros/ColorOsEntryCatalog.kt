@@ -22,9 +22,9 @@ import java.util.concurrent.TimeUnit
 /**
  * 菜单用的侧边栏目录：**本进程直读**，没有广播、没有 system_server 转发、没有 bindService。
  *
- * 之前这里是一个跨进程代理（广播 → system_server → 绑侧边栏 :ui → 回调），
- * 在部分机型上绑定必失败且不可自愈。现在 system_server 自己打开侧边栏 APK 读同一份
- * 工具表（见 [SidebarLocalTools]），执行也在本进程完成——各进程各读各的，不存在跨进程通道。
+ * 不走跨进程代理（广播 → system_server → 绑侧边栏 :ui → 回调）：部分机型上这条路的绑定
+ * 必失败且不可自愈。system_server 自己打开侧边栏 APK 读同一份工具表（见 [SidebarLocalTools]），
+ * 执行也在本进程完成——各进程各读各的，不存在跨进程通道。
  */
 internal class ColorOsEntryCatalog(
     private val context: Context,
@@ -87,7 +87,7 @@ internal class ColorOsEntryCatalog(
         }
         // 所有工具（Activity / 前台服务 / 普通服务）都走原厂 handle()：
         // 其中的启动调用由 ToolLaunchSystemServerHook / SidebarAppPlatformHook 统一截获，
-        // 补全冷启动契约后从 system_server 代发，不再按 alias 维护特例。
+        // 补全冷启动契约后从 system_server 代发，不按 alias 维护特例。
         awaitGuard(target, beforeLaunch, GUARD_ATTEMPTS)
     }
 

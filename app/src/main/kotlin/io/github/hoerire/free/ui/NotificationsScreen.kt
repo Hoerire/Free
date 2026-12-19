@@ -32,7 +32,7 @@ import io.github.hoerire.free.theme.FreeTokens
 import io.github.hoerire.free.ui.component.FreeIcons
 
 /**
- * 灵动通知：按域分为「滚动通知」与「气泡通知」两组，直接在本页展开，不再经过中间入口。
+ * 灵动通知：按域分为「滚动通知」与「气泡通知」两组，直接在本页展开，不经过中间入口。
  *
  * 气泡的细分设置（应用范围 / 外观 / 停留 / 通知模式 / 内容浮层 / 即时建议）为本页二级页；
  * 本页常驻组合，故 BackHandler 必须同时判 [active]（本路由是顶层）。

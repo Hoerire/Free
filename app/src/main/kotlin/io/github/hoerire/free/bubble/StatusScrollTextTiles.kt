@@ -68,7 +68,7 @@ internal class StatusScrollTextTiles {
     /**
      * 取第 [index] 片：用到才生成，之后复用。
      *
-     * 位图分配失败时返回 null，滚动条据此退回逐帧绘制文字，保证文字不消失。
+     * 位图分配失败时返回 null，滚动通知据此退回逐帧绘制文字，保证文字不消失。
      */
     fun obtain(index: Int, text: String, textWidth: Float, height: Int, paint: TextPaint): Bitmap? {
         tiles.getOrNull(index)?.let { return it }

@@ -44,7 +44,7 @@ internal class BubbleLauncher(
             if (openCloneDeepLink(item)) return true
             // 退路：把启动请求包成「目标用户 = 分身」的 PendingIntent，并带上
             // cached_userId / SKIP_CHOOSER / EXTRA_SKIP_ZOOM 三个标记。这样 ActivityStarter
-            // 直接落在分身上，也不会被本模块的 ActivityStarterZoomInjector 改写成主用户小窗。
+            // 直接落在分身上，也不会被模块侧的 ActivityStarterZoomInjector 改写成主用户小窗。
             if (startAsUserViaPendingIntent(identity)) return true
             if (startZoomWindow(identity)) return true
             if (openInUserContext(identity)) return true
@@ -143,7 +143,7 @@ internal class BubbleLauncher(
                     .addCategory(Intent.CATEGORY_LAUNCHER)
                     .setComponent(component)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            // 本模块自己的 ActivityStarterZoomInjector 会把 SystemUI 发起的启动改写成
+            // 模块侧自己的 ActivityStarterZoomInjector 会把 SystemUI 发起的启动改写成
             // 主用户小窗（日志 ZOOM_DECISION_execute...tgcom.tencent.mm），分身身份因此丢失。
             // 打上「模块代发、保持原样」标记，让注入器放行这条启动。
             intent.putExtra(ModulePreferences.EXTRA_SKIP_ZOOM, true)
@@ -212,7 +212,7 @@ internal class BubbleLauncher(
                     .setPackage(identity.packageName)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             intent.putExtra(ModulePreferences.EXTRA_SKIP_ZOOM, true)
-            // 注意：这里**不加** cached_userId / SKIP_CHOOSER。
+            // 这里**不加** cached_userId / SKIP_CHOOSER。
             // 这两个标记会让 ROM 跳过解析器并选「默认实例」（= 主应用）；
             // 分身身份只靠 startZoomWindow 的第三个参数 userId 传下去。
             val options =

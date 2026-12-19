@@ -25,14 +25,14 @@ internal object StatusTickerBounds {
     /**
      * 流体云是否真的盖住短消息「文字实际绘制区域」。
      *
-     * 滚动条视口一直延伸到屏幕中点（用于长消息滚动），但短消息是左对齐静态显示的：
+     * 滚动通知视口一直延伸到屏幕中点（用于长消息滚动），但短消息是左对齐静态显示的：
      * 文字只占 [tickerScreenLeft + textStartOffset, + textWidth] 这一小段。
      * 流体云胶囊即使落在视口右侧空白区、没有碰到任何文字，也不该强制短消息滚动。
      *
-     * @param tickerScreenLeft 滚动条（overlay）屏幕左坐标
-     * @param tickerScreenTop 滚动条屏幕顶坐标
-     * @param tickerScreenHeight 滚动条行高
-     * @param textStartOffset 文字起点相对滚动条左沿的偏移（含 ticker 左内边距与图标槽）
+     * @param tickerScreenLeft 滚动通知（overlay）屏幕左坐标
+     * @param tickerScreenTop 滚动通知屏幕顶坐标
+     * @param tickerScreenHeight 滚动通知行高
+     * @param textStartOffset 文字起点相对滚动通知左沿的偏移（含 ticker 左内边距与图标槽）
      * @param textWidth 文字绘制宽度（paint measureText 的结果，不含内边距）
      */
     fun coversShortText(

@@ -529,7 +529,7 @@ internal class NotificationPreviewView(
         if (width > dp(24f) && height > dp(20f)) {
             val inset = dp(1.05f).toFloat()
             val radius = Math.max(1f, currentCornerRadius - inset)
-            // 一条玻璃边缘反光，替代此前彼此分离的
+            // 用一条玻璃边缘反光表达高光，而不是彼此分离的
             // 红/青描边与远处的白色高光。
             canvas.drawRoundRect(
                 inset, inset, width - inset,

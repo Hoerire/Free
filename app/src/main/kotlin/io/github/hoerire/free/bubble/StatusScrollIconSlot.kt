@@ -18,18 +18,18 @@ import io.github.hoerire.free.platform.coloros.ColorOsPlatform
 private const val ICON_RASTER_PX = 72
 
 /**
- * 滚动通知左侧的图标位：保存当前图标与样式，并产出要交给滚动条绘制的位图。
+ * 滚动通知左侧的图标位：保存当前图标与样式，并产出要交给滚动通知绘制的位图。
  *
  * 单色模式走 NotificationIconMonoHook.renderMonoIcon，与状态栏通知图标共用同一条渲染链路
  * （应用图标唯一来源、包名适配、方块拦截、3× 超采样加预乘下采样，再栅格化到 [ICON_RASTER_PX]）。
- * 单色取图与「单色通知」的开关无关：那边关掉，这里照样出单色；图标槽的栅格尺寸、
+ * 单色取图与「通知图标」的开关无关：那边关掉，这里照样出单色；图标槽的栅格尺寸、
  * 前景色与布局仍由滚动通知自己决定。
  * 「跟随系统」直接栅格化通知自带图标，保持样式开关的语义不变。
  *
  * @param foreground 文字与单色图标共用的前景色。
  * @param clockColor 诊断日志用的时钟文字色。
  * @param nightMode 诊断日志用的系统夜间模式。
- * @param onBitmap 位图产出后交回滚动条；没有图标时收到 null。
+ * @param onBitmap 位图产出后交回滚动通知；没有图标时收到 null。
  */
 internal class StatusScrollIconSlot(
     private val context: Context,
@@ -50,7 +50,7 @@ internal class StatusScrollIconSlot(
 
     private var drawable: Drawable? = null
 
-    /** 这条图标的样式：跟随系统 / 单色 / 跟随主题（后两者都走「单色通知」的取图）。 */
+    /** 这条图标的样式：跟随系统 / 单色 / 跟随主题（后两者都走「通知图标」的取图）。 */
     private var mode: StatusTickerIconMode = StatusTickerIconMode.FollowSystem
     private var pkg: String? = null
     private var notification: StatusBarNotification? = null
@@ -61,7 +61,7 @@ internal class StatusScrollIconSlot(
     /** 当前图标与来源。 */
     fun source(): Source = Source(drawable, mode, pkg, notification)
 
-    /** 换上通知自带的图标；没有图标时滚动条不画图标。 */
+    /** 换上通知自带的图标；没有图标时滚动通知不画图标。 */
     fun bind(
         icon: Drawable?,
         iconMode: StatusTickerIconMode,
@@ -111,7 +111,7 @@ internal class StatusScrollIconSlot(
 
     /**
      * 图标 → 位图。取图失败（例如宿主里没有单色渲染器）就退回原图，
-     * 不让滚动条因为一个图标空掉。
+     * 不让滚动通知因为一个图标空掉。
      */
     private fun bitmapForIcon(
         source: Drawable,

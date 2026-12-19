@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * SystemUI 侧的分身目录发布器。
  *
  * 应用打开气泡设置页时发出一条 request；此处扫描当前所有分身用户，将结果定向发回模块应用。
- * 与 [CloneCatalogRepository] 共用一套协议，但请求/应答两端都在本模块自己的进程里，
+ * 与 [CloneCatalogRepository] 共用一套协议，但请求/应答两端都在模块侧自己的进程里，
  * 不经过 system_server，因此无需整机重启：安装模块后重启一次 SystemUI 即生效。
  */
 internal class CloneCatalogPublisher(

@@ -11,10 +11,10 @@ import io.github.hoerire.free.logic.StatusScrollGeometry
  * 邻居直接原地隐藏，不做上移/回位动画：位移动画的回位依赖属性动画，被 SystemUI 重建、
  * 属性动画取消或宿主重排打断时，位移会停在负值，表现为「时间停留在上方，直到下一次滚动才恢复」。
  * 只修改可见性则布局位置不变、恢复是同步的，不存在动画中途被打断的中间状态。
- * 用 INVISIBLE 而不是 GONE：保留时钟/通知区占位，避免状态栏重排后滚动条锚点漂移。
+ * 用 INVISIBLE 而不是 GONE：保留时钟/通知区占位，避免状态栏重排后滚动通知锚点漂移。
  */
 internal class StatusScrollPeerHider(
-    /** 滚动条本身：查找通知图标组时跳过它。 */
+    /** 滚动通知本身：查找通知图标组时跳过它。 */
     private val overlay: View,
     private val clock: StatusScrollClockTracker,
 ) {
@@ -34,7 +34,7 @@ internal class StatusScrollPeerHider(
      */
     fun hide(parent: ViewGroup, verify: Boolean = false) {
         val clockView = clock.refreshBinding(parent, verify)
-        // 时钟只要又被 SystemUI 点亮，就重新藏回去：这是「时钟可见 ⇔ 滚动条不可见」
+        // 时钟只要又被 SystemUI 点亮，就重新藏回去：这是「时钟可见 ⇔ 滚动通知不可见」
         // 的兜底，不依赖隐藏动作只发生在显示通知的那一刻。
         if (clockView != null && isPeerVisible(clockView)) hidePeerInPlace(clockView)
         val icons = findNotificationIcons(parent, verify)
@@ -44,7 +44,7 @@ internal class StatusScrollPeerHider(
     }
 
     /**
-     * 每一帧状态栏绘制前复核一次「时钟可见 ⇔ 滚动条不可见」。
+     * 每一帧状态栏绘制前复核一次「时钟可见 ⇔ 滚动通知不可见」。
      *
      * 不依赖隐藏动作只发生在显示通知的那一刻：SystemUI 收起面板/重建状态栏时
      * 会把时钟重新点亮，这里当帧就把它藏回去。
@@ -61,7 +61,7 @@ internal class StatusScrollPeerHider(
         onPanelExpanding: () -> Unit,
     ) {
         if (!showing) {
-            // 反向约束：滚动条没在显示时，时钟/图标不能被留在隐藏状态，
+            // 反向约束：滚动通知没在显示时，时钟/图标不能被留在隐藏状态，
             // 否则就是「状态栏空白」。面板暂停期间例外（收起时统一恢复）。
             val restore =
                 StatusScrollDisplay.shouldRestoreHiddenPeers(

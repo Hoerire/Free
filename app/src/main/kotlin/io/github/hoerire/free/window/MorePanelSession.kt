@@ -60,7 +60,7 @@ internal class MorePanelSession(
             else -> seal(Effect.Shown)
         }
 
-    /** 原生侧已清理：按此前是否仍允许回退决定结局。 */
+    /** 原生侧已清理：按清理前是否仍允许回退决定结局。 */
     fun cleaned(requestId: String): Effect =
         if (liveOwner(requestId)) seal(fallbackOutcome()) else Effect.None
 

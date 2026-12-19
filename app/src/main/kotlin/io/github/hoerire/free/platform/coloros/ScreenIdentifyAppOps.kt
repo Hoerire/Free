@@ -10,9 +10,8 @@ import io.github.hoerire.free.log.ModuleLog
  *
  * 目标宿主一旦被系统判成 `RUN_ANY_IN_BACKGROUND: ignore`，连 uid 1000 的
  * `startForegroundService` 都会被拒（AMS 日志 "Background start not allowed"）。
- * 原来只给识屏宿主 `com.coloros.colordirectservice` 开机纠正一次；
- * 现在抽成 [ensureAllowed]：任何工具目标服务首次启动失败时都可按需纠正再重试，
- * 开机仍为识屏宿主预热一次（[ensure]）。
+ * 纠正入口是 [ensureAllowed]：任何工具目标服务首次启动失败时都可按需纠正再重试；
+ * 开机另为识屏宿主 `com.coloros.colordirectservice` 预热一次（[ensure]）。
  *
  * 模块跑在 system_server 内，持有 `MANAGE_APP_OPS_MODES`；`setMode` 是系统接口，走反射。
  */

@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.sp
  * 应用配色令牌。
  *
  * 全站只通过 [FreeUI.colors] 取色，不直接写死 [Color]，改色时只需调整本文件的浅色/深色两组常量。
- * 注意：文本颜色由调用方显式通过参数传入（见 [FreeTextStyles] 的说明），不藏在 TextStyle 里。
+ * 文本颜色由调用方显式通过参数传入（见 [FreeTextStyles] 的说明），不藏在 TextStyle 里。
  */
 @Immutable
 internal data class FreeColors(

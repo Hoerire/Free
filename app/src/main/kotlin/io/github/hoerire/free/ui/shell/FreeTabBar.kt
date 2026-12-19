@@ -109,7 +109,7 @@ private const val TabIndicatorDisappearMs = 180
 /**
  * 把指针在底栏内容坐标里的 x 映射到标签序号。
  *
- * 优先用实测的标签项边界（[bounds] 为相对底栏内容区域的矩形）：落在哪个区间就是哪个标签，
+ * 优先用测得的标签项边界（[bounds] 为相对底栏内容区域的矩形）：落在哪个区间就是哪个标签，
  * 越界时夹到第一个/最后一个；区间之间理论无空隙，万一有就取最近的标签。
  * 还没测量到（首帧）时退回按等宽标签计算。
  */
@@ -359,7 +359,7 @@ internal fun FreeTabBar(
 
     val tabCount = FreeTab.entries.size
     val density = LocalDensity.current
-    // 实测每个标签项的边界（父坐标系 = 底栏可见内容区域），用于把指针 x 映射到标签区域。
+    // 测得每个标签项的边界（父坐标系 = 底栏可见内容区域），用于把指针 x 映射到标签区域。
     val tabBounds = remember { Array(tabCount) { Rect.Zero } }
     var measuredTabBounds by remember { mutableStateOf(Array(tabCount) { Rect.Zero }) }
     var barWidthPx by remember { mutableFloatStateOf(0f) }
@@ -472,7 +472,7 @@ internal fun FreeTabBar(
                             currentOnScrubTarget(activeIndex)
                             // 起手落在其它标签区域时同样计为一次真实切标签；落在当前标签上不触发触感。
                             if (activeIndex != currentSelected.ordinal) hapticTick()
-                            // 连续页面进度每帧上报，手指移动多少页面就走多少，不再按区域整页跳。
+                            // 连续页面进度每帧上报，手指移动多少页面就走多少，不按区域整页跳。
                             currentOnScrubProgress(progressAt(startOffset.x))
                         },
                         onDragEnd = {

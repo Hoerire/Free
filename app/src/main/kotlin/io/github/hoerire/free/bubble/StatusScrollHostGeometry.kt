@@ -13,7 +13,7 @@ import kotlin.math.ceil
 internal fun Resources.statusScrollDp(value: Float): Int =
     Math.round(value * displayMetrics.density)
 
-/** 滚动条在宿主内的位置与尺寸（宿主坐标）。 */
+/** 滚动通知在宿主内的位置与尺寸（宿主坐标）。 */
 internal data class StatusScrollRowBounds(
     val left: Int,
     val top: Int,
@@ -21,32 +21,32 @@ internal data class StatusScrollRowBounds(
     val width: Int,
     val height: Int,
 ) {
-    /** 与滚动条当前摆放的位置和尺寸完全一致。 */
+    /** 与滚动通知当前摆放的位置和尺寸完全一致。 */
     fun matches(currentLeft: Int, currentTop: Int, currentWidth: Int, currentHeight: Int): Boolean =
         left == currentLeft && top == currentTop && width == currentWidth &&
             height == currentHeight
 
-    /** 文字的可视宽度：扣掉滚动条视图的左内边距与图标槽。 */
+    /** 文字的可视宽度：扣掉滚动通知视图的左内边距与图标槽。 */
     fun contentWidth(paddingLeft: Int, iconSlot: Int): Int =
         StatusScrollTextLayout.contentWidth(width, paddingLeft, iconSlot)
 }
 
-/** 滚动条文字段在屏幕上的位置。 */
+/** 滚动通知文字段在屏幕上的位置。 */
 internal data class StatusScrollTextRect(
     val screenLeft: Int,
     val screenTop: Int,
     val height: Int,
-    /** 文字起点相对滚动条左沿的偏移（含滚动条视图的左内边距与图标槽）。 */
+    /** 文字起点相对滚动通知左沿的偏移（含滚动通知视图的左内边距与图标槽）。 */
     val textStartOffset: Int,
 )
 
 /**
- * 滚动条这一行的几何：按时钟在宿主内的位置换算滚动条的高度、纵向落点与右界。
+ * 滚动通知这一行的几何：按时钟在宿主内的位置换算滚动通知的高度、纵向落点与右界。
  *
- * 滚动条要和时钟同高同中心，而不是和宿主容器中心对齐。显示滚动条时时钟会被藏起来，
+ * 滚动通知要和时钟同高同中心，而不是和宿主容器中心对齐。显示滚动通知时时钟会被藏起来，
  * 因此时钟的纵向几何必须在隐藏邻居之前采样并记住。
  *
- * @param host 滚动条所在的宿主容器。
+ * @param host 滚动通知所在的宿主容器。
  * @param clock 当前采信的状态栏时钟。
  */
 internal class StatusScrollHostGeometry(
@@ -105,10 +105,10 @@ internal class StatusScrollHostGeometry(
         }
     }
 
-    /** 滚动条这一行的高度。 */
+    /** 滚动通知这一行的高度。 */
     fun rowHeight(): Int {
         val minRow = resources.statusScrollDp(StatusScrollGeometry.MIN_ROW_HEIGHT_DP)
-        // 优先用时钟高度：滚动条要和时钟同高同中心，而不是和宿主容器中心对齐。
+        // 优先用时钟高度：滚动通知要和时钟同高同中心，而不是和宿主容器中心对齐。
         if (clockHeightPx > 0) {
             return StatusScrollGeometry.rowHeightForClock(
                 clockHeight = clockHeightPx,
@@ -128,7 +128,7 @@ internal class StatusScrollHostGeometry(
         )
     }
 
-    /** 滚动条这一行的纵向落点。 */
+    /** 滚动通知这一行的纵向落点。 */
     fun centeredTop(height: Int): Int {
         // 与时钟中心对齐：top + height/2 == clockTop + clockHeight/2。
         if (clockTopPx >= 0 && clockHeightPx > 0) {
@@ -162,7 +162,7 @@ internal class StatusScrollHostGeometry(
         )
     }
 
-    /** 按当前时钟与宿主几何算出滚动条的位置与尺寸。 */
+    /** 按当前时钟与宿主几何算出滚动通知的位置与尺寸。 */
     fun rowBounds(parent: ViewGroup): StatusScrollRowBounds {
         val left = clockOffsetInHost(vertical = false)
         val height = rowHeight()
@@ -185,11 +185,11 @@ internal class StatusScrollHostGeometry(
      * 流体云（胶囊/实时活动）当前是否真的盖住短消息文字区域。
      *
      * 只看同一条状态栏窗口里的真实可见胶囊，并且只和短消息静态文字实际绘制区域
-     * （左对齐的图标/文字段）比较：滚动条视口右半延伸到屏幕中点的空白区不算，
+     * （左对齐的图标/文字段）比较：滚动通知视口右半延伸到屏幕中点的空白区不算，
      * 所以胶囊在视口右侧但没碰到文字时，短消息仍保持按长度自适应、不滚动。
      *
-     * @param attached 滚动条是否已挂到宿主上。
-     * @param exclude 流体云检测要跳过的视图（滚动条自身）。
+     * @param attached 滚动通知是否已挂到宿主上。
+     * @param exclude 流体云检测要跳过的视图（滚动通知自身）。
      * @param textWidth 短消息文字的绘制宽度；只在确实存在流体云时读取。
      * @param textRect 文字段的屏幕位置；只在确实存在流体云且文字有宽度时读取。
      */

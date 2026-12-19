@@ -33,8 +33,8 @@ private const val TICKER_END_PADDING_DP = 4f
  * 不创建独立浮层，而是直接以子视图插入状态栏通知区，并替换时钟位置：
  * 使用状态栏时钟本身的字体与颜色，并随时钟随状态栏着色联动变化。
  *
- * 本类是滚动条的容器与显示会话：接收显示、收起、面板暂停与结束回调，
- * 维护「时钟可见 ⇔ 滚动条不可见」，并把通知内容交给各协作类：
+ * 本类是滚动通知的容器与显示会话：接收显示、收起、面板暂停与结束回调，
+ * 维护「时钟可见 ⇔ 滚动通知不可见」，并把通知内容交给各协作类：
  * - 绘制与文本测量：[StatusScrollTickerView]；
  * - 位移推进、轮数与文本宽度：[StatusScrollDriver]；
  * - 宿主挂载、重排、保活，以及时钟、邻居与行几何：[StatusScrollHostAnchor]；
@@ -56,7 +56,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
     /**
      * 面板（通知中心/控制中心）展开期间为 true。
      *
-     * 收到比例回调时同步置位：即使清理还没跑到，面板动画的第一帧也不再画滚动条。
+     * 收到比例回调时同步置位：即使清理还没跑到，面板动画的第一帧也不再画滚动通知。
      */
     @Volatile
     private var panelSuspended = false
@@ -169,7 +169,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             onStyleApplied = { onClockStyleApplied() },
         )
 
-    /** 滚动条这一行的几何换算。 */
+    /** 滚动通知这一行的几何换算。 */
     private val geometry: StatusScrollHostGeometry get() = anchor.geometry
 
     /** 状态栏时钟的定位与样式跟随。 */
@@ -207,8 +207,8 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
     }
 
     /**
-     * 每一帧状态栏绘制前复核一次「时钟可见 ⇔ 滚动条不可见」，规则见
-     * [StatusScrollPeerHider.enforceBeforeDraw]。面板一展开，先把滚动条置为不画，
+     * 每一帧状态栏绘制前复核一次「时钟可见 ⇔ 滚动通知不可见」，规则见
+     * [StatusScrollPeerHider.enforceBeforeDraw]。面板一展开，先把滚动通知置为不画，
      * 再在主线程空闲时做完整清理。
      */
     private val exclusivityListener = ViewTreeObserver.OnPreDrawListener {
@@ -402,7 +402,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
                 screenInteractive = { isScreenInteractive() },
             )
         if (defer) {
-            // 推迟滚动条首帧遇到 SystemUI/状态栏重建而误走的公共清理；
+            // 推迟滚动通知首帧遇到 SystemUI/状态栏重建而误走的公共清理；
             // 真正息屏时的清理仍会执行，因为那时显示已经不可交互。
             handler.removeCallbacks(removeAction)
             handler.postDelayed(removeAction, StatusScrollDwell.deferredDelayMs(elapsed))
@@ -449,10 +449,10 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
      * 面板收起：只恢复邻居，绝不让旧滚动重新出现。
      *
      * 新通知必须重新走 show()（且要等面板彻底收起），这样才不会出现
-     * 「收起后滚动条压在时钟上」。
+     * 「收起后滚动通知压在时钟上」。
      */
     fun resumeAfterPanel() {
-        // 收起回调可能比新的一条滚动更晚到：此时滚动条已经重新开始，
+        // 收起回调可能比新的一条滚动更晚到：此时滚动通知已经重新开始，
         // 不能被这条迟到的恢复清掉。
         if (!panelSuspended && hasText) return
         panelSuspended = false
@@ -467,7 +467,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         handler.removeCallbacks(panelRestoreCheck)
         hasText = false
         driver.resetCompletedRounds()
-        // 先把滚动条藏掉，再恢复时钟：任何一帧都不能出现两者同时可见。
+        // 先把滚动通知藏掉，再恢复时钟：任何一帧都不能出现两者同时可见。
         animate().cancel()
         ticker.animate().cancel()
         alpha = 0f

@@ -553,7 +553,7 @@ internal class ImmediateSuggestionController(
                 val query = result.value
                 val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8)
                 // 固定用 Bing：ACTION_WEB_SEARCH 会跟随浏览器的默认搜索引擎，
-                // 在 ColorOS 上会落到 Google（用户实测反馈），这里直接给 Bing 的搜索 URL。
+                // 在 ColorOS 上会落到 Google（用户反馈），这里直接给 Bing 的搜索 URL。
                 val uri = Uri.parse("https://www.bing.com/search?q=" + encoded)
                 val browser = browserTargetFor(uri)
                 val intent = if (browser?.activityInfo != null) {

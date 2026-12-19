@@ -92,7 +92,7 @@ internal class ColorOsSidebarClient(
      * 让系统自己弹出原生侧边栏主面板（「最近文件/文件袋」就在那里）。
      *
      * 走的是已验证的 [NativeSidebarPanel]：绑 `EDGE_PANEL_UI_SERVICE` 后按交易码弹出。
-     * 侧边栏进程自己绑同一个服务做同样的事会失败（实测 transact 抛异常），所以这条只能从
+     * 侧边栏进程自己绑同一个服务做同样的事会失败（日志显示 transact 抛异常），所以这条只能从
      * system_server 发起。
      */
     fun openNativePanel(): Boolean =
@@ -675,7 +675,7 @@ internal class ColorOsSidebarClient(
                     null,
                 )
                 handler.post {
-                    // 服务返回的不是本模块 Messenger（旧版/未装桥）：直接走会话状态机
+                    // 服务返回的不是模块侧的 Messenger（旧版/未装桥）：直接走会话状态机
                     // 清理并回退内建面板，不触发系统功能视图。
                     advance(this@Attempt, handshake.cancel(allowFallback = true))
                 }

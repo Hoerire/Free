@@ -24,9 +24,9 @@ import io.github.hoerire.free.window.AllAppsPanelMotion
 /**
  * 「全部应用」面板的独立窗口：只承载本次新建的内容，不挂接侧栏父视图，也不碰它的状态机。
  *
- * 生命周期收在 [Stage] 一个变量里。早期版本拆成 attached/closed/exiting/entering 四个布尔，
+ * 生命周期收在 [Stage] 一个变量里：拆成 attached/closed/exiting/entering 四个布尔的话，
  * 组合出来的一半是非法状态（例如「已经销毁但仍在场」），只能靠调用顺序保证不自相矛盾；
- * 现在每一步只允许一条转移边，动画期间也只有一个读者。
+ * 单一变量下每一步只允许一条转移边，动画期间也只有一个读者。
  */
 internal class ColorOsAllAppsWindow(
     private val context: Context,

@@ -20,7 +20,7 @@ import androidx.compose.ui.zIndex
  * 也就不存在恢复失败导致的「回到顶部」；动画期间上级页早已渲染好，直接露出来。
  *
  * 动画只动两页：
- * - 推入：新页从右侧滑入，原来那页按 [PageTransitionSpec.PARALLAX_RATIO] 轻微左移；
+ * - 推入：新页从右侧滑入，被覆盖的那一页按 [PageTransitionSpec.PARALLAX_RATIO] 轻微左移；
  * - 返回：被弹出的页向右滑出，上级页原地不动。
  */
 @Composable

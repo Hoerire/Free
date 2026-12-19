@@ -19,10 +19,10 @@ import java.util.Locale
  * 状态栏时钟的定位与样式跟随：滚动通知使用时钟本身的字体与颜色，并随时钟的着色联动变化。
  *
  * 本类持有当前时钟实例，只在同一个实例上挂一次 preDraw 监听，并把时钟的颜色、字号、字体
- * 同步到滚动条的画笔；样式值没有变化时不重设画笔，避免逐帧 measureText。
+ * 同步到滚动通知的画笔；样式值没有变化时不重设画笔，避免逐帧 measureText。
  * 前景色的取色顺序在这里统一给出，文字与单色图标共用。
  *
- * @param paint 滚动条的文字画笔（与时钟同色、同字体）。
+ * @param paint 滚动通知的文字画笔（与时钟同色、同字体）。
  * @param isStyleSyncNeeded 每帧绘制前是否需要同步样式：只在滚动通知显示且未被面板暂停时为 true。
  * @param onIconRefresh 单色图标可能需要按当前前景色重新上色时回调。
  * @param onStyleApplied 样式确实变化并已写入画笔后回调：文本宽度与滚动上限需要重算。
@@ -89,7 +89,7 @@ internal class StatusScrollClockTracker(
      * 取当前真正在状态栏里的时钟。
      *
      * 缓存引用可能指向 SystemUI 重建前的旧视图：把旧时钟藏起来而新时钟照常显示，
-     * 会出现「时钟和滚动条叠在一起」。因此缓存的时钟不可见或要求核实时，按当前树重新定位。
+     * 会出现「时钟和滚动通知叠在一起」。因此缓存的时钟不可见或要求核实时，按当前树重新定位。
      */
     fun refreshBinding(parent: ViewGroup, verify: Boolean = false): TextView? {
         val cached = current

@@ -16,7 +16,7 @@ import io.github.hoerire.free.platform.coloros.ToolLaunchPolicy
  * 屏幕翻译的系统侧代启。
  *
  * `com.coloros.translate` 的 `ScreenTranslationService` 要求调用方持有
- * `com.oplus.permission.safe.AI_APP` 权限——实测 system_server（uid 1000）调用会被拒
+ * `com.oplus.permission.safe.AI_APP` 权限——system_server（uid 1000）调用会被拒
  * （`am` 直接报 `Error: Not found`），而 SystemUI / 桌面 / 设置持有该权限。
  *
  * 模块本来就在 SystemUI 里有气泡子系统，所以把"启动翻译"这一件事转给 SystemUI 代发：

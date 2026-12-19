@@ -30,8 +30,8 @@ import io.github.hoerire.free.ui.component.FreeIcons
  * 系统相关。
  *
  * 总览页**只有一张卡片**：一功能一行，参数一律进二级页，否则页面长度会超出可浏览范围。
- * 状态图标二级页 `SystemEnhancePage.StatusIcons`：网速刷新从总览页搬来，总览只留一行入口。
- * 贴边浮标那一组（4.1.10 从「灵动小窗」迁入）同样收为一个入口，入口指向二级页
+ * 状态图标二级页 `SystemEnhancePage.StatusIcons`：网速刷新位于该二级页，总览只留一行入口。
+ * 贴边浮标那一组（不在「灵动小窗」页）同样收为一个入口，入口指向二级页
  * `SystemEnhancePage.FloatHandle`，**行序是用户定稿的**：自动贴边 → 贴边挂机 →
  * 贴边白条 → 透明程度 → 贴边数量（自动贴边在最上面）。
  * 这一组**不受小窗「启用交互」总闸管理**（只跟模块总开关走），所以用 `floatEnabled`，
@@ -68,7 +68,7 @@ internal fun SystemEnhanceScreen(
     onPanelDataSourceChange: (PanelDataSource) -> Unit,
     // 更多面板的桌面手势：桌面下快速上滑再折返下滑打开面板。
     onDesktopSwipePanelChange: (Boolean) -> Unit,
-    // 贴边浮标整组已从「灵动小窗」迁入本页；它只跟模块总开关走，见下方 floatEnabled。
+    // 贴边浮标整组属于本页（不在「灵动小窗」页）；它只跟模块总开关走，见下方 floatEnabled。
     onFloatKeepAliveChange: (Boolean) -> Unit,
     onFloatHandleWhiteBarChange: (Boolean) -> Unit,
     onFloatHandleWhiteBarAlphaChange: (Int) -> Unit,
@@ -79,7 +79,7 @@ internal fun SystemEnhanceScreen(
     onNotificationIconStyleChange: (StatusTickerIconMode) -> Unit,
     // 息屏显示：息屏时钟下方通知图标的显示方式，与上面那条互不影响。
     onAodIconStyleChange: (StatusTickerIconMode) -> Unit,
-    // 隐藏解锁：锁屏顶部的锁标识（上锁 / 解锁两种状态）都不显示。
+    // 锁定标识：锁屏顶部的锁标识（上锁 / 解锁两种状态）都不显示。
     onHideLockIconChange: (Boolean) -> Unit,
     // 隐藏状态：锁屏页面下隐藏整条状态栏。
     onHideKeyguardStatusBarChange: (Boolean) -> Unit,
@@ -122,19 +122,19 @@ internal fun SystemEnhanceScreen(
         ColorOsSupportPolicy.predictiveBackVersionUnsupported(colorOsSupport)
     val floatHandleWhiteBarUnsupported =
         ColorOsSupportPolicy.floatHandleWhiteBarVersionUnsupported(colorOsSupport)
-    // 贴边全部逻辑只在 ColorOS 16+ 可用：ColorOS 15 实测贴边不可用，整组置灰并提示版本不支持。
+    // 贴边全部逻辑只在 ColorOS 16+ 可用：日志显示 ColorOS 15 贴边不可用，整组置灰并提示版本不支持。
     val dockingUnsupported = ColorOsSupportPolicy.dockingVersionUnsupported(colorOsSupport)
     // 单色通知图标（状态栏 / AOD / 滚动通知）仅 ColorOS 17+ 可用。
     val monoIconSupported = ColorOsSupportPolicy.monoIconSupported(colorOsSupport)
     val enabled = state.settingsEditable && state.settings.enabled
     val monoIconEnabled =
         ColorOsSupportPolicy.monoIconControlsEnabled(enabled, colorOsSupport)
-    // 网速刷新、隐藏解锁、隐藏状态的 SystemUI hook 只在 ColorOS 17+ 安装，
+    // 网速刷新、锁定标识、隐藏状态的 SystemUI hook 只在 ColorOS 17+ 安装，
     // 页面按同一版本线置灰并提示版本不支持，避免低版本可开不生效。
     val systemUiEnhance17Supported = colorOsSupport.isColorOs17OrNewer
     val netSpeedRefreshEnabled = enabled && systemUiEnhance17Supported
     val lockScreenHideEnabled = enabled && systemUiEnhance17Supported
-    // 「手势相关」页不再单独设总开关，返回手势这一组直接跟模块总开关走。
+    // 「手势相关」页不单独设总开关，返回手势这一组直接跟模块总开关走。
     // 「返回手势」选「跟随系统」时，下方所有选项（方向提示、滑动距离、桌面支持）
     // 一起置灰，界面与行为同步停用；选任一接管方案后按各自开关恢复可用。
     // 返回手势只支持 ColorOS 17+：非 17（含非 ColorOS 与旧版 ColorOS）整组置灰并提示版本不支持。
@@ -143,7 +143,7 @@ internal fun SystemEnhanceScreen(
     val swipeSub =
         predictiveBackEnabled && state.settings.predictiveBackMode != PredictiveBackMode.Disabled
     // 贴边浮标整组**不受小窗「启用交互」总闸管理**（只跟模块总开关走，与其它系统相关项一致）：
-    // 它管理的是窗口收起为浮标后的生命周期与绘制；关闭「启用交互」不影响这组开关。
+    // 它管理的是窗口收起为贴边浮标后的生命周期与绘制；关闭「启用交互」不影响这组开关。
     val floatEnabled = enabled
     // 贴边整组（自动贴边 / 贴边挂机 / 贴边数量 + 入口）只在 ColorOS 16+ 可用。
     val floatDockEnabled =
@@ -170,8 +170,8 @@ internal fun SystemEnhanceScreen(
                     onBack = goBack,
                     showBack = false,
                 ) {
-                    // 总览页只有一张无标题大卡：分组名删掉后，原来分组之间的卡片间距
-                    // 也一并收回，否则六行之间会多出两段空白。
+                    // 总览页只有一张无标题大卡：不显示分组名，分组之间也不保留卡片间距，
+                    // 否则六行之间会多出两段空白。
                     item(key = "overview") {
                         SettingsGroup(modifier = Modifier.fillMaxWidth()) {
                             SwitchPreference(
@@ -468,7 +468,7 @@ internal fun SystemEnhanceScreen(
                                     PreferenceIcon(FreeIcons.SwipeRight, floatDockEnabled)
                                 },
                             )
-                            // 贴边挂机：收起为浮标后保持应用继续运行；ColorOS 15 置灰。
+                            // 贴边挂机：收起为贴边浮标后保持应用继续运行；ColorOS 15 置灰。
                             SwitchPreference(
                                 checked = state.settings.floatKeepAlive,
                                 onCheckedChange = onFloatKeepAliveChange,
@@ -486,7 +486,7 @@ internal fun SystemEnhanceScreen(
                                     PreferenceIcon(FreeIcons.ElectricalServices, floatDockEnabled)
                                 },
                             )
-                            // 贴边白条：仅改变浮标收起态的外观，点开仍走系统逻辑。
+                            // 贴边白条：仅改变贴边浮标收起态的外观，点开仍走系统逻辑。
                             // 仅 ColorOS 17+ 可用，其它情况提示版本不支持并置灰。
                             SwitchPreference(
                                 checked = state.settings.floatHandleWhiteBar,
@@ -524,7 +524,7 @@ internal fun SystemEnhanceScreen(
                                 onCommit = onFloatHandleWhiteBarAlphaChange,
                                 valueUnitRes = R.string.percent_value,
                             )
-                            // 贴边数量：同时保留的浮标个数；ColorOS 15 贴边不可用，一并置灰。
+                            // 贴边数量：同时保留的贴边浮标个数；ColorOS 15 贴边不可用，一并置灰。
                             RemoteDpSliderPreference(
                                 icon = FreeIcons.SwipeRight,
                                 confirmedValue = state.settings.floatHandleMaxCount,
@@ -604,7 +604,7 @@ internal fun SystemEnhanceScreen(
                                     summary = stringResource(R.string.version_unsupported_summary),
                                 )
                             }
-                            // 返回手势：模式 / 方向提示 / 滑动距离直接放在本页，不再单开二级页。
+                            // 返回手势：模式 / 方向提示 / 滑动距离直接放在本页，不单开二级页。
                             ListChoicePreference(
                                 title = stringResource(R.string.predictive_back_mode_title),
                                 icon = {
