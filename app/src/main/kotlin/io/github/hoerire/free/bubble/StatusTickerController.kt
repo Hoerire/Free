@@ -208,7 +208,13 @@ internal class StatusTickerController(
                 tickingIdentity = null
                 pending = null
                 display.dismissNow()
-                val next = stop.next ?: return
+                val next =
+                    stop.next
+                        ?: run {
+                            // 没有可接续的排队项：尚未执行的容器扫描一并取消。
+                            hostLocator.cancelScan()
+                            return
+                        }
                 val host = hostLocator.host
                 if (host != null) {
                     show(host, next)
