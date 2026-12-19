@@ -1,5 +1,6 @@
 package io.github.hoerire.free.hook.launch
 
+import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
 import io.github.libxposed.api.XposedInterface
@@ -13,6 +14,7 @@ import io.github.hoerire.free.logic.ZoomLaunchInjectPolicy
 import io.github.hoerire.free.logic.ZoomLaunchLog
 import io.github.hoerire.free.logic.ZoomLaunchPreemptPolicy
 import io.github.hoerire.free.logic.ZoomLaunchReason
+import io.github.hoerire.free.logic.ZoomLaunchRequest
 import io.github.hoerire.free.logic.ZoomLaunchRules
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.platform.coloros.OplusZoomWindow
@@ -27,6 +29,8 @@ import io.github.hoerire.free.platform.coloros.OplusZoomWindow
  * 与 [ZoomLaunchInjectPolicy]。同一次启动先后经过两条路径：
  * - 抢占：改走系统 zoom 入口代发，命中后原启动不再执行；
  * - 补参数：抢占未命中时，在原启动的 ActivityOptions 中补入小窗参数。
+ * 补参数只对主用户成立：分身/跨用户启动即使进入补参数判定，也改走系统 zoom 入口并按目标用户
+ * 解析显式组件后代入，不能落回主用户。
  */
 internal class ActivityStarterZoomInjector(
     private val module: XposedModule,
@@ -83,9 +87,11 @@ internal class ActivityStarterZoomInjector(
                     if (preempted) {
                         0
                     } else {
-                        runCatching { inject(hookCall.thisObject) }
-                            .onFailure { ModuleLog.warn("ZOOM_INJECT_FAILED", it) }
-                        hookCall.proceed()
+                        val intercepted =
+                            runCatching { inject(hookCall.thisObject) }
+                                .onFailure { ModuleLog.warn("ZOOM_INJECT_FAILED", it) }
+                                .getOrDefault(false)
+                        if (intercepted) 0 else hookCall.proceed()
                     }
                 }
             installedHooks++
@@ -118,11 +124,19 @@ internal class ActivityStarterZoomInjector(
         if (intent == null || target == null) return false
         preempting.set(true)
         return try {
-            val started = startZoomWindow(intent, target, launch.facts.launchUser)
+            val started = startZoomWindow(intent, target, launch.facts, launch.starterRequest, stage)
             if (started) {
                 // 仅在代发成功后收起：失败时原启动照常执行，面板保持原样。
                 shadeCollapse.collapseImmediately()
                 ModuleLog.debug(TAG) { "ZOOM_PREEMPTED_" + target }
+            } else {
+                val currentUserId = ZoomLaunchStarterAccess.currentUserId()
+                val targetUser = ZoomLaunchRules.zoomLaunchUser(launch.facts, currentUserId)
+                if (targetUser != currentUserId) {
+                    ModuleLog.debug(TAG) {
+                        "ZOOM_CLONE_PREEMPT_FAILED_" + stage + "_u" + targetUser + "_tg" + target
+                    }
+                }
             }
             started
         } finally {
@@ -131,24 +145,49 @@ internal class ActivityStarterZoomInjector(
     }
 
     /**
-     * 改走系统 zoom 入口代发；[launchUser] 为启动请求里的目标用户。
-     * 代发用的用户见 [ZoomLaunchRules.zoomLaunchUser]：分身应用的通知按分身用户代发，其余取当前用户。
+     * 改走系统 zoom 入口代发。
+     *
+     * 目标用户由 [ZoomLaunchRules.zoomLaunchUser] 按分身实例标记与请求用户决定；
+     * 目标不是当前用户且 Intent 没有显式组件时，先按目标用户解析出显式组件再代发，
+     * 避免 ColorOS 多应用服务把隐式启动改写回主用户。
      */
     private fun startZoomWindow(
-        intent: android.content.Intent,
+        intent: Intent,
         targetPackage: String,
-        launchUser: Int,
-    ): Boolean =
-        runCatching {
+        facts: ZoomLaunchRequest,
+        request: Any?,
+        stage: String,
+    ): Boolean {
+        val currentUserId = ZoomLaunchStarterAccess.currentUserId()
+        val targetUser = ZoomLaunchRules.zoomLaunchUser(facts, currentUserId)
+        val launchIntent =
+            if (ZoomLaunchRules.needsExplicitComponent(intent.component == null, targetUser, currentUserId)) {
+                val component =
+                    ZoomLaunchStarterAccess.resolveLaunchComponent(intent, targetPackage, targetUser, request)
+                if (component == null) {
+                    ModuleLog.debug(TAG) {
+                        "ZOOM_CLONE_COMPONENT_MISS_" + stage + "_u" + targetUser + "_tg" + targetPackage
+                    }
+                    return false
+                }
+                ModuleLog.debug(TAG) {
+                    "ZOOM_CLONE_COMPONENT_" + stage + "_u" + targetUser + "_" +
+                        component.flattenToShortString()
+                }
+                Intent(intent).apply { this.component = component }
+            } else {
+                intent
+            }
+        return runCatching {
             // 必须在调用 startZoomWindow 之前记录时刻：复用已有任务时，系统在
             // startZoomWindow 内部同步执行 layoutLaunchBounds / setLaunchBounds，
             // 调用返回后再记录就错过布局阶段（日志显示该情形下的点击未被识别为新开窗口）。
             ZoomLaunchMoment.note()
             val started =
                 OplusZoomWindow.start(
-                    intent,
+                    launchIntent,
                     zoomBundle(),
-                    ZoomLaunchRules.zoomLaunchUser(launchUser, ZoomLaunchStarterAccess.currentUserId()),
+                    targetUser,
                     targetPackage,
                 )
             if (!started) ZoomLaunchMoment.clear()
@@ -158,6 +197,7 @@ internal class ActivityStarterZoomInjector(
             ZoomLaunchMoment.clear()
             false
         }
+    }
 
     private fun zoomBundle(): Bundle =
         ZoomLaunchSpec.bundle(null).apply {
@@ -177,21 +217,71 @@ internal class ActivityStarterZoomInjector(
             }
         }
 
-    /** 补参数路径：判定命中场景后，在原启动的 ActivityOptions 中写入小窗参数。 */
-    private fun inject(starter: Any?) {
-        if (starter == null) return
+    /**
+     * 补参数路径：判定命中场景后，在原启动的 ActivityOptions 中写入小窗参数。
+     *
+     * 分身/跨用户启动改走系统 zoom 入口代发并返回 true（原启动不再继续）；
+     * 主用户写入补参数或未命中时返回 false（调用方继续原启动）。
+     */
+    private fun inject(starter: Any?): Boolean {
+        if (starter == null) return false
+        if (preempting.get() == true) {
+            ModuleLog.debug(TAG) { "ZOOM_SKIP_INJECT_REENTRANT" }
+            return false
+        }
         val launch = hostQueries.forLaunch(starter)
         val reason =
             ZoomLaunchInjectPolicy.reason(request = { launch.facts }, host = launch, log = ::emit)
-                ?: return
+                ?: return false
         val facts = launch.facts
-        val intent = launch.intent ?: return
+        val intent = launch.intent ?: return false
+        val currentUserId = ZoomLaunchStarterAccess.currentUserId()
+        val targetUser = ZoomLaunchRules.zoomLaunchUser(facts, currentUserId)
+        if (targetUser != currentUserId) {
+            // 补参数的小窗启动参数只对主用户成立；分身启动改走系统 zoom 入口按目标用户代发，
+            // 并先按目标用户解析显式组件，避免 MultiApp 把隐式启动改写回主用户。
+            val original = launch.launchOptions()
+            if (ZoomLaunchSpec.alreadyZoom(original)) {
+                ModuleLog.debug(TAG) { "ZOOM_NATIVE_CHANNEL_" + reason.id }
+                return false
+            }
+            val target =
+                ZoomLaunchRules.launchTarget(facts) { launch.resolveImplicitTarget(targetUser) }
+            if (target == null) {
+                ModuleLog.debug(TAG) { "ZOOM_CLONE_TARGET_MISS_" + reason.id + "_u" + targetUser }
+                return false
+            }
+            preempting.set(true)
+            val started =
+                try {
+                    startZoomWindow(intent, target, facts, launch.starterRequest, "inject")
+                } finally {
+                    preempting.set(false)
+                }
+            if (!started) {
+                ModuleLog.debug(TAG) { "ZOOM_CLONE_PREEMPT_FAILED_" + reason.id + "_u" + targetUser }
+                return false
+            }
+            ModuleLog.debug(TAG) {
+                "ZOOM_CLONE_PREEMPTED_" + reason.id + "_u" + targetUser + "_tg" + target
+            }
+            if (reason == ZoomLaunchReason.Notification) shadeCollapse.collapseImmediately()
+            memory.record(
+                target = intent.component?.packageName ?: intent.getPackage() ?: target,
+                trampoline = intent.component?.className?.contains("Trampoline", ignoreCase = true) == true,
+            )
+            val callingPackage = facts.callingPackage
+            if (reason == ZoomLaunchReason.InterApp && callingPackage != null) {
+                interAppTracker?.record(callingPackage, target)
+            }
+            return true
+        }
         intent.putExtra(ZoomLaunchSpec.EXTRA_APPLIED, 1)
 
         val original = launch.launchOptions()
         if (ZoomLaunchSpec.alreadyZoom(original)) {
             ModuleLog.debug(TAG) { "ZOOM_NATIVE_CHANNEL_" + reason.id }
-            return
+            return false
         }
         val bundle = ZoomLaunchSpec.bundle(original)
         val callingPid = ZoomLaunchStarterAccess.callingPid(launch.starterRequest)
@@ -217,6 +307,7 @@ internal class ActivityStarterZoomInjector(
             val destination = intent.component?.packageName ?: intent.getPackage()
             if (destination != null) interAppTracker?.record(callingPackage, destination)
         }
+        return false
     }
 
     /** 按判定给出的级别输出日志：状态日志经 info（同一日志码只输出一次），其余为诊断日志。 */

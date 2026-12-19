@@ -1,11 +1,16 @@
 package io.github.hoerire.free.hook.launch
 
+import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.LauncherApps
+import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.os.Bundle
+import android.os.UserHandle
 import io.github.hoerire.free.config.CallNotificationGuard
 import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.runtime.OemReflection
+import io.github.hoerire.free.logic.SidebarToolUserIds
 import io.github.hoerire.free.logic.ZoomLaunchRequest
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.log.VerboseLog
@@ -67,6 +72,8 @@ internal object ZoomLaunchStarterAccess {
             realCallingUid = intField(starter, "mRealCallingUid"),
             requestRealUid = request?.let { intField(it, "realCallingUid") } ?: -1,
             launchUser = request?.let { OemReflection.readField(it, "userId") as? Int } ?: 0,
+            cachedUserId =
+                runCatching { intent.getIntExtra(MULTI_APP_CACHED_USER_ID_EXTRA, 0) }.getOrDefault(0),
             hasPendingIntent =
                 request?.let { OemReflection.readField(it, "originatingPendingIntent") } != null,
             hasResultTo = request?.let { OemReflection.readField(it, "resultTo") } != null,
@@ -127,6 +134,76 @@ internal object ZoomLaunchStarterAccess {
         runCatching {
             Class.forName("android.os.UserHandle").getMethod("myUserId").invoke(null) as? Int ?: 0
         }.getOrDefault(0)
+
+    /**
+     * 为跨用户（分身）的系统 zoom 代发解析显式组件。
+     *
+     * ColorOS 多应用服务会把不带显式组件的隐式启动改写回主用户，因此代发前必须按目标用户
+     * 解析出组件。顺序：目标用户上下文里的 PackageManager（原始意图与限定目标包各查一次）→
+     * ActivityStarter 已解析的 ResolveInfo → LauncherApps 的启动入口 → getLaunchIntentForPackage。
+     * Intent 已有显式组件时原样返回；解析失败返回 null，由调用方放弃改走系统入口。
+     */
+    fun resolveLaunchComponent(
+        intent: Intent,
+        targetPackage: String?,
+        userId: Int,
+        request: Any?,
+    ): ComponentName? {
+        intent.component?.let { return it }
+        val base = OemReflection.systemContext() ?: return null
+        val user = UserHandle.getUserHandleForUid(SidebarToolUserIds.uidOfUserId(userId))
+        val context =
+            if (userId == 0) {
+                base
+            } else {
+                OemReflection.contextAsUser(base, user)
+            }
+        if (context != null) {
+            val packageManager = context.packageManager
+            val probes = mutableListOf(Intent(intent))
+            if (targetPackage != null && intent.getPackage() == null) {
+                probes += Intent(intent).setPackage(targetPackage)
+            }
+            for (probe in probes) {
+                val resolved =
+                    runCatching {
+                        packageManager.resolveActivity(probe, PackageManager.MATCH_DEFAULT_ONLY)
+                    }.getOrNull()
+                        ?: runCatching { packageManager.resolveActivity(probe, 0) }.getOrNull()
+                val activity = resolved?.activityInfo
+                if (activity != null && (targetPackage == null || activity.packageName == targetPackage)) {
+                    return ComponentName(activity.packageName, activity.name)
+                }
+                val matches =
+                    runCatching { packageManager.queryIntentActivities(probe, 0) }.getOrNull()
+                val hit =
+                    matches?.firstOrNull { candidate ->
+                        val info = candidate.activityInfo
+                        info != null && (targetPackage == null || info.packageName == targetPackage)
+                    }
+                val matched = hit?.activityInfo
+                if (matched != null) return ComponentName(matched.packageName, matched.name)
+            }
+        }
+        val resolvedInfo = request?.let { OemReflection.readField(it, "resolveInfo") } as? ResolveInfo
+        resolvedInfo?.activityInfo?.let { activity ->
+            if (targetPackage == null || activity.packageName == targetPackage) {
+                return ComponentName(activity.packageName, activity.name)
+            }
+        }
+        if (targetPackage != null) {
+            val launcherApps = base.getSystemService(LauncherApps::class.java)
+            runCatching {
+                launcherApps?.getActivityList(targetPackage, user)?.firstOrNull()?.componentName
+            }.getOrNull()?.let { return it }
+            context?.let { userContext ->
+                runCatching {
+                    userContext.packageManager.getLaunchIntentForPackage(targetPackage)?.component
+                }.getOrNull()?.let { return it }
+            }
+        }
+        return null
+    }
 
     /**
      * 气泡通知这次点开的目标「实例」：包名 + 用户。

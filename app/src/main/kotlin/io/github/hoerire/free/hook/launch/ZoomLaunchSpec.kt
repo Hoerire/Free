@@ -153,7 +153,11 @@ internal object ZoomLaunchSpec {
     fun alreadyZoom(original: Bundle?): Boolean =
         original != null && original.getInt(KEY_WINDOW_MODE, 0) == WINDOW_MODE_ZOOM
 
-    /** 在原始 options 之上写入小窗参数，其余键保持原值。 */
+    /**
+     * 在原始 options 之上写入小窗参数，其余键保持原值。
+     *
+     * 这套补参数只对主用户成立；分身/跨用户启动由执行层按目标用户改走系统 zoom 入口代发。
+     */
     fun bundle(original: Bundle?): Bundle {
         val result = Bundle()
         if (original != null) result.putAll(original)

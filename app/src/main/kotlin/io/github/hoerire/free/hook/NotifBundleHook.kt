@@ -29,7 +29,7 @@ import io.github.hoerire.free.runtime.ProcessConfiguration
  *
  * 主应用与分身应用的通知走同一段处理（移除通知横幅、剥离转场、收起通知中心、场景判定），
  * 只有写入小窗启动参数按通知所属用户区分：这些参数只对主用户成立，分身应用的灵动小窗由
- * system_server 侧的抢占路径按分身用户经系统小窗入口代发。各步骤的取值见 [ZoomLaunchRules.noticeSteps]。
+ * system_server 侧的判定按分身用户改走系统小窗入口代发。各步骤的取值见 [ZoomLaunchRules.noticeSteps]。
  */
 internal class NotifBundleHook(
     private val module: XposedModule,
@@ -135,9 +135,8 @@ internal class NotifBundleHook(
         // 此处一律剥离，改由模块侧自行收起通知中心，使窗口直接以最终尺寸出现。
         val dropped = dropRemoteTransition(bundle)
 
-        // 小窗启动参数只对主用户成立，写进分身启动会让窗口建不出来（system_server 侧的补参数路径
-        // 同样不改写分身启动）；分身应用的灵动小窗由 system_server 侧的抢占路径按分身用户经系统小窗入口代发，
-        // 不依赖这里的参数。
+        // 小窗启动参数只对主用户成立，写进分身启动会让窗口建不出来；分身应用即使进入
+        // system_server 侧的判定，也会改走系统小窗入口按分身用户代发，不依赖这里的参数。
         if (steps.writeZoomParams) {
             bundle.putInt(KEY_EXTRA_WINDOW_MODE, VALUE_FREEFORM)
             bundle.putInt(KEY_ZOOM_LAUNCH_FLAGS, VALUE_ZOOM_LAUNCH_FLAGS)

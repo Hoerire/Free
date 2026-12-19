@@ -3,12 +3,15 @@ package io.github.hoerire.free.hook.launch
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.pm.ResolveInfo
 import android.os.Bundle
+import android.os.UserHandle
 import io.github.hoerire.free.config.KnownPackages
 import io.github.hoerire.free.config.ModuleSettingsSnapshot
 import io.github.hoerire.free.runtime.ModuleEnvironmentState
 import io.github.hoerire.free.runtime.OemReflection
 import io.github.hoerire.free.runtime.ProcessConfiguration
+import io.github.hoerire.free.logic.SidebarToolUserIds
 import io.github.hoerire.free.logic.ZoomLaunchHost
 import io.github.hoerire.free.logic.ZoomLaunchNoticeScene
 import io.github.hoerire.free.logic.ZoomLaunchRequest
@@ -132,10 +135,23 @@ internal class ZoomLaunchHostQueries(
         override fun isThirdPartyApplication(packageName: String): Boolean =
             this@ZoomLaunchHostQueries.isThirdPartyApplication(packageName)
 
-        override fun resolveImplicitTarget(): String? =
+        override fun resolveImplicitTarget(userId: Int): String? =
             runCatching {
                 val launchIntent = intent ?: return@runCatching null
-                systemContext()?.packageManager?.resolveActivity(launchIntent, 0)?.activityInfo?.packageName
+                // 系统已解析过时直接沿用（对应目标用户）：executeRequest 阶段可省一次解析，
+                // 分身用户上下文不可用时也能拿到系统按该用户解析出的目标。
+                val resolved =
+                    starterRequest?.let { OemReflection.readField(it, "resolveInfo") } as? ResolveInfo
+                resolved?.activityInfo?.packageName?.let { return@runCatching it }
+                val base = systemContext() ?: return@runCatching null
+                val context =
+                    if (userId == 0) {
+                        base
+                    } else {
+                        val user = UserHandle.getUserHandleForUid(SidebarToolUserIds.uidOfUserId(userId))
+                        OemReflection.contextAsUser(base, user) ?: return@runCatching null
+                    }
+                context.packageManager.resolveActivity(launchIntent, 0)?.activityInfo?.packageName
             }.getOrNull()
 
         override fun launcherUids(): Set<Int> = this@ZoomLaunchHostQueries.launcherUids
