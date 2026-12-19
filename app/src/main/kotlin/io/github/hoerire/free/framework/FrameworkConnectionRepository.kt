@@ -10,9 +10,7 @@ import io.github.hoerire.free.config.PinnedTarget
 import io.github.hoerire.free.config.PredictiveBackMode
 import io.github.hoerire.free.config.RadialGroup
 import io.github.hoerire.free.config.RadialGroupSide
-import io.github.hoerire.free.config.RadialShimmer
 import io.github.hoerire.free.config.StatusTickerIconMode
-import io.github.hoerire.free.config.ZoomScenario
 import io.github.hoerire.free.log.LogPolicy
 import io.github.hoerire.free.log.ModuleLogStore
 import io.github.hoerire.free.log.VerboseLog
@@ -144,11 +142,6 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
     fun setHideKeyguardStatusBar(enabled: Boolean) =
         revise { copy(hideKeyguardStatusBar = enabled) }
 
-    /** 隐藏图标：状态栏收起时隐藏这些图标，面板展开后恢复显示。 */
-    fun setHiddenStatusIcons(keys: List<String>) = revise {
-        FrameworkConnectionSettingsMerge.hiddenStatusIcons(this, keys)
-    }
-
     fun setPauseInLandscape(enabled: Boolean) = revise { copy(pauseInLandscape = enabled) }
 
     fun setPauseInGameMode(enabled: Boolean) = revise { copy(pauseInGameMode = enabled) }
@@ -169,11 +162,6 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
     /** 左右拖动：把小窗的左右边向外拉时变全屏。 */
     fun setEdgeDragFullScreen(enabled: Boolean) = revise { copy(edgeDragFullScreen = enabled) }
 
-    /** 内容拖拽：给这些应用补通用拖拽白名单（空名单即关闭）。 */
-    fun setDragUnlockPackages(packages: List<String>) = revise {
-        copy(dragUnlockPackages = FrameworkConnectionSettingsMerge.decodePackageList(packages))
-    }
-
     /** 灵动小窗总开关：关闭后整组小窗改写退出，把这条链路让给系统或其它模块。 */
     fun setZoomInteractionEnabled(enabled: Boolean) =
         revise { copy(zoomInteractionEnabled = enabled) }
@@ -182,17 +170,9 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
     fun setRadialShimmerEnabled(enabled: Boolean) =
         revise { copy(radialShimmerEnabled = enabled) }
 
-    /** 选中流光的参数集合。 */
-    fun setRadialShimmer(value: RadialShimmer) = revise { copy(radialShimmer = value) }
-
     /** 菜单半径百分比：左右两侧同步缩放。 */
     fun setRadialRadiusPercent(value: Int) = revise {
         copy(radialRadiusPercent = ModulePreferences.coerceRadialRadiusPercent(value))
-    }
-
-    /** 面板过滤：不出现在「更多」面板列表里。 */
-    fun setPanelHiddenPackages(packages: List<String>) = revise {
-        copy(panelHiddenPackages = FrameworkConnectionSettingsMerge.decodePackageList(packages))
     }
 
     /** 「更多」面板的数据来源：系统原生 / 模块数据（默认模块数据）。 */
@@ -208,11 +188,6 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
     /** 横屏时小窗固定落在哪一侧。 */
     fun setZoomLandscapeSide(side: LandscapeZoomSide) = revise { copy(zoomLandscapeSide = side) }
 
-    /** 自动贴边：这些应用回到桌面时自动收成贴边浮标（空名单即关闭）。 */
-    fun setAutoDockPackages(packages: List<String>) = revise {
-        copy(autoDockPackages = FrameworkConnectionSettingsMerge.decodePackageList(packages))
-    }
-
     /** 滚动通知：最新通知在状态栏时钟位置滚动显示，与气泡总闸互不依赖。 */
     fun setStatusScrollEnabled(enabled: Boolean) =
         revise { copy(statusScrollEnabled = enabled) }
@@ -223,11 +198,6 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
 
     fun setStatusScrollSpeed(speed: Int) = revise {
         copy(statusScrollSpeed = ModulePreferences.coerceStatusScrollSpeed(speed))
-    }
-
-    /** 滚动通知的过滤列表：表内应用的通知不进滚动通知（键含分身的 `包名#userId`）。 */
-    fun setStatusScrollExcluded(keys: List<String>) = revise {
-        copy(statusScrollExcluded = FrameworkConnectionSettingsMerge.statusScrollExcluded(keys))
     }
 
     /**
@@ -303,20 +273,6 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
             floatHandleWhiteBarAlpha =
                 ModulePreferences.coerceFloatHandleWhiteBarAlpha(transparency),
         )
-    }
-
-    fun setBlacklistPackages(packages: List<String>) = revise {
-        copy(blacklistPackages = FrameworkConnectionSettingsMerge.decodePackageList(packages))
-    }
-
-    /** 按场景排除：该场景下这些应用保持系统原有的启动方式。 */
-    fun setZoomSceneExcluded(scenario: ZoomScenario, packages: List<String>) = revise {
-        FrameworkConnectionSettingsMerge.zoomSceneExcluded(this, scenario, packages)
-    }
-
-    /** 「禁用浮窗」列表；与排除列表各存各的键，互不影响。 */
-    fun setZoomExcludedPackages(packages: List<String>) = revise {
-        copy(zoomExcludedPackages = FrameworkConnectionSettingsMerge.decodePackageList(packages))
     }
 
     /**
