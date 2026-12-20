@@ -1,3 +1,8 @@
+import org.gradle.api.GradleException
+import org.w3c.dom.Element
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -112,4 +117,67 @@ dependencies {
     implementation(libs.dexkit)
     implementation(libs.libxposed.service)
     testImplementation(libs.junit)
+}
+
+// 清单里的相对类名（.MainActivity、.ui.navigation.SettingsTileService 等）不会被
+// 编译器检查；包迁移后遗漏同步时，Release 构建仍会成功，但对应组件运行时会找不到类。
+// 在 preBuild 前核对应用自有组件都能在主源码中找到同包声明。
+val verifyManifestComponents = tasks.register("verifyManifestComponents") {
+    group = "verification"
+    description = "Verifies that app-owned AndroidManifest components resolve to main sources."
+    val manifestFile = layout.projectDirectory.file("src/main/AndroidManifest.xml").asFile
+    val mainKotlinRoot = layout.projectDirectory.dir("src/main/kotlin").asFile
+    inputs.file(manifestFile)
+    inputs.dir(mainKotlinRoot)
+
+    doLast {
+        val document =
+            DocumentBuilderFactory.newInstance()
+                .apply { isNamespaceAware = true }
+                .newDocumentBuilder()
+                .parse(manifestFile)
+        val androidNamespace = "http://schemas.android.com/apk/res/android"
+        val application = document.getElementsByTagName("application").item(0) as? Element
+            ?: throw GradleException("AndroidManifest.xml 缺少 <application>")
+        val failures = mutableListOf<String>()
+
+        fun verifyComponent(fqcn: String) {
+            val expectedPackage = fqcn.substringBeforeLast('.')
+            val simpleName = fqcn.substringAfterLast('.')
+            val packageDir = File(mainKotlinRoot, expectedPackage.replace('.', '/'))
+            val declaration =
+                Regex("""(?m)^\s*(?:@?\w+\s+)*(?:class|object|interface)\s+${Regex.escape(simpleName)}\b""")
+            val valid =
+                packageDir.listFiles()?.any { file ->
+                    file.isFile &&
+                        file.extension in setOf("kt", "java") &&
+                        file.readLines().any { it.trim() == "package $expectedPackage" } &&
+                        declaration.containsMatchIn(file.readText())
+                } == true
+            if (!valid) failures += fqcn
+        }
+
+        val applicationName = application.getAttributeNS(androidNamespace, "name")
+        if (applicationName.startsWith(".")) {
+            verifyComponent("io.github.hoerire.free$applicationName")
+        }
+        val children = application.childNodes
+        for (index in 0 until children.length) {
+            val element = children.item(index) as? Element ?: continue
+            if (element.tagName !in setOf("activity", "service", "receiver", "provider")) continue
+            val name = element.getAttributeNS(androidNamespace, "name")
+            if (name.startsWith(".")) verifyComponent("io.github.hoerire.free$name")
+        }
+        if (failures.isNotEmpty()) {
+            throw GradleException(
+                "AndroidManifest.xml 中以下组件在主源码里找不到同包声明：" +
+                    failures.joinToString("、") +
+                    "（请同步包名，或检查组件类名）",
+            )
+        }
+    }
+}
+
+tasks.matching { it.name == "preBuild" }.configureEach {
+    dependsOn(verifyManifestComponents)
 }

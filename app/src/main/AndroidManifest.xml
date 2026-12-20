@@ -52,7 +52,7 @@
             隐藏 LauncherAlias 不影响 MainActivity 的 MODULE_SETTINGS 入口。
         -->
         <service
-            android:name=".ui.SettingsTileService"
+            android:name=".ui.navigation.SettingsTileService"
             android:exported="true"
             android:icon="@drawable/ic_settings_tile"
             android:label="@string/settings_tile_label"
