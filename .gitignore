@@ -98,5 +98,15 @@ Thumbs.db
 /docs/REFACTOR-2026-12.md
 /.github/workflows/selftest.yml
 
-# 公开仓库只保留 app/src/main 源码、介绍页与许可声明；测试代码只进私有仓库
+# 公开仓库只保留 app/src/main 源码、介绍页与许可声明；测试、构建脚本、CI 配置与编译桩只进私有仓库
 /app/src/test/
+/.github/
+/build.gradle.kts
+/settings.gradle.kts
+/gradle.properties
+/gradlew
+/gradlew.bat
+/gradle/
+/app/build.gradle.kts
+/app/.gitignore
+/hidden-stubs/
