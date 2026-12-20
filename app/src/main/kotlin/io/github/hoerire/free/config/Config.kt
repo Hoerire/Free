@@ -855,7 +855,7 @@ internal data class ModuleSettingsSnapshot(
     val autoDockActive: Boolean get() = enabled && autoDockPackages.isNotEmpty()
     val zoomLandscapeSideActive: Boolean
         get() = zoomInteractionActive && zoomLandscapeSide != LandscapeZoomSide.FollowSystem
-    /** 长按迷你窗跟灵动小窗总闸走（属于「手势交互」页）。 */
+    /** 长按迷你窗跟灵动小窗总闸走（属于「小窗交互」页）。 */
     val longPressMuteEffective: Boolean get() = zoomInteractionActive && longPressMuteEnabled
     /** 返回手势链路是否生效：模块总开关成立且模式不是「跟随系统」。 */
     val predictiveBackSwipeActive: Boolean

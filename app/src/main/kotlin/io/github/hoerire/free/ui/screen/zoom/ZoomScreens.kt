@@ -277,7 +277,7 @@ internal fun ZoomOptionsScreen(
                     description = stringResource(R.string.zoom_landscape_side_summary),
                 )
 
-                // 手势交互收为一行入口，具体开关在二级页；summary 只列条目名。
+                // 小窗交互收为一行入口，具体开关在二级页；summary 只列条目名。
                 ArrowPreference(
                     title = stringResource(R.string.zoom_group_gesture_title),
                     summary = stringResource(R.string.zoom_gesture_entry_summary),

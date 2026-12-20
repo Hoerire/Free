@@ -200,7 +200,7 @@
     <string name="zoom_launch_entry_on">已开启 %1$d 项场景</string>
     <string name="zoom_launch_entry_off">已关闭</string>
     <string name="zoom_group_window_title">窗口行为</string>
-    <string name="zoom_group_gesture_title">手势交互</string>
+    <string name="zoom_group_gesture_title">小窗交互</string>
     <string name="zoom_gesture_entry_summary">快速上滑 · 长按静音 · 关闭方式</string>
     <string name="zoom_max_windows_title">小窗数量</string>
     <string name="zoom_max_windows_summary">同时存在的自由浮窗个数，最多 12 个</string>
