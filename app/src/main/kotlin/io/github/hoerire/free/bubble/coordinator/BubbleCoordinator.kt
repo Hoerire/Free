@@ -362,6 +362,7 @@ internal class BubbleCoordinator(
             timeoutSeconds = settings.timeoutSeconds,
             dimOnTimeout = settings.dimOnTimeout,
             dismissOnTimeout = settings.dismissOnTimeout,
+            isSuggestion = item?.suggestionId != null,
         )
 
     /**

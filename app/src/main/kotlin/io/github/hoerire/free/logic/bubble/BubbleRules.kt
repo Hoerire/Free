@@ -424,6 +424,7 @@ internal object BubbleTimeoutRules {
      * - 锁屏或息屏时不计时：气泡留在原位，屏幕点亮后重新按设置计时。
      * - 「只通知」下即使「到点自动收起」关闭也照常计时并到点消失：该气泡既不接收触摸也无法拖动，
      *   没有到点处理将永久残留。
+     * - 即时建议不贴边：到点直接收起。开启「变暗留置」时也不原地变暗，否则气泡会在原位一直残留。
      * - 其余情况按「气泡停留」的设置计时，到点后贴边收起或变暗留置。
      *
      * @param deviceLocked 设备是否锁屏；来电与常驻建议提前返回，轮到锁屏判定时才读取。
@@ -438,6 +439,7 @@ internal object BubbleTimeoutRules {
         timeoutSeconds: Int,
         dimOnTimeout: Boolean,
         dismissOnTimeout: Boolean,
+        isSuggestion: Boolean = false,
     ): BubbleTimeoutPlan {
         if (isCall) return BubbleTimeoutPlan(NO_TIMEOUT_SECONDS, false)
         if (keepsUntilDismissed) return BubbleTimeoutPlan(NO_TIMEOUT_SECONDS, false)
@@ -445,10 +447,11 @@ internal object BubbleTimeoutRules {
             return BubbleTimeoutPlan(NO_TIMEOUT_SECONDS, false, notice = noticeOnly)
         }
         if (!autoDismiss && !noticeOnly) return BubbleTimeoutPlan(NO_TIMEOUT_SECONDS, false)
+        // 即时建议不贴边，变暗留置对它没有可停留的位置：到点直接收起，避免原地变暗后一直残留。
         return BubbleTimeoutPlan(
             timeoutSeconds,
-            dimOnTimeout && !noticeOnly,
-            dismissOnTimeout || noticeOnly,
+            dimOnTimeout && !noticeOnly && !isSuggestion,
+            dismissOnTimeout || noticeOnly || isSuggestion,
             noticeOnly,
         )
     }
