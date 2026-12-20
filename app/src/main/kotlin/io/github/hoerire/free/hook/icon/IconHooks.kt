@@ -69,7 +69,7 @@ import io.github.hoerire.free.logic.icon.NetSpeedRules
 import java.lang.reflect.Field
 
 /**
- * 通知图标（「系统相关 → 状态图标 → 通知图标」）在 SystemUI 侧的安装入口。
+ * 通知图标（「系统相关 → 通知图标 → 图标样式」）在 SystemUI 侧的安装入口。
  *
  * 把应用自带的彩色通知小图标压成系统当前的通知图标颜色。本类只负责安装顺序与对外入口，
  * 具体职责由协作类承担：
@@ -89,7 +89,7 @@ import java.lang.reflect.Field
  * 3. 已登记包名适配的包（手绘字形表、内置 logo 等）各走自己的链路。
  *
  * 滚动通知（状态栏文字滚动）在同一个 SystemUI 进程里经 [NotificationIconMonoBridge] 复用
- * [renderMonoIcon]，但不依赖「通知图标」的开关：只共享取图实现，不共享开关。
+ * [renderMonoIcon]，但不依赖「图标样式」的开关：只共享取图实现，不共享开关。
  */
 internal class NotificationIconMonoHook(
     module: XposedModule,
@@ -158,7 +158,7 @@ internal class NotificationIconMonoHook(
 
     /**
      * 单色图标的唯一渲染入口，参数与委托说明见 [NotificationIconMonoRenderer.renderMonoIcon]。
-     * 滚动通知经 [NotificationIconMonoBridge] 调用它，与「通知图标」的开关无关。
+     * 滚动通知经 [NotificationIconMonoBridge] 调用它，与「图标样式」的开关无关。
      */
     override fun renderMonoIcon(
         context: android.content.Context,
@@ -447,7 +447,7 @@ internal class NotificationIconMonoState {
         var keyguard: Boolean,
     )
 
-    /** 状态栏「通知图标」开关的当前取值。 */
+    /** 状态栏「图标样式」开关的当前取值。 */
     @Volatile
     var enabled: Boolean = false
         internal set

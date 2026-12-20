@@ -3368,7 +3368,7 @@ internal data class BubbleSettings(
     /** 滚动通知的过滤列表：键与气泡白名单同一套（主应用 `包名`、分身 `包名#userId`）。 */
     val statusScrollExcluded: Set<String> = emptySet(),
     /**
-     * 滚动通知左侧图标：直接跟随「系统相关 → 状态图标 → 通知图标」。
+     * 滚动通知左侧图标：直接跟随「系统相关 → 通知图标 → 图标样式」。
      *
      * 滚动通知没有独立的图标样式开关。
      */

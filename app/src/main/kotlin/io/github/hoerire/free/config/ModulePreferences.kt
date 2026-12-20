@@ -121,7 +121,7 @@ internal object ModulePreferences {
      * 通知图标单色：把应用自带的彩色小图标压成系统当前的通知图标颜色。
      *
      * 不自己判壁纸：颜色直接用系统已经为通知图标算好的 tint（亮页黑 / 暗页亮），
-     * 系统变化时重新上色。默认关闭，用户可在「系统相关 → 状态图标」打开。
+     * 系统变化时重新上色。默认关闭，用户可在「系统相关 → 通知图标」打开。
      */
     /** 旧版布尔开关，仅用于迁移到 [KEY_NOTIFICATION_ICON_STYLE]。 */
     const val KEY_MONO_NOTIFICATION_ICONS = "mono_notification_icons_v1"

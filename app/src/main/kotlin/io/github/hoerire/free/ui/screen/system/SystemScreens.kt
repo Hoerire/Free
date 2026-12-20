@@ -143,7 +143,7 @@ import io.github.hoerire.free.agreement.AgreementText
  * 系统相关。
  *
  * 总览页**只有一张卡片**：一功能一行，参数一律进二级页，否则页面长度会超出可浏览范围。
- * 状态图标二级页 `SystemEnhancePage.StatusIcons`：网速刷新位于该二级页，总览只留一行入口。
+ * 通知图标二级页 `SystemEnhancePage.StatusIcons`：网速刷新位于该二级页，总览只留一行入口。
  * 贴边浮标那一组（不在「灵动小窗」页）同样收为一个入口，入口指向二级页
  * `SystemEnhancePage.FloatHandle`，**行序固定**：自动贴边 → 贴边挂机 →
  * 贴边白条 → 透明程度 → 贴边数量（自动贴边在最上面）。
@@ -532,7 +532,7 @@ internal fun SystemEnhanceGates.SystemEnhanceOverviewPage(
                     enabled = enabled,
                     startAction = { PreferenceIcon(FreeIcons.LockOpen, enabled) },
                 )
-                // 网速刷新的开关在「状态图标」二级页，总览只保留该二级页的入口。
+                // 网速刷新的开关在「通知图标」二级页，总览只保留该二级页的入口。
                 ArrowPreference(
                     title = stringResource(R.string.status_icons_title),
                     summary = stringResource(R.string.status_icons_entry_summary),
@@ -1191,7 +1191,7 @@ internal fun SystemEnhanceGates.SystemEnhancePredictiveBackPage(
 }
 
 /**
- * 状态图标二级页：网速刷新、通知图标、隐藏图标入口同处一张卡片。
+ * 通知图标二级页：网速刷新、图标样式、隐藏图标入口同处一张卡片。
  *
  * 隐藏图标的名单在其二级页维护，本页只保留入口；可用性门禁取自扩展接收者 [SystemEnhanceGates]。
  */
@@ -1227,7 +1227,7 @@ internal fun SystemEnhanceGates.SystemEnhanceStatusIconsPage(
                         PreferenceIcon(FreeIcons.Speed, netSpeedRefreshEnabled)
                     },
                 )
-                // 通知图标：颜色直接复用系统当前通知图标的 tint，不自行判定壁纸。
+                // 图标样式：颜色直接复用系统当前通知图标的 tint，不自行判定壁纸。
                 // 可选值为跟随系统 / 单色图标。
                 // 与滚动通知的通知图标共用同一组取值，但设置相互独立
                 // （各自保存到不同的偏好键）。

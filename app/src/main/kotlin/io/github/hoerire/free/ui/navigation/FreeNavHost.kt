@@ -152,7 +152,7 @@ internal fun FreeNavHost(
     onFloatHandleWhiteBarAlphaChange: (Int) -> Unit,
     onFloatHandleMaxCountChange: (Int) -> Unit,
     onNetSpeedRefreshChange: (Boolean) -> Unit,
-    // 通知图标单色（系统相关 → 状态图标）。
+    // 通知图标单色（系统相关 → 通知图标）。
     onNotificationIconStyleChange: (StatusTickerIconMode) -> Unit,
     // 息屏显示（系统相关 → 息屏锁屏）：AOD 图标行的显示方式。
     onAodIconStyleChange: (StatusTickerIconMode) -> Unit,
@@ -160,7 +160,7 @@ internal fun FreeNavHost(
     onHideLockIconChange: (Boolean) -> Unit,
     // 隐藏状态（系统相关）：锁屏页面下隐藏整条状态栏。
     onHideKeyguardStatusBarChange: (Boolean) -> Unit,
-    // 隐藏图标（系统相关 → 状态图标 → 隐藏图标）。
+    // 隐藏图标（系统相关 → 通知图标 → 隐藏图标）。
     onHiddenStatusIconsChange: (BubbleSettingsTransform) -> Unit,
     onLongPressMuteChange: (Boolean) -> Unit,
     onPredictiveBackModeChange: (PredictiveBackMode) -> Unit,
@@ -881,7 +881,7 @@ internal sealed interface AppRoute {
     /** 「小窗交互」二级页：快速上滑 / 长按静音 / 关闭方式。 */
     object ZoomGesture : AppRoute { override val key = "zoom_gesture" }
 
-    /** 「系统相关」标签根页：横条沉浸 / 手势相关 / 内容拖拽 / 状态图标 / 息屏锁屏 / 贴边浮标 / 更多面板 / 滚动通知 / 气泡通知。 */
+    /** 「系统相关」标签根页：横条沉浸 / 手势相关 / 内容拖拽 / 通知图标 / 息屏锁屏 / 贴边浮标 / 更多面板 / 滚动通知 / 气泡通知。 */
     object SystemEnhance : AppRoute { override val key = "system_enhance" }
 
     /** 「滚动通知」二级页：开关、停留时长、速度与过滤名单入口。 */

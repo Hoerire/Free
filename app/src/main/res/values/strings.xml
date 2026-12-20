@@ -268,7 +268,7 @@
     <string name="external_handle_summary">沉浸式隐藏全面屏手势和小窗指示条，触摸恢复显示</string>
     <string name="net_speed_refresh_title">网速刷新</string>
     <string name="net_speed_refresh_summary">按真实速率刷新状态栏网速；需先在系统设置里打开网速显示</string>
-    <string name="mono_notification_icons_title">通知图标</string>
+    <string name="mono_notification_icons_title">图标样式</string>
     <string name="mono_notification_icons_summary">通知小图标的显示方式</string>
     <string name="lock_screen_title">息屏锁屏</string>
     <string name="lock_screen_entry_summary">单色通知、锁定标识、隐藏状态</string>
@@ -280,9 +280,9 @@
     <string name="aod_icon_mono_summary">息屏显示通知图标的显示方式</string>
     <string name="notification_icon_style_system">跟随系统</string>
     <string name="notification_icon_style_mono">单色图标</string>
-    <!-- 系统相关 → 状态图标：网速刷新从总览页搬进来。 -->
-    <string name="status_icons_title">状态图标</string>
-    <string name="status_icons_entry_summary">网速刷新 · 状态栏图标</string>
+    <!-- 系统相关 → 通知图标：网速刷新从总览页搬进来。 -->
+    <string name="status_icons_title">通知图标</string>
+    <string name="status_icons_entry_summary">网速刷新 · 图标样式 · 隐藏图标</string>
     <!-- 隐藏图标：列表与 ColorOS 自带「状态栏图标」页对齐；收起隐藏、下拉恢复。 -->
     <string name="hidden_icons_title">隐藏图标</string>
     <string name="hidden_icons_summary_off">收起状态栏时不隐藏图标</string>
