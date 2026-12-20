@@ -628,7 +628,7 @@ internal data class ModuleSettingsSnapshot(
     val hideKeyguardStatusBar: Boolean = ModulePreferences.DEFAULT_HIDE_KEYGUARD_STATUSBAR,
     val pauseInLandscape: Boolean = ModulePreferences.DEFAULT_PAUSE_IN_LANDSCAPE,
     val pauseInGameMode: Boolean = ModulePreferences.DEFAULT_PAUSE_IN_GAME_MODE,
-    /** 屏蔽键盘：输入法弹出时暂停菜单手势（默认关闭）。 */
+    /** 拉起键盘：输入法弹出时暂停菜单手势（默认关闭）。 */
     val pauseInKeyboard: Boolean = ModulePreferences.DEFAULT_PAUSE_IN_KEYBOARD,
     val verboseLogEnabled: Boolean = ModulePreferences.DEFAULT_VERBOSE_LOG,
     /** 这些应用在前台时不触发菜单。 */

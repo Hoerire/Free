@@ -220,7 +220,7 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
 
     fun setPauseInGameMode(enabled: Boolean) = revise { copy(pauseInGameMode = enabled) }
 
-    /** 屏蔽键盘：输入法弹出时暂停菜单手势。 */
+    /** 拉起键盘：输入法弹出时暂停菜单手势。 */
     fun setPauseInKeyboard(enabled: Boolean) = revise { copy(pauseInKeyboard = enabled) }
 
     fun setVerboseLogEnabled(enabled: Boolean) = revise { copy(verboseLogEnabled = enabled) }

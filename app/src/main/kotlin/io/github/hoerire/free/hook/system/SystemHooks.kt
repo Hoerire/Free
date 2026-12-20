@@ -2054,7 +2054,7 @@ internal class CornerGestureGate(
  *
  * 走系统隐藏接口 InputMethodManager#getInputMethodWindowVisibleHeight()：
  * system_server 与 SystemUI 都能取到 WMS 侧的真实输入法窗口高度，口径与协调器的
- * 「屏蔽键盘」一致；取不到时按不可见处理，不抛异常到输入热路径。
+ * 「拉起键盘」一致；取不到时按不可见处理，不抛异常到输入热路径。
  */
 internal object ImeWindowVisibility {
     @Volatile private var cachedHost: Context? = null

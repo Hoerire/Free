@@ -161,7 +161,7 @@ internal object ModulePreferences {
     const val KEY_PAUSE_IN_LANDSCAPE = "pause_in_landscape"
     const val KEY_PAUSE_IN_GAME_MODE = "pause_in_game_mode"
 
-    /** 屏蔽键盘：输入法弹出时暂停菜单手势（默认关闭）。 */
+    /** 拉起键盘：输入法弹出时暂停菜单手势（默认关闭）。 */
     const val KEY_PAUSE_IN_KEYBOARD = "pause_in_keyboard_v1"
     const val KEY_VERBOSE_LOG = "verbose_log_enabled"
     const val KEY_BLACKLIST_PACKAGES = "foreground_blacklist_v1"

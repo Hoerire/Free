@@ -869,7 +869,7 @@ internal sealed interface AppRoute {
     /** 「识别范围」页：触发范围 / 命中范围。 */
     object RadialRange : AppRoute { override val key = "radial_range" }
 
-    /** 「场景屏蔽」页：横屏模式 / 游戏模式 / 屏蔽键盘。 */
+    /** 「场景屏蔽」页：横屏模式 / 游戏模式 / 拉起键盘。 */
     object RadialSceneBlock : AppRoute { override val key = "radial_scene_block" }
 
     /** 「外观细节」页：图标大小 / 菜单大小 / 背景遮罩 / 时长 / 选中特效。 */

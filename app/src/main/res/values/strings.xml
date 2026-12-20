@@ -45,7 +45,7 @@
     <string name="radial_range_title">识别范围</string>
     <string name="radial_range_entry_summary">触发范围 · 命中范围</string>
     <string name="radial_scene_block_title">场景屏蔽</string>
-    <string name="radial_scene_block_entry_summary">横屏模式 · 游戏模式 · 屏蔽键盘</string>
+    <string name="radial_scene_block_entry_summary">横屏模式 · 游戏模式 · 拉起键盘</string>
     <string name="corner_trigger_range_title">触发范围</string>
     <string name="corner_trigger_range_summary">调整底部两角的手势识别区域大小</string>
     <string name="radial_expand_duration_title">展开时长</string>
@@ -356,7 +356,7 @@
     <string name="pause_in_landscape_summary">横屏时暂停呼出，竖屏自动恢复</string>
     <string name="pause_in_game_mode_title">游戏模式</string>
     <string name="pause_in_game_mode_summary">游戏模式下暂停呼出，退出后恢复</string>
-    <string name="pause_in_keyboard_title">屏蔽键盘</string>
+    <string name="pause_in_keyboard_title">拉起键盘</string>
     <string name="pause_in_keyboard_summary">键盘弹出时暂停呼出菜单，收起后自动恢复</string>
     <string name="entry_group_tools">工具</string>
     <string name="entry_group_shortcuts">快捷入口</string>

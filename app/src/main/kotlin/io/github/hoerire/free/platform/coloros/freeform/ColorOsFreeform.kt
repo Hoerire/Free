@@ -228,7 +228,7 @@ internal class ColorOsFreeformEnvironmentGate(
     private val lastSettings: ModuleSettingsSnapshot get() = currentSettings()
     /** 环境拒绝原因的对外入口；诊断日志直接使用同一份判定。 */
     internal fun blockReason(): String? = gestureEnvironmentBlockReason()
-    /** 输入法服务实例与解析状态：「屏蔽键盘」判定要用它的窗口可见标志。 */
+    /** 输入法服务实例与解析状态：「拉起键盘」判定要用它的窗口可见标志。 */
     internal var inputMethodServiceCache: Any? = null
 
     internal var imeAccessCache: ColorOsDisplayContentImeAccess? = null
@@ -245,7 +245,7 @@ internal class ColorOsFreeformEnvironmentGate(
         // 与 ModuleEnvironmentState.isGestureAllowed 一致：系统面板（最近任务/负一屏）优先拦截。
         if (environment.isSystemPanelForeground()) return "SYSTEM_PANEL_FOREGROUND"
         if (isCriticalSystemUiForeground()) return "CRITICAL_FOREGROUND"
-        // 屏蔽键盘：输入法弹出时暂停菜单，否则打字时从底角起手会误触。
+        // 拉起键盘：输入法弹出时暂停菜单，否则打字时从底角起手会误触。
         if (lastSettings.pauseInKeyboard && isInputMethodVisible()) return "KEYBOARD_SHOWN"
         // 排除列表命中时不接管手势：不是「呼出后再关闭」，而是保持系统原样。
         val foreground = focusedWindowPackage()
@@ -264,7 +264,7 @@ internal class ColorOsFreeformEnvironmentGate(
 
     internal fun isInputMethodVisible(): Boolean {
         // 主判据：WMS 里那个 IME 窗口。窗外关闭（OutsideTapClose）用的就是这条链路。
-        // 只读 IMMS 的 mImeWindowVis 不够：取到 0 会当作没弹键盘，结果「屏蔽键盘」永远不生效。
+        // 只读 IMMS 的 mImeWindowVis 不够：取到 0 会当作没弹键盘，结果「拉起键盘」永远不生效。
         inputMethodWindowState()?.let { window ->
             (OemReflection.callNoArg(window, "isVisible") as? Boolean)?.let { return it }
         }
@@ -728,7 +728,7 @@ internal class ColorOsFreeformCoordinator(
         // 「更多」面板冷启动要 2.2–2.4s：模块开着就用一条常驻绑定把侧边栏 :ui 进程按住，
         // 让每次打开都走热进程（约 0.85s）。
         sidebar.syncKeepAlive(settings.enabled)
-        // 「屏蔽键盘」是否真的到了本进程：设置推送/落地的诊断（诊断模式）。
+        // 「拉起键盘」是否真的到了本进程：设置推送/落地的诊断（诊断模式）。
         trace("SYSTEM_SETTINGS_APPLIED_pkb" + settings.pauseInKeyboard)
         // 长按静音被关掉（或模块整体停用）时把还静着的应用恢复回去，否则会永久没声音。
         if (!settings.longPressMuteEffective) windowGestures.releaseAll()
@@ -2941,7 +2941,7 @@ internal class ColorOsFreeformReceivers(
                 // 载荷里带的就是整份设置快照：直接用它覆盖内存快照，改动即时生效。
                 // 只 forceReload 远程偏好不够——那是模块应用刚写进去的值，system_server 的
                 // SharedPreferences 句柄 reload() 未必看得到，表现就是「设置改了要重启才生效」
-                // （「屏蔽键盘」这类新开关在重启前完全不生效就是这个原因）。
+                // （「拉起键盘」这类新开关在重启前完全不生效就是这个原因）。
                 val pushed =
                     runCatching { SettingsBridge.readMap(intent.extras) }.getOrNull()
                         ?.let { map -> runCatching { SettingsBridge.decode(map) }.getOrNull() }
@@ -3719,7 +3719,7 @@ internal class ColorOsFreeformGestureSession(
             // 每次按下重置抢流诊断标记：本条手势的抢流诊断只输出第一次。
             pilferLoggedThisGesture = false
             // 按下这一行在诊断模式下无条件记录，每根手指只有一行，热路径负担可以忽略。
-            // 把「屏蔽键盘」的两个输入一并输出：设置值与当前输入法可见性，
+            // 把「拉起键盘」的两个输入一并输出：设置值与当前输入法可见性，
             // 用来定位「开关已打开但菜单仍呼出」时是哪一环没有生效。
             // 输入法可见性要走 WMS 反射链，先确认诊断模式开启再求值，
             // 否则每次按下都要为一条不会输出的日志执行整条反射。
