@@ -264,6 +264,10 @@ internal object MonoIconLogic {
     fun extractStencilMask(pixels: IntArray, width: Int, height: Int): IntArray? =
         MonoIconInkExtraction.extractStencilMask(pixels, width, height)
 
+    /** 实现见 [MonoIconInkExtraction.extractLightInkOnPlateMask]；入口的签名保持不变。 */
+    fun extractLightInkOnPlateMask(pixels: IntArray, width: Int, height: Int): IntArray? =
+        MonoIconInkExtraction.extractLightInkOnPlateMask(pixels, width, height)
+
     /**
      * 单个表面的图标渲染几何（纯逻辑，供状态栏 / 滚动通知 / AOD 共用同一套流程）。
      *
@@ -1673,6 +1677,141 @@ internal object MonoIconInkExtraction {
         }
         if (ink * 1000L / total < PLATE_MIN_INK_PERMILLE) return null
         if (ink * 100L / total > PLATE_MAX_INK_PERCENT) return null
+        return mask
+    }
+
+    /** 彩色底板 + 浅色图案（[extractLightInkOnPlateMask]）的阈值。 */
+    private const val LIGHT_PLATE_MIN_COVERAGE_PERCENT = 70
+    private const val LIGHT_INK_MIN_CHANNEL = 200
+    private const val LIGHT_PLATE_MAX_CHANNEL = 120
+    private const val LIGHT_INK_MIN_PERMILLE = 40
+    private const val LIGHT_INK_MAX_PERCENT = 50
+    private const val LIGHT_PLATE_MIN_PERCENT = 40
+    private const val LIGHT_INK_AMBIGUOUS_MAX_PERCENT = 25
+    private const val LIGHT_INK_ALPHA_FLOOR = 150
+    private const val LIGHT_PLATE_MIN_CHROMA = 40
+    private const val LIGHT_PLATE_DARK_MAX_CHANNEL = 120
+    private const val LIGHT_PLATE_MIN_COHERENT_PERCENT = 45
+    private const val LIGHT_PLATE_MIN_HUE_PERCENT = 80
+    private const val HUE_BUCKET_COUNT = 24
+    private const val HUE_WINDOW_BUCKETS = 3
+
+    /** 色相所在区间（0..23，每格 15°）；调用方保证 [chroma] 大于 0。 */
+    private fun hueBucket(
+        red: Int,
+        green: Int,
+        blue: Int,
+        maxChannel: Int,
+        chroma: Int,
+    ): Int {
+        val hue =
+            when (maxChannel) {
+                red -> ((green - blue) * 60 / chroma).mod(360)
+                green -> (blue - red) * 60 / chroma + 120
+                else -> (red - green) * 60 / chroma + 240
+            }.mod(360)
+        return hue / (360 / HUE_BUCKET_COUNT)
+    }
+
+    /**
+     * 从「不透明彩色底板（纯色或渐变）+ 浅色图案」里提取浅色图案的 alpha。
+     *
+     * 系统通知的徽标式小图标（如 ColorOS 电池应用「后台耗电」通知的绿色渐变圆角方块 + 白色电池）
+     * 和「白色标志 + 彩色渐变底」的应用图标都是这种图。[extractPlateInkMask] 只认「亮底 + 深色线稿」，
+     * [extractFlatBackgroundMask] 要求四角底色一致，渐变底两者都不命中。
+     *
+     * 这里不取底色，改看每个像素三通道里的最小值：白色图案的最小通道接近 255，彩色或深色
+     * 底板的最小通道明显偏低，底板是什么颜色、是否渐变都不影响。
+     *
+     * 触发条件（不满足返回 null，调用方保留原图标或继续后续候选）：
+     * - 不透明覆盖率 ≥ 70%（整块底板的图标）；
+     * - 浅色像素（最小通道 ≥ 200）占不透明像素的 4%–50%；
+     * - 底板像素（最小通道 ≤ 120）占不透明像素的 40% 以上；
+     * - 介于两者之间的像素不超过 25%。底板偏浅或图案不是接近纯白时不做，
+     *   避免把浅色底板画成半透明方块。
+     * - 底板是单色系：彩色像素的色相集中在 45° 以内（渐变只改明暗），或以深色中性色为主；
+     *   照片式图标的高光不算图案。
+     *
+     * 输出掩码：浅色图案按最小通道从 150 线性给出 alpha（乘以原 alpha），底板透明；
+     * 拉满 255 的基准取浅色像素最小通道的中位数，纯白图案即 255。
+     */
+    fun extractLightInkOnPlateMask(pixels: IntArray, width: Int, height: Int): IntArray? {
+        if (width <= 0 || height <= 0) return null
+        val total = width * height
+        if (pixels.size < total || total == 0) return null
+        var opaque = 0L
+        var ink = 0L
+        var plate = 0L
+        var colored = 0L
+        var darkNeutral = 0L
+        val inkHistogram = IntArray(256)
+        val hueBuckets = IntArray(HUE_BUCKET_COUNT)
+        for (index in 0 until total) {
+            val pixel = pixels[index]
+            if ((pixel ushr 24) < PLATE_OPAQUE_ALPHA) continue
+            opaque++
+            val red = (pixel shr 16) and 0xFF
+            val green = (pixel shr 8) and 0xFF
+            val blue = pixel and 0xFF
+            val minChannel = minOf(red, green, blue)
+            val maxChannel = maxOf(red, green, blue)
+            if (minChannel >= LIGHT_INK_MIN_CHANNEL) {
+                ink++
+                inkHistogram[minChannel]++
+            } else if (minChannel <= LIGHT_PLATE_MAX_CHANNEL) {
+                plate++
+            }
+            val chroma = maxChannel - minChannel
+            if (chroma >= LIGHT_PLATE_MIN_CHROMA) {
+                colored++
+                hueBuckets[hueBucket(red, green, blue, maxChannel, chroma)]++
+            } else if (maxChannel <= LIGHT_PLATE_DARK_MAX_CHANNEL) {
+                darkNeutral++
+            }
+        }
+        if (opaque == 0L) return null
+        if (opaque * 100 / total < LIGHT_PLATE_MIN_COVERAGE_PERCENT) return null
+        if (ink * 1000 / opaque < LIGHT_INK_MIN_PERMILLE) return null
+        if (ink * 100 / opaque > LIGHT_INK_MAX_PERCENT) return null
+        if (plate * 100 / opaque < LIGHT_PLATE_MIN_PERCENT) return null
+        if ((opaque - ink - plate) * 100 / opaque > LIGHT_INK_AMBIGUOUS_MAX_PERCENT) return null
+        // 底板必须是单色系：彩色像素的色相集中（渐变只改变明暗，不改变色相），或以深色中性色为主。
+        // 照片式图标的底色杂乱，这里的浅色像素只是高光和反光，不能当图案。
+        if ((colored + darkNeutral) * 100 / opaque < LIGHT_PLATE_MIN_COHERENT_PERCENT) return null
+        if (colored >= darkNeutral) {
+            var bestWindow = 0L
+            for (start in 0 until HUE_BUCKET_COUNT) {
+                var window = 0L
+                for (offset in 0 until HUE_WINDOW_BUCKETS) window += hueBuckets[(start + offset) % HUE_BUCKET_COUNT]
+                if (window > bestWindow) bestWindow = window
+            }
+            if (bestWindow * 100 < colored * LIGHT_PLATE_MIN_HUE_PERCENT) return null
+        }
+
+        // 归一化基准取浅色像素最小通道的中位数：纯白图案是 255；略带底色的浅色图案（如 #E8F8E8）
+        // 按它拉满，图案内部不会因为原图的明暗渐变而变成半透明。
+        var accumulated = 0L
+        var inkReference = LIGHT_INK_MIN_CHANNEL
+        for (channel in LIGHT_INK_MIN_CHANNEL..255) {
+            accumulated += inkHistogram[channel]
+            if (accumulated * 2 >= ink) {
+                inkReference = channel
+                break
+            }
+        }
+        val mask = IntArray(total)
+        val span = maxOf(1, inkReference - LIGHT_INK_ALPHA_FLOOR)
+        for (index in 0 until total) {
+            val pixel = pixels[index]
+            val alpha = pixel ushr 24
+            if (alpha <= TRANSPARENT_ALPHA) continue
+            val minChannel = minOf((pixel shr 16) and 0xFF, (pixel shr 8) and 0xFF, pixel and 0xFF)
+            val strength = ((minChannel - LIGHT_INK_ALPHA_FLOOR) * 255 / span).coerceIn(0, 255)
+            if (strength <= TRANSPARENT_ALPHA) continue
+            val outAlpha = strength * alpha / 255
+            if (outAlpha <= TRANSPARENT_ALPHA) continue
+            mask[index] = outAlpha
+        }
         return mask
     }
 

@@ -559,25 +559,22 @@ internal fun Method.invokeOutsideTap(receiver: Any?, vararg arguments: Any?): An
  *
  * 输入法弹出、收起、切换或高度变化时，输入法窗口的可见性、触摸区与小窗避让边界并不同步更新，
  * 只看某一帧的输入法窗口会把键盘上的点按误判成窗外点击。因此每次读取都先汇总全部可用信号
- * 喂给闸门，再由闸门决定落点是否放行、哪些区域要从窗外区域里挖掉。
+ * 喂给闸门，再由闸门决定落点是否放行。触摸区不挖掉输入法区域：输入法窗口的层级高于标题层，
+ * 键盘上的点按会先送到键盘，动画期间的落点也由闸门保守拦截。
  */
 internal class OutsideTapCloseImeGuard(private val members: OutsideTapCloseMembers) {
 
     /** 每个显示内容的输入法过渡闸门：记住最近的输入法区域并熬过切换动画。 */
     private val guards = WeakHashMap<Any, ImeTransitionGuard>()
 
-    /** 从「窗外区域」里挖掉输入法区域：当前区域与闸门记住的最近区域取并集。 */
-    fun subtractFrom(region: Region, displayContent: Any, task: Any) {
+    /**
+     * 汇总一次输入法状态并喂给闸门；触摸区不从这里挖掉输入法区域。
+     * 输入法窗口层级高于标题层，键盘区域内点按会先送到键盘；动画期间闸门仍保守拦截窗外点击。
+     */
+    fun observeIme(displayContent: Any, task: Any?) {
         val now = SystemClock.uptimeMillis()
         val reading = read(displayContent, task)
-        val guard = guardFor(displayContent)
-        guard.observe(now, reading.visible, reading.region?.toScreenRect(), reading.taskImeActive)
-        val exclusion =
-            OutsideTapCloseRegionPolicy.imeExclusion(
-                reading.region?.toScreenRect(),
-                guard.rememberedRegion(now),
-            )
-        if (exclusion != null) region.op(exclusion.toRect(), Region.Op.DIFFERENCE)
+        guardFor(displayContent).observe(now, reading.visible, reading.region?.toScreenRect(), reading.taskImeActive)
     }
 
     /** 落点是否被输入法覆盖，或正处于输入法过渡/窗口信息缺失的保守窗口内。 */
@@ -992,8 +989,9 @@ internal class OutsideTapCloseRegionPlanner(
     /**
      * 拼出窗外区域并换算回 caption 坐标系。
      *
-     * 状态栏、宿主排除区、输入法区域与其它小窗要从窗外区域里挖掉：
-     * 这些区域仍须走宿主原有的输入通道，不能并入标题输入层。
+     * 状态栏、宿主排除区与其它小窗要从窗外区域里挖掉：这些区域仍须走宿主原有的输入通道，
+     * 不能并入标题输入层。输入法区域不挖：输入法窗口层级高于标题层，键盘上的点按先送到键盘；
+     * 动画期间的保守拦截与落点放行由 [OutsideTapCloseImeGuard] 负责。
      */
     private fun compose(
         caption: Any,
@@ -1010,7 +1008,7 @@ internal class OutsideTapCloseRegionPlanner(
         val context = host.contextOf(window.controller) ?: return abandon(caption)
         excludeStatusBar(outside, display, context)
         excludeTapExcludedRegion(outside, window.controller, window.displayContent)
-        ime.subtractFrom(outside, window.displayContent, window.task)
+        ime.observeIme(window.displayContent, window.task)
         if (outside.isEmpty) return abandon(caption, OutsideTapCloseRegionPolicy.Reason.OUTSIDE_EMPTY)
 
         val local = toCaptionSpace(outside, visible, window.scaleX, window.scaleY)

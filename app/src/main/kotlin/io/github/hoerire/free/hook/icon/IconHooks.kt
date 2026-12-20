@@ -965,6 +965,9 @@ internal class NotificationIconMonoRenderer(
         val extracted =
             extractor.extractDefaultMono(pixels, canvas, color, fillHoles, plateInkAllowed, targetHeight)
         if (extracted != null && bitmaps.hasVisiblePixels(extracted)) return extracted
+        // 彩色底板 + 浅色图案的徽标式小图标（例如电池应用「后台耗电」通知的绿色渐变底白色电池）：
+        // 底色是渐变时上面的纯色底板规则都不命中，这里按三通道最小值单独取出浅色图案。
+        extractor.extractLightInkMono(pixels, canvas, color, targetHeight)?.let { return it }
         // 通知 smallIcon 按 Android 约定本就是单色掩码（透明底 + alpha 图案）：
         // 上面链路没命中时保留原始 alpha 上色；整块底板（实心方块 / 圆形底板）拒绝，
         // 避免把一个彩色方形通知图标画成实心方块。
@@ -1180,7 +1183,7 @@ internal class NotificationIconMonoAppIconRenderer(
      * 通用形状提取，只来自同一份应用图标。
      *
      * 候选顺序：应用图标的 monochrome 层 → 完整图标（默认候选顺序）→ 自适应图标的
-     * monochrome / foreground 层 → 原图标黑白灰 → 统一气泡。所有分支的形状提取都与目标色
+     * monochrome / foreground 层 → 彩色底板上的浅色标志 → 原图标黑白灰 → 统一气泡。所有分支的形状提取都与目标色
      * 无关，亮 / 暗只换上色 tint。
      */
     private fun extractAppIconShape(
@@ -1243,6 +1246,11 @@ internal class NotificationIconMonoAppIconRenderer(
                     break
                 }
             }
+        }
+        if (bitmap == null) {
+            // 彩色渐变底 + 白色标志的应用图标：完整图标与图案层都提取不到，按三通道最小值把
+            // 浅色标志单独取出来，排在黑白灰兜底之前。手绘 / 描摹字形在此之前已经返回，不受影响。
+            bitmap = extractor.extractLightInkMono(pixels, canvas, color, targetHeight)
         }
         if (bitmap == null || !bitmaps.hasVisiblePixels(bitmap)) {
             // 抠不出主体：用应用图标本身做黑白灰（仍只来自应用图标），不退回通知图标。
@@ -1502,6 +1510,32 @@ internal class NotificationIconMonoExtractor(
         return null
     }
 
+    /**
+     * 彩色底板 + 浅色图案的兜底：系统通知的徽标式小图标与应用图标共用，在 [extractDefaultMono]
+     * 的候选都不命中之后调用。
+     *
+     * 按「三通道最小值」把浅色图案从彩色底板（纯色或渐变）里取出来，规则见
+     * [MonoIconLogic.extractLightInkOnPlateMask]；取出来的仍是整块底板或没有墨迹时返回 null，
+     * 调用方继续原有的兜底。
+     */
+    fun extractLightInkMono(
+        pixels: IntArray,
+        canvas: Int,
+        color: Int,
+        targetHeight: Int,
+    ): Bitmap? {
+        if (canvas <= 0) return null
+        val mask =
+            runCatching { MonoIconLogic.extractLightInkOnPlateMask(pixels, canvas, canvas) }
+                .getOrNull()
+                ?: return null
+        if (MonoIconLogic.isBackdropPlateMask(mask, canvas, canvas)) return null
+        return runCatching {
+                bitmaps.paint(mask, canvas, canvas, color, canvas, targetHeight)
+            }
+            .getOrNull()
+            ?.takeIf { bitmaps.hasVisiblePixels(it) }
+    }
     /** 渲染单个候选；该候选不命中（不是这类图标、整块底板或没有可见墨迹）时返回 null。 */
     private fun render(
         candidate: MonoIconCandidate,

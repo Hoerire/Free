@@ -1501,20 +1501,6 @@ internal object OutsideTapCloseRegionPolicy {
         }
 
     /**
-     * 输入法排除区：当前输入法区域与过渡闸门记住的最近区域取并集，两者都没有时返回 null。
-     * 输入法短暂不可见时触摸区可能为空或仍是旧尺寸，只减当前区域会把键盘位置留给窗外点击。
-     */
-    fun imeExclusion(current: ScreenRect?, remembered: ScreenRect?): ScreenRect? {
-        val merged =
-            when {
-                remembered == null -> current
-                current == null -> remembered
-                else -> current.union(remembered)
-            }
-        return merged?.takeUnless { it.isEmpty }
-    }
-
-    /**
      * 把屏幕坐标下的一个矩形单元映射回 caption 坐标系。
      *
      * 左上角向下取整、右下角向上取整：宁可多覆盖一点也不能漏掉像素。
