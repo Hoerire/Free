@@ -1,5 +1,6 @@
 package io.github.hoerire.free.ui.screen.radial
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -97,6 +98,7 @@ internal fun RadialEffectScreen(
     onRadialShimmerChange: (BubbleSettingsTransform) -> Unit,
     onNavigateToRadialShimmer: () -> Unit,
 ) {
+    BackHandler(onBack = onBack)
     val enabled = state.settingsEditable && state.settings.enabled
     SettingsPage(
         title = stringResource(R.string.radial_effect_group_title),
@@ -325,6 +327,7 @@ internal fun RadialRangeScreen(
     DisposableEffect(previewBroadcaster) {
         onDispose { previewBroadcaster.end() }
     }
+    BackHandler(onBack = onBack)
     val left = state.settings.leftCornerEnabled
     val right = state.settings.rightCornerEnabled
 
@@ -402,6 +405,7 @@ internal fun RadialSceneBlockScreen(
     onPauseInKeyboardChange: (Boolean) -> Unit,
 ) {
     val enabled = state.settingsEditable && state.settings.enabled
+    BackHandler(onBack = onBack)
 
     SettingsPage(
         title = stringResource(R.string.radial_scene_block_title),
@@ -501,6 +505,7 @@ internal fun RadialShimmerScreen(
     onRadialShimmerEnabledChange: (Boolean) -> Unit,
     onRadialShimmerChange: (BubbleSettingsTransform) -> Unit,
 ) {
+    BackHandler(onBack = onBack)
     val enabled = state.settingsEditable && state.settings.enabled
     val shimmerEnabled = state.settings.radialShimmerEnabled
     val paramsEnabled = enabled && shimmerEnabled
@@ -654,6 +659,7 @@ internal fun RadialSizeScreen(
     onRadialRetractDurationChange: (Int) -> Unit,
     onNavigateToRadialEffect: () -> Unit,
 ) {
+    BackHandler(onBack = onBack)
     val enabled = state.settingsEditable && state.settings.enabled
 
     SettingsPage(
@@ -1220,6 +1226,7 @@ internal fun PinnedAppsScreen(
     onPinnedTargetsChange: (RadialGroup, List<PinnedTarget>) -> Unit,
     onSecondaryGroupSideChange: (RadialGroupSide) -> Unit,
 ) {
+    BackHandler(onBack = onBack)
     val refreshCatalog by rememberUpdatedState(onRefreshCatalog)
     val refreshClones by rememberUpdatedState(onRefreshClones)
     val cancelCatalog by rememberUpdatedState(onCancelCatalog)
