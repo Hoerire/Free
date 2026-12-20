@@ -2192,7 +2192,20 @@ internal object NotificationIconOverrideGlyphData {
                     "18.91,2.26 19.79,3.02 20.34,3.66 20.71,4.21 21.12,5.05 21.30,5.56 21.55,6.81 21.55,7.95 21.43,8.64 " +
                     "21.18,9.44 20.83,10.22 20.49,10.77 20.00,11.39 19.38,11.97 18.76,12.44 17.86,12.92 17.55,12.94 " +
                     "17.52,13.18 17.56,13.25 18.52,13.74 19.07,14.17 19.77,14.93 20.32,15.84 20.71,16.92 22.14,21.94 " +
-                    "22.21,22.24 22.18,22.87 "
+                    "22.21,22.24 22.18,22.87 ",
+            // 高德地图：只取应用图标里的纸飞机（APK 内 v3_icon.png，192px），不含底色块。
+            // 取法：蓝色主体（b 明显高于 g）的剪影是凹六边形：机尖 (164,24)、左翼尖 (20,100)、
+            // 左翼后角 (62,127)、尾鳍尖 (73,160)、尾鳍右角 (84,142)、机身下尖 (134,168)；
+            // 深蓝折缝（#0050F0）是从机尖向下展宽的楔形，左缘斜率约 -1.03 px/行、右缘约 -0.79 px/行，
+            // 下端接尾鳍。按包围盒 144.8×144 px 换算到 24 网格（bbox 1.00..23.00 × 1.08..22.95，宽高比 1.01）。
+            // 单色下折缝画成透明缝隙：左片 = 左翼 + 尾鳍（6 点），右片 = 机身（3 点），共 2 环、9 点。
+            // 缝隙沿折缝中线从机尖向下展宽（中段约 1 格宽），在尾鳍右角收口：它是夹在两片之间的闭合镂空，
+            // 靠 EVEN_ODD 挖空；描摹字形不走填孔（填孔只对 QQ 生效），亮色与暗色页面都保留这道缝。
+            // 缝隙不照搬折缝的整段宽度：那样左翼只剩细条，52px 下发虚、显得暗淡。
+            // 透明底、随 tint 上色。
+            NotificationIconPackages.AMAP_PACKAGE to
+                "23,1.08 8.98,16.8 10.8,19.08 9.05,21.74 7.46,16.8 1,12.7" +
+                    "|23,1.08 18.4,22.95 9.69,17.71"
         )
 
     /**
@@ -2604,7 +2617,7 @@ internal object NotificationIconPackages {
             "com.oplus.cota",
         )
 
-    /** 描摹字形：京东 / 美团外卖 / 支付宝 / FinShell 钱包 / 中国电信 / 拼多多 / 闲鱼 / Nano。 */
+    /** 描摹字形：京东 / 美团外卖 / 支付宝 / FinShell 钱包 / 中国电信 / 拼多多 / 闲鱼 / Nano / 高德地图。 */
     const val JD_PACKAGE = "com.jingdong.app.mall"
     const val MEITUAN_TAKEOUT_PACKAGE = "com.sankuai.meituan.takeoutnew"
     const val ALIPAY_PACKAGE = "com.eg.android.AlipayGphone"
@@ -2638,6 +2651,15 @@ internal object NotificationIconPackages {
      */
     const val NANO_PACKAGE = "com.nanocloud"
 
+    /**
+     * 高德地图：用应用图标里的纸飞机当单色通知图标。
+     *
+     * 用户要求「手绘图标，就用原图里面的小飞机」，原因是状态栏里自动链路生成的高德图标太暗淡。
+     * 现在按包名固定为描摹好的纸飞机（见 NotificationIconOverrideGlyphData 的 TRACED_GLYPHS），
+     * 实心、随 tint 上色，与高德怎么更新、通知自带的图标怎么变化无关。
+     */
+    const val AMAP_PACKAGE = "com.autonavi.minimap"
+
     val TRACED_PACKAGES: Set<String> =
         setOf(
             JD_PACKAGE,
@@ -2648,6 +2670,7 @@ internal object NotificationIconPackages {
             PINDUODUO_PACKAGE,
             IDLEFISH_PACKAGE,
             NANO_PACKAGE,
+            AMAP_PACKAGE,
         )
 
     /** 所有登记了手绘 / 描摹 / 软件更新字形 override 的包名。 */
