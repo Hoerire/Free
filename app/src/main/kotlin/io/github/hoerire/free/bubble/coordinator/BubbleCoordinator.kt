@@ -2612,8 +2612,8 @@ internal class BubbleWindowHost(private val logger: (code: String, throwable: Th
  *（不要弹「选择打开的应用」）。只调 `LauncherApps.startMainActivity` 会正常打开，
  * 但系统仍会先弹出分身选择器——用户点击气泡时出现三个微信即由此产生。
  *
- * 顺序：先在该用户的上下文里显式 startActivity（带标记，保留通知深链），
- * 失败才退回 LauncherApps，最后才用 contentIntent 兜底。
+ * 顺序：先走通知自己的深链；取不到时依次退回厂商小窗入口、目标用户的 PendingIntent、
+ * LauncherApps，最后才用 contentIntent 兜底。
  */
 internal class BubbleLauncher(
     private val context: Context,
@@ -2631,11 +2631,12 @@ internal class BubbleLauncher(
             // Settings.Global（[CloneDeepLinkStore]），这里取回后在分身用户上下文里重建并发送，
             // 于是点气泡与在通知中心点同一条通知落到同一个聊天页。
             if (openCloneDeepLink(item)) return true
-            // 退路：把启动请求包成「目标用户 = 分身」的 PendingIntent，并带上
+            // 深链取不到时先走厂商小窗入口：目标用户直接交给宿主，分身气泡以小窗打开。
+            if (startZoomWindow(identity)) return true
+            // 小窗入口不可用时的退路：把启动请求包成「目标用户 = 分身」的 PendingIntent，并带上
             // cached_userId / SKIP_CHOOSER / EXTRA_SKIP_ZOOM 三个标记。这样 ActivityStarter
             // 直接落在分身上，也不会被模块侧的 ActivityStarterZoomInjector 改写成主用户小窗。
             if (startAsUserViaPendingIntent(identity)) return true
-            if (startZoomWindow(identity)) return true
             if (openInUserContext(identity)) return true
             if (startMainActivity(identity)) return true
             // 分身通知的 contentIntent 由主用户实例签发，发送后会落回主应用，因此排最后。
