@@ -203,6 +203,17 @@ Free 是一个 LSPosed 模块：不修改系统分区，窗口、动画与模糊
 3. 重启上述进程或设备，打开 **Free** 确认框架已连接
 4. 排查问题时可在「关于」里开启**诊断模式**，复现问题后点「分享日志」，通过系统分享发送日志文件，反馈时附上更容易定位
 
+## 开发与测试
+
+需要 JDK 21 与 Android SDK Platform 37。在仓库根目录运行：
+
+```sh
+./gradlew :app:testDebugUnitTest   # 全量 JVM 单元测试
+./gradlew :app:assembleRelease     # Release 构建（未签名）
+```
+
+修改 Hook 或界面后，还需在 ColorOS 真机验证对应入口。
+
 ## 兼容性
 
 | 项 | 要求 |
