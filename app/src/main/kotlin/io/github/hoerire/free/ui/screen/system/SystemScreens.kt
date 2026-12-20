@@ -94,11 +94,8 @@ import io.github.hoerire.free.config.PinnedTarget
 import io.github.hoerire.free.ui.component.AppEntryRemoveButton
 import io.github.hoerire.free.ui.component.AppEntryRow
 import io.github.hoerire.free.ui.component.FreeTextField
-import io.github.hoerire.free.theme.FreeIcon
 import io.github.hoerire.free.config.OutsideTapCloseMode
 import android.net.Uri
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.vectorResource
 import androidx.core.content.FileProvider
 import io.github.hoerire.free.log.ModuleLogStore
 import io.github.hoerire.free.logic.icon.LauncherIcon
@@ -148,7 +145,7 @@ import io.github.hoerire.free.agreement.AgreementText
  * 总览页**只有一张卡片**：一功能一行，参数一律进二级页，否则页面长度会超出可浏览范围。
  * 状态图标二级页 `SystemEnhancePage.StatusIcons`：网速刷新位于该二级页，总览只留一行入口。
  * 贴边浮标那一组（不在「灵动小窗」页）同样收为一个入口，入口指向二级页
- * `SystemEnhancePage.FloatHandle`，**行序是用户定稿的**：自动贴边 → 贴边挂机 →
+ * `SystemEnhancePage.FloatHandle`，**行序固定**：自动贴边 → 贴边挂机 →
  * 贴边白条 → 透明程度 → 贴边数量（自动贴边在最上面）。
  * 这一组**不受小窗「启用交互」总闸管理**（只跟模块总开关走），所以用 `floatEnabled`，
  * 不是「灵动小窗」页那个 `sub = enabled && zoomInteractionEnabled`。
@@ -204,6 +201,9 @@ internal fun SystemEnhanceScreen(
     onHideKeyguardStatusBarChange: (Boolean) -> Unit,
     // 隐藏图标：收起时隐藏选中的状态图标，下拉面板展开后恢复。
     onHiddenStatusIconsChange: (BubbleSettingsTransform) -> Unit,
+    // 滚动通知与气泡通知两个二级页的入口。
+    onNavigateToStatusScrollNotification: () -> Unit,
+    onNavigateToBubbleNotification: () -> Unit,
 ) {
     val pageStack = remember { mutableStateListOf(SystemEnhancePage.Overview) }
     val transition = remember { RouteTransitionState(SystemEnhancePage.Overview) }
@@ -277,6 +277,8 @@ internal fun SystemEnhanceScreen(
             onHideLockIconChange = onHideLockIconChange,
             onHideKeyguardStatusBarChange = onHideKeyguardStatusBarChange,
             onHiddenStatusIconsChange = onHiddenStatusIconsChange,
+            onNavigateToStatusScrollNotification = onNavigateToStatusScrollNotification,
+            onNavigateToBubbleNotification = onNavigateToBubbleNotification,
         )
     }
 }
@@ -416,6 +418,8 @@ private fun SystemEnhanceGates.SystemEnhanceRouteContent(
     onHideLockIconChange: (Boolean) -> Unit,
     onHideKeyguardStatusBarChange: (Boolean) -> Unit,
     onHiddenStatusIconsChange: (BubbleSettingsTransform) -> Unit,
+    onNavigateToStatusScrollNotification: () -> Unit,
+    onNavigateToBubbleNotification: () -> Unit,
 ) {
     when (page) {
         SystemEnhancePage.Overview ->
@@ -425,6 +429,8 @@ private fun SystemEnhanceGates.SystemEnhanceRouteContent(
                 navigateTo = navigateTo,
                 onExternalHandleEnabledChange = onExternalHandleEnabledChange,
                 onNavigateToDragUnlock = onNavigateToDragUnlock,
+                onNavigateToStatusScrollNotification = onNavigateToStatusScrollNotification,
+                onNavigateToBubbleNotification = onNavigateToBubbleNotification,
             )
         SystemEnhancePage.StatusIcons ->
             SystemEnhanceStatusIconsPage(
@@ -491,6 +497,8 @@ internal fun SystemEnhanceGates.SystemEnhanceOverviewPage(
     navigateTo: (SystemEnhancePage) -> Unit,
     onExternalHandleEnabledChange: (Boolean) -> Unit,
     onNavigateToDragUnlock: () -> Unit,
+    onNavigateToStatusScrollNotification: () -> Unit,
+    onNavigateToBubbleNotification: () -> Unit,
 ) {
     SettingsPage(
         title = stringResource(R.string.system_enhance_title),
@@ -567,10 +575,43 @@ internal fun SystemEnhanceGates.SystemEnhanceOverviewPage(
                         PreferenceIcon(FreeIcons.Widgets, enabled)
                     },
                 )
+                // 滚动通知与气泡通知分别作为二级页，入口排在更多面板之后。
+                ArrowPreference(
+                    title = stringResource(R.string.status_scroll_title),
+                    summary = statusScrollEntrySummary(state),
+                    onClick = onNavigateToStatusScrollNotification,
+                    enabled = enabled,
+                    startAction = { PreferenceIcon(FreeIcons.Notifications, enabled) },
+                )
+                ArrowPreference(
+                    title = stringResource(R.string.bubble_feature_title),
+                    summary = bubbleEntrySummary(state),
+                    onClick = onNavigateToBubbleNotification,
+                    enabled = enabled,
+                    startAction = { PreferenceIcon(FreeIcons.Banner, enabled) },
+                )
             }
         }
     }
 }
+
+/** 滚动通知入口摘要：开启时显示过滤名单数量，关闭时显示未开启。 */
+@Composable
+private fun statusScrollEntrySummary(state: FrameworkConnectionState): String =
+    if (state.settings.statusScrollEnabled) {
+        stringResource(R.string.status_scroll_entry_summary_on, state.settings.statusScrollExcluded.size)
+    } else {
+        stringResource(R.string.status_scroll_entry_summary_off)
+    }
+
+/** 气泡通知入口摘要：接管横幅开启时显示白名单数量，关闭时显示未开启。 */
+@Composable
+private fun bubbleEntrySummary(state: FrameworkConnectionState): String =
+    if (state.settings.bubblePreviewSuppressBanner) {
+        stringResource(R.string.bubble_entry_summary_on, state.settings.bubbleWhitelist.size)
+    } else {
+        stringResource(R.string.bubble_entry_summary_off)
+    }
 
 /**
  * 更多面板二级页：面板过滤、数据来源同处一张卡片。
@@ -743,7 +784,7 @@ private fun entryState(active: Boolean): String =
 /**
  * 贴边浮标二级页：页内顶部按需显示版本提示，其后依次是自动贴边、贴边挂机、贴边白条、透明程度、贴边数量。
  *
- * 行序是用户定稿的，不得调整；贴边整组只跟模块总开关走，不受小窗「启用交互」总闸管理。
+ * 行序固定，不得调整；贴边整组只跟模块总开关走，不受小窗「启用交互」总闸管理。
  * 可用性门禁取自扩展接收者 [SystemEnhanceGates]。
  */
 @Composable

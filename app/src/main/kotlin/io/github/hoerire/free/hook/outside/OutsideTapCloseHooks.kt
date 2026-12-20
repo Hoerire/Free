@@ -559,17 +559,17 @@ internal fun Method.invokeOutsideTap(receiver: Any?, vararg arguments: Any?): An
  *
  * 输入法弹出、收起、切换或高度变化时，输入法窗口的可见性、触摸区与小窗避让边界并不同步更新，
  * 只看某一帧的输入法窗口会把键盘上的点按误判成窗外点击。因此每次读取都先汇总全部可用信号
- * 喂给闸门，再由闸门决定落点是否放行。触摸区不挖掉输入法区域：输入法窗口的层级高于标题层，
- * 键盘上的点按会先送到键盘，动画期间的落点也由闸门保守拦截。
+ * 传入闸门，由闸门决定落点是否放行。触摸区不挖除输入法区域：输入法窗口的层级高于标题层，
+ * 键盘区域内的点按优先由输入法接收，动画期间的落点仍由闸门保守拦截。
  */
 internal class OutsideTapCloseImeGuard(private val members: OutsideTapCloseMembers) {
 
-    /** 每个显示内容的输入法过渡闸门：记住最近的输入法区域并熬过切换动画。 */
+    /** 每个显示内容的输入法过渡闸门：记住最近的输入法区域并覆盖切换动画。 */
     private val guards = WeakHashMap<Any, ImeTransitionGuard>()
 
     /**
-     * 汇总一次输入法状态并喂给闸门；触摸区不从这里挖掉输入法区域。
-     * 输入法窗口层级高于标题层，键盘区域内点按会先送到键盘；动画期间闸门仍保守拦截窗外点击。
+     * 汇总一次输入法状态并传入闸门；不在此处从触摸区挖除输入法区域。
+     * 输入法窗口层级高于标题层，键盘区域内的点按优先由输入法接收；动画期间闸门仍保守拦截窗外点击。
      */
     fun observeIme(displayContent: Any, task: Any?) {
         val now = SystemClock.uptimeMillis()
@@ -989,8 +989,8 @@ internal class OutsideTapCloseRegionPlanner(
     /**
      * 拼出窗外区域并换算回 caption 坐标系。
      *
-     * 状态栏、宿主排除区与其它小窗要从窗外区域里挖掉：这些区域仍须走宿主原有的输入通道，
-     * 不能并入标题输入层。输入法区域不挖：输入法窗口层级高于标题层，键盘上的点按先送到键盘；
+     * 状态栏、宿主排除区与其它小窗从窗外区域中挖除：这些区域仍须走宿主原有的输入通道，
+     * 不能并入标题输入层。输入法区域不挖除：输入法窗口层级高于标题层，键盘区域内的点按优先由输入法接收；
      * 动画期间的保守拦截与落点放行由 [OutsideTapCloseImeGuard] 负责。
      */
     private fun compose(

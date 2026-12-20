@@ -306,8 +306,8 @@ internal data class ScreenRect(
  * 关闭如果只看这一瞬间的输入法状态，就会把键盘上的点按当成窗外点击，偶发地关掉小窗。
  *
  * 这里按事件流记住最近一次已知的输入法区域，并在输入法出现、几何变化或拿不到区域时
- * 保守拒绝关闭；输入法一旦彻底退出（窗口不可见且小窗也不再避让），保守窗口立即结束。
- * 防穿透不再靠把键盘区域从小窗标题层触摸区里挖掉，因此收起键盘后第一下窗外点击就应照常关闭。
+ * 保守拒绝关闭；输入法彻底退出（窗口不可见且小窗不再避让）时保守窗口立即结束。
+ * 键盘区域不再从标题层触摸区挖除，输入法收起后窗外点击即可关闭窗口。
  *
  * 纯状态机，不依赖 Android，便于单测。
  */
@@ -338,13 +338,13 @@ internal class ImeTransitionGuard(
         val current = region?.takeUnless { it.isEmpty }
         val activeNow = visible || taskImeActive
         val activeBefore = this.visible || this.taskImeActive
-        // 输入法一旦彻底退出（窗口不可见且小窗也不再避让），保守窗口立即结束：
-        // 防穿透不再靠挖掉键盘区域，触摸区一直覆盖那里，第一下窗外点击就应照常关闭。
+        // 输入法彻底退出（窗口不可见且小窗不再避让）时保守窗口立即结束：
+        // 键盘区域不再从标题层触摸区挖除，输入法收起后的首次窗外点击即可关闭窗口。
         if (visible != this.visible || activeNow != activeBefore) {
             if (activeNow) {
                 holdUntil = maxOf(holdUntil, now + transitionHoldMs)
             } else {
-                // 保守窗口在观察这一帧立即到期：防穿透不再挖键盘区，第一下窗外点击不应再被闸门挡住。
+                // 保守窗口在本次观察立即到期：键盘区域不再挖除，窗外点击不再被闸门拦截。
                 holdUntil = now - 1
             }
         }
@@ -362,8 +362,8 @@ internal class ImeTransitionGuard(
                 holdUntil = maxOf(holdUntil, now + transitionHoldMs)
             }
         } else {
-            // 输入法已经收起（窗口不可见，小窗也不再避让）：不再把旧键盘区域当作输入法区域。
-            // 触摸区始终不挖掉键盘区域，这里只影响落点判定；收起后的过渡期由 holdUntil 保守拦截。
+            // 输入法已收起（窗口不可见且小窗不再避让）：清除旧键盘区域记录。
+            // 触摸区始终不挖除键盘区域，这里仅影响落点判定；收起后的过渡期由 holdUntil 保守拦截。
             this.region = null
         }
         this.visible = visible

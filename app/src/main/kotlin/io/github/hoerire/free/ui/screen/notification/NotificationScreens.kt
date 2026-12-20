@@ -59,15 +59,14 @@ import io.github.hoerire.free.ui.component.ArrowPreference
 import io.github.hoerire.free.ui.component.SectionTitle
 import io.github.hoerire.free.ui.shell.LocalFreeTabBarVisibility
 import io.github.hoerire.free.theme.FreeTokens
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import io.github.hoerire.free.config.PinnedTarget
 import io.github.hoerire.free.ui.component.AppEntryBitmapIcon
 import io.github.hoerire.free.ui.navigation.PageStackHost
 import io.github.hoerire.free.ui.navigation.RouteTransitionState
 
 /*
- * 「灵动通知」页下五个二级页的页面骨架：应用范围、气泡外观、气泡停留、内容浮层、即时建议。
+ * 「气泡通知」与「滚动通知」页面的骨架：气泡通知的五个二级页（应用范围、气泡外观、气泡停留、内容浮层、即时建议）
+ * 与滚动通知根页共用同一套分组渲染。
  *
  * 本文件包含各分组骨架、分组内容与「添加应用」弹层。
  *
@@ -654,7 +653,7 @@ internal fun BubblePickerSheet(
 
 /**
  * 「内容浮层」入口的说明文字：报「贴边时是否弹出内容卡」与「停留方式」。
- * 入口排在「灵动通知」页而不在「内容浮层」页内，因此对本包可见。
+ * 入口位于「气泡通知」总览页而不在「内容浮层」页内，因此对本包可见。
  */
 @Composable
 internal fun previewSummary(settings: ModuleSettingsSnapshot): String {
@@ -889,12 +888,11 @@ internal fun BubbleScreenTimingGroup(
 }
 
 /**
- * 灵动通知：按域分为「滚动通知」与「气泡通知」两组，直接在本页展开，不经过中间入口。
+ * 「气泡通知」与「滚动通知」共用的根页骨架。
  *
- * 气泡的细分设置（应用范围 / 外观 / 停留 / 通知模式 / 内容浮层 / 即时建议）为本页二级页；
  * 本页常驻组合，故 BackHandler 必须同时判 [active]（本路由是顶层）。
  */
-private enum class NotificationsPage {
+private enum class BubbleNotificationPage {
     Overview,
     BubbleApps,
     BubbleAppearance,
@@ -904,7 +902,7 @@ private enum class NotificationsPage {
 }
 
 @Composable
-internal fun NotificationsScreen(
+internal fun NotificationOverviewScreen(
     state: FrameworkConnectionState,
     /** 本页是否为当前顶层路由：只有为 true 时才接管返回键。 */
     active: Boolean,
@@ -917,14 +915,16 @@ internal fun NotificationsScreen(
     onStatusScrollRoundsChange: (Int) -> Unit,
     onStatusScrollSpeedChange: (Int) -> Unit,
     onNavigateToStatusScrollFilter: () -> Unit,
+    /** true 表示「滚动通知」根页；false 表示「气泡通知」根页。两条根页共用一份分组骨架。 */
+    statusScrollRoot: Boolean,
 ) {
-    val pageStack = remember { mutableStateListOf(NotificationsPage.Overview) }
-    val transition = remember { RouteTransitionState(NotificationsPage.Overview) }
+    val pageStack = remember { mutableStateListOf(BubbleNotificationPage.Overview) }
+    val transition = remember { RouteTransitionState(BubbleNotificationPage.Overview) }
     val page = pageStack.last()
     // 标签页内部的二级页（气泡子页等）：栈里不再是根页时，悬浮底栏让位。
     val tabBar = LocalFreeTabBarVisibility.current
     DisposableEffect(active, page, tabBar) {
-        val immersive = active && page != NotificationsPage.Overview
+        val immersive = active && page != BubbleNotificationPage.Overview
         if (immersive && tabBar != null) {
             tabBar.pushImmersive()
             onDispose { tabBar.popImmersive() }
@@ -932,7 +932,7 @@ internal fun NotificationsScreen(
             onDispose {}
         }
     }
-    val navigateTo: (NotificationsPage) -> Unit = { target ->
+    val navigateTo: (BubbleNotificationPage) -> Unit = { target ->
         if (pageStack.last() != target) {
             pageStack.add(target)
             transition.switchTo(target, forward = true)
@@ -942,12 +942,12 @@ internal fun NotificationsScreen(
         if (pageStack.size > 1) {
             pageStack.removeAt(pageStack.lastIndex)
             transition.switchTo(
-                pageStack.lastOrNull() ?: NotificationsPage.Overview,
+                pageStack.lastOrNull() ?: BubbleNotificationPage.Overview,
                 forward = false,
             )
         }
     }
-    val goBack: () -> Unit = { if (page == NotificationsPage.Overview) onBack() else popOne() }
+    val goBack: () -> Unit = { if (page == BubbleNotificationPage.Overview) onBack() else popOne() }
     val masterEditable = state.settingsEditable && state.settings.enabled
     // 外观、停留时长、内容卡由气泡通知与即时建议共用；模块开启即可能被使用，
     // 因此在模块总开关之外没有附加条件。
@@ -961,7 +961,7 @@ internal fun NotificationsScreen(
         onPauseOrDispose {}
     }
 
-    BackHandler(enabled = active && page != NotificationsPage.Overview) { popOne() }
+    BackHandler(enabled = active && page != BubbleNotificationPage.Overview) { popOne() }
 
     PageStackHost(
         stack = pageStack,
@@ -969,13 +969,19 @@ internal fun NotificationsScreen(
         stateKey = { it.name },
     ) { current ->
         when (current) {
-            NotificationsPage.Overview ->
+            BubbleNotificationPage.Overview ->
                 SettingsPage(
-                    title = stringResource(R.string.notifications_title),
+                    title =
+                        if (statusScrollRoot) {
+                            stringResource(R.string.status_scroll_title)
+                        } else {
+                            stringResource(R.string.bubble_feature_title)
+                        },
                     onBack = goBack,
                     showBack = false,
                 ) {
                     // 滚动通知：开关决定后面三个数值行能否调；过滤名单要维护，单开二级页。
+                    if (statusScrollRoot) {
                     item(key = "status_scroll") {
                         SettingsSection(
                             title = stringResource(R.string.status_scroll_title),
@@ -1051,9 +1057,11 @@ internal fun NotificationsScreen(
                             )
                         }
                     }
+                    }
                     // 气泡通知：整组只跟模块总开关走。
                     // 「接管横幅」是气泡通知的总闸：只约束应用范围白名单内的通知，
                     // 与来电通知、即时建议独立，互不连带。
+                    if (!statusScrollRoot) {
                     item(key = "bubble") {
                         SettingsSection(title = stringResource(R.string.bubble_feature_title)) {
                             // 接管横幅：气泡通知总闸；开启时白名单应用不再弹出系统横幅，改用气泡呈现。
@@ -1094,7 +1102,7 @@ internal fun NotificationsScreen(
                                             R.string.bubble_suggestions_summary_off
                                         },
                                     ),
-                                onClick = { navigateTo(NotificationsPage.BubbleSuggestions) },
+                                onClick = { navigateTo(BubbleNotificationPage.BubbleSuggestions) },
                                 // 即时建议是独立功能，不受「接管横幅」这一气泡通知总闸约束。
                                 enabled = masterEditable,
                                 startAction = {
@@ -1109,7 +1117,7 @@ internal fun NotificationsScreen(
                                         state.settings.bubbleWhitelist.size,
                                         state.settings.bubbleCloneWhitelist.size,
                                     ),
-                                onClick = { navigateTo(NotificationsPage.BubbleApps) },
+                                onClick = { navigateTo(BubbleNotificationPage.BubbleApps) },
                                 // 应用范围只决定哪些应用的通知以气泡呈现（受「接管横幅」总闸约束），不约束来电通知与即时建议。
                                 enabled = masterEditable,
                                 startAction = { PreferenceIcon(FreeIcons.Widgets, masterEditable) },
@@ -1122,14 +1130,14 @@ internal fun NotificationsScreen(
                                         state.settings.bubbleSizePercent,
                                         state.settings.bubbleIconPercent,
                                     ),
-                                onClick = { navigateTo(NotificationsPage.BubbleAppearance) },
+                                onClick = { navigateTo(BubbleNotificationPage.BubbleAppearance) },
                                 enabled = sharedEditable,
                                 startAction = { PreferenceIcon(FreeIcons.Layers, sharedEditable) },
                             )
                             ArrowPreference(
                                 title = stringResource(R.string.bubble_group_timing),
                                 summary = timingSummary(state.settings),
-                                onClick = { navigateTo(NotificationsPage.BubbleTiming) },
+                                onClick = { navigateTo(BubbleNotificationPage.BubbleTiming) },
                                 enabled = sharedEditable,
                                 startAction = {
                                     PreferenceIcon(FreeIcons.Timer, sharedEditable)
@@ -1138,7 +1146,7 @@ internal fun NotificationsScreen(
                             ArrowPreference(
                                 title = stringResource(R.string.bubble_group_preview),
                                 summary = previewSummary(state.settings),
-                                onClick = { navigateTo(NotificationsPage.BubblePreview) },
+                                onClick = { navigateTo(BubbleNotificationPage.BubblePreview) },
                                 enabled = sharedEditable,
                                 startAction = {
                                     PreferenceIcon(FreeIcons.ContentCopy, sharedEditable)
@@ -1161,8 +1169,9 @@ internal fun NotificationsScreen(
                             )
                         }
                     }
+                    }
                 }
-            NotificationsPage.BubbleApps ->
+            BubbleNotificationPage.BubbleApps ->
                 BubbleAppsPage(
                     state = state,
                     apps = apps,
@@ -1176,17 +1185,17 @@ internal fun NotificationsScreen(
                     onRefreshClones = onRefreshClones,
                     onSettingsChange = onBubbleSettingsChange,
                 )
-            NotificationsPage.BubbleAppearance ->
+            BubbleNotificationPage.BubbleAppearance ->
                 BubbleAppearancePage(state, goBack, onBubbleSettingsChange)
-            NotificationsPage.BubbleTiming ->
+            BubbleNotificationPage.BubbleTiming ->
                 BubbleTimingPage(
                     state = state,
                     onBack = goBack,
                     onSettingsChange = onBubbleSettingsChange,
                 )
-            NotificationsPage.BubblePreview ->
+            BubbleNotificationPage.BubblePreview ->
                 BubblePreviewPage(state, goBack, onBubbleSettingsChange)
-            NotificationsPage.BubbleSuggestions ->
+            BubbleNotificationPage.BubbleSuggestions ->
                 BubbleSuggestionsPage(state, goBack, onBubbleSettingsChange)
         }
     }
@@ -1234,6 +1243,60 @@ internal fun NotificationsScreen(
             onDismiss = { pickerOpen = false },
         )
     }
+}
+
+/** 「滚动通知」二级页：开关、停留时长、速度与过滤名单入口。 */
+@Composable
+internal fun StatusScrollScreen(
+    state: FrameworkConnectionState,
+    active: Boolean,
+    onBack: () -> Unit,
+    onStatusScrollEnabledChange: (Boolean) -> Unit,
+    onStatusScrollRoundsChange: (Int) -> Unit,
+    onStatusScrollSpeedChange: (Int) -> Unit,
+    onNavigateToStatusScrollFilter: () -> Unit,
+) {
+    NotificationOverviewScreen(
+        state = state,
+        active = active,
+        onBack = onBack,
+        apps = emptyList(),
+        clones = emptyList(),
+        onRefreshClones = {},
+        onBubbleSettingsChange = {},
+        onStatusScrollEnabledChange = onStatusScrollEnabledChange,
+        onStatusScrollRoundsChange = onStatusScrollRoundsChange,
+        onStatusScrollSpeedChange = onStatusScrollSpeedChange,
+        onNavigateToStatusScrollFilter = onNavigateToStatusScrollFilter,
+        statusScrollRoot = true,
+    )
+}
+
+/** 「气泡通知」二级页：应用范围、外观、停留、内容浮层与即时建议入口。 */
+@Composable
+internal fun BubbleNotificationScreen(
+    state: FrameworkConnectionState,
+    active: Boolean,
+    onBack: () -> Unit,
+    apps: List<SelectableEntry>,
+    clones: List<CloneApp>,
+    onRefreshClones: () -> Unit,
+    onBubbleSettingsChange: (BubbleSettingsTransform) -> Unit,
+) {
+    NotificationOverviewScreen(
+        state = state,
+        active = active,
+        onBack = onBack,
+        apps = apps,
+        clones = clones,
+        onRefreshClones = onRefreshClones,
+        onBubbleSettingsChange = onBubbleSettingsChange,
+        onStatusScrollEnabledChange = {},
+        onStatusScrollRoundsChange = {},
+        onStatusScrollSpeedChange = {},
+        onNavigateToStatusScrollFilter = {},
+        statusScrollRoot = false,
+    )
 }
 
 /**

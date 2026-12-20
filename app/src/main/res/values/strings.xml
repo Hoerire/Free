@@ -42,6 +42,10 @@
     <string name="corner_trigger_side_both">左右下角</string>
     <string name="corner_trigger_side_left">仅左下角</string>
     <string name="corner_trigger_side_right">仅右下角</string>
+    <string name="radial_range_title">识别范围</string>
+    <string name="radial_range_entry_summary">触发范围 · 命中范围</string>
+    <string name="radial_scene_block_title">场景屏蔽</string>
+    <string name="radial_scene_block_entry_summary">横屏模式 · 游戏模式 · 屏蔽键盘</string>
     <string name="corner_trigger_range_title">触发范围</string>
     <string name="corner_trigger_range_summary">调整底部两角的手势识别区域大小</string>
     <string name="radial_expand_duration_title">展开时长</string>
@@ -363,7 +367,6 @@
     <string name="sidebar_catalog_unavailable">侧边栏目录暂不可用</string>
     <string name="sidebar_catalog_retry_summary">请确认智能侧边栏已开启且模块作用域生效，点此重试</string>
 
-    <string name="notifications_title">灵动通知</string>
     <string name="bubble_feature_title">气泡通知</string>
     <string name="bubble_apps_title">应用 · %1$d</string>
     <string name="bubble_apps_count_with_clones">应用 · %1$d（含分身 %2$d）</string>
@@ -460,7 +463,6 @@
     <string name="tab_gesture">底角</string>
     <string name="tab_zoom">小窗</string>
     <string name="tab_enhance">系统</string>
-    <string name="tab_notifications">通知</string>
     <string name="software_version_title">软件版本</string>
     <string name="device_name_title">手机名称</string>
     <string name="system_version_title">系统版本</string>
@@ -492,4 +494,8 @@
     <string name="user_agreement_decline_action">不同意并退出</string>
     <string name="user_agreement_agree_disabled_a11y">请先滚动阅读至协议底部</string>
 
+    <string name="status_scroll_entry_summary_on">过滤名单 %1$d 个应用</string>
+    <string name="status_scroll_entry_summary_off">滚动通知未开启</string>
+    <string name="bubble_entry_summary_on">白名单 %1$d 个应用</string>
+    <string name="bubble_entry_summary_off">接管横幅未开启</string>
 </resources>

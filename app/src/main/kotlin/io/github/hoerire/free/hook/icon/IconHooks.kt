@@ -69,7 +69,7 @@ import io.github.hoerire.free.logic.icon.NetSpeedRules
 import java.lang.reflect.Field
 
 /**
- * 通知图标（"系统相关 → 状态图标 → 单色图标"）在 SystemUI 侧的安装入口。
+ * 通知图标（「系统相关 → 状态图标 → 通知图标」）在 SystemUI 侧的安装入口。
  *
  * 把应用自带的彩色通知小图标压成系统当前的通知图标颜色。本类只负责安装顺序与对外入口，
  * 具体职责由协作类承担：
@@ -965,8 +965,8 @@ internal class NotificationIconMonoRenderer(
         val extracted =
             extractor.extractDefaultMono(pixels, canvas, color, fillHoles, plateInkAllowed, targetHeight)
         if (extracted != null && bitmaps.hasVisiblePixels(extracted)) return extracted
-        // 彩色底板 + 浅色图案的徽标式小图标（例如电池应用「后台耗电」通知的绿色渐变底白色电池）：
-        // 底色是渐变时上面的纯色底板规则都不命中，这里按三通道最小值单独取出浅色图案。
+        // 彩色底板（纯色或渐变）+ 浅色图案的徽标式小图标：原有纯色底板规则不命中时，
+        // 按三通道最小值单独提取浅色图案。
         extractor.extractLightInkMono(pixels, canvas, color, targetHeight)?.let { return it }
         // 通知 smallIcon 按 Android 约定本就是单色掩码（透明底 + alpha 图案）：
         // 上面链路没命中时保留原始 alpha 上色；整块底板（实心方块 / 圆形底板）拒绝，
@@ -1248,8 +1248,8 @@ internal class NotificationIconMonoAppIconRenderer(
             }
         }
         if (bitmap == null) {
-            // 彩色渐变底 + 白色标志的应用图标：完整图标与图案层都提取不到，按三通道最小值把
-            // 浅色标志单独取出来，排在黑白灰兜底之前。手绘 / 描摹字形在此之前已经返回，不受影响。
+            // 彩色渐变底板 + 浅色标志的应用图标：完整图标与图案层均无法提取时，按三通道最小值
+            // 单独提取浅色标志，排在黑白灰兜底之前。手绘 / 描摹字形在此之前已经返回，不受影响。
             bitmap = extractor.extractLightInkMono(pixels, canvas, color, targetHeight)
         }
         if (bitmap == null || !bitmaps.hasVisiblePixels(bitmap)) {
@@ -5081,18 +5081,6 @@ internal class StatusIconLayoutShift(
             builder.append(child.width).append(',')
         }
         return builder.toString()
-    }
-
-    /** 把子视图的 translationX 还原到宿主基准，清掉「上一轮写入」记录。 */
-    private fun restoreShiftToBase(group: android.view.ViewGroup) {
-        for (index in 0 until group.childCount) {
-            val child = group.getChildAt(index)
-            val base = baseTranslations[child] ?: continue
-            if (kotlin.math.abs(child.translationX - base) > 0.5f) {
-                child.translationX = base
-            }
-            appliedTargets.remove(child)
-        }
     }
 
     /** 补位：按基准位置 + 空档宽度重算，每次 apply 都跑，开关切换立刻生效/还原。 */

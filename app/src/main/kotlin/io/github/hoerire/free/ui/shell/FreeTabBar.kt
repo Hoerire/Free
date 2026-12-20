@@ -132,11 +132,14 @@ private fun routeOfKey(key: String): AppRoute? =
         AppRoute.ZoomExcludedPicker.key -> AppRoute.ZoomExcludedPicker
         AppRoute.RadialSettings.key -> AppRoute.RadialSettings
         AppRoute.RadialShimmer.key -> AppRoute.RadialShimmer
+        AppRoute.RadialRange.key -> AppRoute.RadialRange
+        AppRoute.RadialSceneBlock.key -> AppRoute.RadialSceneBlock
         AppRoute.RadialSize.key -> AppRoute.RadialSize
         AppRoute.RadialEffect.key -> AppRoute.RadialEffect
         AppRoute.ZoomGesture.key -> AppRoute.ZoomGesture
         AppRoute.SystemEnhance.key -> AppRoute.SystemEnhance
-        AppRoute.Notifications.key -> AppRoute.Notifications
+        AppRoute.StatusScrollNotification.key -> AppRoute.StatusScrollNotification
+        AppRoute.BubbleNotification.key -> AppRoute.BubbleNotification
         AppRoute.About.key -> AppRoute.About
         AppRoute.Licenses.key -> AppRoute.Licenses
         AppRoute.Changelog.key -> AppRoute.Changelog
@@ -144,7 +147,7 @@ private fun routeOfKey(key: String): AppRoute? =
     }
 
 /**
- * 底部五个一级标签：首页、手势、小窗、通知、系统。
+ * 底部四个一级标签：首页、底角、小窗、系统。
  *
  * 手势指底角呼出菜单那一条链路：扇形尺寸、微光、效果都在它自己的返回栈里。
  * 「关于」不占标签，它是首页推入的二级页。
@@ -157,7 +160,6 @@ internal enum class FreeTab(
     Home(AppRoute.Settings, R.string.tab_home, FreeIcons.Home),
     Gesture(AppRoute.RadialSettings, R.string.tab_gesture, FreeIcons.Gesture),
     Zoom(AppRoute.ZoomOptions, R.string.tab_zoom, FreeIcons.PictureInPicture),
-    Notifications(AppRoute.Notifications, R.string.tab_notifications, FreeIcons.Notifications),
     Enhance(AppRoute.SystemEnhance, R.string.tab_enhance, FreeIcons.Tune),
     ;
 
@@ -290,7 +292,7 @@ private fun tabProgressAtX(x: Float, bounds: Array<Rect>, contentWidth: Float): 
 }
 
 /**
- * 底部标签栏：五项，图标 + 文字。
+ * 底部标签栏：四项，图标 + 文字。
  *
  * 选中态由选中标签的主色（图标 + 文字变蓝）表示；未选中为次级色。
  *
@@ -599,7 +601,7 @@ internal fun RowScope.FreeTabBarItem(
  * 1. **滚动收起**：页面列表向上滚动（查看后面的内容）时，悬浮底栏会遮挡列表靠近底部的一段；
  *    此时将其收起；往回滚动（查看前面的内容）或回到列表顶部时再放出。
  * 2. **页面声明收起**：标签页内部还有自己的 pageStack（例如系统页的「状态图标」、
- *    通知页的气泡细节）。这些页面不经 [io.github.hoerire.free.ui.navigation.FreeNavHost] 的顶层栈，
+ *    气泡通知页的子页）。这些页面不经 [io.github.hoerire.free.ui.navigation.FreeNavHost] 的顶层栈，
  *    由对应标签页在离开根页时调用 [pushImmersive]、回到根页时调用 [popImmersive] 登记；
  *    栈里只要还有一层二级页，底栏就不出现。
  *

@@ -69,11 +69,14 @@ import io.github.hoerire.free.ui.screen.system.AutoDockPickerScreen
 import io.github.hoerire.free.ui.screen.system.DragUnlockScreen
 import io.github.hoerire.free.ui.screen.system.DragUnlockPickerScreen
 import io.github.hoerire.free.ui.screen.system.GestureScreen
-import io.github.hoerire.free.ui.screen.notification.NotificationsScreen
+import io.github.hoerire.free.ui.screen.notification.StatusScrollScreen
+import io.github.hoerire.free.ui.screen.notification.BubbleNotificationScreen
 import io.github.hoerire.free.ui.screen.notification.StatusScrollFilterScreen
 import io.github.hoerire.free.ui.screen.notification.StatusScrollFilterPickerScreen
 import io.github.hoerire.free.ui.screen.radial.PinnedAppsScreen
 import io.github.hoerire.free.ui.screen.radial.RadialEffectScreen
+import io.github.hoerire.free.ui.screen.radial.RadialRangeScreen
+import io.github.hoerire.free.ui.screen.radial.RadialSceneBlockScreen
 import io.github.hoerire.free.ui.screen.radial.RadialSettingsScreen
 import io.github.hoerire.free.ui.screen.radial.RadialShimmerScreen
 import io.github.hoerire.free.ui.screen.radial.RadialSizeScreen
@@ -93,10 +96,10 @@ import android.service.quicksettings.TileService
 import io.github.hoerire.free.MainActivity
 
 /**
- * 底部五个标签的外壳（首页、底角、小窗、通知、系统）：每个标签一条独立返回栈，内容仍由 [PageStackHost] 渲染。
+ * 底部四个标签的外壳（首页、底角、小窗、系统）：每个标签一条独立返回栈，内容仍由 [PageStackHost] 渲染。
  *
  * 标签栈底是标签根页，根页永远不弹出；返回键只弹当前标签栈里的二级页。栈在根页时返回键退回上一个访问过的
- * 标签，停在首页且没有标签历史时交给系统处理。切标签只换显示，五条栈原样保留。
+ * 标签，停在首页且没有标签历史时交给系统处理。切标签只换显示，四条栈原样保留。
  *
  * 不使用第三方导航组件：这类组件的过场会为每条 entry 挂一层全屏
  * `pointerInput` 输入阻断，条件是
@@ -151,7 +154,7 @@ internal fun FreeNavHost(
     onNetSpeedRefreshChange: (Boolean) -> Unit,
     // 通知图标单色（系统相关 → 状态图标）。
     onNotificationIconStyleChange: (StatusTickerIconMode) -> Unit,
-    // 息屏显示（系统相关 → 状态图标）：AOD 图标行的显示方式。
+    // 息屏显示（系统相关 → 息屏锁屏）：AOD 图标行的显示方式。
     onAodIconStyleChange: (StatusTickerIconMode) -> Unit,
     // 锁定标识（系统相关）：锁屏顶部的锁标识。
     onHideLockIconChange: (Boolean) -> Unit,
@@ -191,13 +194,12 @@ internal fun FreeNavHost(
     onCheckUpdate: () -> Unit,
     onDismissUpdate: (String) -> Unit,
 ) {
-    // 五个一级标签各一条返回栈：栈底是标签根页，根页永不弹出。
+    // 四个一级标签各一条返回栈：栈底是标签根页，根页永不弹出。
     // 每条栈按根路由 key 显式保存（不随调用位置变化），旋转/进程重建后逐条恢复，互不影响。
     val homeStack = rememberFreeRouteStack(FreeTab.Home.root)
     val gestureStack = rememberFreeRouteStack(FreeTab.Gesture.root)
     val zoomStack = rememberFreeRouteStack(FreeTab.Zoom.root)
     val enhanceStack = rememberFreeRouteStack(FreeTab.Enhance.root)
-    val notificationsStack = rememberFreeRouteStack(FreeTab.Notifications.root)
 
     // 当前标签存序号：枚举本身也能进 Bundle，但序号不依赖序列化细节，恢复更稳。
     // 显式保存键不随源码位置变化，界面文件拆分或宿主改写后当前标签仍能恢复；
@@ -208,13 +210,12 @@ internal fun FreeNavHost(
     // holder 留在外壳里，切回来时才能恢复各标签离开时的滚动位置。
     val tabStates = rememberSaveableStateHolder()
     // 每条标签各自持有栈与转场：pager 会同时组合相邻页，必须按页取自己那一份。
-    val stacks = listOf(homeStack, gestureStack, zoomStack, notificationsStack, enhanceStack)
+    val stacks = listOf(homeStack, gestureStack, zoomStack, enhanceStack)
     val transitions =
         listOf(
             remember { RouteTransitionState(FreeTab.Home.root) },
             remember { RouteTransitionState(FreeTab.Gesture.root) },
             remember { RouteTransitionState(FreeTab.Zoom.root) },
-            remember { RouteTransitionState(FreeTab.Notifications.root) },
             remember { RouteTransitionState(FreeTab.Enhance.root) },
         )
     val stack = stacks[tabIndex]
@@ -865,7 +866,13 @@ internal sealed interface AppRoute {
     /** 「流光特效」参数页：由「选中特效」页进入。 */
     object RadialShimmer : AppRoute { override val key = "radial_shimmer" }
 
-    /** 「外观细节」页：命中范围 / 图标大小 / 菜单大小 / 背景遮罩。 */
+    /** 「识别范围」页：触发范围 / 命中范围。 */
+    object RadialRange : AppRoute { override val key = "radial_range" }
+
+    /** 「场景屏蔽」页：横屏模式 / 游戏模式 / 屏蔽键盘。 */
+    object RadialSceneBlock : AppRoute { override val key = "radial_scene_block" }
+
+    /** 「外观细节」页：图标大小 / 菜单大小 / 背景遮罩 / 时长 / 选中特效。 */
     object RadialSize : AppRoute { override val key = "radial_size" }
 
     /** 「选中特效」二级页：光圈 / 流光特效 / 选中放大，流光特效的参数页再往里一层。 */
@@ -874,11 +881,14 @@ internal sealed interface AppRoute {
     /** 「手势交互」二级页：快速上滑 / 长按静音 / 关闭方式。 */
     object ZoomGesture : AppRoute { override val key = "zoom_gesture" }
 
-    /** 「系统相关」标签根页：横条沉浸 / 内容拖拽 / 手势相关 / 更多面板 / 贴边浮标。 */
+    /** 「系统相关」标签根页：横条沉浸 / 手势相关 / 内容拖拽 / 状态图标 / 息屏锁屏 / 贴边浮标 / 更多面板 / 滚动通知 / 气泡通知。 */
     object SystemEnhance : AppRoute { override val key = "system_enhance" }
 
-    /** 「灵动通知」标签根页：气泡通知与滚动通知两个入口（滚动通知还带一层二级页）。 */
-    object Notifications : AppRoute { override val key = "notifications" }
+    /** 「滚动通知」二级页：开关、停留时长、速度与过滤名单入口。 */
+    object StatusScrollNotification : AppRoute { override val key = "status_scroll_notification" }
+
+    /** 「气泡通知」二级页：应用范围、外观、停留、内容浮层与即时建议入口。 */
+    object BubbleNotification : AppRoute { override val key = "bubble_notification" }
 
     object About : AppRoute { override val key = "about" }
 
@@ -930,16 +940,34 @@ internal fun RadialSettingsRoutePage(params: FreeNavRouteContentParams, entries:
         state = params.state,
         onBack = entries.backToHomeTab,
         onCornerSidesChange = params.onCornerSidesChange,
-        onCornerTriggerRangeChange = params.onCornerTriggerRangeChange,
-        onRadialHitRangeChange = params.onRadialHitRangeChange,
         onRadialInteractionEnabledChange = params.onRadialInteractionEnabledChange,
         onRadialKeepOpenChange = params.onRadialKeepOpenChange,
         onRadialHideMoreChange = params.onRadialHideMoreChange,
+        onNavigateToPinnedApps = entries.navigateToPinnedApps,
+        onNavigateToRadialRange = entries.navigateToRadialRange,
+        onNavigateToRadialSceneBlock = entries.navigateToRadialSceneBlock,
+        onNavigateToRadialSize = entries.navigateToRadialSize,
+    )
+}
+
+@Composable
+internal fun RadialRangeRoutePage(params: FreeNavRouteContentParams, entries: FreeNavEntries) {
+    RadialRangeScreen(
+        state = params.state,
+        onBack = entries.popBackStack,
+        onCornerTriggerRangeChange = params.onCornerTriggerRangeChange,
+        onRadialHitRangeChange = params.onRadialHitRangeChange,
+    )
+}
+
+@Composable
+internal fun RadialSceneBlockRoutePage(params: FreeNavRouteContentParams, entries: FreeNavEntries) {
+    RadialSceneBlockScreen(
+        state = params.state,
+        onBack = entries.popBackStack,
         onPauseInLandscapeChange = params.onPauseInLandscapeChange,
         onPauseInGameModeChange = params.onPauseInGameModeChange,
         onPauseInKeyboardChange = params.onPauseInKeyboardChange,
-        onNavigateToPinnedApps = entries.navigateToPinnedApps,
-        onNavigateToRadialSize = entries.navigateToRadialSize,
     )
 }
 
@@ -955,15 +983,24 @@ internal fun ZoomGestureRoutePage(params: FreeNavRouteContentParams, entries: Fr
 }
 
 @Composable
-internal fun NotificationsRoutePage(params: FreeNavRouteContentParams, entries: FreeNavEntries) {
-    NotificationsScreen(
+internal fun StatusScrollNotificationRoutePage(params: FreeNavRouteContentParams, entries: FreeNavEntries) {
+    StatusScrollScreen(
         state = params.state,
-        active = params.activeRoute == AppRoute.Notifications,
-        onBack = entries.backToHomeTab,
+        active = params.activeRoute == AppRoute.StatusScrollNotification,
+        onBack = entries.popBackStack,
         onStatusScrollEnabledChange = params.onStatusScrollEnabledChange,
         onStatusScrollRoundsChange = params.onStatusScrollRoundsChange,
         onStatusScrollSpeedChange = params.onStatusScrollSpeedChange,
         onNavigateToStatusScrollFilter = entries.navigateToStatusScrollFilter,
+    )
+}
+
+@Composable
+internal fun BubbleNotificationRoutePage(params: FreeNavRouteContentParams, entries: FreeNavEntries) {
+    BubbleNotificationScreen(
+        state = params.state,
+        active = params.activeRoute == AppRoute.BubbleNotification,
+        onBack = entries.popBackStack,
         apps = params.apps,
         clones = params.clones,
         onRefreshClones = params.onRefreshClones,
@@ -998,6 +1035,8 @@ internal fun SystemEnhanceRoutePage(params: FreeNavRouteContentParams, entries: 
         onHideLockIconChange = params.onHideLockIconChange,
         onHideKeyguardStatusBarChange = params.onHideKeyguardStatusBarChange,
         onHiddenStatusIconsChange = params.onHiddenStatusIconsChange,
+        onNavigateToStatusScrollNotification = entries.navigateToStatusScrollNotification,
+        onNavigateToBubbleNotification = entries.navigateToBubbleNotification,
     )
 }
 
@@ -1264,6 +1303,8 @@ internal class FreeNavEntries(
     val navigateToBlacklist: () -> Unit,
     val navigateToBlacklistPicker: () -> Unit,
     val navigateToRadialShimmer: () -> Unit,
+    val navigateToRadialRange: () -> Unit,
+    val navigateToRadialSceneBlock: () -> Unit,
     val navigateToRadialSize: () -> Unit,
     val navigateToRadialEffect: () -> Unit,
     val navigateToGesture: () -> Unit,
@@ -1272,6 +1313,8 @@ internal class FreeNavEntries(
     val navigateToZoomExcluded: () -> Unit,
     val navigateToPanelHidden: () -> Unit,
     val navigateToPanelHiddenPicker: () -> Unit,
+    val navigateToStatusScrollNotification: () -> Unit,
+    val navigateToBubbleNotification: () -> Unit,
     val navigateToStatusScrollFilter: () -> Unit,
     val navigateToStatusScrollFilterPicker: () -> Unit,
     val navigateToAutoDock: () -> Unit,
@@ -1311,6 +1354,10 @@ internal fun rememberFreeNavEntries(
         remember(pushRoute) { { pushRoute(AppRoute.BlacklistPicker) } }
     val navigateToRadialShimmer: () -> Unit =
         remember(pushRoute) { { pushRoute(AppRoute.RadialShimmer) } }
+    val navigateToRadialRange: () -> Unit =
+        remember(pushRoute) { { pushRoute(AppRoute.RadialRange) } }
+    val navigateToRadialSceneBlock: () -> Unit =
+        remember(pushRoute) { { pushRoute(AppRoute.RadialSceneBlock) } }
     val navigateToRadialSize: () -> Unit =
         remember(pushRoute) { { pushRoute(AppRoute.RadialSize) } }
     val navigateToRadialEffect: () -> Unit =
@@ -1326,6 +1373,10 @@ internal fun rememberFreeNavEntries(
         remember(pushRoute) { { pushRoute(AppRoute.PanelHidden) } }
     val navigateToPanelHiddenPicker: () -> Unit =
         remember(pushRoute) { { pushRoute(AppRoute.PanelHiddenPicker) } }
+    val navigateToStatusScrollNotification: () -> Unit =
+        remember(pushRoute) { { pushRoute(AppRoute.StatusScrollNotification) } }
+    val navigateToBubbleNotification: () -> Unit =
+        remember(pushRoute) { { pushRoute(AppRoute.BubbleNotification) } }
     val navigateToStatusScrollFilter: () -> Unit =
         remember(pushRoute) { { pushRoute(AppRoute.StatusScrollFilter) } }
     val navigateToStatusScrollFilterPicker: () -> Unit =
@@ -1350,6 +1401,8 @@ internal fun rememberFreeNavEntries(
             navigateToBlacklist = navigateToBlacklist,
             navigateToBlacklistPicker = navigateToBlacklistPicker,
             navigateToRadialShimmer = navigateToRadialShimmer,
+            navigateToRadialRange = navigateToRadialRange,
+            navigateToRadialSceneBlock = navigateToRadialSceneBlock,
             navigateToRadialSize = navigateToRadialSize,
             navigateToRadialEffect = navigateToRadialEffect,
             navigateToGesture = navigateToGesture,
@@ -1358,6 +1411,8 @@ internal fun rememberFreeNavEntries(
             navigateToZoomExcluded = navigateToZoomExcluded,
             navigateToPanelHidden = navigateToPanelHidden,
             navigateToPanelHiddenPicker = navigateToPanelHiddenPicker,
+            navigateToStatusScrollNotification = navigateToStatusScrollNotification,
+            navigateToBubbleNotification = navigateToBubbleNotification,
             navigateToStatusScrollFilter = navigateToStatusScrollFilter,
             navigateToStatusScrollFilterPicker = navigateToStatusScrollFilterPicker,
             navigateToAutoDock = navigateToAutoDock,
@@ -1723,10 +1778,13 @@ internal fun FreeNavRouteContent(
         ChangelogScreen(onBack = entries.popBackStack)
         AppRoute.RadialSettings -> RadialSettingsRoutePage(params, entries)
         AppRoute.ZoomGesture -> ZoomGestureRoutePage(params, entries)
-        AppRoute.Notifications -> NotificationsRoutePage(params, entries)
+        AppRoute.StatusScrollNotification -> StatusScrollNotificationRoutePage(params, entries)
+        AppRoute.BubbleNotification -> BubbleNotificationRoutePage(params, entries)
         AppRoute.SystemEnhance -> SystemEnhanceRoutePage(params, entries)
         AppRoute.RadialEffect -> RadialEffectRoutePage(params, entries)
         AppRoute.RadialShimmer -> RadialShimmerRoutePage(params, entries)
+        AppRoute.RadialRange -> RadialRangeRoutePage(params, entries)
+        AppRoute.RadialSceneBlock -> RadialSceneBlockRoutePage(params, entries)
         AppRoute.RadialSize -> RadialSizeRoutePage(params, entries)
         AppRoute.ZoomOptions -> ZoomOptionsRoutePage(params, entries)
         AppRoute.ZoomLaunchScenes -> ZoomLaunchScenesRoutePage(params, entries)
