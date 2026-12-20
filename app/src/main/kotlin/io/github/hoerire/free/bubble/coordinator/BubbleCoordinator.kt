@@ -19,6 +19,8 @@ import io.github.hoerire.free.logic.bubble.BubblePostRules
 import io.github.hoerire.free.logic.bubble.BubblePostVerdict
 import io.github.hoerire.free.logic.bubble.BubbleTimeoutPlan
 import io.github.hoerire.free.logic.bubble.BubbleTimeoutRules
+import io.github.hoerire.free.logic.bubble.BubbleOpenRules
+import io.github.hoerire.free.logic.bubble.BubbleOpenStep
 import io.github.libxposed.api.XposedModule
 import java.util.concurrent.atomic.AtomicBoolean
 import io.github.hoerire.free.log.ModuleLog
@@ -2612,8 +2614,10 @@ internal class BubbleWindowHost(private val logger: (code: String, throwable: Th
  *（不要弹「选择打开的应用」）。只调 `LauncherApps.startMainActivity` 会正常打开，
  * 但系统仍会先弹出分身选择器——用户点击气泡时出现三个微信即由此产生。
  *
- * 顺序：先走通知自己的深链；取不到时依次退回厂商小窗入口、目标用户的 PendingIntent、
- * LauncherApps，最后才用 contentIntent 兜底。
+ * 打开顺序由 `logic/bubble/BubbleRules.kt` 的 `BubbleOpenRules` 给出，[open] 按入口表逐项执行：
+ * 分身先走通知自己的深链；取不到时依次退回厂商小窗入口、目标用户的 PendingIntent、
+ * 目标用户上下文、LauncherApps，最后才用 contentIntent 兜底；主应用先走 contentIntent，
+ * 取不到时依次退到目标用户上下文与 LauncherApps。
  */
 internal class BubbleLauncher(
     private val context: Context,
@@ -2626,28 +2630,19 @@ internal class BubbleLauncher(
         val identity = item.identity
         // 先留一个时间戳：气泡点开小窗时，数量满了要让旧窗口退成迷你窗，而不是被关掉。
         markBubbleOpen()
-        if (identity.isClone) {
-            // 分身：优先用「通知自己那条深链」。system_server 在通知入库时把原始 Intent 捕获到
-            // Settings.Global（[CloneDeepLinkStore]），这里取回后在分身用户上下文里重建并发送，
-            // 于是点气泡与在通知中心点同一条通知落到同一个聊天页。
-            if (openCloneDeepLink(item)) return true
-            // 深链取不到时先走厂商小窗入口：目标用户直接交给宿主，分身气泡以小窗打开。
-            if (startZoomWindow(identity)) return true
-            // 小窗入口不可用时的退路：把启动请求包成「目标用户 = 分身」的 PendingIntent，并带上
-            // cached_userId / SKIP_CHOOSER / EXTRA_SKIP_ZOOM 三个标记。这样 ActivityStarter
-            // 直接落在分身上，也不会被模块侧的 ActivityStarterZoomInjector 改写成主用户小窗。
-            if (startAsUserViaPendingIntent(identity)) return true
-            if (openInUserContext(identity)) return true
-            if (startMainActivity(identity)) return true
-            // 分身通知的 contentIntent 由主用户实例签发，发送后会落回主应用，因此排最后。
-            if (sendContentIntent(item.contentIntent, identity)) return true
-        } else {
-            if (sendContentIntent(item.contentIntent, identity)) return true
-            if (openInUserContext(identity)) return true
-            if (startMainActivity(identity)) return true
-        }
-        logger("BUBBLE_OPEN_FAILED_" + identity.whitelistKey, null)
-        return false
+        val opened =
+            BubbleOpenRules.open(identity.isClone) { step ->
+                when (step) {
+                    BubbleOpenStep.CLONE_DEEP_LINK -> openCloneDeepLink(item)
+                    BubbleOpenStep.ZOOM_WINDOW -> startZoomWindow(identity)
+                    BubbleOpenStep.PENDING_INTENT_AS_USER -> startAsUserViaPendingIntent(identity)
+                    BubbleOpenStep.USER_CONTEXT -> openInUserContext(identity)
+                    BubbleOpenStep.MAIN_ACTIVITY -> startMainActivity(identity)
+                    BubbleOpenStep.CONTENT_INTENT -> sendContentIntent(item.contentIntent, identity)
+                }
+            }
+        if (!opened) logger("BUBBLE_OPEN_FAILED_" + identity.whitelistKey, null)
+        return opened
     }
 
     private fun markBubbleOpen() {

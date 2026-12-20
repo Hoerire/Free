@@ -4,7 +4,7 @@ import io.github.hoerire.free.config.KnownPackages
 import java.util.Locale
 import kotlin.math.abs
 
-// 气泡通知：来电音频、去重窗口、安装重试、落地、接管、屏幕列表、设置与超时规则。
+// 气泡通知：来电音频、去重窗口、安装重试、落地、接管、屏幕列表、设置、超时与打开顺序规则。
 
 
 
@@ -462,6 +462,82 @@ internal object BubbleTimeoutRules {
      */
     fun autoDismissAllowed(autoDismiss: Boolean, headNoticeOnly: Boolean, screenSuspended: Boolean): Boolean =
         (autoDismiss || headNoticeOnly) && !screenSuspended
+}
+
+/**
+ * 气泡点开后可用的一种打开入口。
+ *
+ * 入口只作为顺序表里的标识。取值、拼 Intent 与调用宿主依赖 Android 运行时，
+ * 由 `bubble/coordinator/BubbleCoordinator.kt` 中的 `BubbleLauncher` 按入口逐项执行。
+ */
+internal enum class BubbleOpenStep {
+    /** 分身深链：取回通知自己的原始 Intent，在分身用户上下文里重建后发送。 */
+    CLONE_DEEP_LINK,
+
+    /** 厂商小窗入口：目标用户直接交给宿主，分身气泡以小窗打开。 */
+    ZOOM_WINDOW,
+
+    /** 目标用户的 PendingIntent：带多应用标记与「模块代发、保持原样」标记（`EXTRA_SKIP_ZOOM`）。 */
+    PENDING_INTENT_AS_USER,
+
+    /** 在目标用户上下文里显式启动。 */
+    USER_CONTEXT,
+
+    /** LauncherApps 启动主 Activity。 */
+    MAIN_ACTIVITY,
+
+    /** 通知自带的 contentIntent。 */
+    CONTENT_INTENT,
+}
+
+/**
+ * 气泡点开后的打开顺序：分身与主应用各有一张有序的入口表，依次尝试，任一入口成功即结束。
+ *
+ * 顺序属于判断，写在这里并由单测固定；各入口的执行依赖 Android 运行时，留在 `BubbleLauncher`。
+ * 调整顺序只改入口表，入口的实现不动。
+ *
+ * - 分身先走通知自己的深链：点气泡与在通知中心点同一条通知落到同一个页面。
+ * - 深链取不到时先走厂商小窗入口，目标用户直接交给宿主，分身气泡以小窗打开；
+ *   目标用户的 PendingIntent 只是小窗入口不可用时的退路，必须排在它之后。
+ * - 分身通知的 contentIntent 由主用户实例签发，发送后会落回主应用，因此排最后。
+ * - 主应用先走通知自带的 contentIntent，取不到时才依次退到目标用户上下文与 LauncherApps。
+ */
+internal object BubbleOpenRules {
+    /** 分身应用的打开顺序。 */
+    val CLONE_STEPS: List<BubbleOpenStep> =
+        listOf(
+            BubbleOpenStep.CLONE_DEEP_LINK,
+            BubbleOpenStep.ZOOM_WINDOW,
+            BubbleOpenStep.PENDING_INTENT_AS_USER,
+            BubbleOpenStep.USER_CONTEXT,
+            BubbleOpenStep.MAIN_ACTIVITY,
+            BubbleOpenStep.CONTENT_INTENT,
+        )
+
+    /** 主应用（非分身）的打开顺序。 */
+    val NON_CLONE_STEPS: List<BubbleOpenStep> =
+        listOf(
+            BubbleOpenStep.CONTENT_INTENT,
+            BubbleOpenStep.USER_CONTEXT,
+            BubbleOpenStep.MAIN_ACTIVITY,
+        )
+
+    /** 按身份取打开顺序：分身用 [CLONE_STEPS]，否则用 [NON_CLONE_STEPS]。 */
+    fun steps(isClone: Boolean): List<BubbleOpenStep> = if (isClone) CLONE_STEPS else NON_CLONE_STEPS
+
+    /**
+     * 按身份对应的顺序依次尝试打开，任一入口成功立即返回 true，其后的入口不再尝试。
+     *
+     * @param attempt 执行一个入口并返回是否已打开；只在轮到该入口时调用，未轮到的入口不产生任何宿主读取。
+     *   入口抛出的异常原样向上传递，这里不捕获：各入口的捕获范围只由入口自己决定。
+     * @return 是否已打开；全部入口都未打开时为 false，由调用方记录打开失败的日志。
+     */
+    fun open(isClone: Boolean, attempt: (BubbleOpenStep) -> Boolean): Boolean {
+        for (step in steps(isClone)) {
+            if (attempt(step)) return true
+        }
+        return false
+    }
 }
 
 // 气泡浮层：曲线动效、几何计算、手势判定与权限规则。
