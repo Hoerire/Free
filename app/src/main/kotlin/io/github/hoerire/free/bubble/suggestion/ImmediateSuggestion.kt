@@ -163,7 +163,7 @@ internal class ImmediateSuggestionController(
         }
     }
 
-    /** 「文件保存」建议入口：媒体存储进程经广播送达的文件路径，以及可选的文件缩略图。 */
+    /** 「保存文件」建议入口：媒体存储进程经广播送达的文件路径，以及可选的文件缩略图。 */
     fun showSavedFileSuggestion(path: String, thumbnail: Bitmap? = null) {
         fileSave.showSavedFileSuggestion(path, thumbnail)
     }
@@ -286,7 +286,7 @@ internal class ImmediateSuggestionAppInstall(
 /**
  * 即时建议共用的应用解析与启动：按 Intent 找到目标应用、把 Intent 包装成建议气泡、启动 Activity。
  *
- * 「耳机音乐」「应用安装」「复制内容」「文件保存」四个场景共用。是否弹出由各场景与
+ * 「耳机音乐」「应用安装」「复制内容」「保存文件」四个场景共用。是否弹出由各场景与
  * logic/ImmediateSuggestionTriggerRules 决定；本类只读取宿主的应用信息并执行启动。
  *
  * @param host 即时建议控制器的宿主接口：展示建议、记录日志。
@@ -817,7 +817,7 @@ internal class MaterialSuggestionIcon(val kind: Int) : Drawable() {
         canvas.drawLine(14.4f, 14.4f, 19.2f, 19.2f, strokePaint)
     }
 
-    /** 文档：折角纸张，对应文件保存建议。 */
+    /** 文档：折角纸张，对应保存文件建议。 */
     private fun drawFile(canvas: Canvas) {
         path.reset()
         path.moveTo(6.6f, 4.8f)
@@ -1785,7 +1785,7 @@ internal class FileSaveWatcher(
 }
 
 /**
- * 「文件保存」建议的缩略图解码：把图片或视频解码成一张小位图，随「文件保存」广播交给 SystemUI
+ * 「保存文件」建议的缩略图解码：把图片或视频解码成一张小位图，随「保存文件」广播交给 SystemUI
  * 作气泡中心图标。
  *
  * 解码放在媒体存储进程，是因为只有它读得到应用私有目录（Android/data）下的文件，
@@ -1870,7 +1870,7 @@ internal class FileSaveThumbnailDecoder(private val targetPx: Int) {
 }
 
 /**
- * 「文件保存」场景：文件保存后建议用 MT管理器打开。
+ * 「保存文件」场景：文件保存后建议用 MT管理器打开。
  *
  * 路径条件在 logic/ImmediateSuggestionTriggerRules.savedFilePathAccepted，重复判定在
  * logic/ImmediateSuggestionFileSaveDedupe；本类只查找 MT管理器、把路径写入剪贴板、展示建议并执行打开。
@@ -1890,7 +1890,7 @@ internal class ImmediateSuggestionFileSave(
     private val dedupe = ImmediateSuggestionFileSaveDedupe(SystemClock::elapsedRealtime)
 
     /**
-     * 媒体存储进程（唯一文件保存监听来源）广播过来的「文件保存」建议入口。
+     * 媒体存储进程（唯一文件保存监听来源）广播过来的「保存文件」建议入口。
      *
      * [thumbnail] 是随广播送达的文件缩略图（只有图片与视频才有）：有它时气泡中心显示缩略图，
      * 右下角仍是 MT管理器 图标；没有时显示文件字形。

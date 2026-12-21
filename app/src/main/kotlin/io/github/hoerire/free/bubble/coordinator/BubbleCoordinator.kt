@@ -1623,7 +1623,7 @@ internal class BubbleCoordinatorPreview(
  * 即时建议的接收与入队。
  *
  * 即时建议是与气泡通知并列的独立功能，只复用气泡窗口：不受「应用范围」名单约束，
- * 免打扰的三项里只有「游戏」与「锁屏或息屏」对它生效。剪贴板与文件保存建议由系统进程经广播送达，
+ * 免打扰的三项里只有「游戏」与「锁屏或息屏」对它生效。剪贴板与保存文件建议由系统进程经广播送达，
  * 两个接收器必须导出（发送方在 system_server 与媒体存储进程），安全边界是 onReceive 里对发送方 UID 的校验，
  * 不是注册标志。
  *
@@ -1686,7 +1686,7 @@ internal class BubbleCoordinatorSuggestions(
         object : BroadcastReceiver() {
             override fun onReceive(receiverContext: Context?, intent: Intent?) {
                 if (intent?.action != ModulePreferences.ACTION_FILE_SAVE_SUGGESTION) return
-                // 文件保存建议只认媒体存储或系统进程：路径会被写进用户剪贴板，
+                // 保存文件建议只认媒体存储或系统进程：路径会被写进用户剪贴板，
                 // 伪造来源可以把攻击者的路径写入用户剪贴板（接收器为 EXPORTED，必须按 UID 校验）。
                 val senderUid = runCatching { sentFromUid }.getOrNull() ?: UNKNOWN_SENDER_UID
                 if (senderUid != Process.SYSTEM_UID && !isMediaProviderUid(senderUid)) {
@@ -1722,7 +1722,7 @@ internal class BubbleCoordinatorSuggestions(
         }.onFailure { log("BUBBLE_CLIPBOARD_RECEIVER_FAILED", it) }
     }
 
-    /** 注册文件保存建议的接收器。 */
+    /** 注册保存文件建议的接收器。 */
     fun registerFileSaveReceiver() {
         runCatching {
             context.registerReceiver(
@@ -1827,7 +1827,7 @@ internal class BubbleCoordinatorSuggestions(
     private companion object {
         /** 取不到发送方 UID 时的取值；任何来源校验都不会放行该值。 */
         const val UNKNOWN_SENDER_UID = -1
-        /** 文件保存建议的合法来源包：媒体存储主包与 legacy 包。 */
+        /** 保存文件建议的合法来源包：媒体存储主包与 legacy 包。 */
         val MEDIA_PROVIDER_PACKAGES =
             listOf(KnownPackages.MEDIA_PROVIDER, KnownPackages.MEDIA_PROVIDER_LEGACY)
     }

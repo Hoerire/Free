@@ -533,7 +533,7 @@ internal object ModulePreferences {
     const val KEY_SUGGESTION_CLIPBOARD = "suggestion_clipboard_v1"
     /** 常亮建议：屏幕即将休眠时建议保持常亮。 */
     const val KEY_SUGGESTION_KEEP_AWAKE = "suggestion_keep_awake_v1"
-    /** 文件保存建议：保存文件后建议用 MT管理器打开所在目录；默认关闭。 */
+    /** 保存文件建议：保存文件后建议用 MT管理器打开所在目录；默认关闭。 */
     const val KEY_SUGGESTION_FILE_SAVE = "suggestion_file_save_v1"
 
     /**
@@ -563,7 +563,7 @@ internal object ModulePreferences {
     const val EXTRA_CLIP_DISPLAYS = "clip_displays"
     const val EXTRA_CLIP_APPS = "clip_apps"
 
-    /** 媒体存储进程 → SystemUI：私有目录文件保存完成（场景提示 - 文件保存）。 */
+    /** 媒体存储进程 → SystemUI：私有目录文件保存完成（场景提示 - 保存文件）。 */
     const val ACTION_FILE_SAVE_SUGGESTION =
         "io.github.hoerire.free.action.FILE_SAVE_SUGGESTION"
     const val EXTRA_FILE_SAVE_PATH = "file_save_path"

@@ -878,7 +878,7 @@ internal sealed interface AppRoute {
     /** 「选中特效」二级页：光圈 / 流光特效 / 选中放大，流光特效的参数页再往里一层。 */
     object RadialEffect : AppRoute { override val key = "radial_effect" }
 
-    /** 「小窗交互」二级页：快速上滑 / 长按静音 / 关闭方式。 */
+    /** 「小窗手势」二级页：快速上滑 / 长按静音 / 关闭方式。 */
     object ZoomGesture : AppRoute { override val key = "zoom_gesture" }
 
     /** 「系统相关」标签根页：横条沉浸 / 手势相关 / 内容拖拽 / 通知图标 / 息屏锁屏 / 贴边浮标 / 更多面板 / 滚动通知 / 气泡通知。 */

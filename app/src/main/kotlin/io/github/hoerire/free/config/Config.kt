@@ -81,6 +81,17 @@ internal object Changelog {
     val ENTRIES: List<Entry> =
         listOf(
             Entry(
+                "4.3.2",
+                listOf(
+                    Group(
+                        "优化",
+                        listOf(
+                            "优化即时建议里面的保存文件气泡显示效果，按文件类型显示图标",
+                        ),
+                    ),
+                ),
+            ),
+            Entry(
                 "4.3.1",
                 listOf(
                     Group(
@@ -790,7 +801,7 @@ internal data class ModuleSettingsSnapshot(
     val suggestionClipboard: Boolean = ModulePreferences.DEFAULT_SUGGESTION_CLIPBOARD,
     /** 常亮建议：屏幕即将休眠时可点气泡保持常亮。 */
     val suggestionKeepAwake: Boolean = ModulePreferences.DEFAULT_SUGGESTION_KEEP_AWAKE,
-    /** 文件保存建议：保存文件后用 MT管理器打开所在路径（默认关闭）。 */
+    /** 保存文件建议：保存文件后用 MT管理器打开所在路径（默认关闭）。 */
     val suggestionFileSave: Boolean = ModulePreferences.DEFAULT_SUGGESTION_FILE_SAVE,
     /** 建议气泡不贴边（保持自由位置）。 */
 
@@ -855,7 +866,7 @@ internal data class ModuleSettingsSnapshot(
     val autoDockActive: Boolean get() = enabled && autoDockPackages.isNotEmpty()
     val zoomLandscapeSideActive: Boolean
         get() = zoomInteractionActive && zoomLandscapeSide != LandscapeZoomSide.FollowSystem
-    /** 长按迷你窗跟灵动小窗总闸走（属于「小窗交互」页）。 */
+    /** 长按迷你窗跟灵动小窗总闸走（属于「小窗手势」页）。 */
     val longPressMuteEffective: Boolean get() = zoomInteractionActive && longPressMuteEnabled
     /** 返回手势链路是否生效：模块总开关成立且模式不是「跟随系统」。 */
     val predictiveBackSwipeActive: Boolean

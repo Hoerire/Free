@@ -2829,7 +2829,7 @@ internal object ImmediateSuggestionClipboardRules {
 }
 
 /**
- * 「文件保存」建议的去重窗口：同一路径在 [DEDUPE_WINDOW_MS] 内再次到达时不再弹出。
+ * 「保存文件」建议的去重窗口：同一路径在 [DEDUPE_WINDOW_MS] 内再次到达时不再弹出。
  *
  * 每个通过去重的路径都会被记录，记录先于其后的条件（MT管理器是否安装）判断：
  * 没有安装 MT管理器时的到达同样占用窗口，随后同一路径的到达按重复处理。
@@ -2855,7 +2855,7 @@ internal class ImmediateSuggestionFileSaveDedupe(private val now: () -> Long) {
     }
 }
 
-/** 「文件保存」建议的文件类型：决定气泡中心显示缩略图、应用图标还是哪一种字形。 */
+/** 「保存文件」建议的文件类型：决定气泡中心显示缩略图、应用图标还是哪一种字形。 */
 internal enum class FileSaveIconKind {
     /** 图片：解码缩略图；解码失败时显示图片类型图标。 */
     IMAGE,
@@ -2889,7 +2889,7 @@ internal enum class FileSaveIconKind {
 internal data class FileSaveIconSpec(val label: String, val color: Long)
 
 /**
- * 「文件保存」建议的文件类型表与缩略图规则：按扩展名分类，给出类型图标的缩写与主色，以及解码的采样倍率与目标边长。
+ * 「保存文件」建议的文件类型表与缩略图规则：按扩展名分类，给出类型图标的缩写与主色，以及解码的采样倍率与目标边长。
  *
  * 图片与视频解码成缩略图，安装包取应用图标，三类都由媒体存储进程解码后随广播交给 SystemUI；
  * 其余类型在 SystemUI 按 [iconSpecOf] 的规格画类型图标。这里的尺寸上限同时约束两端：
@@ -3244,7 +3244,7 @@ internal object ImmediateSuggestionTriggerRules {
     ): Boolean = isEnabled() && packageName != foregroundAtReceive
 
     /**
-     * 「文件保存」建议的路径是否可用：非空，且位于共享存储或应用私有目录之下。
+     * 「保存文件」建议的路径是否可用：非空，且位于共享存储或应用私有目录之下。
      * 路径不可用时不读取建议开关。
      */
     fun savedFilePathAccepted(path: String): Boolean {
@@ -3258,7 +3258,7 @@ internal object ImmediateSuggestionTriggerRules {
      *
      * 文件载荷的判定只在前三道闸都通过后执行。
      *
-     * @param previousText 上一次进入分类、或由文件保存建议写入剪贴板的文本。
+     * @param previousText 上一次进入分类、或由保存文件建议写入剪贴板的文本。
      * @param isFileOrUriPayload 文本是否为文件或 URI 载荷；前三道闸都通过后才读取。
      */
     fun clipboardTextAccepted(
@@ -3297,10 +3297,10 @@ internal object ImmediateSuggestionTriggerRules {
     /** 相机类应用包名的识别片段。 */
     private const val CAMERA_PACKAGE_MARKER = "camera"
 
-    /** 文件保存建议接受的共享存储路径前缀。 */
+    /** 保存文件建议接受的共享存储路径前缀。 */
     private const val SAVED_FILE_STORAGE_PREFIX = "/storage/"
 
-    /** 文件保存建议接受的应用私有目录路径前缀。 */
+    /** 保存文件建议接受的应用私有目录路径前缀。 */
     private const val SAVED_FILE_PRIVATE_PREFIX = "/data/user/"
 
     /** 参与分类的剪贴板文本长度上限（字符数）。 */

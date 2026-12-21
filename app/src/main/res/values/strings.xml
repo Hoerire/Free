@@ -200,7 +200,7 @@
     <string name="zoom_launch_entry_on">已开启 %1$d 项场景</string>
     <string name="zoom_launch_entry_off">已关闭</string>
     <string name="zoom_group_window_title">窗口行为</string>
-    <string name="zoom_group_gesture_title">小窗交互</string>
+    <string name="zoom_group_gesture_title">小窗手势</string>
     <string name="zoom_gesture_entry_summary">快速上滑 · 长按静音 · 关闭方式</string>
     <string name="zoom_max_windows_title">小窗数量</string>
     <string name="zoom_max_windows_summary">同时存在的自由浮窗个数，最多 12 个</string>
@@ -263,7 +263,7 @@
     <string name="float_handle_max_title">贴边数量</string>
     <string name="float_handle_max_summary">同时保留的浮标个数，最多 12 个</string>
     <string name="handle_swipe_up_to_mini_title">快速上滑</string>
-    <string name="handle_swipe_up_to_mini_summary">底部横条上滑，切为迷你浮窗</string>
+    <string name="handle_swipe_up_to_mini_summary">小窗底部快速上滑，切回迷你窗</string>
     <string name="external_handle_title">横条沉浸</string>
     <string name="external_handle_summary">沉浸式隐藏全面屏手势和小窗指示条，触摸恢复显示</string>
     <string name="net_speed_refresh_title">网速刷新</string>
@@ -448,8 +448,8 @@
     <string name="bubble_suggestion_clipboard_summary">识别复制内容（电话/链接/地址/快递/普通文字搜索）；默认关闭</string>
     <string name="bubble_suggestion_keep_awake_title">保持常亮</string>
     <string name="bubble_suggestion_keep_awake_summary">屏幕将要变暗时点一下，弹出气泡把屏幕钉住</string>
-    <string name="bubble_suggestion_file_save_title">文件保存</string>
-    <string name="bubble_suggestion_file_save_summary">保存文件后建议用 MT管理器打开所在路径；默认关闭；QQ 等私有目录需在 LSPosed 额外授权「媒体存储」作用域</string>
+    <string name="bubble_suggestion_file_save_title">保存文件</string>
+    <string name="bubble_suggestion_file_save_summary">在应用里面下载或者保存文件后，建议使用MT管理器打开</string>
     <string name="bubble_skip_title">免打扰</string>
     <string name="bubble_skip_foreground_title">当前应用</string>
     <string name="bubble_skip_foreground_summary">正在用的应用自己发的通知不弹气泡、不滚状态栏，避免重复打扰</string>

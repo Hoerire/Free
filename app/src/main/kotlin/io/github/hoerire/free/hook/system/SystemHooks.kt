@@ -4551,7 +4551,7 @@ internal class MediaProviderFileWatcherInstaller(
      * 设置接收器注册失败后的重试：与 system_server 那边同节奏（60 × 500ms）。
      *
      * 只注册一次不够：进程早期 `registerReceiver` 抛异常后若不重试，
-     * 文件保存建议开关会停留在进程启动时的值，直至进程重启。
+     * 保存文件建议开关会停留在进程启动时的值，直至进程重启。
      * 注册成功后立即停止；若本进程已由别处（如侧边栏作用域）注册，
      * [SettingsPushRegistrar.isRegistered] 为真，此处不执行任何操作。
      */
@@ -4616,7 +4616,7 @@ internal class MediaProviderFileWatcherInstaller(
             if (thumbnail != null) {
                 intent.putExtra(ModulePreferences.EXTRA_FILE_SAVE_THUMBNAIL, thumbnail)
             }
-            // 公开发送方 UID：SystemUI 接收端据此只接受媒体存储/系统进程的文件保存建议。
+            // 公开发送方 UID：SystemUI 接收端据此只接受媒体存储/系统进程的保存文件建议。
             val options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle()
             context.sendBroadcast(intent, null, options)
         } catch (error: Throwable) {
