@@ -2069,6 +2069,7 @@ internal fun ModuleSettingsSnapshot.writeFloatHandle(
  * 新增档位只能往后追加。
  */
 internal enum class OutsideTapCloseMode(val storedValue: Int) {
+    /** 「跟随系统」：模块不处理窗外与横条点击，关闭行为交还系统。 */
     Disabled(0),
     SingleTap(1),
     DoubleTap(2),

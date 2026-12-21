@@ -160,7 +160,7 @@
     <string name="radial_backdrop_title">背景遮罩</string>
     <string name="radial_backdrop_summary">向左压暗，向右系统模糊，0 为不处理</string>
     <string name="outside_tap_close_title">关闭小窗</string>
-    <string name="outside_tap_mode_disabled">不执行</string>
+    <string name="outside_tap_mode_disabled">跟随系统</string>
     <string name="outside_tap_mode_single">轻击窗外</string>
     <string name="outside_tap_mode_double">双击窗外</string>
     <string name="outside_tap_mode_bottom">轻击横条</string>
