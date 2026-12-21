@@ -854,29 +854,26 @@ internal class MaterialSuggestionIcon(val kind: Int) : Drawable() {
 }
 
 /**
- * 文件类型图标：一张带折角的实色纸张，下半部写类型缩写（TXT、PDF、ZIP……），与文件管理器的列表图标同一风格。
+ * 文件类型图标：一个与气泡同形的实色圆盘，中间写类型缩写（TXT、PDF、ZIP……）。
  *
- * 缩写与主色来自 logic/ImmediateSuggestionFileSaveThumbnail.iconSpecOf 的类型表。
- * 纸张画在 24×24 的坐标系里，绘制时按 bounds 的最小边等比缩放并居中，与 [MaterialSuggestionIcon] 同一套约定。
+ * 圆盘铺满气泡的圆形裁剪区，与气泡的原型契合；缩写与主色来自
+ * logic/ImmediateSuggestionFileSaveThumbnail.iconSpecOf 的类型表。
+ * 圆盘画在 24×24 的坐标系里，绘制时按 bounds 的最小边等比缩放并居中，与 [MaterialSuggestionIcon] 同一套约定。
  *
- * @param label 类型缩写，已限制在 4 个字符以内。
- * @param argb 纸张主色（ARGB）；折角取同色加深。
+ * @param label 类型缩写，已限制在 5 个字符以内。
+ * @param argb 圆盘主色（ARGB）。
  */
 internal class FileTypeIconDrawable(
     private val label: String,
     argb: Long,
 ) : Drawable() {
-    private val pageColor = argb.toInt()
-    private val foldColor = darken(pageColor, FOLD_FACTOR)
-    private val pagePaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val foldPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val diskColor = argb.toInt()
+    private val diskPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val textPaint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = Typeface.DEFAULT_BOLD
             textAlign = Paint.Align.CENTER
         }
-    private val pagePath = Path()
-    private val foldPath = Path()
 
     /** Java 侧字段名就是 alpha；这里改名，避开与 Drawable 的 setAlpha/getAlpha JVM 签名冲突。 */
     private var glyphAlpha = 255
@@ -889,28 +886,15 @@ internal class FileTypeIconDrawable(
         canvas.translate(bounds.centerX() - 12f * scale, bounds.centerY() - 12f * scale)
         canvas.scale(scale, scale)
 
-        pagePaint.color = withAlpha(pageColor, glyphAlpha)
-        foldPaint.color = withAlpha(foldColor, glyphAlpha)
+        diskPaint.color = withAlpha(diskColor, glyphAlpha)
         textPaint.color = withAlpha(Color.WHITE, glyphAlpha)
 
-        pagePath.reset()
-        pagePath.addRoundRect(PAGE, PAGE_RADIUS, PAGE_RADIUS, Path.Direction.CW)
-        canvas.drawPath(pagePath, pagePaint)
+        // 圆盘半径与气泡的圆形裁剪半径一致，铺满整个气泡。
+        canvas.drawCircle(GLYPH_SIZE / 2f, GLYPH_SIZE / 2f, DISK_RADIUS, diskPaint)
 
-        // 折角按纸张轮廓裁剪：外缘与圆角对齐，不会探出纸外。
-        val clip = canvas.save()
-        canvas.clipPath(pagePath)
-        foldPath.reset()
-        foldPath.moveTo(PAGE.right - FOLD_SIZE, PAGE.top)
-        foldPath.lineTo(PAGE.right, PAGE.top + FOLD_SIZE)
-        foldPath.lineTo(PAGE.right - FOLD_SIZE, PAGE.top + FOLD_SIZE)
-        foldPath.close()
-        canvas.drawPath(foldPath, foldPaint)
-        canvas.restoreToCount(clip)
-
-        // 缩写写在折角以下的区域，过宽时按纸张宽度缩小字号。
+        // 缩写居中；过宽时按圆盘内可用宽度缩小字号。
         textPaint.textSize = textSizeFor(label)
-        canvas.drawText(label, PAGE.centerX(), TEXT_CENTER_Y + textPaint.textSize * 0.36f, textPaint)
+        canvas.drawText(label, GLYPH_SIZE / 2f, TEXT_CENTER_Y + textPaint.textSize * 0.36f, textPaint)
         canvas.restoreToCount(checkpoint)
     }
 
@@ -918,9 +902,10 @@ internal class FileTypeIconDrawable(
     private fun textSizeFor(text: String): Float {
         var size =
             when (text.length) {
-                1, 2 -> 6.4f
-                3 -> 5.6f
-                else -> 4.8f
+                1, 2 -> 9.2f
+                3 -> 8.0f
+                4 -> 6.6f
+                else -> 5.6f
             }
         textPaint.textSize = size
         val width = textPaint.measureText(text)
@@ -934,8 +919,7 @@ internal class FileTypeIconDrawable(
     }
 
     override fun setColorFilter(colorFilter: ColorFilter?) {
-        pagePaint.colorFilter = colorFilter
-        foldPaint.colorFilter = colorFilter
+        diskPaint.colorFilter = colorFilter
         textPaint.colorFilter = colorFilter
         invalidateSelf()
     }
@@ -950,33 +934,18 @@ internal class FileTypeIconDrawable(
     private fun withAlpha(color: Int, alpha: Int): Int =
         Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
 
-    private fun darken(color: Int, factor: Float): Int =
-        Color.argb(
-            Color.alpha(color),
-            (Color.red(color) * factor).toInt(),
-            (Color.green(color) * factor).toInt(),
-            (Color.blue(color) * factor).toInt(),
-        )
-
     private companion object {
         /** 字形设计坐标系的边长。 */
         private const val GLYPH_SIZE = 24f
 
-        /** 纸张的位置与圆角。 */
-        private val PAGE = RectF(6f, 3.5f, 18f, 20.5f)
-        private const val PAGE_RADIUS = 2f
+        /** 圆盘半径：与气泡渲染时的圆形裁剪半径一致（24 坐标系的一半）。 */
+        private const val DISK_RADIUS = 12f
 
-        /** 折角的直角边长。 */
-        private const val FOLD_SIZE = 3.8f
+        /** 缩写的垂直中心：比几何中心略低，视觉上居中。 */
+        private const val TEXT_CENTER_Y = 12.4f
 
-        /** 折角相对纸张主色的亮度系数。 */
-        private const val FOLD_FACTOR = 0.78f
-
-        /** 缩写区域的垂直中心（折角以下部分的中间）。 */
-        private const val TEXT_CENTER_Y = 14.2f
-
-        /** 缩写的最大宽度（纸张宽度减去两侧留白）。 */
-        private const val TEXT_MAX_WIDTH = 10f
+        /** 缩写的最大宽度（圆盘直径减去两侧留白）。 */
+        private const val TEXT_MAX_WIDTH = 17f
 
         /** 无固有尺寸：尺寸只由 bounds 决定。 */
         private const val NO_INTRINSIC_SIZE = -1
