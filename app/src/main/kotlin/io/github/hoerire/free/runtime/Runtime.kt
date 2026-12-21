@@ -42,14 +42,22 @@ import io.github.hoerire.free.logic.ticker.PanelExpansionTracker
  */
 internal object FileUriLaunch {
     /** 发送 file:// Intent；被拦截时照常抛出，由调用方决定回退方案。 */
-    fun start(context: Context, intent: Intent) {
+    fun start(context: Context, intent: Intent) = withFileUriAllowed { context.startActivity(intent) }
+
+    /**
+     * 在「file:// 不致死」的进程状态内执行 [block]，结束后恢复原策略。
+     *
+     * 供不走 [start] 的启动入口复用（例如经厂商小窗服务启动）：Intent 必须在 [block] 内
+     * 同步经 Binder 离开本进程，放行窗口才覆盖得到这次调用；调用一经返回，策略即恢复。
+     */
+    fun <T> withFileUriAllowed(block: () -> T): T {
         val field = policyField()
         val saved = field?.let { runCatching { it.get(null) }.getOrNull() }
         if (!disableDeathOnFileUriExposure()) {
             runCatching { StrictMode.setVmPolicy(StrictMode.VmPolicy.Builder().build()) }
         }
         try {
-            context.startActivity(intent)
+            return block()
         } finally {
             if (field != null && saved != null) {
                 runCatching { field.set(null, saved) }

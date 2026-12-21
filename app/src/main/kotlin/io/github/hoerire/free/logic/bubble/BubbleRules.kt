@@ -2855,6 +2855,257 @@ internal class ImmediateSuggestionFileSaveDedupe(private val now: () -> Long) {
     }
 }
 
+/** 「文件保存」建议的文件类型：决定气泡中心显示缩略图、应用图标还是哪一种字形。 */
+internal enum class FileSaveIconKind {
+    /** 图片：解码缩略图；解码失败时显示图片类型图标。 */
+    IMAGE,
+
+    /** 视频：取首个同步帧作缩略图；失败时显示视频类型图标。 */
+    VIDEO,
+
+    /** 安装包（apk）：显示包内应用的图标；解析失败时显示 APK 类型图标。 */
+    APP,
+
+    /** 压缩包。 */
+    ARCHIVE,
+
+    /** 文档：文本（txt）、Office、PDF、电子书。 */
+    DOCUMENT,
+
+    /** 脚本：shell、批处理、PowerShell 与解释执行的脚本语言。 */
+    SCRIPT,
+
+    /** 结构化文本与代码：json、xml、html、配置与各语言源码。 */
+    CODE,
+
+    /** 音频。 */
+    AUDIO,
+
+    /** 其它或未知类型：显示通用文件图标。 */
+    GENERIC,
+}
+
+/** 文件类型图标的规格：画在图标上的类型缩写与主色（ARGB，纯数值，便于 JVM 单测）。 */
+internal data class FileSaveIconSpec(val label: String, val color: Long)
+
+/**
+ * 「文件保存」建议的文件类型表与缩略图规则：按扩展名分类，给出类型图标的缩写与主色，以及解码的采样倍率与目标边长。
+ *
+ * 图片与视频解码成缩略图，安装包取应用图标，三类都由媒体存储进程解码后随广播交给 SystemUI；
+ * 其余类型在 SystemUI 按 [iconSpecOf] 的规格画类型图标。这里的尺寸上限同时约束两端：
+ * 发送端按 [targetPx] 解码，接收端只接受不超过 [MAX_RECEIVED_PX] 的位图。
+ */
+internal object ImmediateSuggestionFileSaveThumbnail {
+    /** 气泡中心图标的直径（dp），与气泡几何的图标半径 20dp 一致。 */
+    const val ICON_DIAMETER_DP = 40
+
+    /** 缩略图边长的下限与上限（像素）。 */
+    const val MIN_PX = 96
+    const val MAX_PX = 256
+
+    /** 接收端接受的位图长边上限（像素）：再大的位图按异常输入丢弃。 */
+    const val MAX_RECEIVED_PX = 512
+
+    /** 类型图标上的缩写最多几个字符：再长的扩展名截断，保证在纸张上放得下。 */
+    const val LABEL_MAX_CHARS = 5
+
+    private val IMAGE_EXTENSIONS =
+        setOf("jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "bmp")
+    private val VIDEO_EXTENSIONS =
+        setOf("mp4", "mov", "mkv", "3gp", "webm", "m4v", "avi", "ts", "mts", "wmv", "flv", "mpg", "mpeg", "rmvb", "rm")
+    private val APP_EXTENSIONS = setOf("apk")
+    private val ARCHIVE_EXTENSIONS =
+        setOf("zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "tbz", "xz", "txz", "zst", "lz4", "jar", "war", "iso", "cab")
+    private val DOCUMENT_EXTENSIONS =
+        setOf(
+            "txt", "log", "md", "markdown", "rtf",
+            "pdf", "doc", "docx", "docm", "xls", "xlsx", "xlsm", "ppt", "pptx", "pptm",
+            "odt", "ods", "odp", "epub", "mobi", "chm", "djvu", "wps", "et", "dps",
+        )
+    private val SCRIPT_EXTENSIONS =
+        setOf(
+            "sh", "bash", "zsh", "bat", "cmd", "ps1", "vbs",
+            "py", "rb", "php", "lua", "pl", "js", "ts", "r",
+        )
+    private val CODE_EXTENSIONS =
+        setOf(
+            "json", "xml", "html", "htm", "csv", "tsv",
+            "ini", "cfg", "conf", "yaml", "yml", "toml", "properties", "sql",
+            "kt", "kts", "java", "c", "cpp", "h", "cs", "go", "rs", "swift", "m", "mm", "dart", "gradle", "pro", "css",
+        )
+    private val AUDIO_EXTENSIONS =
+        setOf("mp3", "flac", "wav", "ogg", "oga", "m4a", "aac", "wma", "ape", "opus", "mid", "midi", "amr", "aiff", "aif")
+
+    // ---- 类型图标的配色（ARGB）：同一家族同色，缩写写在家族对应的纸张上 ----
+    private const val COLOR_APP = 0xFF388E3C
+    private const val COLOR_ARCHIVE = 0xFF8D6E00
+    private const val COLOR_PDF = 0xFFD32F2F
+    private const val COLOR_DOC = 0xFF1976D2
+    private const val COLOR_XLS = 0xFF2E7D32
+    private const val COLOR_PPT = 0xFFEF6C00
+    private const val COLOR_EBOOK = 0xFF00695C
+    private const val COLOR_TEXT = 0xFF546E7A
+    private const val COLOR_CODE = 0xFF512DA8
+    private const val COLOR_SCRIPT = 0xFF5D4037
+    private const val COLOR_AUDIO = 0xFFC2185B
+    private const val COLOR_VIDEO = 0xFF7B1FA2
+    private const val COLOR_IMAGE = 0xFF00838F
+
+    /**
+     * 各语言与格式的品牌色（ARGB）：表里有的扩展名用各自的颜色，一种语言一种样式；
+     * 没有登记的用所在家族的默认色（脚本的 [COLOR_SCRIPT]、源码与配置的 [COLOR_CODE]）。
+     * 黄色等过亮的品牌色改用同色系的深色，保证白色缩写可读。
+     */
+    private val BRAND_COLORS =
+        mapOf(
+            // 脚本：shell、批处理、PowerShell 与解释执行的语言
+            "sh" to 0xFF4EAA25, "bash" to 0xFF4EAA25, "zsh" to 0xFF4EAA25,
+            "bat" to 0xFF4A6FA5, "cmd" to 0xFF4A6FA5, "ps1" to 0xFF012456, "vbs" to 0xFF1F4E9C,
+            "py" to 0xFF3776AB, "rb" to 0xFFCC342D, "php" to 0xFF777BB4, "lua" to 0xFF1A4FA0,
+            "pl" to 0xFF3973AC, "js" to 0xFFB8860B, "r" to 0xFF276DC3,
+            // 源码
+            "kt" to 0xFF7F52FF, "kts" to 0xFF7F52FF, "java" to 0xFFE76F00,
+            "c" to 0xFF0288D1, "cpp" to 0xFF1565C0, "h" to 0xFF1565C0, "cs" to 0xFF68217A,
+            "go" to 0xFF00ADD8, "rs" to 0xFFB7410E, "swift" to 0xFFF05138, "dart" to 0xFF0175C2,
+            "m" to 0xFF3B6E8C, "mm" to 0xFF3B6E8C, "gradle" to 0xFF02303A, "pro" to 0xFF546E7A,
+            "sql" to 0xFF00758F,
+            // 结构化文本与配置
+            "json" to 0xFF7CB342, "xml" to 0xFF795548, "html" to 0xFFE44D26, "htm" to 0xFFE44D26,
+            "css" to 0xFF1572B6, "csv" to 0xFF2E7D32, "tsv" to 0xFF2E7D32,
+            "ini" to 0xFF546E7A, "cfg" to 0xFF546E7A, "conf" to 0xFF546E7A, "yaml" to 0xFF546E7A,
+            "yml" to 0xFF546E7A, "toml" to 0xFF546E7A, "properties" to 0xFF546E7A,
+        )
+
+    /** 源码与配置里不便直接截断的扩展名：按习惯写缩写。 */
+    private val CODE_LABELS =
+        mapOf(
+            "gradle" to "GRAD",
+            "properties" to "PROPS",
+        )
+
+    /** 文档家族的缩写：成套格式共用一个名字（doc / docx 都是 DOC）。 */
+    private val DOCUMENT_LABELS =
+        mapOf(
+            "md" to "MD", "markdown" to "MD",
+            "doc" to "DOC", "docx" to "DOC", "docm" to "DOC",
+            "xls" to "XLS", "xlsx" to "XLS", "xlsm" to "XLS",
+            "ppt" to "PPT", "pptx" to "PPT", "pptm" to "PPT",
+        )
+
+    private val DOCUMENT_COLORS =
+        mapOf(
+            "pdf" to COLOR_PDF,
+            "doc" to COLOR_DOC, "docx" to COLOR_DOC, "docm" to COLOR_DOC,
+            "xls" to COLOR_XLS, "xlsx" to COLOR_XLS, "xlsm" to COLOR_XLS,
+            "ppt" to COLOR_PPT, "pptx" to COLOR_PPT, "pptm" to COLOR_PPT,
+            "epub" to COLOR_EBOOK, "mobi" to COLOR_EBOOK, "chm" to COLOR_EBOOK, "djvu" to COLOR_EBOOK,
+        )
+
+    /** 该路径的文件类型：按文件名扩展名判断，大小写不敏感；未知扩展名归 [FileSaveIconKind.GENERIC]。 */
+    fun kindOf(path: String): FileSaveIconKind {
+        val extension = extensionOf(path)
+        return when {
+            extension in IMAGE_EXTENSIONS -> FileSaveIconKind.IMAGE
+            extension in VIDEO_EXTENSIONS -> FileSaveIconKind.VIDEO
+            extension in APP_EXTENSIONS -> FileSaveIconKind.APP
+            extension in ARCHIVE_EXTENSIONS -> FileSaveIconKind.ARCHIVE
+            extension in DOCUMENT_EXTENSIONS -> FileSaveIconKind.DOCUMENT
+            extension in SCRIPT_EXTENSIONS -> FileSaveIconKind.SCRIPT
+            extension in CODE_EXTENSIONS -> FileSaveIconKind.CODE
+            extension in AUDIO_EXTENSIONS -> FileSaveIconKind.AUDIO
+            else -> FileSaveIconKind.GENERIC
+        }
+    }
+
+    /** 该路径是否值得在媒体存储进程解码：图片与视频取缩略图，安装包取应用图标。 */
+    fun isCandidate(path: String): Boolean =
+        when (kindOf(path)) {
+            FileSaveIconKind.IMAGE, FileSaveIconKind.VIDEO, FileSaveIconKind.APP -> true
+            else -> false
+        }
+
+    /** 该路径是否是视频：视频缩略图取首个同步帧，解码开销高于图片。 */
+    fun isVideo(path: String): Boolean = kindOf(path) == FileSaveIconKind.VIDEO
+
+    /**
+     * 类型图标表：按扩展名给出图标上的缩写与主色；未知类型返回 null，调用方用通用文件图标。
+     *
+     * 缩写默认取扩展名的大写（最多 [LABEL_MAX_CHARS] 个字符），Office 等成套格式用家族名。
+     * 颜色：安装包、压缩包、音频等按家族配色；脚本、源码、配置按语言或格式各自的品牌色（[BRAND_COLORS]），
+     * 一种语言一种样式。安装包、图片、视频在正常情况下显示应用图标或缩略图，这里的规格只是解码失败时的退路。
+     */
+    fun iconSpecOf(path: String): FileSaveIconSpec? {
+        val extension = extensionOf(path)
+        return when (kindOf(path)) {
+            FileSaveIconKind.APP -> FileSaveIconSpec("APK", COLOR_APP)
+            FileSaveIconKind.ARCHIVE -> FileSaveIconSpec(abbreviation(extension), COLOR_ARCHIVE)
+            FileSaveIconKind.DOCUMENT ->
+                FileSaveIconSpec(
+                    DOCUMENT_LABELS[extension] ?: abbreviation(extension),
+                    DOCUMENT_COLORS[extension] ?: COLOR_TEXT,
+                )
+            FileSaveIconKind.SCRIPT -> FileSaveIconSpec(abbreviation(extension), BRAND_COLORS[extension] ?: COLOR_SCRIPT)
+            FileSaveIconKind.CODE ->
+                FileSaveIconSpec(
+                    CODE_LABELS[extension] ?: abbreviation(extension),
+                    BRAND_COLORS[extension] ?: COLOR_CODE,
+                )
+            FileSaveIconKind.AUDIO -> FileSaveIconSpec(abbreviation(extension), COLOR_AUDIO)
+            FileSaveIconKind.VIDEO -> FileSaveIconSpec(abbreviation(extension), COLOR_VIDEO)
+            FileSaveIconKind.IMAGE -> FileSaveIconSpec(abbreviation(extension), COLOR_IMAGE)
+            FileSaveIconKind.GENERIC -> null
+        }
+    }
+
+    /** 扩展名的大写缩写；超过 [LABEL_MAX_CHARS] 时截断。 */
+    private fun abbreviation(extension: String): String =
+        extension.uppercase(Locale.ROOT).take(LABEL_MAX_CHARS)
+
+    /** 缩略图的目标边长：按气泡图标直径与屏幕密度换算，并限制在 [MIN_PX, MAX_PX]。 */
+    fun targetPx(density: Float): Int =
+        (ICON_DIAMETER_DP * density).toInt().coerceIn(MIN_PX, MAX_PX)
+
+    /**
+     * 图片解码的采样倍率（2 的幂）：保证解码结果的长边不小于 [targetPx]，
+     * 之后再精确缩放到目标边长，避免先缩得过小再放大发虚。
+     */
+    fun sampleSize(width: Int, height: Int, targetPx: Int): Int {
+        var sample = 1
+        var longest = maxOf(width, height)
+        while (longest / 2 >= targetPx) {
+            sample *= 2
+            longest /= 2
+        }
+        return sample
+    }
+
+    /** 接收端收到的位图是否可用于气泡：边长为正且不超过 [MAX_RECEIVED_PX]。 */
+    fun isUsable(width: Int, height: Int): Boolean =
+        width > 0 && height > 0 && maxOf(width, height) <= MAX_RECEIVED_PX
+
+    /**
+     * 文件名的扩展名（小写）；没有扩展名时为空串。目录名里的点不算。
+     *
+     * 末尾的纯数字后缀是下载器给重名文件加的序号（QQ 把重复保存的安装包存成 base.apk.1），
+     * 去掉序号再看真正的扩展名；去掉后没有扩展名（report.1）仍按无扩展名处理。
+     */
+    private fun extensionOf(path: String): String {
+        var name = path.substringAfterLast('/')
+        while (true) {
+            val dot = name.lastIndexOf('.')
+            if (dot < 0 || dot == name.length - 1) return ""
+            val extension = name.substring(dot + 1).lowercase(Locale.ROOT)
+            if (extension.all { it.isDigit() }) {
+                name = name.substring(0, dot)
+                // 序号前面没有文件名（只有 ".1"）就不再剥，按无扩展名处理。
+                if (name.isEmpty()) return ""
+                continue
+            }
+            return extension
+        }
+    }
+}
+
 /**
  * 「复制内容」建议的整批去重窗口：system_server 广播与本进程监听两条来路共用。
  *

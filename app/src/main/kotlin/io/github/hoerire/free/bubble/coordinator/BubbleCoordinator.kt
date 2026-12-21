@@ -52,6 +52,7 @@ import android.os.UserHandle
 import android.text.TextUtils
 import io.github.hoerire.free.runtime.OemReflection
 import android.app.PendingIntent
+import android.graphics.Bitmap
 import android.graphics.Rect
 import android.app.ActivityOptions
 import android.os.Bundle
@@ -1694,7 +1695,17 @@ internal class BubbleCoordinatorSuggestions(
                 }
                 val path = intent.getStringExtra(ModulePreferences.EXTRA_FILE_SAVE_PATH) ?: return
                 if (path.isEmpty()) return
-                handler.post { access.suggestionController?.showSavedFileSuggestion(path) }
+                // 图片或视频文件随路径附带一张小缩略图（媒体存储进程解码）；缺失时气泡退回文件字形。
+                val thumbnail =
+                    runCatching {
+                        intent.getParcelableExtra(
+                            ModulePreferences.EXTRA_FILE_SAVE_THUMBNAIL,
+                            Bitmap::class.java,
+                        )
+                    }.getOrNull()
+                handler.post {
+                    access.suggestionController?.showSavedFileSuggestion(path, thumbnail)
+                }
             }
         }
 

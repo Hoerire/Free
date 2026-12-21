@@ -23,6 +23,7 @@ import io.github.hoerire.free.platform.coloros.launcher.LauncherRestartSupport
 import android.app.BroadcastOptions
 import android.content.BroadcastReceiver
 import android.content.IntentFilter
+import android.graphics.Bitmap
 import io.github.hoerire.free.logic.settings.ScopeRestartPolicy
 import io.github.hoerire.free.hook.input.PredictiveBackSwipeHook
 import io.github.hoerire.free.hook.input.CornerInputPilferMonitor
@@ -110,7 +111,9 @@ import io.github.hoerire.free.platform.coloros.sidebar.ColorOsSidebarTarget
 import io.github.hoerire.free.platform.coloros.sidebar.ColorOsSidebarVisualTarget
 import android.database.ContentObserver
 import android.provider.MediaStore
+import io.github.hoerire.free.bubble.suggestion.FileSaveThumbnailDecoder
 import io.github.hoerire.free.bubble.suggestion.FileSaveWatcher
+import io.github.hoerire.free.logic.bubble.ImmediateSuggestionFileSaveThumbnail
 import java.util.Locale
 import android.graphics.Canvas
 import java.lang.ref.WeakReference
@@ -4367,6 +4370,12 @@ internal class MediaProviderFileWatcherInstaller(
     private val started = AtomicBoolean(false)
     private val contextHookInstalled = AtomicBoolean(false)
 
+    /** 文件缩略图的解码线程：视频取帧可达数百毫秒，不占媒体存储进程的主线程；进程内只建一条。 */
+    private val thumbnailExecutor =
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "FreeFileSaveThumb").apply { isDaemon = true }
+        }
+
     fun install(classLoader: ClassLoader) {
         ModuleLog.info("MEDIA_PROVIDER_INSTALL")
         installContextHook()
@@ -4564,17 +4573,49 @@ internal class MediaProviderFileWatcherInstaller(
     }
 
     private fun sendSuggestion(context: Context, file: File) {
-        if (!configuration.snapshot.suggestionsActive ||
-            !configuration.snapshot.suggestionFileSave
-        ) {
+        if (!fileSaveSuggestionEnabled()) return
+        // 只有图片与视频带缩略图：媒体存储进程读得到应用私有目录，SystemUI 读不到，
+        // 缩略图只能在这里解好随广播带过去。其它类型直接广播，气泡显示文件字形。
+        if (!ImmediateSuggestionFileSaveThumbnail.isCandidate(file.name)) {
+            broadcastSuggestion(context, file, null)
             return
         }
+        thumbnailExecutor.execute {
+            if (!fileSaveSuggestionEnabled()) return@execute
+            val thumbnail = decodeThumbnail(context, file)
+            broadcastSuggestion(context, file, thumbnail)
+        }
+    }
+
+    private fun fileSaveSuggestionEnabled(): Boolean =
+        configuration.snapshot.suggestionsActive && configuration.snapshot.suggestionFileSave
+
+    /** 解码文件缩略图；不支持、文件损坏或解码失败时记一条日志并返回 null。 */
+    private fun decodeThumbnail(context: Context, file: File): Bitmap? {
+        val targetPx =
+            ImmediateSuggestionFileSaveThumbnail.targetPx(context.resources.displayMetrics.density)
+        val thumbnail = FileSaveThumbnailDecoder(targetPx).decode(context, file.absolutePath)
+        if (thumbnail == null) {
+            ModuleLog.warn("FILE_SAVE_THUMB_NONE_" + file.name, null)
+        } else {
+            ModuleLog.debug("FILE_SAVE") {
+                "FILE_SAVE_THUMB_" + thumbnail.width + "x" + thumbnail.height + "_" + file.name
+            }
+        }
+        return thumbnail
+    }
+
+    private fun broadcastSuggestion(context: Context, file: File, thumbnail: Bitmap?) {
+        if (!fileSaveSuggestionEnabled()) return
         try {
             val intent =
                 Intent(ModulePreferences.ACTION_FILE_SAVE_SUGGESTION)
                     .setPackage(KnownPackages.SYSTEM_UI)
                     .putExtra(ModulePreferences.EXTRA_FILE_SAVE_PATH, file.absolutePath)
                     .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+            if (thumbnail != null) {
+                intent.putExtra(ModulePreferences.EXTRA_FILE_SAVE_THUMBNAIL, thumbnail)
+            }
             // 公开发送方 UID：SystemUI 接收端据此只接受媒体存储/系统进程的文件保存建议。
             val options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle()
             context.sendBroadcast(intent, null, options)

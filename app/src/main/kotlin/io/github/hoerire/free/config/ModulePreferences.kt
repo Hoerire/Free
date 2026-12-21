@@ -568,6 +568,9 @@ internal object ModulePreferences {
         "io.github.hoerire.free.action.FILE_SAVE_SUGGESTION"
     const val EXTRA_FILE_SAVE_PATH = "file_save_path"
 
+    /** 同一条广播携带的可选缩略图（Bitmap）：图片或视频文件才有，SystemUI 以它作气泡中心图标。 */
+    const val EXTRA_FILE_SAVE_THUMBNAIL = "file_save_thumbnail"
+
     /** SystemUI → system_server：以 system_server 身份拉起 MT 并传递文件路径（规避 file:// 暴露限制）。 */
     const val ACTION_MT_OPEN_PATH = "io.github.hoerire.free.action.MT_OPEN_PATH"
     const val EXTRA_MT_PACKAGE = "mt_package"

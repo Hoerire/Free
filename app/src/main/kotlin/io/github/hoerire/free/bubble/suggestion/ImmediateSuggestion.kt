@@ -7,6 +7,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
+import io.github.hoerire.free.logic.bubble.FileSaveIconKind
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
@@ -14,11 +17,14 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.hardware.camera2.CameraManager
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.MediaMetadataRetriever
 import android.os.Handler
 import android.os.Looper
 import io.github.hoerire.free.logic.bubble.ImmediateSuggestionTorchState
@@ -44,6 +50,7 @@ import android.os.FileObserver
 import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.logic.bubble.ImmediateSuggestionFileSaveDedupe
+import io.github.hoerire.free.logic.bubble.ImmediateSuggestionFileSaveThumbnail
 import io.github.hoerire.free.runtime.FileUriLaunch
 import java.io.File
 import java.util.Locale
@@ -156,9 +163,9 @@ internal class ImmediateSuggestionController(
         }
     }
 
-    /** 「文件保存」建议入口：媒体存储进程经广播送达的文件路径。 */
-    fun showSavedFileSuggestion(path: String) {
-        fileSave.showSavedFileSuggestion(path)
+    /** 「文件保存」建议入口：媒体存储进程经广播送达的文件路径，以及可选的文件缩略图。 */
+    fun showSavedFileSuggestion(path: String, thumbnail: Bitmap? = null) {
+        fileSave.showSavedFileSuggestion(path, thumbnail)
     }
 
     /** 一批剪贴板结果的去重签名；协调器在 system_server 广播这条来路上先行判重。 */
@@ -844,6 +851,136 @@ internal class MaterialSuggestionIcon(val kind: Int) : Drawable() {
     override fun getIntrinsicWidth(): Int = NO_INTRINSIC_SIZE
 
     override fun getIntrinsicHeight(): Int = NO_INTRINSIC_SIZE
+}
+
+/**
+ * 文件类型图标：一张带折角的实色纸张，下半部写类型缩写（TXT、PDF、ZIP……），与文件管理器的列表图标同一风格。
+ *
+ * 缩写与主色来自 logic/ImmediateSuggestionFileSaveThumbnail.iconSpecOf 的类型表。
+ * 纸张画在 24×24 的坐标系里，绘制时按 bounds 的最小边等比缩放并居中，与 [MaterialSuggestionIcon] 同一套约定。
+ *
+ * @param label 类型缩写，已限制在 4 个字符以内。
+ * @param argb 纸张主色（ARGB）；折角取同色加深。
+ */
+internal class FileTypeIconDrawable(
+    private val label: String,
+    argb: Long,
+) : Drawable() {
+    private val pageColor = argb.toInt()
+    private val foldColor = darken(pageColor, FOLD_FACTOR)
+    private val pagePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val foldPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val textPaint =
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.DEFAULT_BOLD
+            textAlign = Paint.Align.CENTER
+        }
+    private val pagePath = Path()
+    private val foldPath = Path()
+
+    /** Java 侧字段名就是 alpha；这里改名，避开与 Drawable 的 setAlpha/getAlpha JVM 签名冲突。 */
+    private var glyphAlpha = 255
+
+    override fun draw(canvas: Canvas) {
+        val bounds = this.bounds
+        if (bounds.isEmpty) return
+        val scale = minOf(bounds.width(), bounds.height()) / GLYPH_SIZE
+        val checkpoint = canvas.save()
+        canvas.translate(bounds.centerX() - 12f * scale, bounds.centerY() - 12f * scale)
+        canvas.scale(scale, scale)
+
+        pagePaint.color = withAlpha(pageColor, glyphAlpha)
+        foldPaint.color = withAlpha(foldColor, glyphAlpha)
+        textPaint.color = withAlpha(Color.WHITE, glyphAlpha)
+
+        pagePath.reset()
+        pagePath.addRoundRect(PAGE, PAGE_RADIUS, PAGE_RADIUS, Path.Direction.CW)
+        canvas.drawPath(pagePath, pagePaint)
+
+        // 折角按纸张轮廓裁剪：外缘与圆角对齐，不会探出纸外。
+        val clip = canvas.save()
+        canvas.clipPath(pagePath)
+        foldPath.reset()
+        foldPath.moveTo(PAGE.right - FOLD_SIZE, PAGE.top)
+        foldPath.lineTo(PAGE.right, PAGE.top + FOLD_SIZE)
+        foldPath.lineTo(PAGE.right - FOLD_SIZE, PAGE.top + FOLD_SIZE)
+        foldPath.close()
+        canvas.drawPath(foldPath, foldPaint)
+        canvas.restoreToCount(clip)
+
+        // 缩写写在折角以下的区域，过宽时按纸张宽度缩小字号。
+        textPaint.textSize = textSizeFor(label)
+        canvas.drawText(label, PAGE.centerX(), TEXT_CENTER_Y + textPaint.textSize * 0.36f, textPaint)
+        canvas.restoreToCount(checkpoint)
+    }
+
+    /** 按字符数取基础字号，再保证宽度不超过 [TEXT_MAX_WIDTH]。 */
+    private fun textSizeFor(text: String): Float {
+        var size =
+            when (text.length) {
+                1, 2 -> 6.4f
+                3 -> 5.6f
+                else -> 4.8f
+            }
+        textPaint.textSize = size
+        val width = textPaint.measureText(text)
+        if (width > TEXT_MAX_WIDTH) size *= TEXT_MAX_WIDTH / width
+        return size
+    }
+
+    override fun setAlpha(alpha: Int) {
+        glyphAlpha = alpha.coerceIn(0, 255)
+        invalidateSelf()
+    }
+
+    override fun setColorFilter(colorFilter: ColorFilter?) {
+        pagePaint.colorFilter = colorFilter
+        foldPaint.colorFilter = colorFilter
+        textPaint.colorFilter = colorFilter
+        invalidateSelf()
+    }
+
+    @Deprecated("Deprecated in Drawable")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+
+    override fun getIntrinsicWidth(): Int = NO_INTRINSIC_SIZE
+
+    override fun getIntrinsicHeight(): Int = NO_INTRINSIC_SIZE
+
+    private fun withAlpha(color: Int, alpha: Int): Int =
+        Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
+
+    private fun darken(color: Int, factor: Float): Int =
+        Color.argb(
+            Color.alpha(color),
+            (Color.red(color) * factor).toInt(),
+            (Color.green(color) * factor).toInt(),
+            (Color.blue(color) * factor).toInt(),
+        )
+
+    private companion object {
+        /** 字形设计坐标系的边长。 */
+        private const val GLYPH_SIZE = 24f
+
+        /** 纸张的位置与圆角。 */
+        private val PAGE = RectF(6f, 3.5f, 18f, 20.5f)
+        private const val PAGE_RADIUS = 2f
+
+        /** 折角的直角边长。 */
+        private const val FOLD_SIZE = 3.8f
+
+        /** 折角相对纸张主色的亮度系数。 */
+        private const val FOLD_FACTOR = 0.78f
+
+        /** 缩写区域的垂直中心（折角以下部分的中间）。 */
+        private const val TEXT_CENTER_Y = 14.2f
+
+        /** 缩写的最大宽度（纸张宽度减去两侧留白）。 */
+        private const val TEXT_MAX_WIDTH = 10f
+
+        /** 无固有尺寸：尺寸只由 bounds 决定。 */
+        private const val NO_INTRINSIC_SIZE = -1
+    }
 }
 
 /**
@@ -1679,6 +1816,91 @@ internal class FileSaveWatcher(
 }
 
 /**
+ * 「文件保存」建议的缩略图解码：把图片或视频解码成一张小位图，随「文件保存」广播交给 SystemUI
+ * 作气泡中心图标。
+ *
+ * 解码放在媒体存储进程，是因为只有它读得到应用私有目录（Android/data）下的文件，
+ * SystemUI 收到的只是路径与这张小图。图片先按采样倍率解到长边不小于目标边长，再等比缩到目标边长；
+ * 视频取首个同步帧；安装包取包内应用的图标。结果长边不超过 [targetPx]，广播里只多几十 KB。
+ *
+ * @param targetPx 缩略图长边的像素上限，取值见 [ImmediateSuggestionFileSaveThumbnail.targetPx]。
+ */
+internal class FileSaveThumbnailDecoder(private val targetPx: Int) {
+    /** 类型不支持、文件为空、损坏或解码失败时返回 null，气泡退回对应类型的字形。 */
+    fun decode(context: Context, path: String): Bitmap? {
+        if (!ImmediateSuggestionFileSaveThumbnail.isCandidate(path)) return null
+        val file = File(path)
+        if (!file.isFile || file.length() <= 0L) return null
+        val decoded =
+            runCatching {
+                when (ImmediateSuggestionFileSaveThumbnail.kindOf(path)) {
+                    FileSaveIconKind.VIDEO -> decodeVideo(file)
+                    FileSaveIconKind.APP -> decodeApkIcon(context, path)
+                    else -> decodeImage(path)
+                }
+            }.getOrNull() ?: return null
+        return fit(decoded)
+    }
+
+    /** 安装包：取包内应用的图标（与文件管理器的列表一致）；解析失败返回 null。 */
+    @Suppress("DEPRECATION")
+    private fun decodeApkIcon(context: Context, path: String): Bitmap? {
+        val manager = context.packageManager
+        val info = manager.getPackageArchiveInfo(path, 0) ?: return null
+        val application = info.applicationInfo ?: return null
+        // 包存档没有安装目录，图标资源要从这个文件本身加载。
+        application.sourceDir = path
+        application.publicSourceDir = path
+        val icon = application.loadIcon(manager)
+        val size = maxOf(1, targetPx)
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        icon.setBounds(0, 0, size, size)
+        icon.draw(canvas)
+        return bitmap
+    }
+
+    private fun decodeImage(path: String): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val options =
+            BitmapFactory.Options().apply {
+                inSampleSize =
+                    ImmediateSuggestionFileSaveThumbnail.sampleSize(
+                        bounds.outWidth,
+                        bounds.outHeight,
+                        targetPx,
+                    )
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+        return BitmapFactory.decodeFile(path, options)
+    }
+
+    private fun decodeVideo(file: File): Bitmap? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            retriever.getFrameAtTime(-1L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    /** 长边超过目标边长时等比缩小，原图随即回收；视频帧可能是几倍的分辨率，缩完即释放。 */
+    private fun fit(bitmap: Bitmap): Bitmap {
+        val longest = maxOf(bitmap.width, bitmap.height)
+        if (longest <= targetPx) return bitmap
+        val ratio = targetPx.toFloat() / longest
+        val width = (bitmap.width * ratio).toInt().coerceAtLeast(1)
+        val height = (bitmap.height * ratio).toInt().coerceAtLeast(1)
+        val scaled = Bitmap.createScaledBitmap(bitmap, width, height, true)
+        if (scaled !== bitmap) bitmap.recycle()
+        return scaled
+    }
+}
+
+/**
  * 「文件保存」场景：文件保存后建议用 MT管理器打开。
  *
  * 路径条件在 logic/ImmediateSuggestionTriggerRules.savedFilePathAccepted，重复判定在
@@ -1698,8 +1920,13 @@ internal class ImmediateSuggestionFileSave(
     private val clipboardService: ClipboardManager? = clipboardManager
     private val dedupe = ImmediateSuggestionFileSaveDedupe(SystemClock::elapsedRealtime)
 
-    /** 媒体存储进程（唯一文件保存监听来源）广播过来的「文件保存」建议入口。 */
-    fun showSavedFileSuggestion(path: String) {
+    /**
+     * 媒体存储进程（唯一文件保存监听来源）广播过来的「文件保存」建议入口。
+     *
+     * [thumbnail] 是随广播送达的文件缩略图（只有图片与视频才有）：有它时气泡中心显示缩略图，
+     * 右下角仍是 MT管理器 图标；没有时显示文件字形。
+     */
+    fun showSavedFileSuggestion(path: String, thumbnail: Bitmap? = null) {
         if (!ImmediateSuggestionTriggerRules.savedFilePathAccepted(path)) return
         if (!host.isSuggestionEnabled(ImmediateSuggestionTypes.FILE_SAVE)) return
         // 通过去重的路径先被记录，之后才判断 MT管理器是否安装：没有安装时的到达同样占用去重窗口。
@@ -1711,11 +1938,33 @@ internal class ImmediateSuggestionFileSave(
         host.showSuggestion(
             ImmediateSuggestionController.Suggestion(
                 ImmediateSuggestionTypes.FILE_SAVE, packageName,
-                MaterialSuggestionIcon(MaterialSuggestionIcon.FILE), appIcon,
+                thumbnailDrawable(thumbnail) ?: fileGlyph(path),
+                appIcon,
                 "用 MT管理器打开", path,
                 { openWithMtManager(file) }, ImmediateSuggestionTypes.FIXED_TIMEOUT_SECONDS,
             ),
         )
+    }
+
+    /**
+     * 没有缩略图时按类型表画文件类型图标（带缩写的纸张：TXT、PDF、ZIP……）；
+     * 未知类型用通用文件字形。类型、缩写与主色见 [ImmediateSuggestionFileSaveThumbnail.iconSpecOf]。
+     */
+    private fun fileGlyph(path: String): Drawable {
+        val spec = ImmediateSuggestionFileSaveThumbnail.iconSpecOf(path)
+            ?: return MaterialSuggestionIcon(MaterialSuggestionIcon.FILE)
+        return FileTypeIconDrawable(spec.label, spec.color)
+    }
+
+    /**
+     * 缩略图位图转成气泡中心图标；位图为空或尺寸不合法（空图、超出上限）时返回 null。
+     * 位图密度对齐当前屏幕：气泡按 bounds 整体绘制位图，不再做一次密度换算。
+     */
+    private fun thumbnailDrawable(thumbnail: Bitmap?): Drawable? {
+        val bitmap = thumbnail ?: return null
+        if (!ImmediateSuggestionFileSaveThumbnail.isUsable(bitmap.width, bitmap.height)) return null
+        bitmap.density = context.resources.displayMetrics.densityDpi
+        return BitmapDrawable(context.resources, bitmap)
     }
 
     /**
