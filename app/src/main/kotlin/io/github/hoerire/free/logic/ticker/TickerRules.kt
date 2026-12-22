@@ -7,7 +7,7 @@ import kotlin.math.abs
 
 
 /**
- * 滚动通知的准入判定：一条通知到达后是否进入滚动、是否需要去重、正在滚动时是丢弃还是排队。
+ * 滚动通知的准入判定：一条通知到达后是否进入滚动、是否需要去重、正在显示另一条时是丢弃还是挤下当前这一轮。
  *
  * 只接收布尔值、字符串与按需求值的 lambda。通知字段的读取留在 bubble/ 侧并包在 lambda 里，
  * 前面的判定不通过时，后面的读取不会发生。
@@ -89,24 +89,29 @@ internal object TickerAdmission {
         return Verdict.Accepted(target, composed)
     }
 
-    /** 正在滚动时又有一条通知到达的处置。 */
+    /** 正在显示时又有一条通知到达的处置。 */
     enum class WhileShowing {
-        /** 同一条通知的更新：不打断当前这一轮。 */
+        /** 同一条通知内容没有变化的更新：不打断当前这一轮。 */
         DROP,
 
-        /** 排队替换：让当前这一轮先走完。 */
-        QUEUE,
+        /** 新消息优先：挤下正在显示的那一条，立即显示新消息。 */
+        PREEMPT,
     }
 
     /**
-     * 正在滚动时到达的通知：同一条通知的更新丢弃，其余排队。
+     * 正在显示时到达的通知：同一条通知内容没有变化的更新丢弃，其余挤下当前这一轮（新消息优先）。
      *
-     * 音乐通知按曲目更新：通知 key 不变而曲目已换，属于新内容，需要排队替换当前这一轮。
-     * 通知没有 key 时无法确认是同一条通知的更新，一律排队。
+     * 同一条通知的更新以 [textChanged] 判断内容是否变化；音乐通知换曲目与没有 key 的通知都按新消息处理。
      */
-    fun whileShowing(notificationKey: String?, tickingKey: String?, music: Boolean): WhileShowing {
+    fun whileShowing(
+        notificationKey: String?,
+        tickingKey: String?,
+        music: Boolean,
+        textChanged: Boolean,
+    ): WhileShowing {
         val sameKey = notificationKey != null && notificationKey == tickingKey
-        return if (sameKey && !music) WhileShowing.DROP else WhileShowing.QUEUE
+        val unchangedUpdate = sameKey && !music && !textChanged
+        return if (unchangedUpdate) WhileShowing.DROP else WhileShowing.PREEMPT
     }
 
     /** 去重只针对常驻通知与音乐通知；普通通知每次到达都滚动。 */
@@ -122,11 +127,42 @@ internal object TickerAdmission {
 }
 
 /**
- * 滚动通知的轮换规则：一轮结束时、某条通知被停止时、状态栏容器刚定位时，排队的那一条如何接续。
+ * 滚动通知的轮换规则：新消息到达时是否挤下当前一轮，以及一轮结束、某条通知被停止、状态栏容器刚定位时的处置。
  *
  * 只依据通知 key 与几个状态位给出处置，不持有排队项；排队项的取出、清空与显示由 bubble/ 侧按处置执行。
+ * 排队项只在状态栏容器尚未定位时产生。
  */
 internal object TickerHandoff {
+
+    /** 新消息到达、状态栏上正在显示一条滚动通知时的处置。 */
+    sealed class Arrival<out P> {
+        /** 同一条通知内容没有变化的更新：当前这一轮照常显示，这次更新不显示。 */
+        object KeepCurrent : Arrival<Nothing>()
+
+        /** 新消息优先：撤下正在显示的那一条，显示 [item]。 */
+        data class Preempt<out P>(val item: P) : Arrival<P>()
+    }
+
+    /**
+     * 新消息到达时是否挤下当前这一轮：同一条通知内容没有变化的更新不打断，其余立即撤下当前消息并显示新消息。
+     *
+     * @param notificationKey 新到达通知的 key。
+     * @param tickingKey 正在显示那一条的 key。
+     * @param music 新到达的是否音乐通知，判定见 [TickerAdmission.whileShowing]。
+     * @param textChanged 新到达通知的文字与正在显示那一条的是否不同；只影响同一条通知的非音乐更新。
+     * @param item 新到达的通知。
+     */
+    fun <P> onNewArrivalWhileShowing(
+        notificationKey: String?,
+        tickingKey: String?,
+        music: Boolean,
+        textChanged: Boolean,
+        item: P,
+    ): Arrival<P> =
+        when (TickerAdmission.whileShowing(notificationKey, tickingKey, music, textChanged)) {
+            TickerAdmission.WhileShowing.DROP -> Arrival.KeepCurrent
+            TickerAdmission.WhileShowing.PREEMPT -> Arrival.Preempt(item)
+        }
 
     /** 停止某条通知时的处置。 */
     sealed class Stop<out P> {
@@ -285,7 +321,7 @@ internal class TickerRoundGuard {
     /** 开始新一轮，返回该轮的令牌。 */
     fun newRound(): Int = ++current
 
-    /** 作废当前一轮的回调，但不开始新一轮：用于排队项需要保留到状态栏容器定位之后的场景。 */
+    /** 作废当前一轮的回调，但不开始新一轮。 */
     fun invalidate() {
         current++
     }
@@ -433,11 +469,12 @@ internal object StatusScrollDisplay {
 /**
  * 滚动通知的停留与起滚时序：短消息的可见时长、进场后的最短可见时长、淡入时长与起滚延迟。
  *
- * 长消息滚完即收，不使用停留时长；停留只服务于不滚动的短消息。
+ * 停留时长对短消息和长消息都生效：短消息静止显示一个停留时长后收起；
+ * 长消息先静止显示一个停留时长，再从开头向左滚一遍，滚完立即收起，不在末尾停留。
  */
 internal object StatusScrollDwell {
     /** 短消息停留时长的默认值（毫秒）。 */
-    const val DEFAULT_MS = 5_000L
+    const val DEFAULT_MS = 3_000L
 
     /** 进场后的最短可见时长（毫秒）：这段时间内的移除请求推迟到期满。 */
     const val EARLY_REMOVE_GUARD_MS = 1_500L
@@ -727,10 +764,13 @@ internal object StatusScrollGeometry {
 }
 
 /**
- * 滚动通知的逐帧推进规则：帧间隔的诊断阈值、帧统计与轮数结算。
+ * 滚动通知的逐帧推进规则：帧间隔的诊断阈值、帧统计与收场结算。
  *
  * 位移的推进与夹取见 bubble/HorizontalTickerMotion；这里只处理「一帧记什么」与
- * 「滚完一整遍之后轮数怎么变」，不依赖 android.*，可在 JVM 单测中直接验证。
+ * 「这一遍滚完没有」，不依赖 android.*，可在 JVM 单测中直接验证。
+ *
+ * 长消息只向左滚一遍：从开头滚到末尾、文本右缘越过可视区左沿即收场，不回到起点再滚，
+ * 也不在末尾停留；「停留时长」只用于不滚动的短消息。
  */
 internal object StatusScrollMotion {
     /** 帧间隔超过该值才记录一条卡顿诊断：60/120Hz 的正常间隔不会逐条输出。 */
@@ -746,37 +786,26 @@ internal object StatusScrollMotion {
 
     fun isStall(elapsedMs: Long): Boolean = elapsedMs > STALL_LOG_MS
 
-    /** 一帧推进后的轮数结算。 */
+    /** 一帧推进后的结算。 */
     data class Settlement(
         val offset: Float,
-        val completedRounds: Int,
-        /** 已完成轮数达到显示轮数：文本已经全部滚出可视区，应当收场。 */
+        /** 这一遍已经滚完：文本已经全部滚出可视区，应当收场。 */
         val finished: Boolean,
     )
 
     /**
-     * 按推进后的位移结算轮数。
+     * 按推进后的位移判断这一遍是否滚完。
      *
      * [totalWidth] 为 null 表示懒测量的长通知整条宽度还没量完：已量的前缀不能当终点
      * （会把长通知提前判成滚完），此时不结算。
+     * 滚完时位移停在终点，不回到起点：没有下一遍，收场由调用方随即执行。
      */
-    fun settle(
-        advancedOffset: Float,
-        totalWidth: Float?,
-        completedRounds: Int,
-        displayRounds: Int,
-    ): Settlement {
+    fun settle(advancedOffset: Float, totalWidth: Float?): Settlement {
         if (totalWidth == null || advancedOffset > -totalWidth) {
-            return Settlement(advancedOffset, completedRounds, finished = false)
+            return Settlement(advancedOffset, finished = false)
         }
-        val rounds = completedRounds + 1
-        if (rounds >= displayRounds) return Settlement(advancedOffset, rounds, finished = true)
-        return Settlement(0f, rounds, finished = false)
+        return Settlement(advancedOffset, finished = true)
     }
-
-    /** 排队的下一条到达时把显示轮数收到「当前这一轮」：滚完这一轮就收场。 */
-    fun limitToCurrentRound(displayRounds: Int, completedRounds: Int): Int =
-        Math.min(displayRounds, completedRounds + 1)
 }
 
 /**

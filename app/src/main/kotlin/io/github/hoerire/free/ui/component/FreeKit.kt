@@ -311,7 +311,7 @@ private fun AutoHideTabBarOnScroll(listState: LazyListState) {
 internal fun SettingsPage(
     title: String,
     onBack: () -> Unit,
-    /** 一级标签的根页没有上级：不显示返回箭头。 */
+    /** 是否显示返回箭头：只有一级标签的根页传 false（根页没有上级）；二级页保持默认值，箭头统一由骨架绘制。 */
     showBack: Boolean = true,
     subtitle: String? = null,
     /** 压在列表上方的浮层（例如首页的更新提示）：默认没有。 */

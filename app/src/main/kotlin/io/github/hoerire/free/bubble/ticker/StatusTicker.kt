@@ -10,9 +10,11 @@ import android.view.ViewGroup
 import android.widget.TextView
 import io.github.hoerire.free.config.KnownPackages
 import io.github.hoerire.free.config.StatusTickerIconMode
+import io.github.hoerire.free.logic.icon.NotificationGlyphSource
 import io.github.hoerire.free.logic.ticker.TickerAdmission
 import io.github.hoerire.free.logic.ticker.TickerAdmission.Verdict
 import io.github.hoerire.free.logic.ticker.TickerHandoff
+import io.github.hoerire.free.logic.ticker.TickerHandoff.Arrival
 import io.github.hoerire.free.logic.ticker.TickerHandoff.Finished
 import io.github.hoerire.free.logic.ticker.TickerHandoff.Located
 import io.github.hoerire.free.logic.ticker.TickerHandoff.Stop
@@ -68,7 +70,7 @@ import io.github.hoerire.free.logic.ticker.StatusScrollWidthTable
 import java.util.Locale
 
 /**
- * 滚动通知的编排：决定一条通知何时进入滚动、何时排队、何时收回。
+ * 滚动通知的编排：决定一条通知何时进入滚动、何时被新消息挤下、何时收回。
  *
  * 与气泡通知共用同一条通知管线，但不共用白名单：滚动通知默认对全部应用生效，
  * 某个应用没有开启气泡通知时，状态栏上仍能看到它的通知摘要；不参与的应用由滚动通知的过滤列表指定。
@@ -91,7 +93,13 @@ internal class StatusTickerController(
     private var tickingIdentity: BubbleIdentity? = null
     private val tickingKey: String? get() = tickingIdentity?.notificationKey
 
-    /** 排队中的那一条：当前一轮结束后接续，或状态栏容器定位后显示。 */
+    /**
+     * 正在滚动那一条整理后的文字：同一条通知的更新到达时，据此判断内容是否变化。
+     * 与 [tickingIdentity] 同时写入、同时清空。
+     */
+    private var tickingText: String? = null
+
+    /** 等待状态栏容器定位的那一条：定位后显示。 */
     private var pending: StatusTickerItem? = null
 
     /** 内容卡展示期间，同应用同用户的滚动通知与排队项都让位给内容卡。 */
@@ -184,33 +192,42 @@ internal class StatusTickerController(
             }
         }
         // 与状态栏的通知图标同源：优先用通知自带的 smallIcon，取不到才退回 payload.icon。
-        val icon = notifications.smallIconOf(sbn) ?: payload.icon
+        // 顺序由 logic/icon/NotificationGlyphSource 决定（流体云胶囊共用同一入口），这里只负责加载。
+        val icon =
+            NotificationGlyphSource.pick<Drawable>(
+                smallIcon = { notifications.smallIconOf(sbn) },
+                fallbackIcon = { payload.icon },
+            ).icon
+        // 长消息只滚一遍、短消息只停留设定的时长：滚动通知不再读取「滚动轮数」。
         val item =
             StatusTickerItem(
                 identity,
                 accepted.text,
                 icon,
-                config.statusScrollRounds,
                 config.statusScrollSpeed,
                 iconModes.effective(config),
                 config.statusTickerDwellSeconds,
                 sbn,
             )
-        // 同一条通知的更新不打断；正在滚另一条时排队，让当前这一轮先走完。
+        // 新消息优先：新通知到达时立即撤下正在显示的那一条，再显示新消息。
+        // 同一条通知的更新只认文字：内容变了立即换成新内容，内容没变（例如只更新了时间或进度）不打断当前这一轮。
         if (display.isShowing) {
-            if (
-                TickerAdmission.whileShowing(sbn.key, tickingKey, music) ==
-                TickerAdmission.WhileShowing.DROP
-            ) {
-                return
+            val textChanged = tickingText != accepted.text
+            when (TickerHandoff.onNewArrivalWhileShowing(sbn.key, tickingKey, music, textChanged, item)) {
+                Arrival.KeepCurrent -> return
+                is Arrival.Preempt -> {
+                    display.invalidateRound()
+                    display.dismissNow()
+                    tickingIdentity = null
+                    tickingText = null
+                    pending = null
+                    ModuleLog.debug("BubbleNotify") { "STATUS_TICKER_PREEMPTED" }
+                }
             }
-            pending = item
-            display.finishCurrentRoundSoon()
-            return
         }
         val target = hostLocator.host
         if (target == null) {
-            // 状态栏容器尚未定位：先排队，定位后由 onHostLocated 接续。
+            // 状态栏容器尚未定位：先留着，定位后由 onHostLocated 显示。
             pending = item
             hostLocator.ensureScanner()
             return
@@ -241,6 +258,7 @@ internal class StatusTickerController(
     /** 清空当前一轮与排队项，并收回正在显示的滚动通知。 */
     fun removeAll() {
         tickingIdentity = null
+        tickingText = null
         pending = null
         display.dismissNow()
     }
@@ -257,6 +275,7 @@ internal class StatusTickerController(
             Stop.None -> return
             is Stop.StopTicking -> {
                 tickingIdentity = null
+                tickingText = null
                 pending = null
                 display.dismissNow()
                 val next =
@@ -287,6 +306,7 @@ internal class StatusTickerController(
         if (pending?.identity?.let(previewGate::blocks) == true) pending = null
         if (tickingIdentity?.let(previewGate::blocks) == true) {
             tickingIdentity = null
+            tickingText = null
             display.dismissNow()
         }
     }
@@ -310,6 +330,7 @@ internal class StatusTickerController(
                 if (!ShadePanelState.isExpanded) return@post
                 pending = null
                 tickingIdentity = null
+                tickingText = null
                 display.suspendForPanel()
             }
             if (active) logger("STATUS_TICKER_PANEL_SUSPENDED", null)
@@ -328,6 +349,7 @@ internal class StatusTickerController(
         if (previewGate.blocks(item.identity)) return
         display.startRound(host, item, ::onFinished)
         tickingIdentity = item.identity
+        tickingText = item.text
     }
 
     /** 一轮滚动结束：当前一轮的身份清空，排队的那一条接续显示。 */
@@ -343,11 +365,16 @@ internal class StatusTickerController(
             Finished.Stale -> return
             Finished.DropQueued -> {
                 tickingIdentity = null
+                tickingText = null
                 pending = null
             }
-            Finished.Idle -> tickingIdentity = null
+            Finished.Idle -> {
+                tickingIdentity = null
+                tickingText = null
+            }
             is Finished.ShowQueued -> {
                 tickingIdentity = null
+                tickingText = null
                 pending = null
                 val host = hostLocator.host ?: return
                 show(host, finished.item)
@@ -795,7 +822,7 @@ internal class StatusTickerOverlaySession(
      * 开始一轮滚动：登记结束回调，再挂到容器上并显示。
      *
      * 结束回调按轮次令牌绑定：浮层在收场时才异步投递结束回调，投递的是登记时的那一个。
-     * 停掉旧一轮并接续新一轮之后，旧一轮迟到的回调不得改动新一轮的身份，也不得消费排队项；
+     * 旧一轮被停止或被新消息挤下之后，它迟到的回调不得改动新一轮的身份，也不得消费排队项；
      * 否则停止操作不生效，同一条通知的去重与内容卡的互斥都会失效。
      *
      * @param onFinished 收到结束回调所属的轮次令牌。
@@ -812,7 +839,6 @@ internal class StatusTickerOverlaySession(
             view.show(
                 text = item.text,
                 icon = item.icon,
-                rounds = item.rounds,
                 speedPxPerSecond = item.speed,
                 iconMode = item.iconMode,
                 pkg = item.identity.packageName,
@@ -826,7 +852,7 @@ internal class StatusTickerOverlaySession(
     /** [round] 是否仍是当前一轮；已经停止的旧一轮迟到的结束回调据此被拒绝。 */
     fun isCurrentRound(round: Int): Boolean = roundGuard.isCurrent(round)
 
-    /** 作废当前一轮的结束回调，但不开始新一轮：排队项要保留到状态栏容器定位之后。 */
+    /** 作废当前一轮的结束回调，但不开始新一轮。 */
     fun invalidateRound() {
         roundGuard.invalidate()
     }
@@ -834,11 +860,6 @@ internal class StatusTickerOverlaySession(
     /** 状态栏容器已定位而当前没有排队项：先把浮层挂到容器上。 */
     fun attachTo(host: ViewGroup) {
         runCatching { overlay?.attachTo(host) }
-    }
-
-    /** 排队的下一条已经到达：当前这一轮滚完后立即收场。 */
-    fun finishCurrentRoundSoon() {
-        runCatching { overlay?.finishCurrentRoundSoon() }
     }
 
     /** 图标样式变更：当前滚动通知按新样式重新取图标。 */
@@ -872,15 +893,14 @@ internal class StatusTickerOverlaySession(
 }
 
 /**
- * 一条等待滚动或正在滚动的通知：身份、文案、图标与显示参数。
+ * 一条等待显示或正在滚动的通知：身份、文案、图标与显示参数。
  *
- * 排队期间各项原样保留，接续显示时与到达时一致；设置变更时只替换图标样式这一项。
+ * 等待状态栏容器定位期间各项原样保留，显示时与到达时一致；设置变更时只替换图标样式这一项。
  */
 internal data class StatusTickerItem(
     val identity: BubbleIdentity,
     val text: String,
     val icon: Drawable?,
-    val rounds: Int,
     val speed: Int,
     val iconMode: StatusTickerIconMode,
     val dwellSeconds: Int,
@@ -954,71 +974,68 @@ internal object StatusTickerBounds {
 /**
  * 滚动通知的文案拼装（纯函数，可单测）。
  *
- * 应用身份由滚动通知左侧的图标表达，文字只含标题与正文；正文中重复标题时去掉该段。
+ * 应用身份由滚动通知左侧的图标表达，文字只含标题与正文。
+ * 标题在前、正文在后，中间用半角冒号加空格隔开（"陈晨: 888"），一眼能分清谁是发送者、哪句是消息。
  * 微信多条通知的形式为：
- *   title = "无渡"，text = "[5条]无渡: 8888"
- * 因此先去掉开头的「[5条]」计数标记，再处理重复的会话名。
+ *   title = "陈晨"，text = "[6条]陈晨: 888"
+ * 开头的「[6条]」是未读条数，只表示数量而不是内容，显示出来很影响观感，一律去掉；正文中重复的发送者也不再显示。
+ * 标题末尾的计数后缀（"陈晨 [3条]"）同样去掉。
  */
 internal object StatusTickerText {
 
-    /** 开头的计数标记：[5条] / (5条) / （5条）。 */
-    private val COUNT_MARKER = Regex("^[\\[(（]\\s*\\d+\\s*条\\s*[\\])）]\\s*")
+    /** 计数标记：[5条] / (5条) / （5条），可以出现在开头或末尾。 */
+    private val COUNT_MARKER = Regex("[\\[(（]\\s*\\d+\\s*条\\s*[\\])）]")
 
     fun compose(title: String, body: String): String {
-        val cleanTitle = title.trim()
+        val cleanTitle = stripCountMarker(title).trim()
         val cleanBody = stripRepeatedTitle(cleanTitle, body.trim())
-        return buildString {
-            if (cleanTitle.isNotEmpty()) append(cleanTitle)
-            if (cleanBody.isNotEmpty()) {
-                if (isNotEmpty()) append(' ')
-                append(cleanBody)
-            }
-        }
+        if (cleanTitle.isEmpty()) return cleanBody
+        if (cleanBody.isEmpty()) return cleanTitle
+        // 与灵动通知胶囊同一写法：发送者与消息之间一律用半角冒号加空格。
+        return cleanTitle + ": " + cleanBody
     }
 
     /**
-     * 去掉正文开头重复的会话名；开头的计数标记会保留下来（"无渡 [5条] 8888"）。
+     * 去掉正文中的计数标记与开头重复的会话名（"无渡 [5条] 8888" → "8888"）。
      *
      * 仅当「名字 + 分隔符 + 仍有内容」时剥离，避免整段正文被去掉。
      * 标题带计数后缀（"无渡 [3条]"）时，还会拿标题的第一个词当候选。
      */
     fun stripRepeatedTitle(title: String, body: String): String {
-        if (title.isEmpty() || body.isEmpty()) return body
-        val marker = COUNT_MARKER.find(body)?.value?.trim().orEmpty()
-        val rest = if (marker.isEmpty()) body else body.substring(marker.length).trimStart()
-        val stripped = stripTitlePrefix(title, rest)
-        return when {
-            marker.isEmpty() -> stripped
-            // 未剥离任何内容：原文原样返回，不在标记后插入空格
-            stripped.length == rest.length -> body
-            stripped.isEmpty() -> body
-            else -> marker + " " + stripped
-        }
-    }
-
-    private fun stripTitlePrefix(title: String, body: String): String {
-        val candidates =
-            buildList {
-                add(title)
-                add(
-                    title.substringBefore(' ')
-                        .substringBefore('·')
-                        .substringBefore('：')
-                        .substringBefore(':')
-                        .trim(),
-                )
-            }.filter { it.isNotEmpty() }.distinct().sortedByDescending { it.length }
-        for (candidate in candidates) {
-            if (body.length <= candidate.length) continue
-            if (!body.startsWith(candidate)) continue
-            val rest = body.substring(candidate.length).trimStart()
+        if (body.isEmpty()) return body
+        val titleCandidates = titleCandidates(title)
+        val text = stripCountMarker(body)
+        for (candidate in titleCandidates) {
+            if (text.length <= candidate.length) continue
+            if (!text.startsWith(candidate)) continue
+            val rest = text.substring(candidate.length).trimStart()
             if (rest.isEmpty()) continue
             if (rest[0] !in SEPARATORS) continue
-            val stripped = rest.substring(1).trimStart()
+            val stripped = stripCountMarker(rest.substring(1)).trimStart()
             if (stripped.isNotEmpty()) return stripped
         }
-        return body
+        return text.trim()
     }
+
+    /** 去掉文字里的计数标记（"无渡 [3条]" → "无渡"，"[5条]无渡" → "无渡"），并折叠多出来的空白。 */
+    fun stripCountMarker(text: String): String = COUNT_MARKER.replace(text, " ").replace(BLANKS, " ").trim()
+
+    /** 标题本身，以及去掉计数后缀后的第一个词（群聊时标题形如「群名: 发送者 [3条]」）。 */
+    private fun titleCandidates(title: String): List<String> =
+        buildList {
+            add(stripCountMarker(title))
+            add(
+                stripCountMarker(title)
+                    .substringBefore(' ')
+                    .substringBefore('·')
+                    .substringBefore('：')
+                    .substringBefore(':')
+                    .trim(),
+            )
+        }.filter { it.isNotEmpty() }.distinct().sortedByDescending { it.length }
+
+    /** 连续空白。 */
+    private val BLANKS = Regex("\\s+")
 
     private val SEPARATORS = charArrayOf(':', '：', '·', '-', '—', '，', ',')
 }
@@ -1373,7 +1390,7 @@ private const val TICKER_END_PADDING_DP = 4f
  * 本类是滚动通知的容器与显示会话：接收显示、收起、面板暂停与结束回调，
  * 维护「时钟可见 ⇔ 滚动通知不可见」，并把通知内容交给各协作类：
  * - 绘制与文本测量：[StatusScrollTickerView]；
- * - 位移推进、轮数与文本宽度：[StatusScrollDriver]；
+ * - 位移推进、滚完判定与文本宽度：[StatusScrollDriver]；
  * - 宿主挂载、重排、保活，以及时钟、邻居与行几何：[StatusScrollHostAnchor]；
  * - 图标位图：[StatusScrollIconSlot]。
  *
@@ -1422,7 +1439,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             contentWidth = { anchor.contentWidth },
             viewportWidth = { anchor.viewportWidth },
             onShortDwell = { scheduleShortDwell() },
-            onAllRoundsFinished = { removeImmediately(force = true) },
+            onPassFinished = { removeImmediately(force = true) },
         )
 
     /** 向宿主挂载器提供的显示会话；通知内容与面板暂停状态只由本容器读写。 */
@@ -1439,7 +1456,6 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             StatusScrollContent(
                 text = fullText,
                 icon = icons.source(),
-                rounds = driver.rounds,
                 speedPxPerSecond = driver.pxPerSecond.toInt(),
             )
 
@@ -1460,7 +1476,6 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
             this@StatusScrollOverlay.show(
                 content.text,
                 content.icon.drawable,
-                content.rounds,
                 content.speedPxPerSecond,
                 content.icon.mode,
                 content.icon.pkg,
@@ -1515,7 +1530,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
     /** 状态栏邻居的隐藏与恢复。 */
     private val peers: StatusScrollPeerHider get() = anchor.peers
 
-    /** 宿主还没定位时排队的那一条：只保存文案与图标来源，挂载后以默认轮数与速度显示。 */
+    /** 宿主还没定位时排队的那一条：只保存文案与图标来源，挂载后以默认滚动速度与当前停留时长显示。 */
     private var pendingShow: PendingShow? = null
 
     /** 短消息停留时长（毫秒）：长通知滚完即收，不看这个值。 */
@@ -1528,7 +1543,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
 
     private val removeAction = Runnable { removeImmediately() }
 
-    /** 淡入结束后再起滚；面板暂停与清理时要能取消（见 [scheduleScrollStart]）。 */
+    /** 停留时长到了再起滚（长消息先静止显示「停留时长」，再向左滚一遍）；面板暂停与清理时要能取消（见 [scheduleScrollStart]）。 */
     private val scrollStartAction = Runnable {
         driver.startOrContinueScroll()
         if (StatusScrollDisplay.needsShortDwellAfterStart(driver.isActive, hasText)) {
@@ -1638,10 +1653,16 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         icons.updateMode(mode, hasText)
     }
 
+    /**
+     * 显示一条滚动通知。
+     *
+     * 文字不超过可用宽度（时钟位置到屏幕中点）的短消息不滚动：静止显示「停留时长」
+     * [dwellSeconds] 后收起。超过可用宽度的长消息先静止显示「停留时长」，再从开头向左滚一遍，
+     * 滚完立即收起：不重复滚动，也不在末尾停留。
+     */
     fun show(
         text: String,
         icon: Drawable? = null,
-        rounds: Int = 1,
         speedPxPerSecond: Int = ModulePreferences.DEFAULT_STATUS_SCROLL_SPEED,
         /** 通知图标：跟随系统 / 单色图标。 */
         iconMode: StatusTickerIconMode = StatusTickerIconMode.FollowSystem,
@@ -1680,7 +1701,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         animate().cancel()
         alpha = 1f
         shownAt = SystemClock.uptimeMillis()
-        driver.begin(rounds, speedPxPerSecond)
+        driver.begin(speedPxPerSecond)
         geometry.captureClockGeometry()
         peers.hide(currentHost, verify = true)
         clock.copyClockStyle()
@@ -1721,12 +1742,6 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
 
     fun isShowing(): Boolean {
         return hasText
-    }
-
-    /** 排队的下一条已经到达：当前这一轮滚完就收场。 */
-    fun finishCurrentRoundSoon() {
-        if (!hasText) return
-        driver.finishCurrentRoundSoon()
     }
 
     fun removeImmediately(force: Boolean = false) {
@@ -1803,7 +1818,6 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         anchor.releaseKeepAlive()
         handler.removeCallbacks(panelRestoreCheck)
         hasText = false
-        driver.resetCompletedRounds()
         // 先把滚动通知藏掉，再恢复时钟：任何一帧都不能出现两者同时可见。
         animate().cancel()
         ticker.animate().cancel()
@@ -1854,10 +1868,13 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         }
     }
 
-    /** 等淡入动画结束再起滚；延迟见 [StatusScrollDwell.SCROLL_START_DELAY_MS]。 */
+    /**
+     * 长消息先静止显示「停留时长」，再起滚：淡入结束后再等够 [dwellMillis]。
+     * 停留期间文字保持左对齐静止（开头一段可见），到点后从开头向左滚一遍，滚完立即收起。
+     */
     private fun scheduleScrollStart() {
         handler.removeCallbacks(scrollStartAction)
-        handler.postDelayed(scrollStartAction, StatusScrollDwell.SCROLL_START_DELAY_MS)
+        handler.postDelayed(scrollStartAction, StatusScrollDwell.SCROLL_START_DELAY_MS + dwellMillis)
     }
 
     /** 短文本不滚动时只停留 [dwellMillis] 就收起。 */
@@ -2166,9 +2183,8 @@ internal class StatusScrollIconSlot(
         pkg: String?,
         notification: StatusBarNotification?,
     ): Bitmap {
-        if (iconMode != StatusTickerIconMode.FollowSystem &&
-            ColorOsPlatform.isMonoIconSupported
-        ) {
+        // 是否走单色由同源规则决定（流体云胶囊共用）；渲染器是否可用仍在这里确认。
+        if (NotificationGlyphSource.wantsMonochrome(iconMode, ColorOsPlatform.isMonoIconSupported)) {
             val tint = foreground()
             val renderer = NotificationIconMonoBridge.access
             if (renderer != null) {
@@ -2258,7 +2274,6 @@ private val RELAYOUT_SETTLE_DELAYS_MS = longArrayOf(90L, 260L)
 internal data class StatusScrollContent(
     val text: String,
     val icon: StatusScrollIconSlot.Source,
-    val rounds: Int,
     val speedPxPerSecond: Int,
 )
 
@@ -3042,11 +3057,14 @@ internal class StatusScrollTextTiles {
 }
 
 /**
- * 滚动通知的动画驱动：按 vsync 逐帧推进位移、结算轮数，显示轮数全部滚完后通知容器收场。
+ * 滚动通知的动画驱动：按 vsync 逐帧推进位移，长消息从开头滚到末尾后通知容器收场。
  *
- * 本类只持有位移、轮数、速度、帧统计与整条文本的测量宽度；测量宽度同时是起滚判定的输入
+ * 长消息只滚一遍：位移从 0 推进到「文本右缘越过可视区左沿」即算滚完，随即回调 [onPassFinished]；
+ * 不回到起点重复滚动，也不在末尾停留，「滚动轮数」不再参与滚动通知。
+ *
+ * 本类只持有位移、速度、帧统计与整条文本的测量宽度；测量宽度同时是起滚判定的输入
  * 与诊断日志的字段。是否需要滚动、面板期间是否禁止起帧都由容器判定，经构造参数按需读取；
- * 位移推进与轮数结算的规则分别是 HorizontalTickerMotion 与 logic/ 的 StatusScrollMotion。
+ * 位移推进与滚完判定的规则分别是 HorizontalTickerMotion 与 logic/ 的 StatusScrollMotion。
  * 帧回调与延时都落在 [handler] 所在的主线程。
  *
  * @param ticker 被驱动的滚动通知视图。
@@ -3057,7 +3075,7 @@ internal class StatusScrollTextTiles {
  * @param contentWidth 文字的可视宽度。
  * @param viewportWidth 滚动通知的视口宽度：决定懒测量的宽度表要补到哪里。
  * @param onShortDwell 短消息不滚动时安排停留与移除。
- * @param onAllRoundsFinished 显示轮数全部滚完：容器立即收回。
+ * @param onPassFinished 这一遍从开头滚到了末尾：容器立即收回。
  */
 internal class StatusScrollDriver(
     private val handler: Handler,
@@ -3069,7 +3087,7 @@ internal class StatusScrollDriver(
     private val contentWidth: () -> Int,
     private val viewportWidth: () -> Int,
     private val onShortDwell: () -> Unit,
-    private val onAllRoundsFinished: () -> Unit,
+    private val onPassFinished: () -> Unit,
 ) {
     /** 滚动位移：0 表示文本左缘贴着可视区左沿，负值是已经向左滚出的距离。 */
     private var scrollOffset = 0f
@@ -3080,18 +3098,12 @@ internal class StatusScrollDriver(
     /** 本轮滚动的帧间隔统计：用来确认卡顿是滚动通知自己绘制慢，还是宿主主线程被别处占住。 */
     private val frameStats = StatusScrollFrameStats()
 
-    private var displayRounds = 1
-    private var completedRounds = 0
-
     private var measuredWidth = 0f
 
     private val scrollFrame = Choreographer.FrameCallback { stepScroll() }
 
     /** 滚动动画是否正在进行。 */
     val isActive: Boolean get() = scrollActive
-
-    /** 这一条要显示的轮数。 */
-    val rounds: Int get() = displayRounds
 
     /** 滚动速度（像素/秒）。 */
     val pxPerSecond: Float get() = scrollPxPerSecond
@@ -3123,11 +3135,9 @@ internal class StatusScrollDriver(
     fun widerThanViewport(): Boolean =
         HorizontalTickerMotion.shouldScroll(measuredWidth, contentWidth().toFloat())
 
-    /** 新的一条开始显示：轮数与速度按设置定义收口，已完成轮数清零。 */
-    fun begin(rounds: Int, speedPxPerSecond: Int) {
-        displayRounds = ModulePreferences.coerceStatusScrollRounds(rounds)
+    /** 新的一条开始显示：速度按设置定义收口。 */
+    fun begin(speedPxPerSecond: Int) {
         scrollPxPerSecond = ModulePreferences.coerceStatusScrollSpeed(speedPxPerSecond).toFloat()
-        completedRounds = 0
     }
 
     /**
@@ -3137,16 +3147,6 @@ internal class StatusScrollDriver(
      */
     fun resetMeasuredWidth() {
         measuredWidth = 0f
-    }
-
-    /** 排队的下一条到达时把显示轮数收到「当前这一轮」：这一轮滚完就收场。 */
-    fun finishCurrentRoundSoon() {
-        displayRounds = StatusScrollMotion.limitToCurrentRound(displayRounds, completedRounds)
-    }
-
-    /** 收起当前显示时清零已完成轮数。 */
-    fun resetCompletedRounds() {
-        completedRounds = 0
     }
 
     /** 位移回到起点。 */
@@ -3192,8 +3192,7 @@ internal class StatusScrollDriver(
             scrollActive = true
             ModuleLog.debug("BubbleNotify") {
                 "STATUS_TICKER_SCROLL_START textW=" + measuredWidth.toInt() +
-                    " contentW=" + contentWidth() + " px/s=" + scrollPxPerSecond +
-                    " rounds=" + displayRounds
+                    " contentW=" + contentWidth() + " px/s=" + scrollPxPerSecond
             }
             // 进场即滚：停留会看起来像掉了一帧。
             scrollOffset = HorizontalTickerMotion.clampOffset(ticker.offsetX, scrollLimitWidth())
@@ -3287,17 +3286,12 @@ internal class StatusScrollDriver(
                 textWidth = totalWidth ?: Float.MAX_VALUE,
             )
         val settlement =
-            StatusScrollMotion.settle(
-                advancedOffset = advanced,
-                totalWidth = totalWidth,
-                completedRounds = completedRounds,
-                displayRounds = displayRounds,
-            )
-        completedRounds = settlement.completedRounds
+            StatusScrollMotion.settle(advancedOffset = advanced, totalWidth = totalWidth)
         if (settlement.finished) {
-            // 文本已经全部滚出可视区，立即收回。
-            // 「停留 5 秒」只服务短文本；滚动完再停会让状态栏只剩左边一个孤立图标，文字什么都看不到。
-            onAllRoundsFinished()
+            // 这一遍已经从开头滚到末尾、文本全部滚出可视区：立即收回，
+            // 不在末尾停留，也不再回到起点滚一遍。
+            // 「停留时长」只服务不滚动的短消息；滚动完再停，状态栏只剩左边一个孤立图标。
+            onPassFinished()
             return
         }
         scrollOffset = settlement.offset

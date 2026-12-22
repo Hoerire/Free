@@ -21,6 +21,7 @@ import io.github.hoerire.free.logic.bubble.BubbleTimeoutPlan
 import io.github.hoerire.free.logic.bubble.BubbleTimeoutRules
 import io.github.hoerire.free.logic.bubble.BubbleOpenRules
 import io.github.hoerire.free.logic.bubble.BubbleOpenStep
+import io.github.hoerire.free.logic.fluidcloud.FluidCloudPreviewRules
 import io.github.libxposed.api.XposedModule
 import java.util.concurrent.atomic.AtomicBoolean
 import io.github.hoerire.free.log.ModuleLog
@@ -41,6 +42,8 @@ import android.media.AudioManager
 import io.github.hoerire.free.logic.bubble.BubbleCallAudioTracker
 import android.database.ContentObserver
 import io.github.hoerire.free.logic.bubble.BubbleSettingsRules
+import io.github.hoerire.free.logic.bubble.SuggestionLockParking
+import io.github.hoerire.free.logic.bubble.SuggestionLockRules
 import io.github.hoerire.free.bubble.suggestion.ClipboardClassifier
 import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Method
@@ -97,6 +100,7 @@ internal class BubbleCoordinator(
     override val windows = BubbleWindowHost(::log)
     override val environment = BubbleEnvironmentGate(context)
     override val payloads = BubblePayloadFactory(context)
+    override val lockParking = SuggestionLockParking<BubbleItem> { it.notificationKey }
     private val launcher = BubbleLauncher(context) { code, throwable -> log(code, throwable) }
 
     @Volatile
@@ -125,15 +129,37 @@ internal class BubbleCoordinator(
         object : BroadcastReceiver() {
             override fun onReceive(receiverContext: Context?, intent: Intent?) {
                 when (intent?.action) {
-                    Intent.ACTION_SCREEN_OFF -> handler.post { onScreenOff() }
-                    Intent.ACTION_SCREEN_ON -> handler.post { onScreenOn() }
-                    Intent.ACTION_USER_PRESENT -> handler.post { onScreenOn() }
-                    Intent.ACTION_USER_UNLOCKED -> handler.post { onScreenOn() }
+                    Intent.ACTION_SCREEN_OFF -> {
+                        logScreenEvent("SCREEN_OFF")
+                        handler.post { onScreenOff() }
+                    }
+                    Intent.ACTION_SCREEN_ON -> {
+                        logScreenEvent("SCREEN_ON")
+                        handler.post { onScreenOn(keyguardGone = false) }
+                    }
+                    // 解锁广播到达时锁屏已经消失：这一次放回暂存的常驻建议，不再看可能滞后的锁屏读数。
+                    Intent.ACTION_USER_PRESENT -> {
+                        logScreenEvent("USER_PRESENT")
+                        handler.post { onScreenOn(keyguardGone = true) }
+                    }
+                    Intent.ACTION_USER_UNLOCKED -> {
+                        logScreenEvent("USER_UNLOCKED")
+                        handler.post { onScreenOn(keyguardGone = false) }
+                    }
                     Intent.ACTION_CLOSE_SYSTEM_DIALOGS ->
                         handler.post { preview.dismissPreview(animated = true) }
                 }
             }
         }
+
+    /**
+     * 诊断：记下协调器实际收到过哪些屏幕事件（只影响诊断日志，不参与任何判定）。
+     *
+     * 暂存的常驻建议能否恢复取决于这些事件是否到达、先后如何；同一个事件在进程内只记一次。
+     */
+    private fun logScreenEvent(event: String) {
+        log("BUBBLE_SCREEN_EVENT_" + event, null)
+    }
 
     /** 装配：读取设置、注册屏幕事件、安装挂钩并启动各控制器；只执行一次。 */
     fun start(classLoader: ClassLoader) {
@@ -160,6 +186,8 @@ internal class BubbleCoordinator(
         suggestionIntake.registerClipboardReceiver()
         suggestionIntake.registerFileSaveReceiver()
         settingsSync.registerGameModeObserver()
+        // 灵动通知（流体云胶囊）据此得知协调器已在运行：只是登记，不参与这里的任何判定。
+        BubblePreviewAccess.attach(this)
         log(
             if (settings.active) "BUBBLE_COORDINATOR_READY" else "BUBBLE_COORDINATOR_IDLE",
             null,
@@ -286,15 +314,24 @@ internal class BubbleCoordinator(
 
     // ---- 屏幕事件 -----------------------------------------------------------
 
-    /** 息屏：收回内容卡与堆叠；开启「锁屏或息屏」免打扰时一并收回气泡，通话气泡保留。 */
+    /**
+     * 息屏：收回内容卡与堆叠；开启「锁屏或息屏」免打扰时一并收回气泡。
+     *
+     * 通话气泡留在原位。常驻即时建议（手电筒）表示的状态还在，只隐藏不清除：先移出队列暂存，
+     * 锁屏上不出现它的窗口，亮屏并解锁后由 [onScreenOn] 放回（规则见 [SuggestionLockRules]）。
+     */
     private fun onScreenOff() {
         screenSuspended = true
         screenInteractive = false
+        // 暂存的常驻建议在息屏期间不复查，下一次亮屏时重新安排。
+        head.cancelParkedRestoreRetry()
         preview.dismissPreview(animated = true)
         stack.dismissStack()
         if (settings.skipLocked) {
             // 开启免打扰时息屏即收回：锁屏上不应保留浮层，新消息也已在 onPosted 中跳过。
             // 通话例外：响铃中的来电不能被清除。
+            // 常驻建议例外：手电还亮着时把它清掉，关灯入口此后不会再出现。
+            head.parkResidentSuggestions()
             head.dismissAll(keepCalls = true)
             return
         }
@@ -310,12 +347,21 @@ internal class BubbleCoordinator(
         }
     }
 
-    /** 亮屏、解锁或用户出现：恢复屏幕状态并重新读取设置，再由队首状态机同步窗口。 */
-    private fun onScreenOn() {
+    /**
+     * 亮屏、解锁或用户出现：恢复屏幕状态并重新读取设置，再由队首状态机同步窗口。
+     * 已经解锁（或没有锁屏）且没有命中其它免打扰时，把息屏期间隐藏的常驻建议放回队列。
+     *
+     * 这次还没放回时（仍在锁屏，或者亮屏与解锁两个事件先后错位），屏幕亮着期间定时复查：
+     * 息屏 → 亮屏 → 解锁之后，常驻建议必须回来，不能因为某一次事件的锁屏读数滞后就一直藏着。
+     *
+     * @param keyguardGone 这次事件是否为系统的解锁广播：是时放回暂存的建议不再看锁屏读数。
+     */
+    private fun onScreenOn(keyguardGone: Boolean) {
         screenInteractive = environment.isScreenInteractive()
         screenSuspended = false
         settings = BubbleSettings.from(configuration.snapshot)
         head.onScreenOn()
+        head.restoreParkedSuggestions(keyguardGone = keyguardGone)
     }
 
     private fun registerDisplayReceiver() {
@@ -426,6 +472,8 @@ internal class BubbleCoordinator(
     override fun onBubbleDismissed(bubble: BubbleSurfaceView) = head.onBubbleDismissed(bubble)
     override fun dismissAll(keepCalls: Boolean) = head.dismissAll(keepCalls)
     override fun dismissSuggestionKey(key: String) = head.dismissSuggestionKey(key)
+    override fun parkSuggestion(item: BubbleItem) = head.parkSuggestion(item)
+    override fun restoreParkedSuggestions() = head.restoreParkedSuggestions()
     override fun endCallBubbles(reason: String) = head.endCallBubbles(reason)
     override fun clearShownItem() = head.clearShownItem()
     override fun rememberPosition(bubble: BubbleSurfaceView) = landing.rememberPosition(bubble)
@@ -440,6 +488,94 @@ internal class BubbleCoordinator(
     override fun showPreview() = preview.showPreview()
     override fun dismissPreview(animated: Boolean) = preview.dismissPreview(animated)
     override fun syncForegroundPolling() = foregroundWatch.syncForegroundPolling()
+}
+
+/**
+ * 气泡内容卡对外的只读状态：灵动通知（流体云胶囊）据此给内容卡让位。
+ *
+ * 灵动通知是与协调器并列的另一个通知消费者，协调器的任何判定都不经过这里；这里只登记与查询，
+ * 不改变内容卡、气泡与滚动通知的任何行为：
+ * - [begin] / [end] 紧跟滚动通知自己的让位调用（`statusTicker.beginPreview / endPreview`），
+ *   用的是同一个内容卡视图、同一份通知身份，所以灵动通知看到的内容卡状态与滚动通知一致；
+ * - [attach] 记下已经启动的协调器，只用来读取「展开的堆叠是否打开」。
+ *
+ * 全部在主线程读写；任何入口都不向调用方抛异常。
+ */
+internal object BubblePreviewAccess {
+    /** 内容卡开始展示的监听；在主线程回调。 */
+    fun interface Listener {
+        fun onPreviewBegan(identity: BubbleIdentity)
+    }
+
+    /** 已经启动的气泡协调器；尚未启动或启动失败时为 null，此时不会出现内容卡。 */
+    @Volatile
+    private var coordinator: BubbleCoordinator? = null
+
+    /** 正在展示的内容卡：它的视图与所属通知的身份；没有内容卡时为 null。 */
+    @Volatile
+    private var shown: Shown? = null
+
+    private class Shown(val owner: Any, val identity: BubbleIdentity)
+
+    private val listeners = ArrayList<Listener>()
+
+    /** 记下已经启动的协调器。 */
+    fun attach(value: BubbleCoordinator) {
+        coordinator = value
+    }
+
+    /** 气泡协调器是否已经启动；没有启动时不会出现内容卡。 */
+    val isRunning: Boolean
+        get() = coordinator != null
+
+    /** 展开的气泡堆叠是否打开；协调器没有启动时为 false。 */
+    fun isStackOpen(): Boolean = coordinator?.windows?.stack != null
+
+    /** 内容卡开始展示：记下它的视图与通知身份，并通知监听方。 */
+    fun begin(owner: Any, identity: BubbleIdentity) {
+        shown = Shown(owner, identity)
+        for (listener in listeners.toList()) {
+            runCatching { listener.onPreviewBegan(identity) }
+        }
+    }
+
+    /** 内容卡结束：只有结束的正是记下的这一张时才清掉。 */
+    fun end(owner: Any) {
+        if (shown?.owner === owner) shown = null
+    }
+
+    /** 正在展示的内容卡是否属于 [candidate] 的应用与用户；口径与滚动通知的让位相同。 */
+    fun blocks(candidate: BubbleIdentity): Boolean {
+        val present = current() ?: return false
+        return FluidCloudPreviewRules.sameApp(
+            packageName = present.identity.packageName,
+            userId = present.identity.userId,
+            candidatePackageName = candidate.packageName,
+            candidateUserId = candidate.userId,
+        )
+    }
+
+    fun addListener(listener: Listener) {
+        if (!listeners.contains(listener)) listeners += listener
+    }
+
+    fun removeListener(listener: Listener) {
+        listeners -= listener
+    }
+
+    /**
+     * 仍在展示的内容卡。它的视图已经脱离窗口时按已经结束处理：
+     * 收回完成的回调万一没有送达，不会一直占着让位。
+     */
+    private fun current(): Shown? {
+        val value = shown ?: return null
+        val view = value.owner as? View
+        if (view != null && !view.isAttachedToWindow) {
+            shown = null
+            return null
+        }
+        return value
+    }
 }
 
 /**
@@ -464,6 +600,14 @@ internal interface BubbleCoordinatorAccess {
     val environment: BubbleEnvironmentGate
 
     val payloads: BubblePayloadFactory
+
+    /**
+     * 被「锁屏息屏」免打扰隐藏的常驻即时建议。
+     *
+     * 暂存中的建议不在队列里：锁屏上没有它们的窗口，堆叠与内容卡也看不到它们；
+     * 亮屏并解锁后放回队尾。
+     */
+    val lockParking: SuggestionLockParking<BubbleItem>
 
     val placement: BubblePlacementStore
 
@@ -534,8 +678,14 @@ internal interface BubbleCoordinatorAccess {
     /** 收回全部气泡；[keepCalls] 为真时保留通话气泡。 */
     fun dismissAll(keepCalls: Boolean)
 
-    /** 即时建议被控制器收回：按 key 移除条目。 */
+    /** 即时建议被控制器收回：按 key 移除条目；暂存中的建议同样撤回。 */
     fun dismissSuggestionKey(key: String)
+
+    /** 锁屏或息屏期间到达的常驻即时建议：只暂存，不进队列，也不挂窗口。 */
+    fun parkSuggestion(item: BubbleItem)
+
+    /** 亮屏并解锁后：把暂存的常驻即时建议放回队列；仍在免打扰之中时继续暂存。 */
+    fun restoreParkedSuggestions()
 
     /** 挂断：移除队列里的全部通话条目。 */
     fun endCallBubbles(reason: String)
@@ -1115,6 +1265,9 @@ internal class BubbleCoordinatorHead(
      *
      * [keepCalls] 为真时保留通话气泡：免打扰（息屏锁定、进入游戏）只应清除通知与建议，
      * 通话是持续状态，一并清除会让响铃中的来电直接消失且不再回来。
+     *
+     * 只收回队列里的气泡。息屏时隐藏的常驻即时建议不在队列中（见 [parkResidentSuggestions]），
+     * 这里不涉及它们：是否继续保留由设置变更与场景撤回决定。
      */
     fun dismissAll(keepCalls: Boolean = false) {
         if (keepCalls) {
@@ -1140,8 +1293,17 @@ internal class BubbleCoordinatorHead(
         }
     }
 
-    /** 即时建议被控制器收回：按 key 移除条目，队首变化时同步气泡窗口。 */
+    /**
+     * 即时建议被控制器收回：按 key 移除条目，队首变化时同步气泡窗口。
+     *
+     * 这条建议也可能正因锁屏而暂存、不在队列里：场景结束时同样撤回，解锁后不再恢复。
+     */
     fun dismissSuggestionKey(key: String) {
+        access.lockParking.retract(key)?.let { hidden ->
+            // 场景在锁屏期间结束：这条建议不再恢复。
+            log("BUBBLE_SUGGESTION_RETRACTED_PARKED_" + hidden.suggestionId, null)
+            return
+        }
         val headBefore = queue.head
         if (queue.remove(key) == null) return
         if (headBefore?.notificationKey != key) {
@@ -1239,6 +1401,131 @@ internal class BubbleCoordinatorHead(
             showHead()
         }
     }
+
+    /**
+     * 息屏时把队列里的常驻即时建议移入暂存区。
+     *
+     * 只在开启「锁屏息屏」免打扰时有条目需要暂存（判定见 [SuggestionLockRules.onScreenOff]）。
+     * 先移出队列，随后同一轮息屏处理里的 [dismissAll] 才不会把它们清除；
+     * 它们不在队列里，迟到的退场回调也不会把气泡重新挂到锁屏上。
+     */
+    fun parkResidentSuggestions() {
+        val parked = queue.snapshot().filter { isHiddenWhileLocked(it) }
+        if (parked.isEmpty()) return
+        val parking = access.lockParking
+        parked.forEach { parking.park(it) }
+        queue.prune { item ->
+            parked.none { hidden -> hidden.notificationKey == item.notificationKey }
+        }
+        parked.forEach { log("BUBBLE_SUGGESTION_PARKED_SCREEN_OFF_" + it.suggestionId, null) }
+    }
+
+    /** 锁屏或息屏期间到达的常驻即时建议：只暂存，不进队列，也不挂窗口。 */
+    fun parkSuggestion(item: BubbleItem) {
+        access.lockParking.park(item)
+        log("BUBBLE_SUGGESTION_PARKED_LOCKED_" + item.suggestionId, null)
+        // 屏幕亮着时到达的（例如在锁屏上打开手电）：除了解锁广播，亮屏期间还有定时复查。
+        scheduleParkedRestoreRetry()
+    }
+
+    /** 暂存的常驻建议还没放回时的定时复查；息屏时取消。 */
+    private val parkedRestoreRetry: Runnable = Runnable { restoreParkedSuggestions(retry = true) }
+
+    /** 息屏：暂存的建议在息屏期间不复查，下一次亮屏仍没放回时会重新安排。 */
+    fun cancelParkedRestoreRetry() {
+        handler.removeCallbacks(parkedRestoreRetry)
+    }
+
+    /**
+     * 屏幕亮着却还有暂存的建议：隔 [PARKED_RESTORE_RETRY_MS] 再查一次（已在等待时重新计时）。
+     *
+     * 解锁广播之外的兜底：亮屏与解锁两个事件先后错位、锁屏读数滞后或某个广播迟到时，
+     * 只要屏幕亮着，解锁后的下一次复查就会放回。暂存区已空或屏幕已息时不再安排。
+     */
+    private fun scheduleParkedRestoreRetry() {
+        handler.removeCallbacks(parkedRestoreRetry)
+        val again =
+            SuggestionLockRules.recheckWhileParked(
+                parked = !access.lockParking.isEmpty,
+                // 现问一次屏幕状态：亮屏事件万一迟到，协调器记下的旧值不能让复查一直不启动。
+                screenInteractive = access.environment.isScreenInteractive(),
+                screenSuspended = access.isScreenSuspended,
+            )
+        if (!again) return
+        handler.postDelayed(parkedRestoreRetry, PARKED_RESTORE_RETRY_MS)
+    }
+
+    /**
+     * 亮屏、解锁或免打扰解除之后，把暂存的常驻即时建议放回队列。
+     *
+     * 仍在锁屏、息屏或其它免打扰之中时继续暂存（见 [SuggestionLockRules.onScreenOn]），并在屏幕亮着
+     * 期间定时复查：解锁之后不会再有亮屏事件，不能只凭某一次事件到来时的锁屏读数决定去留。
+     * 放回前按当前设置复核：建议总开关或对应类型已经关掉的不再恢复。
+     * 放回队尾：队列里若还有通话气泡，它继续留在队首与气泡窗口里，暂存的建议等它结束后顶上；
+     * 队列原本为空时立即展示，与一条刚到达的建议相同。
+     *
+     * @param keyguardGone 这次是系统的解锁广播：锁屏已经消失，读数仍说锁屏时也照常放回。
+     * @param retry 这次是定时复查；只用来区分诊断日志里恢复的来路。
+     */
+    fun restoreParkedSuggestions(keyguardGone: Boolean = false, retry: Boolean = false) {
+        val parking = access.lockParking
+        if (parking.isEmpty) return
+        val reason = access.environment.suggestionSuppressionReason(settings)
+        val verdict =
+            SuggestionLockRules.onScreenOn(
+                suppressionReason = reason,
+                keyguardGone = keyguardGone,
+                screenInteractive = access.isScreenInteractive,
+            )
+        if (verdict != SuggestionLockRules.ScreenOn.RESTORE) {
+            // 诊断：这次为什么还在暂存（同一原因在进程内只记一次）。
+            log("BUBBLE_SUGGESTION_RESTORE_WAIT_" + reason, null)
+            scheduleParkedRestoreRetry()
+            return
+        }
+        // 诊断：按来路区分——解锁广播、定时复查，其余是普通的亮屏或免打扰解除。
+        val restoredCode =
+            when {
+                keyguardGone -> "BUBBLE_SUGGESTION_RESTORED_UNLOCK_"
+                retry -> "BUBBLE_SUGGESTION_RESTORED_RETRY_"
+                else -> "BUBBLE_SUGGESTION_RESTORED_"
+            }
+        val headBefore = queue.head
+        var restored = 0
+        parking.drain().forEach { item ->
+            if (keepsSuggestionUnderSettings(item)) {
+                queue.addLast(item)
+                restored++
+                log(restoredCode + item.suggestionId, null)
+            }
+        }
+        if (restored == 0) return
+        if (headBefore == null) {
+            queue.head?.let { showOrUpdate(it) }
+        } else {
+            // 队首与气泡窗口不变（例如仍在响铃的来电）；堆叠计数按新的队列刷新。
+            updateChildren()
+        }
+    }
+
+    /** 息屏时该条目是否只隐藏不清除：开启「锁屏息屏」免打扰时的常驻即时建议。 */
+    private fun isHiddenWhileLocked(item: BubbleItem): Boolean =
+        SuggestionLockRules.onScreenOff(
+            skipLocked = settings.skipLocked,
+            isCall = item.isCall,
+            keepsUntilDismissed = item.keepsUntilDismissed,
+        ) == SuggestionLockRules.ScreenOff.PARK
+
+    /** 按当前设置这条即时建议是否仍然保留，与设置变更时队列里的建议同一口径（[BubbleSettingsRules]）。 */
+    private fun keepsSuggestionUnderSettings(item: BubbleItem): Boolean =
+        BubbleSettingsRules.keepsAfterSettingsChange(
+            isCall = item.isCall,
+            suggestionType = item.suggestionId?.substringBefore(":"),
+            takeoverApplies = settings.takeoverFullscreen,
+            suggestionsActive = settings.suggestionsActive,
+            suggestionEnabled = { type -> settings.isSuggestionEnabled(type) },
+            bubbleAccepts = { settings.accepts(item.identity) },
+        )
 
     /**
      * 设置变更后队首已经不是正在展示的条目：收起当前气泡，退场结束后展示新队首。
@@ -1339,6 +1626,8 @@ internal class BubbleCoordinatorHead(
         const val INITIAL_PREVIEW_DELAY_MS = 40L
         /** 屏幕点亮后到重新尝试展示内容卡的延迟。 */
         const val SCREEN_ON_PREVIEW_DELAY_MS = 180L
+        /** 屏幕亮着而暂存的常驻建议还没放回时，两次复查之间的间隔。 */
+        const val PARKED_RESTORE_RETRY_MS = 1_000L
     }
 }
 
@@ -1573,6 +1862,7 @@ internal class BubbleCoordinatorPreview(
             // 提前收回（点按、更换队首、气泡被收回）也要恢复气泡计时；已经恢复过则不会重排。
             bubble.resumeTimeout()
             statusTicker?.endPreview(preview)
+            BubblePreviewAccess.end(preview)
             windows.forgetPreview(preview)
             val current = windows.bubble
             if (current === bubble) {
@@ -1598,6 +1888,7 @@ internal class BubbleCoordinatorPreview(
             return
         }
         statusTicker?.beginPreview(preview, item.identity)
+        BubblePreviewAccess.begin(preview, item.identity)
         handler.removeCallbacks(anchorTick)
         handler.post(anchorTick)
         access.log(
@@ -1686,8 +1977,8 @@ internal class BubbleCoordinatorSuggestions(
         object : BroadcastReceiver() {
             override fun onReceive(receiverContext: Context?, intent: Intent?) {
                 if (intent?.action != ModulePreferences.ACTION_FILE_SAVE_SUGGESTION) return
-                // 保存文件建议只认媒体存储或系统进程：路径会被写进用户剪贴板，
-                // 伪造来源可以把攻击者的路径写入用户剪贴板（接收器为 EXPORTED，必须按 UID 校验）。
+                // 保存文件建议只认媒体存储或系统进程。伪造来源可以让气泡弹出并拉起 MT管理器
+                // 打开任意路径，而接收器是导出的，所以必须校验发送方 UID。
                 val senderUid = runCatching { sentFromUid }.getOrNull() ?: UNKNOWN_SENDER_UID
                 if (senderUid != Process.SYSTEM_UID && !isMediaProviderUid(senderUid)) {
                     log("BUBBLE_FILE_SAVE_SENDER_REJECTED_" + senderUid, null)
@@ -1783,7 +2074,12 @@ internal class BubbleCoordinatorSuggestions(
         }.onFailure { log("BUBBLE_CLIPBOARD_SUGGESTION_FAILED", it) }
     }
 
-    /** 把一条即时建议作为临时气泡入队并展示。 */
+    /**
+     * 把一条即时建议作为临时气泡入队并展示；锁屏或息屏期间到达的常驻建议改为暂存。
+     *
+     * 免打扰命中时如何处置见 [SuggestionLockRules.onArrival]：一次性建议照旧丢弃；
+     * 常驻建议（手电筒）在「锁屏息屏」期间只隐藏，亮屏并解锁后由队首状态机放回队列。
+     */
     private fun enqueueSuggestion(suggestion: ImmediateSuggestionController.Suggestion) {
         if (!settings.suggestionsActive) return
         // 即时建议不看「应用范围」名单：名单决定的是「哪些应用的通知以气泡呈现」，
@@ -1791,10 +2087,32 @@ internal class BubbleCoordinatorSuggestions(
         // 按来源包过滤会把这类系统级建议整条拦下。
         // 免打扰的三项里只有「游戏」与「锁屏或息屏」对建议生效：前台应用免打扰对建议没有意义
         // （建议不是某个应用的通知，来源常是系统本身），按包名比对前台只会误拦。
-        access.environment.suggestionSuppressionReason(settings)?.let { reason ->
-            log("BUBBLE_SUGGESTION_SKIP_" + reason + "_" + suggestion.id, null)
-            return
+        val item = suggestionItem(suggestion)
+        val reason = access.environment.suggestionSuppressionReason(settings)
+        when (SuggestionLockRules.onArrival(suppressionReason = reason, keepsUntilDismissed = item.keepsUntilDismissed)) {
+            SuggestionLockRules.Arrival.DROP -> {
+                log("BUBBLE_SUGGESTION_SKIP_" + reason + "_" + suggestion.id, null)
+                return
+            }
+
+            // 手电还亮着时到达的建议不丢弃：暂存到亮屏并解锁之后。
+            SuggestionLockRules.Arrival.PARK -> {
+                access.parkSuggestion(item)
+                return
+            }
+
+            SuggestionLockRules.Arrival.SHOW -> Unit
         }
+        // 建议到达时收起已经展开的堆叠，下一次展开的才是新队列。
+        access.dismissStack()
+        access.queue.add(item)
+        access.syncForegroundPolling()
+        access.showOrUpdate(item)
+        log("BUBBLE_SUGGESTION_" + suggestion.id, null)
+    }
+
+    /** 把一条即时建议包装成气泡队列里的条目。 */
+    private fun suggestionItem(suggestion: ImmediateSuggestionController.Suggestion): BubbleItem {
         val key = "suggestion:" + suggestion.id
         val identity =
             BubbleIdentity(suggestion.sourcePackage.ifBlank { "android" }, 0, key)
@@ -1806,22 +2124,15 @@ internal class BubbleCoordinatorSuggestions(
                 suggestion.title,
                 suggestion.body,
             )
-        val item =
-            BubbleItem(
-                identity = identity,
-                payload = payload,
-                contentIntent = null,
-                directAction = suggestion.action,
-                // 0 = 跟随「气泡停留」；-1 = 常驻不计时（仅手电筒建议）。
-                timeoutOverride = suggestion.timeoutSeconds.takeIf { it != 0 },
-                suggestionId = suggestion.id,
-            )
-        // 建议到达时收起已经展开的堆叠，下一次展开的才是新队列。
-        access.dismissStack()
-        access.queue.add(item)
-        access.syncForegroundPolling()
-        access.showOrUpdate(item)
-        log("BUBBLE_SUGGESTION_" + suggestion.id, null)
+        return BubbleItem(
+            identity = identity,
+            payload = payload,
+            contentIntent = null,
+            directAction = suggestion.action,
+            // 0 = 跟随「气泡停留」；-1 = 常驻不计时（仅手电筒建议）。
+            timeoutOverride = suggestion.timeoutSeconds.takeIf { it != 0 },
+            suggestionId = suggestion.id,
+        )
     }
 
     private companion object {
@@ -1987,6 +2298,8 @@ internal class BubbleCoordinatorSettingsSync(
             override fun onChange(selfChange: Boolean) {
                 handler.post {
                     access.environment.invalidateGameCache()
+                    // 游戏免打扰解除后，息屏期间暂存的常驻建议可以恢复；仍在锁屏或仍处于游戏免打扰时继续暂存。
+                    access.restoreParkedSuggestions()
                     if (!access.currentSettings.skipGame) return@post
                     if (access.environment.isGameMode()) {
                         access.dismissAll(keepCalls = true)
@@ -2025,7 +2338,8 @@ internal class BubbleCoordinatorSettingsSync(
         // 保持常亮建议的轮询跟随开关：关闭后立即停止，并释放已经取得的常亮。
         access.suggestionController?.onSettingsChanged()
         val queue = access.queue
-        queue.prune { item ->
+        // 队列里的条目与息屏时暂存的常驻建议按同一口径保留：建议总开关或对应类型关掉后，暂存的建议不再恢复。
+        val keeps: (BubbleItem) -> Boolean = { item ->
             BubbleSettingsRules.keepsAfterSettingsChange(
                 isCall = item.isCall,
                 suggestionType = item.suggestionId?.substringBefore(":"),
@@ -2035,6 +2349,10 @@ internal class BubbleCoordinatorSettingsSync(
                 bubbleAccepts = { updated.accepts(item.identity) },
             )
         }
+        queue.prune(keeps)
+        access.lockParking.retain(keeps)
+        // 设置变化后免打扰可能已不再生效（例如关掉了「游戏」或「锁屏息屏」）：此时把暂存的建议恢复显示。
+        access.restoreParkedSuggestions()
         if (!updated.active && queue.head == null) {
             // 队列已空但窗口可能仍在（例如刚切换开关时），一并收回，避免留下孤儿气泡。
             if (previous.active || access.windows.bubble != null) access.dismissAll(keepCalls = false)
@@ -2050,6 +2368,12 @@ internal class BubbleCoordinatorSettingsSync(
  *
  * 与队列/窗口分开后，这里可以整段跳过（例如白名单为空时）而不影响其它部分；
  * 出现问题也能在一屏内读完。
+ *
+ * 同一条管线可以服务多个消费者：气泡通知与滚动通知共用一个 sink，流体云通知另建一个实例接在同样的方法上。
+ * 每个消费者必须经 [install] 的 `idPrefix` 参数使用自己的钩子 id 前缀。libxposed 的钩子 id
+ * 以「同一方法 + 同一模块」为作用域，id 相同的再次挂钩是**替换**先前的钩子而不是叠加
+ * （LSPosed 的 HookBuilder 实现命中同 id 的旧钩子时直接覆盖）。后装的消费者若沿用 `free.bubble.*`，
+ * 会把气泡通知的 posted / removed / connected 三个钩子全部顶掉：气泡通知与滚动通知从此收不到任何通知事件。
  */
 internal class BubblePipeline(
     private val module: XposedModule,
@@ -2060,24 +2384,45 @@ internal class BubblePipeline(
         fun onPosted(sbn: StatusBarNotification)
 
         fun onRemoved(sbn: StatusBarNotification, reason: Int)
+
+        /**
+         * 监听连接后的补扫：通知早已到达，只是本进程启动晚了，不是一次新的到达。
+         *
+         * 默认与 [onPosted] 同样处理（气泡通知据此补上开机后已存在的通知）；只响应「刚到达」的消费者
+         * 可以覆盖它，把补扫排除在外。
+         */
+        fun onRescanned(sbn: StatusBarNotification) {
+            onPosted(sbn)
+        }
     }
 
-    fun install(classLoader: ClassLoader, sink: Sink): Int {
+    /**
+     * 挂上通知监听，返回装上的钩子数。
+     *
+     * @param idPrefix 钩子 id 前缀，见类说明。气泡通知保持默认值 [ID_PREFIX]，其余消费者必须传入自己的前缀。
+     * @param logPrefix 本实例日志码的前缀，与 [idPrefix] 配套：日志里能分辨每个消费者各装了几个钩子。
+     */
+    fun install(
+        classLoader: ClassLoader,
+        sink: Sink,
+        idPrefix: String = ID_PREFIX,
+        logPrefix: String = LOG_PREFIX,
+    ): Int {
         var count = 0
         for (className in LISTENER_CLASSES) {
             val listenerClass =
                 runCatching { Class.forName(className, false, classLoader) }.getOrNull() ?: continue
             count +=
-                installPosted(listenerClass, sink) +
-                    installConnected(listenerClass, sink) +
-                    installRemoved(listenerClass, sink)
+                installPosted(listenerClass, sink, idPrefix) +
+                    installConnected(listenerClass, sink, idPrefix, logPrefix) +
+                    installRemoved(listenerClass, sink, idPrefix)
             if (count > 0) break
         }
-        logger("BUBBLE_PIPELINE_HOOKS_" + count, null)
+        logger(logPrefix + "_PIPELINE_HOOKS_" + count, null)
         return count
     }
 
-    private fun installPosted(listenerClass: Class<*>, sink: Sink): Int {
+    private fun installPosted(listenerClass: Class<*>, sink: Sink, idPrefix: String): Int {
         var count = 0
         for (method in listenerClass.declaredMethods) {
             if (method.name != "onNotificationPosted") continue
@@ -2088,7 +2433,7 @@ internal class BubblePipeline(
             module
                 .hook(method)
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .setId("free.bubble.posted." + method.parameterCount)
+                .setId(idPrefix + ".posted." + method.parameterCount)
                 .intercept { hookCall ->
                     val proceeded = hookCall.proceed()
                     (hookCall.args?.firstOrNull() as? StatusBarNotification)?.let { sbn ->
@@ -2101,7 +2446,7 @@ internal class BubblePipeline(
         return count
     }
 
-    private fun installRemoved(listenerClass: Class<*>, sink: Sink): Int {
+    private fun installRemoved(listenerClass: Class<*>, sink: Sink, idPrefix: String): Int {
         // ColorOS 会同时声明多个 onNotificationRemoved 重载；取参数最多的重载（reason 在最后）。
         val method =
             listenerClass.declaredMethods
@@ -2116,7 +2461,7 @@ internal class BubblePipeline(
         module
             .hook(method)
             .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-            .setId("free.bubble.removed")
+            .setId(idPrefix + ".removed")
             .intercept { hookCall ->
                 val proceeded = hookCall.proceed()
                 (hookCall.args.firstOrNull() as? StatusBarNotification)?.let { sbn ->
@@ -2128,34 +2473,39 @@ internal class BubblePipeline(
         return 1
     }
 
-    private fun installConnected(listenerClass: Class<*>, sink: Sink): Int {
+    private fun installConnected(
+        listenerClass: Class<*>,
+        sink: Sink,
+        idPrefix: String,
+        logPrefix: String,
+    ): Int {
         val method = findMethod(listenerClass, "onListenerConnected", 0) ?: return 0
         method.apply { isAccessible = true }
         module
             .hook(method)
             .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-            .setId("free.bubble.connected")
+            .setId(idPrefix + ".connected")
             .intercept { hookCall ->
                 val proceeded = hookCall.proceed()
                 val listener = hookCall.thisObject
-                handler.post { rescan(listener, sink) }
+                handler.post { rescan(listener, sink, logPrefix) }
                 proceeded
             }
         return 1
     }
 
     /** 进程启动晚于通知到达时补扫一次，避免漏掉开机后已存在的通知。 */
-    private fun rescan(listener: Any?, sink: Sink) {
+    private fun rescan(listener: Any?, sink: Sink, logPrefix: String) {
         if (listener == null) return
         runCatching {
             val method = findMethod(listener.javaClass, "getActiveNotifications", 0) ?: return
             method.apply { isAccessible = true }
             val active = method.invoke(listener) as? Array<*> ?: return
             active.forEach { item ->
-                (item as? StatusBarNotification)?.let(sink::onPosted)
+                (item as? StatusBarNotification)?.let(sink::onRescanned)
             }
-            logger("BUBBLE_RESCAN_" + active.size, null)
-        }.onFailure { logger("BUBBLE_RESCAN_FAILED", it) }
+            logger(logPrefix + "_RESCAN_" + active.size, null)
+        }.onFailure { logger(logPrefix + "_RESCAN_FAILED", it) }
     }
 
     private fun findMethod(type: Class<*>, name: String, parameterCount: Int): Method? {
@@ -2170,6 +2520,12 @@ internal class BubblePipeline(
     }
 
     private companion object {
+        /** 气泡通知的钩子 id 前缀；滚动通知与它共用同一个 sink，不单独挂钩。 */
+        const val ID_PREFIX = "free.bubble"
+
+        /** 气泡通知这条管线的日志码前缀。 */
+        const val LOG_PREFIX = "BUBBLE"
+
         val LISTENER_CLASSES =
             listOf(
                 "com.android.systemui.statusbar.NotificationListener",
@@ -2473,6 +2829,18 @@ internal class BubbleQueue(private val capacity: Int = 64) {
     fun add(item: BubbleItem) {
         item.notificationKey?.let { key -> entries.removeAll { it.notificationKey == key } }
         entries.addFirst(item)
+        while (entries.size > capacity) entries.removeLast()
+    }
+
+    /**
+     * 同 key 去重后放到队尾：用于放回息屏期间暂存的条目。
+     *
+     * 暂存的条目早于队列里现有的条目到达。排在队尾，响铃中的通话气泡继续留在队首与气泡窗口里，
+     * 放回的建议等它结束后再顶上。
+     */
+    fun addLast(item: BubbleItem) {
+        item.notificationKey?.let { key -> entries.removeAll { it.notificationKey == key } }
+        entries.addLast(item)
         while (entries.size > capacity) entries.removeLast()
     }
 

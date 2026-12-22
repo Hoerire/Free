@@ -201,7 +201,7 @@ internal fun SystemEnhanceScreen(
     onHideKeyguardStatusBarChange: (Boolean) -> Unit,
     // 隐藏图标：收起时隐藏选中的状态图标，下拉面板展开后恢复。
     onHiddenStatusIconsChange: (BubbleSettingsTransform) -> Unit,
-    // 滚动通知与气泡通知两个二级页的入口。
+    // 通知中心（滚动通知与流体云通知）与气泡通知两个二级页的入口。
     onNavigateToStatusScrollNotification: () -> Unit,
     onNavigateToBubbleNotification: () -> Unit,
 ) {
@@ -575,7 +575,7 @@ internal fun SystemEnhanceGates.SystemEnhanceOverviewPage(
                         PreferenceIcon(FreeIcons.Widgets, enabled)
                     },
                 )
-                // 滚动通知与气泡通知分别作为二级页，入口排在更多面板之后。
+                // 通知中心（滚动通知与流体云通知）与气泡通知分别作为二级页，入口排在更多面板之后。
                 ArrowPreference(
                     title = stringResource(R.string.status_scroll_title),
                     summary = statusScrollEntrySummary(state),
@@ -595,10 +595,14 @@ internal fun SystemEnhanceGates.SystemEnhanceOverviewPage(
     }
 }
 
-/** 滚动通知入口摘要：开启时显示过滤名单数量，关闭时显示未开启。 */
+/**
+ * 「通知中心」入口摘要：滚动通知或流体云通知任一开启时显示过滤列表条数，两者都未开启时显示未开启。
+ *
+ * 过滤列表为两种显示方式共用，入口只报这一份名单的条数。
+ */
 @Composable
 private fun statusScrollEntrySummary(state: FrameworkConnectionState): String =
-    if (state.settings.statusScrollEnabled) {
+    if (state.settings.fluidCloudEnabled || state.settings.statusScrollEnabled) {
         stringResource(R.string.status_scroll_entry_summary_on, state.settings.statusScrollExcluded.size)
     } else {
         stringResource(R.string.status_scroll_entry_summary_off)

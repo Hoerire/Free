@@ -781,12 +781,19 @@ internal data class ModuleSettingsSnapshot(
     /** 滚动速度（像素/秒）。 */
     val statusScrollSpeed: Int = ModulePreferences.DEFAULT_STATUS_SCROLL_SPEED,
     /**
-     * 滚动通知的过滤列表：表内应用的通知不进滚动通知，其余应用照常滚。
+     * 「通知中心」的过滤列表，滚动通知与流体云通知共用：表内应用的通知既不滚动也不显示胶囊。
      *
      * 键与气泡白名单同一套（主应用 `包名`、分身 `包名#userId`），与 [statusScrollEnabled]
-     * 互相独立：关掉滚动时这份名单原样保留。
+     * 互相独立：关掉显示方式时这份名单原样保留。
      */
     val statusScrollExcluded: List<String> = emptyList(),
+    /**
+     * 流体云通知的原始开关：「通知中心」里与滚动通知并列的显示方式，通知以系统流体云胶囊显示（仅 ColorOS 17）。
+     *
+     * 流体云通知没有专属设置，停留时长、滚动轮数、滚动速度与过滤列表全部沿用滚动通知的那几项。
+     * 是否生效看 [fluidCloudActive]；与滚动通知互斥，归一口径见 [FluidCloudSettingsRules.normalize]。
+     */
+    val fluidCloudEnabled: Boolean = ModulePreferences.DEFAULT_FLUID_CLOUD_ENABLED,
     /** 状态栏短消息停留时长（秒）：长通知滚完即收，不看这个值。 */
     val statusTickerDwellSeconds: Int = ModulePreferences.DEFAULT_STATUS_TICKER_DWELL_SECONDS,
     /** 免打扰：当前应用 / 游戏 / 锁屏与息屏三种场景各自独立。 */
@@ -968,8 +975,20 @@ internal data class ModuleSettingsSnapshot(
     /** 接管全屏：只跟模块总开关走，与气泡通知、场景提示互不连带（气泡仅作为呈现方式）。 */
     val takeoverFullscreenActive: Boolean get() = enabled && takeoverFullscreen
 
-    /** 滚动通知：独立开关，不看气泡通知与「应用范围」名单；只跟模块总开关走。 */
-    val statusScrollActive: Boolean get() = enabled && statusScrollEnabled
+    /**
+     * 流体云通知与滚动通知的互斥归一（两者都接管状态栏，不能同时生效）。
+     *
+     * 流体云通知优先：`fluidCloudActive` = 总闸 × 流体云开关；滚动通知还要再要求流体云未接管。
+     * 两个原始开关都保留在快照里，总闸关闭时两者皆不生效、原始值不变。SystemUI 侧只读这两个派生值。
+     */
+    private val scrollFluidGate: FluidCloudSettingsRules.Gate
+        get() = FluidCloudSettingsRules.normalize(enabled, statusScrollEnabled, fluidCloudEnabled)
+
+    /** 流体云通知是否生效：只跟模块总开关与自己的开关走，与气泡通知互不影响。 */
+    val fluidCloudActive: Boolean get() = scrollFluidGate.fluidCloudActive
+
+    /** 滚动通知是否生效：独立开关，不看气泡通知与「应用范围」名单；流体云通知接管时停用。 */
+    val statusScrollActive: Boolean get() = scrollFluidGate.statusScrollActive
 
     /**
      * 场景提示总闸：**只跟模块总开关与自己的开关走**。
@@ -1679,10 +1698,10 @@ internal fun ModuleSettingsSnapshot.writeBackGesture(
         .remove(ModulePreferences.LEGACY_KEY_PREDICTIVE_BACK_ENABLED)
 }
 
-/** 「系统相关」一组的读写：横条沉浸、网速刷新、通知图标与息屏通知、锁定标识、隐藏状态、隐藏图标、滚动通知、内容拖拽。 */
+/** 「系统相关」一组的读写：横条沉浸、网速刷新、通知图标与息屏通知、锁定标识、隐藏状态、隐藏图标、通知中心（滚动通知与流体云通知）、内容拖拽。 */
 
 
-/** 读入「系统相关」一组：横条沉浸、网速刷新、通知图标与息屏通知、锁定标识、隐藏状态、隐藏图标、滚动通知、内容拖拽。 */
+/** 读入「系统相关」一组：横条沉浸、网速刷新、通知图标与息屏通知、锁定标识、隐藏状态、隐藏图标、通知中心（滚动通知与流体云通知）、内容拖拽。 */
 internal fun ModuleSettingsSnapshot.readSystemEnhance(
     preferences: SharedPreferences,
 ): ModuleSettingsSnapshot {
@@ -1763,6 +1782,11 @@ internal fun ModuleSettingsSnapshot.readSystemEnhance(
         statusScrollExcluded = ModulePreferences.decodeBubbleKeys(
             preferences.getString(ModulePreferences.KEY_STATUS_SCROLL_EXCLUDED, null),
         ),
+        fluidCloudEnabled =
+            preferences.getBoolean(
+                ModulePreferences.KEY_FLUID_CLOUD_ENABLED,
+                ModulePreferences.DEFAULT_FLUID_CLOUD_ENABLED,
+            ),
         statusTickerDwellSeconds = ModulePreferences.coerceStatusTickerDwellSeconds(
             preferences.getInt(
                 ModulePreferences.KEY_STATUS_TICKER_DWELL_SECONDS,
@@ -1775,7 +1799,7 @@ internal fun ModuleSettingsSnapshot.readSystemEnhance(
     )
 }
 
-/** 写入「系统相关」一组：横条沉浸、网速刷新、通知图标与息屏通知、锁定标识、隐藏状态、隐藏图标、滚动通知、内容拖拽。 */
+/** 写入「系统相关」一组：横条沉浸、网速刷新、通知图标与息屏通知、锁定标识、隐藏状态、隐藏图标、通知中心（滚动通知与流体云通知）、内容拖拽。 */
 internal fun ModuleSettingsSnapshot.writeSystemEnhance(
     editor: SharedPreferences.Editor,
 ) {
@@ -1821,6 +1845,14 @@ internal fun ModuleSettingsSnapshot.writeSystemEnhance(
             ModulePreferences.KEY_STATUS_SCROLL_EXCLUDED,
             ModulePreferences.encodeBubbleKeys(statusScrollExcluded),
         )
+        // 流体云通知：只有开关落盘（原始值原样保存，与滚动通知的互斥由派生值归一，写入层不动另一方的开关）。
+        .putBoolean(ModulePreferences.KEY_FLUID_CLOUD_ENABLED, fluidCloudEnabled)
+        // 流体云通知专属的过滤名单、点击胶囊、胶囊数量与自动隐藏已随独立二级页移除，
+        // 设置全部沿用滚动通知：旧键不再读取，写入时清除，残留值会干扰排查。
+        .remove(ModulePreferences.LEGACY_KEY_FLUID_CLOUD_FILTER_PACKAGES)
+        .remove(ModulePreferences.LEGACY_KEY_FLUID_CLOUD_TAP_ACTION)
+        .remove(ModulePreferences.LEGACY_KEY_FLUID_CLOUD_MAX_CAPSULES)
+        .remove(ModulePreferences.LEGACY_KEY_FLUID_CLOUD_AUTO_HIDE_SECONDS)
         .putInt(
             ModulePreferences.KEY_STATUS_TICKER_DWELL_SECONDS,
             ModulePreferences.coerceStatusTickerDwellSeconds(statusTickerDwellSeconds),

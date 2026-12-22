@@ -201,13 +201,7 @@ class LogIngestReceiver : BroadcastReceiver() {
         val texts = intent.getStringArrayListExtra(LogExportProtocol.EXTRA_TEXTS) ?: return
         val priorities = intent.getIntArrayExtra(LogExportProtocol.EXTRA_PRIORITIES) ?: return
         val timestamps = intent.getLongArrayExtra(LogExportProtocol.EXTRA_TIMESTAMPS) ?: return
-        val count =
-            minOf(
-                texts.size,
-                priorities.size,
-                timestamps.size,
-                LogExportProtocol.MAX_BATCH_LINES,
-            )
+        val count = minOf(texts.size, priorities.size, timestamps.size)
         if (count <= 0) return
         val process =
             LogExportProtocol.sanitizeProcess(
@@ -261,6 +255,46 @@ class LogIngestReceiver : BroadcastReceiver() {
     }
 }
 
+/** 日志镜像待发送队列（纯逻辑，不依赖 Android）：诊断模式下只入队、按批取出，不丢弃。 */
+internal class LogMirrorQueue {
+    class Entry(val timestamp: Long, val priority: Int, val text: String)
+
+    private val pending = ArrayDeque<Entry>()
+
+    val size: Int
+        get() = pending.size
+
+    fun isEmpty(): Boolean = pending.isEmpty()
+
+    fun clear() = pending.clear()
+
+    fun add(entry: Entry) {
+        pending.addLast(entry)
+    }
+
+    /** 发送失败时把整批按原顺序放回队首。 */
+    fun requeueFront(batch: List<Entry>) {
+        for (index in batch.indices.reversed()) {
+            pending.addFirst(batch[index])
+        }
+    }
+
+    /** 按行数与字符预算取一批；队列非空时至少取一条，保证超大单行也能前进。 */
+    fun takeBatch(maxLines: Int, maxChars: Int): List<Entry> {
+        val result = ArrayList<Entry>(minOf(pending.size, maxLines))
+        var chars = 0
+        while (result.size < maxLines && pending.isNotEmpty()) {
+            val next = pending.peekFirst() ?: break
+            val estimate = next.text.length + 32
+            if (result.isNotEmpty() && chars + estimate > maxChars) break
+            pending.removeFirst()
+            result.add(next)
+            chars += estimate
+        }
+        return result
+    }
+}
+
 /**
  * 无 root 日志镜像发送端（运行在各 Hook 进程内）。
  *
@@ -268,23 +302,19 @@ class LogIngestReceiver : BroadcastReceiver() {
  * 发给模块应用，由应用写入自己的私有目录。
  * - 只有 [ModuleLog] 真正 emit 的行才会进来，且仅在诊断模式（[VerboseLog.enabled]）开启时镜像：
  *   关闭时这里直接返回，不做格式化/脱敏/入队/广播；诊断模式动态关闭时清空待发送队列并取消已排队的 flush；
- * - 逐行做去重与限速，待发送队列有上限，避免高频诊断日志拖慢系统进程；
+ * - 诊断模式开启时不限速、不去重、不设待发送队列上限，所有日志按产生顺序完整入队；
+ * - 单条广播仍受 Binder 载荷上限约束而分批发送；每轮 flush 限发送批次数，剩余队列立即续发，
+ *   不丢行也不长时间占用宿主主线程；
  * - 广播只发给模块应用包，接收端再用 share identity 校验发送者；
- * - 发送失败/上下文未就绪时保留有限队列并退避重试，不抛异常、不写 ModuleLog（避免递归）。
+ * - 发送失败/上下文未就绪时保留全部待发送日志并退避重试，不抛异常、不写 ModuleLog（避免递归）。
  */
 internal object LogMirror {
     private const val FLUSH_DELAY_MS = 800L
-    private const val RESCHEDULE_DELAY_MS = 150L
     private const val RETRY_DELAY_MS = 1_500L
-    private const val RATE_WINDOW_MS = 1_000L
-    private const val MAX_LINES_PER_WINDOW = 30
-    private const val DEDUPE_WINDOW_MS = 2_000L
     private const val CONTEXT_RESOLVE_INTERVAL_MS = 1_000L
-    private const val MAX_BATCHES_PER_FLUSH = 2
-    private const val MAX_PENDING_LINES = 240
+    /** 每轮 flush 最多发送的批次数：不丢行，剩余批次立即续发，避免独占主线程。 */
+    private const val MAX_BATCHES_PER_FLUSH = 16
     private const val BATCH_TRIGGER_LINES = 12
-
-    private class Entry(val timestamp: Long, val priority: Int, val text: String)
 
     @Volatile
     private var enabled = false
@@ -295,16 +325,11 @@ internal object LogMirror {
     @Volatile
     private var hostContext: Context? = null
 
-    private val pid = Process.myPid()
+    private val pid: Int by lazy { Process.myPid() }
 
     private val lock = Any()
-    private val pending = ArrayDeque<Entry>()
+    private val queue = LogMirrorQueue()
     private var scheduled = false
-    private var windowStart = 0L
-    private var windowCount = 0
-    private var suppressed = 0
-    private var lastText: String? = null
-    private var lastTextAt = 0L
     private var lastResolveAt = 0L
 
     private val handler: Handler? by lazy {
@@ -325,25 +350,20 @@ internal object LogMirror {
         hostContext = app
         if (!enabled || !VerboseLog.enabled) return
         synchronized(lock) {
-            if (pending.isNotEmpty()) scheduleFlushLocked(0L)
+            if (!queue.isEmpty()) scheduleFlushLocked(0L)
         }
     }
 
     /**
      * 诊断模式切换回调（与 [VerboseLog.update] 同步触发）。
      *
-     * 关闭时清空待发送队列与限速/去重窗口并取消已排队的 flush，避免旧日志继续广播；
+     * 关闭时清空待发送队列并取消已排队的 flush，避免旧日志继续广播；
      * 重新打开后由下一次 [record] 自然开始入队，无需重启进程。
      */
     fun onDiagnosticModeChanged(enabledNow: Boolean) {
         if (enabledNow) return
         synchronized(lock) {
-            pending.clear()
-            suppressed = 0
-            windowStart = 0L
-            windowCount = 0
-            lastText = null
-            lastTextAt = 0L
+            queue.clear()
         }
         if (enabled) {
             runCatching { handler?.removeCallbacks(flushRunnable) }
@@ -353,42 +373,15 @@ internal object LogMirror {
 
     /** 记录一行已经通过 ModuleLog 出口的日志。任何异常均在内部捕获并丢弃。 */
     fun record(priority: Int, code: String, throwable: Throwable?) {
-        // 诊断模式关闭时不镜像：连时间读取、格式化脱敏与队列操作都不做。
+        // 诊断模式关闭时不镜像：连格式化脱敏与队列操作都不做。
         if (!enabled || !LogPolicy.shouldStore(VerboseLog.enabled)) return
         val now = System.currentTimeMillis()
-        val mono = SystemClock.elapsedRealtime()
-        // 限速快速路径：超出窗口配额时连格式化/脱敏都不做，避免高频诊断日志拖慢宿主进程。
-        if (mono - windowStart < RATE_WINDOW_MS && windowCount >= MAX_LINES_PER_WINDOW) {
-            synchronized(lock) { suppressed++ }
-            return
-        }
         val text = formatLine(code, throwable)
         if (text.isEmpty()) return
         synchronized(lock) {
             if (!LogPolicy.shouldStore(VerboseLog.enabled)) return
-            if (mono - windowStart >= RATE_WINDOW_MS) {
-                windowStart = mono
-                windowCount = 0
-                if (suppressed > 0) {
-                    val count = suppressed
-                    suppressed = 0
-                    enqueueLocked(Entry(now, Log.INFO, "LOG_MIRROR_SUPPRESSED_" + count))
-                }
-            }
-            if (text == lastText && mono - lastTextAt < DEDUPE_WINDOW_MS) {
-                suppressed++
-                lastTextAt = mono
-                return
-            }
-            if (windowCount >= MAX_LINES_PER_WINDOW) {
-                suppressed++
-                return
-            }
-            windowCount++
-            lastText = text
-            lastTextAt = mono
-            enqueueLocked(Entry(now, priority, text))
-            scheduleFlushLocked(if (pending.size >= BATCH_TRIGGER_LINES) 0L else FLUSH_DELAY_MS)
+            queue.add(LogMirrorQueue.Entry(now, priority, text))
+            scheduleFlushLocked(if (queue.size >= BATCH_TRIGGER_LINES) 0L else FLUSH_DELAY_MS)
         }
     }
 
@@ -410,28 +403,19 @@ internal object LogMirror {
         }
     }
 
-    private fun enqueueLocked(entry: Entry) {
-        if (pending.size >= MAX_PENDING_LINES) {
-            pending.removeFirst()
-            suppressed++
-        }
-        pending.addLast(entry)
-    }
-
-    private fun enqueueFrontLocked(entry: Entry) {
-        if (pending.size >= MAX_PENDING_LINES) {
-            suppressed++
-            return
-        }
-        pending.addFirst(entry)
-    }
-
     private fun scheduleFlushLocked(delayMs: Long) {
         if (scheduled) return
         val h = handler ?: return
         scheduled = true
         val posted =
-            if (delayMs <= 0L) h.post(flushRunnable) else h.postDelayed(flushRunnable, delayMs)
+            runCatching {
+                    if (delayMs <= 0L) {
+                        h.post(flushRunnable)
+                    } else {
+                        h.postDelayed(flushRunnable, delayMs)
+                    }
+                }
+                .getOrDefault(false)
         if (!posted) scheduled = false
     }
 
@@ -439,28 +423,32 @@ internal object LogMirror {
         synchronized(lock) {
             scheduled = false
             if (!LogPolicy.shouldStore(VerboseLog.enabled)) {
-                pending.clear()
+                queue.clear()
                 return
             }
-            if (!enabled || pending.isEmpty()) return
+            if (!enabled || queue.isEmpty()) return
         }
         var batches = 0
         while (batches < MAX_BATCHES_PER_FLUSH) {
             var context: Context? = null
-            var batch: List<Entry> = emptyList()
+            var batch: List<LogMirrorQueue.Entry> = emptyList()
             synchronized(lock) {
                 if (!LogPolicy.shouldStore(VerboseLog.enabled)) {
-                    pending.clear()
+                    queue.clear()
                     return
                 }
-                if (pending.isEmpty()) return
+                if (queue.isEmpty()) return
                 val resolved = resolveContextLocked()
                 if (resolved == null) {
                     scheduleFlushLocked(RETRY_DELAY_MS)
                     return
                 }
                 context = resolved
-                batch = takeBatchLocked()
+                batch =
+                    queue.takeBatch(
+                        LogExportProtocol.MAX_BATCH_LINES,
+                        LogExportProtocol.MAX_BATCH_CHARS,
+                    )
             }
             if (batch.isEmpty()) return
             batches++
@@ -468,12 +456,10 @@ internal object LogMirror {
             if (!sendBatch(target, batch)) {
                 synchronized(lock) {
                     if (!LogPolicy.shouldStore(VerboseLog.enabled)) {
-                        pending.clear()
+                        queue.clear()
                         return
                     }
-                    for (index in batch.indices.reversed()) {
-                        enqueueFrontLocked(batch[index])
-                    }
+                    queue.requeueFront(batch)
                     scheduleFlushLocked(RETRY_DELAY_MS)
                 }
                 return
@@ -481,25 +467,11 @@ internal object LogMirror {
         }
         synchronized(lock) {
             if (!LogPolicy.shouldStore(VerboseLog.enabled)) {
-                pending.clear()
+                queue.clear()
                 return
             }
-            if (pending.isNotEmpty()) scheduleFlushLocked(RESCHEDULE_DELAY_MS)
+            if (!queue.isEmpty()) scheduleFlushLocked(0L)
         }
-    }
-
-    private fun takeBatchLocked(): List<Entry> {
-        val result = ArrayList<Entry>(minOf(pending.size, LogExportProtocol.MAX_BATCH_LINES))
-        var chars = 0
-        while (result.size < LogExportProtocol.MAX_BATCH_LINES && pending.isNotEmpty()) {
-            val next = pending.peekFirst() ?: break
-            val estimate = next.text.length + 32
-            if (result.isNotEmpty() && chars + estimate > LogExportProtocol.MAX_BATCH_CHARS) break
-            pending.removeFirst()
-            result.add(next)
-            chars += estimate
-        }
-        return result
     }
 
     private fun resolveContextLocked(): Context? {
@@ -537,7 +509,7 @@ internal object LogMirror {
             }.getOrNull()
         }.getOrNull()
 
-    private fun sendBatch(context: Context, batch: List<Entry>): Boolean =
+    private fun sendBatch(context: Context, batch: List<LogMirrorQueue.Entry>): Boolean =
         try {
             val texts = ArrayList<String>(batch.size)
             val timestamps = LongArray(batch.size)
@@ -775,7 +747,6 @@ internal object ModuleLogStore {
     private const val MAX_BACKUP_FILES = 2
     private const val MAX_FILE_BYTES = 256 * 1024
     private const val MAX_LINE_CHARS = LogExportProtocol.MAX_LINE_CHARS
-    private const val MAX_BATCH_LINES = LogExportProtocol.MAX_BATCH_LINES + 8
     private const val MIN_VALID_TIMESTAMP = 946_684_800_000L
     private const val FUTURE_TOLERANCE_MS = 5 * 60 * 1000L
     private const val TIME_PATTERN = "yyyy-MM-dd HH:mm:ss.SSS"
@@ -954,9 +925,7 @@ internal object ModuleLogStore {
             val now = System.currentTimeMillis()
             val clearedThrough = clearedThroughMs
             val builder = StringBuilder()
-            var written = 0
             for (entry in entries) {
-                if (written >= MAX_BATCH_LINES) break
                 // 清空前产生、清空后才送达的旧日志不再落盘（时间戳无效的条目按当前时间处理，保留）。
                 if (
                     clearedThrough > 0L &&
@@ -966,7 +935,6 @@ internal object ModuleLogStore {
                 }
                 val line = formatEntry(entry, now) ?: continue
                 builder.append(line)
-                written++
             }
             if (builder.isEmpty()) return
             val current = File(dir, ACTIVE_FILE)

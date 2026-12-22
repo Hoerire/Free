@@ -188,6 +188,8 @@ internal fun FreeNavHost(
     onStatusScrollRoundsChange: (Int) -> Unit,
     onStatusScrollSpeedChange: (Int) -> Unit,
     onStatusScrollExcludedChange: (BubbleSettingsTransform) -> Unit,
+    // 流体云通知开关（系统相关 → 通知中心）：与滚动通知互斥，写入层只改自己的开关。
+    onFluidCloudEnabledChange: (Boolean) -> Unit,
     onAutoDockPackagesChange: (BubbleSettingsTransform) -> Unit,
     onZoomLandscapeSideChange: (io.github.hoerire.free.config.LandscapeZoomSide) -> Unit,
     updateFlow: kotlinx.coroutines.flow.StateFlow<UpdateState>,
@@ -565,6 +567,7 @@ internal fun FreeNavHost(
             onStatusScrollRoundsChange = onStatusScrollRoundsChange,
             onStatusScrollSpeedChange = onStatusScrollSpeedChange,
             onStatusScrollExcludedChange = onStatusScrollExcludedChange,
+            onFluidCloudEnabledChange = onFluidCloudEnabledChange,
             onAutoDockPackagesChange = onAutoDockPackagesChange,
             onZoomLandscapeSideChange = onZoomLandscapeSideChange,
             onCheckUpdate = onCheckUpdate,
@@ -845,7 +848,7 @@ internal sealed interface AppRoute {
     object PanelHidden : AppRoute { override val key = "panel_hidden" }
     object PanelHiddenPicker : AppRoute { override val key = "panel_hidden_picker" }
 
-    /** 滚动通知的「过滤列表」：名单内应用的通知不进滚动通知。 */
+    /** 「通知中心」的「过滤列表」：名单内应用的通知既不滚动也不显示胶囊（两种显示方式共用）。 */
     object StatusScrollFilter : AppRoute { override val key = "status_scroll_filter" }
     object StatusScrollFilterPicker : AppRoute { override val key = "status_scroll_filter_picker" }
 
@@ -881,10 +884,10 @@ internal sealed interface AppRoute {
     /** 「小窗手势」二级页：快速上滑 / 长按静音 / 关闭方式。 */
     object ZoomGesture : AppRoute { override val key = "zoom_gesture" }
 
-    /** 「系统相关」标签根页：横条沉浸 / 手势相关 / 内容拖拽 / 通知图标 / 息屏锁屏 / 贴边浮标 / 更多面板 / 滚动通知 / 气泡通知。 */
+    /** 「系统相关」标签根页：横条沉浸 / 手势相关 / 内容拖拽 / 通知图标 / 息屏锁屏 / 贴边浮标 / 更多面板 / 通知中心 / 气泡通知。 */
     object SystemEnhance : AppRoute { override val key = "system_enhance" }
 
-    /** 「滚动通知」二级页：开关、停留时长、速度与过滤名单入口。 */
+    /** 「通知中心」二级页：滚动通知与流体云通知两个互斥开关、停留时长、滚动轮数、滚动速度与过滤列表入口。 */
     object StatusScrollNotification : AppRoute { override val key = "status_scroll_notification" }
 
     /** 「气泡通知」二级页：应用范围、外观、停留、内容浮层与即时建议入口。 */
@@ -989,8 +992,11 @@ internal fun StatusScrollNotificationRoutePage(params: FreeNavRouteContentParams
         active = params.activeRoute == AppRoute.StatusScrollNotification,
         onBack = entries.popBackStack,
         onStatusScrollEnabledChange = params.onStatusScrollEnabledChange,
+        onFluidCloudEnabledChange = params.onFluidCloudEnabledChange,
         onStatusScrollRoundsChange = params.onStatusScrollRoundsChange,
         onStatusScrollSpeedChange = params.onStatusScrollSpeedChange,
+        // 停留时长滑块经统一写入口提交下一份快照（与滚动轮数、滚动速度各自的入口互不影响）。
+        onBubbleSettingsChange = params.onBubbleSettingsChange,
         onNavigateToStatusScrollFilter = entries.navigateToStatusScrollFilter,
     )
 }
@@ -1508,6 +1514,7 @@ internal class FreeNavRouteContentParams(
     val onStatusScrollRoundsChange: (Int) -> Unit,
     val onStatusScrollSpeedChange: (Int) -> Unit,
     val onStatusScrollExcludedChange: (BubbleSettingsTransform) -> Unit,
+    val onFluidCloudEnabledChange: (Boolean) -> Unit,
     val onAutoDockPackagesChange: (BubbleSettingsTransform) -> Unit,
     val onZoomLandscapeSideChange: (io.github.hoerire.free.config.LandscapeZoomSide) -> Unit,
     val onCheckUpdate: () -> Unit,
@@ -1593,6 +1600,7 @@ internal fun rememberFreeNavRouteContentParams(
     onStatusScrollRoundsChange: (Int) -> Unit,
     onStatusScrollSpeedChange: (Int) -> Unit,
     onStatusScrollExcludedChange: (BubbleSettingsTransform) -> Unit,
+    onFluidCloudEnabledChange: (Boolean) -> Unit,
     onAutoDockPackagesChange: (BubbleSettingsTransform) -> Unit,
     onZoomLandscapeSideChange: (io.github.hoerire.free.config.LandscapeZoomSide) -> Unit,
     onCheckUpdate: () -> Unit,
@@ -1672,6 +1680,7 @@ internal fun rememberFreeNavRouteContentParams(
         onStatusScrollRoundsChange,
         onStatusScrollSpeedChange,
         onStatusScrollExcludedChange,
+        onFluidCloudEnabledChange,
         onAutoDockPackagesChange,
         onZoomLandscapeSideChange,
         onCheckUpdate,
@@ -1751,6 +1760,7 @@ internal fun rememberFreeNavRouteContentParams(
             onStatusScrollRoundsChange = onStatusScrollRoundsChange,
             onStatusScrollSpeedChange = onStatusScrollSpeedChange,
             onStatusScrollExcludedChange = onStatusScrollExcludedChange,
+            onFluidCloudEnabledChange = onFluidCloudEnabledChange,
             onAutoDockPackagesChange = onAutoDockPackagesChange,
             onZoomLandscapeSideChange = onZoomLandscapeSideChange,
             onCheckUpdate = onCheckUpdate,

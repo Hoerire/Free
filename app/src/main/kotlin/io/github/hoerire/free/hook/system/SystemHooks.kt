@@ -190,6 +190,14 @@ internal class SystemUiHookInstaller(
                         }.onFailure {
                             ModuleLog.warn("SYSTEMUI_BUBBLE_INSTALL_FAILED", it)
                         }
+                        // 流体云通知：作为同一条通知管线的第二个消费者，把普通通知喂给厂商原生胶囊；
+                        // 任何失败（插件合同不匹配、宿主类缺失）都只记录，不影响其它装配。
+                        installStep("SYSTEM_FLUID_CLOUD_INSTALL_FAILED") {
+                            io.github.hoerire.free.hook.fluidcloud.FluidCloudHookInstaller(
+                                module,
+                                configuration,
+                            ).install(classLoader)
+                        }
                         // 设置推送注册同样是裸调用：失败只降级为「开关改了要重启」，不能中断后续装配。
                         installSettingsPush(host)
                         // 工具启动兜底中继：system_server 主路径失败时由 SystemUI 代发（持有全部 OEM safe 权限）。

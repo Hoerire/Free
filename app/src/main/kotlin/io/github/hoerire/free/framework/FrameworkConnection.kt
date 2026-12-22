@@ -17,6 +17,7 @@ import io.github.hoerire.free.config.StatusTickerIconMode
 import io.github.hoerire.free.log.LogPolicy
 import io.github.hoerire.free.log.ModuleLogStore
 import io.github.hoerire.free.log.VerboseLog
+import io.github.hoerire.free.config.FluidCloudSettingsRules
 import io.github.hoerire.free.logic.settings.FrameworkConnectionPushTargets
 import io.github.hoerire.free.logic.settings.FrameworkConnectionSettingsMerge
 import io.github.hoerire.free.logic.settings.FrameworkConnectionWriteGate
@@ -262,9 +263,23 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
     /** 横屏时小窗固定落在哪一侧。 */
     fun setZoomLandscapeSide(side: LandscapeZoomSide) = revise { copy(zoomLandscapeSide = side) }
 
-    /** 滚动通知：最新通知在状态栏时钟位置滚动显示，与气泡总闸互不依赖。 */
+    /**
+     * 滚动通知：最新通知在状态栏时钟位置滚动显示，与气泡总闸互不依赖。
+     *
+     * 与流体云通知互斥：两者都接管状态栏，归一后不会同时生效；写入只改自己的开关，
+     * 流体云关闭后原本开着的滚动通知自动恢复。
+     */
     fun setStatusScrollEnabled(enabled: Boolean) =
-        revise { copy(statusScrollEnabled = enabled) }
+        revise { FluidCloudSettingsRules.withStatusScrollEnabled(this, enabled) }
+
+    /**
+     * 流体云通知：普通通知以系统流体云胶囊显示（仅 ColorOS 17）。
+     *
+     * 与滚动通知互斥：流体云开启时滚动通知停用（归一值），写入只改自己的开关，
+     * 关闭后原本开着的滚动通知自动恢复。
+     */
+    fun setFluidCloudEnabled(enabled: Boolean) =
+        revise { FluidCloudSettingsRules.withFluidCloudEnabled(this, enabled) }
 
     fun setStatusScrollRounds(rounds: Int) = revise {
         copy(statusScrollRounds = ModulePreferences.coerceStatusScrollRounds(rounds))

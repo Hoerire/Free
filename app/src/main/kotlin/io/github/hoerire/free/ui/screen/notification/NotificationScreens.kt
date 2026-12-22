@@ -14,6 +14,7 @@ import io.github.hoerire.free.apps.repository.SelectableEntry
 import io.github.hoerire.free.bubble.clone.CloneApp
 import io.github.hoerire.free.config.ModuleSettingsSnapshot
 import io.github.hoerire.free.framework.FrameworkConnectionState
+import io.github.hoerire.free.platform.coloros.core.ColorOsPlatform
 import io.github.hoerire.free.logic.bubble.BubbleScreenListRules
 import io.github.hoerire.free.theme.FreeText
 import io.github.hoerire.free.theme.FreeUI
@@ -65,8 +66,8 @@ import io.github.hoerire.free.ui.navigation.PageStackHost
 import io.github.hoerire.free.ui.navigation.RouteTransitionState
 
 /*
- * 「气泡通知」与「滚动通知」页面的骨架：气泡通知的五个二级页（应用范围、气泡外观、气泡停留、内容浮层、即时建议）
- * 与滚动通知根页共用同一套分组渲染。
+ * 「气泡通知」与「通知中心」页面的骨架：气泡通知的五个二级页（应用范围、气泡外观、气泡停留、内容浮层、即时建议）
+ * 与通知中心根页（滚动通知与流体云通知两种互斥的显示方式）共用同一套分组渲染。
  *
  * 本文件包含各分组骨架、分组内容与「添加应用」弹层。
  *
@@ -888,7 +889,7 @@ internal fun BubbleScreenTimingGroup(
 }
 
 /**
- * 「气泡通知」与「滚动通知」共用的根页骨架。
+ * 「气泡通知」与「通知中心」共用的根页骨架。
  *
  * 本页常驻组合，故 BackHandler 必须同时判 [active]（本路由是顶层）。
  */
@@ -912,10 +913,16 @@ internal fun NotificationOverviewScreen(
     onRefreshClones: () -> Unit,
     onBubbleSettingsChange: (BubbleSettingsTransform) -> Unit,
     onStatusScrollEnabledChange: (Boolean) -> Unit,
+    /**
+     * 流体云通知开关的写入口，与滚动通知互斥。
+     *
+     * 只有「通知中心」根页传入；为 null（默认）时不渲染流体云开关，页面与加入该开关之前一致。
+     */
+    onFluidCloudEnabledChange: ((Boolean) -> Unit)? = null,
     onStatusScrollRoundsChange: (Int) -> Unit,
     onStatusScrollSpeedChange: (Int) -> Unit,
     onNavigateToStatusScrollFilter: () -> Unit,
-    /** true 表示「滚动通知」根页；false 表示「气泡通知」根页。两条根页共用一份分组骨架。 */
+    /** true 表示「通知中心」根页；false 表示「气泡通知」根页。两条根页共用一份分组骨架。 */
     statusScrollRoot: Boolean,
 ) {
     val pageStack = remember { mutableStateListOf(BubbleNotificationPage.Overview) }
@@ -978,30 +985,100 @@ internal fun NotificationOverviewScreen(
                             stringResource(R.string.bubble_feature_title)
                         },
                     onBack = goBack,
-                    showBack = false,
+                    // 返回箭头保持骨架默认值：本页压在「系统相关」的返回栈上，是二级页，不是标签根页。
                 ) {
-                    // 滚动通知：开关决定后面三个数值行能否调；过滤名单要维护，单开二级页。
+                    // 通知中心：滚动通知与流体云通知是两个互斥的显示方式，任一开启后后面三个数值行才能调；
+                    // 过滤列表为两种显示方式共用，名单要维护，单开二级页。
                     if (statusScrollRoot) {
-                    item(key = "status_scroll") {
-                        SettingsSection(
-                            title = stringResource(R.string.status_scroll_title),
-                        ) {
-                            SwitchPreference(
-                                checked = state.settings.statusScrollEnabled,
-                                onCheckedChange = onStatusScrollEnabledChange,
-                                title = stringResource(R.string.bubble_status_scroll_enabled_title),
-                                summary = stringResource(R.string.bubble_status_scroll_enabled_summary),
-                                enabled = masterEditable,
-                                startAction = {
-                                    PreferenceIcon(FreeIcons.Notifications, masterEditable)
-                                },
-                            )
+                        // 流体云通知只读取通知内容并以状态栏胶囊显示，仅 ColorOS 17 可用：
+                        // 其它版本开关置灰并提示版本不支持（与网速刷新、单色图标同一口径）。
+                        val fluidCloudSupported = ColorOsPlatform.isColorOs17OrNewer
+                        val fluidCloudEditable = masterEditable && fluidCloudSupported
+                        // 流体云开关跟随写入口一起出现：传入了写入口（通知中心根页）才渲染这一行。
+                        val setFluidCloudEnabled = onFluidCloudEnabledChange
+                        // 两个开关互斥：可以都关闭；打开一个后另一个置灰。原始开关保持原样，
+                        // 归一值见 ModuleSettingsSnapshot.statusScrollActive。
+                        // 系统不支持灵动通知时它不会生效，滚动通知不应被它置灰（例如设置从其它设备恢复过来）。
+                        val scrollTakenOver = state.settings.fluidCloudEnabled && fluidCloudSupported
+                        // 任一显示方式开启时，停留时长、滚动轮数与滚动速度才可调（两种显示方式共用这三项）。
+                        val displayOn = scrollTakenOver || state.settings.statusScrollEnabled
+                        item(key = "status_scroll") {
+                            SettingsSection(
+                                title = stringResource(R.string.status_scroll_title),
+                            ) {
+                                // 开关本身随时可以关：只有「打开」才要求另一个开关处于关闭状态，
+                                // 否则两个开关互相置灰，谁也动不了。
+                                val scrollOn = state.settings.statusScrollEnabled && !scrollTakenOver
+                                SwitchPreference(
+                                    checked = scrollOn,
+                                    onCheckedChange = { value ->
+                                        if (!value) {
+                                            onStatusScrollEnabledChange(false)
+                                        } else if (!scrollTakenOver) {
+                                            onStatusScrollEnabledChange(true)
+                                        }
+                                    },
+                                    title = stringResource(R.string.bubble_status_scroll_enabled_title),
+                                    summary =
+                                        if (scrollTakenOver) {
+                                            stringResource(R.string.status_scroll_enabled_summary_taken_over)
+                                        } else {
+                                            // 摘要后接「开启后气泡通知的内容浮层自动关闭」：
+                                            // 打开任一显示方式都会关闭内容浮层，见 FluidCloudSettingsRules。
+                                            stringResource(
+                                                R.string.status_scroll_display_summary_with_preview_hint,
+                                                stringResource(R.string.bubble_status_scroll_enabled_summary),
+                                            )
+                                        },
+                                    // 灵动通知开启时本行置灰，先关闭灵动通知才能打开滚动通知。
+                                    enabled = masterEditable && (scrollOn || !scrollTakenOver),
+                                    startAction = {
+                                        PreferenceIcon(
+                                            FreeIcons.Notifications,
+                                            masterEditable && (scrollOn || !scrollTakenOver),
+                                        )
+                                    },
+                                )
+                                // 灵动通知：与滚动通知互斥，开启后以状态栏胶囊代替滚动显示；
+                                // 没有专属设置，停留时长、滚动轮数、滚动速度与过滤列表都沿用本页。
+                                // 滚动通知开启时本行置灰，先关闭滚动通知才能打开灵动通知。
+                                if (setFluidCloudEnabled != null) {
+                                    SwitchPreference(
+                                        checked = state.settings.fluidCloudEnabled,
+                                        onCheckedChange = setFluidCloudEnabled,
+                                        title = stringResource(R.string.fluid_cloud_enabled_title),
+                                        summary =
+                                            when {
+                                                !fluidCloudSupported ->
+                                                    stringResource(R.string.version_unsupported_row_summary)
+                                                state.settings.statusScrollEnabled ->
+                                                    stringResource(R.string.fluid_cloud_enabled_summary_blocked)
+                                                // 同滚动通知：摘要后说明开启后气泡通知的内容浮层自动关闭。
+                                                else ->
+                                                    stringResource(
+                                                        R.string.status_scroll_display_summary_with_preview_hint,
+                                                        stringResource(R.string.fluid_cloud_enabled_summary),
+                                                    )
+                                            },
+                                        // 同上：灵动通知已开启时随时可以关闭；只有打开它才要求滚动通知处于关闭状态。
+                                        enabled =
+                                            fluidCloudEditable &&
+                                                (state.settings.fluidCloudEnabled || !state.settings.statusScrollEnabled),
+                                        startAction = {
+                                            PreferenceIcon(
+                                                FreeIcons.Forum,
+                                                fluidCloudEditable &&
+                                                    (state.settings.fluidCloudEnabled || !state.settings.statusScrollEnabled),
+                                            )
+                                        },
+                                    )
+                                }
                             // 停留时长：只对不滚动的短通知生效；长通知滚动结束后即消失。
                             RemoteDpSliderPreference(
                                 icon = FreeIcons.Timer,
                                 confirmedValue = state.settings.statusTickerDwellSeconds,
                                 isUpdating = state.isUpdating,
-                                enabled = masterEditable && state.settings.statusScrollEnabled,
+                                enabled = masterEditable && displayOn,
                                 title = stringResource(R.string.bubble_status_scroll_dwell_title),
                                 summary = stringResource(R.string.bubble_status_scroll_dwell_summary),
                                 minDp = ModulePreferences.MIN_STATUS_TICKER_DWELL_SECONDS,
@@ -1016,25 +1093,13 @@ internal fun NotificationOverviewScreen(
                                 showDpUnit = false,
                                 valueUnitRes = R.string.bubble_status_scroll_dwell_value,
                             )
-                            RemoteDpSliderPreference(
-                                icon = FreeIcons.Layers,
-                                confirmedValue = state.settings.statusScrollRounds,
-                                isUpdating = state.isUpdating,
-                                enabled = masterEditable && state.settings.statusScrollEnabled,
-                                title = stringResource(R.string.bubble_status_scroll_rounds_title),
-                                summary = stringResource(R.string.bubble_status_scroll_rounds_summary),
-                                minDp = ModulePreferences.MIN_STATUS_SCROLL_ROUNDS,
-                                maxDp = ModulePreferences.MAX_STATUS_SCROLL_ROUNDS,
-                                coerceDp = ModulePreferences::coerceStatusScrollRounds,
-                                onPreviewChange = {},
-                                onCommit = onStatusScrollRoundsChange,
-                                showDpUnit = false,
-                            )
+                            // 「滚动轮数」不再显示：长消息固定只滚一遍、滚完即收，滚动通知不读取这一项。
+                            // 配置键、快照字段与 onStatusScrollRoundsChange 的参数透传保留，这里不渲染这一行。
                             RemoteDpSliderPreference(
                                 icon = FreeIcons.Speed,
                                 confirmedValue = state.settings.statusScrollSpeed,
                                 isUpdating = state.isUpdating,
-                                enabled = masterEditable && state.settings.statusScrollEnabled,
+                                enabled = masterEditable && displayOn,
                                 title = stringResource(R.string.bubble_status_scroll_speed_title),
                                 summary = stringResource(
                                     R.string.bubble_status_scroll_speed_summary,
@@ -1055,8 +1120,8 @@ internal fun NotificationOverviewScreen(
                                 enabled = masterEditable,
                                 startAction = { PreferenceIcon(FreeIcons.Block, masterEditable) },
                             )
+                            }
                         }
-                    }
                     }
                     // 气泡通知：整组只跟模块总开关走。
                     // 「接管横幅」是气泡通知的总闸：只约束应用范围白名单内的通知，
@@ -1245,15 +1310,18 @@ internal fun NotificationOverviewScreen(
     }
 }
 
-/** 「滚动通知」二级页：开关、停留时长、速度与过滤名单入口。 */
+/** 「通知中心」二级页：滚动通知与流体云通知两个互斥开关、停留时长、滚动轮数、滚动速度与过滤列表入口。 */
 @Composable
 internal fun StatusScrollScreen(
     state: FrameworkConnectionState,
     active: Boolean,
     onBack: () -> Unit,
     onStatusScrollEnabledChange: (Boolean) -> Unit,
+    onFluidCloudEnabledChange: (Boolean) -> Unit,
     onStatusScrollRoundsChange: (Int) -> Unit,
     onStatusScrollSpeedChange: (Int) -> Unit,
+    /** 停留时长沿用的统一写入口：页面只描述下一份快照，与其它设置页同一个入口。 */
+    onBubbleSettingsChange: (BubbleSettingsTransform) -> Unit,
     onNavigateToStatusScrollFilter: () -> Unit,
 ) {
     NotificationOverviewScreen(
@@ -1263,8 +1331,9 @@ internal fun StatusScrollScreen(
         apps = emptyList(),
         clones = emptyList(),
         onRefreshClones = {},
-        onBubbleSettingsChange = {},
+        onBubbleSettingsChange = onBubbleSettingsChange,
         onStatusScrollEnabledChange = onStatusScrollEnabledChange,
+        onFluidCloudEnabledChange = onFluidCloudEnabledChange,
         onStatusScrollRoundsChange = onStatusScrollRoundsChange,
         onStatusScrollSpeedChange = onStatusScrollSpeedChange,
         onNavigateToStatusScrollFilter = onNavigateToStatusScrollFilter,
@@ -1349,7 +1418,7 @@ private fun statusScrollFilterSummary(state: FrameworkConnectionState): String {
 }
 
 /**
- * 滚动通知的过滤列表：表内应用的通知不在滚动通知。
+ * 「通知中心」的过滤列表：表内应用的通知不在状态栏显示（滚动通知与流体云通知共用这一份名单）。
  *
  * 与「面板过滤」共用同一套列表节奏（一个入口行 + 一张名单），但键是气泡白名单那一套
  * （主应用 `包名`、分身 `包名#userId`），所以主应用与分身各占一行、各筛各的：

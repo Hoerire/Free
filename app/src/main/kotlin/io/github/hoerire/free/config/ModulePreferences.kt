@@ -488,21 +488,50 @@ internal object ModulePreferences {
 
     /** 滚动通知开关：独立于气泡通知与场景提示，可以只滚不出气泡。 */
     const val KEY_STATUS_SCROLL_ENABLED = "status_scroll_enabled_v1"
+
+    /**
+     * 「滚动轮数」的落盘键。
+     *
+     * 设置页已不再显示这一项，滚动通知也不再读取它（长消息固定只滚一遍、滚完即收）；
+     * 键、快照字段与读写原样保留，已保存的值不丢失。
+     */
     const val KEY_STATUS_SCROLL_ROUNDS = "status_scroll_rounds_v1"
     /** 滚动速度（像素/秒）：恒定速度，不随文本长度变化。 */
     const val KEY_STATUS_SCROLL_SPEED = "status_scroll_speed_px_v1"
     /**
-     * 滚动通知的过滤列表：表内应用的通知不进滚动通知。
+     * 「通知中心」的过滤列表（滚动通知与流体云通知共用）：表内应用的通知既不滚动也不显示胶囊。
      *
      * 键与气泡白名单同一套，读写复用 [decodeBubbleKeys] / [encodeBubbleKeys]：
      * 主应用是 `包名`，分身是 `包名#userId`——分身与主应用同包名，只能靠这一位区分。
      */
     const val KEY_STATUS_SCROLL_EXCLUDED = "status_scroll_excluded_v1"
 
+    // ---- 流体云通知 ----------------------------------------------------------
+    //
+    // 流体云通知是「通知中心」里与滚动通知并列的一种显示方式（通知以系统流体云胶囊显示，仅 ColorOS 17 可用）。
+    // 除开关外没有任何专属设置：停留时长、滚动轮数、滚动速度与过滤列表全部沿用滚动通知。
+    // 与滚动通知互斥：两个原始开关各自独立落盘，归一后的生效值见
+    // ModuleSettingsSnapshot.fluidCloudActive / statusScrollActive（流体云优先），
+    // 归一口径见 FluidCloudSettingsRules。
+
+    /** 流体云通知开关：默认关闭。 */
+    const val KEY_FLUID_CLOUD_ENABLED = "fluid_cloud_enabled_v1"
+
+    /**
+     * 流体云通知专属设置的旧落盘键：过滤名单、点击胶囊、胶囊数量与自动隐藏。
+     *
+     * 这四项已随独立的「流体云通知」二级页一并移除，不再读取；写入时清除
+     * （见 [ModuleSettingsSnapshot.writeSystemEnhance]），残留值会干扰排查。
+     */
+    const val LEGACY_KEY_FLUID_CLOUD_FILTER_PACKAGES = "fluid_cloud_filter_packages_v1"
+    const val LEGACY_KEY_FLUID_CLOUD_TAP_ACTION = "fluid_cloud_tap_action_v1"
+    const val LEGACY_KEY_FLUID_CLOUD_MAX_CAPSULES = "fluid_cloud_max_capsules_v1"
+    const val LEGACY_KEY_FLUID_CLOUD_AUTO_HIDE_SECONDS = "fluid_cloud_auto_hide_v1"
+
     /**
      * 状态栏**短消息**的停留时长（秒）。
      *
-     * 只对不滚动的短通知生效：长通知滚完就收，不受这个值影响。
+     * 只对不滚动的短通知生效（1–15 秒，默认 3 秒）：长消息只滚一遍、滚完即收，不受这个值影响。
      */
     const val KEY_STATUS_TICKER_DWELL_SECONDS = "status_ticker_dwell_seconds_v1"
     /**
@@ -604,6 +633,9 @@ internal object ModulePreferences {
     const val DEFAULT_STATUS_SCROLL_ROUNDS = 1
     /** 默认跟随系统：不改变现有观感。 */
 
+    /** 流体云通知：默认关闭。 */
+    const val DEFAULT_FLUID_CLOUD_ENABLED = false
+
     const val DEFAULT_SUGGESTIONS_ENABLED = false
     const val DEFAULT_SUGGESTION_FLASHLIGHT = true
     const val DEFAULT_SUGGESTION_MUSIC = true
@@ -627,8 +659,8 @@ internal object ModulePreferences {
     const val MIN_STATUS_SCROLL_SPEED = 100
     const val MAX_STATUS_SCROLL_SPEED = 500
 
-    /** 短消息停留时长区间（秒）：默认 5 秒，升级前后观感不变。 */
-    const val DEFAULT_STATUS_TICKER_DWELL_SECONDS = 5
+    /** 短消息停留时长区间（秒）：默认 3 秒；只在用户没有保存过这一项时使用。 */
+    const val DEFAULT_STATUS_TICKER_DWELL_SECONDS = 3
     const val MIN_STATUS_TICKER_DWELL_SECONDS = 1
     const val MAX_STATUS_TICKER_DWELL_SECONDS = 15
 

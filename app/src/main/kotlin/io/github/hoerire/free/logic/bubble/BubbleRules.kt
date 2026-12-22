@@ -1968,9 +1968,13 @@ internal object ClipboardAddressRules {
  * 剪贴板文本的分类编排：按固定顺序调用各类别规则，再去重并限制条数。
  *
  * 各类别的先后顺序即优先级：电话、坐标、链接、快递单号、地址；前面都没有结果时才轮到普通文字搜索，
- * 有可执行结果时不追加搜索，避免一次复制弹出过多建议气泡。存在 http(s) 链接时不再判断 app 深链。
+ * 外语正文在搜索之外再追加一条「调用系统翻译」。有可执行结果时不追加，避免一次复制弹出过多建议气泡。
+ * 存在 http(s) 链接时不再判断 app 深链。
  */
 internal object ClipboardClassifyRules {
+    /** 「调用系统翻译」携带的文本长度上限；完整正文留在剪贴板里，翻译面板里仍可粘贴全文。 */
+    const val TRANSLATE_TEXT_MAX_CHARS = 600
+
     /**
      * 文本里全部可执行条目，按优先级排序、去重并限制条数。
      *
@@ -2035,20 +2039,36 @@ internal object ClipboardClassifyRules {
         if (addr != null) results.add(ClipboardMatch(ClipboardKinds.ADDRESS, addr, display, null))
 
         // 普通文字（一个词或一小段话）没有电话 / 链接 / 地址 / 快递单号等可执行内容时，
-        // 退化为「用浏览器搜索」；有可执行结果时不追加搜索，避免一次复制弹出过多建议气泡。
+        // 退化为「用浏览器搜索」；外语正文再追加一条「调用系统翻译」。
+        // 有可执行结果时不追加，避免一次复制弹出过多建议气泡。
         if (results.isEmpty()) {
             val query = ClipboardSearchRules.searchQuery(value)
             if (query != null) {
                 results.add(ClipboardMatch(ClipboardKinds.SEARCH, query, ClipboardTextRules.shorten(query, 140), null))
+                // 简体中文之外的文本（繁体、日文、英文等）按外语处理：搜索之外再补一条系统翻译。
+                if (ClipboardLanguageRules.isForeignText(value)) {
+                    results.add(
+                        ClipboardMatch(
+                            ClipboardKinds.TRANSLATE,
+                            ClipboardTextRules.shorten(value, TRANSLATE_TEXT_MAX_CHARS),
+                            display,
+                            null,
+                        ),
+                    )
+                }
             }
         }
 
-        // 只保留优先级最高的若干条，同一个值不重复出现。
+        // 只保留优先级最高的若干条，同一个值不重复出现；
+        // 搜索与翻译是同一段文本上的两个配套动作（外语正文），同值也并存。
         val unique = mutableListOf<ClipboardMatch>()
         for (candidate in results) {
             var duplicate = false
             for (kept in unique) {
-                if (kept.value == candidate.value) {
+                val translatePair =
+                    (kept.kind == ClipboardKinds.SEARCH && candidate.kind == ClipboardKinds.TRANSLATE) ||
+                        (kept.kind == ClipboardKinds.TRANSLATE && candidate.kind == ClipboardKinds.SEARCH)
+                if (kept.value == candidate.value && !translatePair) {
                     duplicate = true
                     break
                 }
@@ -2128,6 +2148,7 @@ internal object ClipboardKinds {
     const val ADDRESS = 6
     const val COORDINATES = 7
     const val SEARCH = 8
+    const val TRANSLATE = 9
 
     /** 一次复制最多给出这么多条建议气泡。 */
     const val MAX_RESULTS = 4
@@ -2143,6 +2164,7 @@ internal object ClipboardKinds {
             ADDRESS -> "address"
             COORDINATES -> "coordinates"
             SEARCH -> "search"
+            TRANSLATE -> "translate"
             else -> kind.toString()
         }
 }
@@ -2606,7 +2628,7 @@ internal object ClipboardPhoneRules {
  * 较长、无空格且不含汉字的单个片段更像口令、密钥或哈希，同样不产生建议。
  */
 internal object ClipboardSearchRules {
-    /** 普通文字搜索的最大长度：更长的文本不像一个词或一小段话，不作为搜索建议。 */
+    /** 搜索词的最大长度：超长文本截取开头作为搜索词，不因超长放弃搜索建议。 */
     private const val SEARCH_MAX_CHARS = 120
 
     /** 至少含一个字母或汉字才作为搜索建议；纯数字、标点、emoji 不产生建议。 */
@@ -2615,12 +2637,17 @@ internal object ClipboardSearchRules {
     /** 折叠连续空白（含全角空格），多行文本压成一行再搜。 */
     private val SEARCH_WHITESPACE = Regex("[\\s\\u3000]+")
 
-    /** 搜索词，即折叠空白后的文本；不满足搜索条件时返回 null。 */
+    /**
+     * 搜索词，即折叠空白后的文本；不满足搜索条件时返回 null。
+     *
+     * 长文本不再因超过搜索词上限而放弃：截取开头 [SEARCH_MAX_CHARS] 个字符作为搜索词，
+     * 复制整段文章同样弹出「搜索」气泡；口令、密钥、哈希样式的片段仍不产生建议。
+     */
     fun searchQuery(text: String?): String? {
         if (text == null) return null
         val normalized = SEARCH_WHITESPACE.replace(text, " ").trim()
-        // 单字同样允许搜索：过滤条件只有空串与超长。
-        if (normalized.isEmpty() || normalized.length > SEARCH_MAX_CHARS) return null
+        // 单字同样允许搜索：过滤条件只有空串。
+        if (normalized.isEmpty()) return null
         if (!SEARCHABLE.containsMatchIn(normalized)) return null
         // 较长、无空格且不含汉字的单个片段更像口令、密钥或哈希，不作为搜索建议。
         if (normalized.length > 40 && !normalized.contains(' ') &&
@@ -2628,7 +2655,51 @@ internal object ClipboardSearchRules {
         ) {
             return null
         }
-        return normalized
+        return ClipboardTextRules.shorten(normalized, SEARCH_MAX_CHARS)
+    }
+}
+
+/**
+ * 剪贴板文本的语言判定：简体中文之外的文本一律按外语处理。
+ *
+ * 判定只用 Unicode script 区段与一张繁体专用字表，不依赖第三方库：
+ * 含假名即日文；繁体专用字超过汉字总数两成即繁体中文；外文字母超过汉字的 1.5 倍即外语为主；
+ * 其余按简体中文处理。「复制内容」建议据此给外语正文追加「调用系统翻译」气泡。
+ */
+internal object ClipboardLanguageRules {
+    /** 繁体专用字：只出现在繁体文本里，简体文本使用的是它们的简化字。 */
+    private val TRADITIONAL_ONLY: Set<Char> = "們個這後裡麼於與來對說話語誰謝請讓認識記憶談論證評訪設計訓詞詩誠詳誤讀變訂討講傳偉價僅從眾儀優億負貢傷時間為書長東車馬鳥龍風飛雲電學覺見觀聽經過約關開門問閱閒飯館飲養愛應該當發機樣權歲業樂橋檢標國圖圓園場塊壓極幾廣慶廢動務勝區醫華萬葉藝藥處備復複體貝財買賣資費質賽賬軍輸轉邊運達遠選遞遲適遺郵鄉錄錯鎮鏡陽際難頭顯願類魚鹽麗點黨齊豐號濟灣熱燈獨獲獎貓獻環現親畫療蓋準溝滅滾漢潤澤濃烏無損揮揚攝敵數榮構檔歐殘溫漸驚驗鬥織結絕統繼續紅級線練總銀鐵錢鋼鍵鎖議訴試調諒誼謀諧絲緊維績聯腦臉臨舉艦艱補裝賠贈趕軌較輔輛輪辦辭遷釋賓賴趙軟輕載衝衛廳廚靈條慣楊樹獅豬獸積種穩窮競節雞鴨鵝鹹醜麥齒龜霧頻蘋術婦媽妝實寧寶專導層屬島巖帳幣張強彈徵戲戶拋據擊擔擬敗牽視覽訊課諾諸賀賈購貧貼貨貴譽護譯係麵鬚捨製颱雖隨歡進還連週沒樓氣壞懷態憂藍蝦蠟襪觸謠躍內兒卻廠顧鐘響產臺歷曆韓頂項順須驅鬆鬧鮮償涼減濕牆殺詢跡陰餘".toSet()
+
+    /**
+     * 这段文本是否为外语（非简体中文）。
+     *
+     * 无汉字的文本一律按外语（纯数字与标点不进入分类，不影响结果）；
+     * 汉字文本依次按三项判定：含假名即日文；繁体专用字超过汉字总数的两成即繁体中文；
+     * 外文字母超过汉字的 1.5 倍（汉字不足字母总数的四成）即外语为主；其余按简体中文。
+     */
+    fun isForeignText(text: String?): Boolean {
+        if (text.isNullOrEmpty()) return false
+        var han = 0
+        var kana = 0
+        var foreignLetters = 0
+        var traditional = 0
+        for (ch in text) {
+            when (ch.code) {
+                in 0x2e80..0x2eff, in 0x3400..0x4dbf, in 0x4e00..0x9fff, in 0xf900..0xfaff -> {
+                    han++
+                    if (ch in TRADITIONAL_ONLY) traditional++
+                }
+                in 0x3040..0x30ff, in 0x31f0..0x31ff -> kana++
+                in 0x41..0x5a, in 0x61..0x7a, in 0xc0..0x24f, in 0x370..0x3ff, in 0x1f00..0x1fff,
+                in 0x400..0x4ff, in 0x590..0x5ff, in 0x600..0x6ff, in 0x900..0x97f,
+                in 0xe00..0xe7f, in 0x1100..0x11ff, in 0x3130..0x318f, in 0xac00..0xd7a3 -> foreignLetters++
+                else -> {}
+            }
+        }
+        if (han == 0) return true
+        if (kana > 0) return true
+        if (traditional * 5 > han) return true
+        return foreignLetters * 2 > han * 3
     }
 }
 
@@ -2727,6 +2798,14 @@ internal object ImmediateSuggestionClipboardRules {
             query
         } else {
             query.substring(0, SEARCH_BODY_MAX_CHARS) + SEARCH_BODY_ELLIPSIS
+        }
+
+    /** 翻译类目的气泡正文：与搜索正文同一套截断，超长文本截断并加省略号。 */
+    fun translateBody(text: String): String =
+        if (text.length <= SEARCH_BODY_MAX_CHARS) {
+            text
+        } else {
+            text.substring(0, SEARCH_BODY_MAX_CHARS) + SEARCH_BODY_ELLIPSIS
         }
 
     /**
@@ -3258,7 +3337,7 @@ internal object ImmediateSuggestionTriggerRules {
      *
      * 文件载荷的判定只在前三道闸都通过后执行。
      *
-     * @param previousText 上一次进入分类、或由保存文件建议写入剪贴板的文本。
+     * @param previousText 上一次进入分类的文本。
      * @param isFileOrUriPayload 文本是否为文件或 URI 载荷；前三道闸都通过后才读取。
      */
     fun clipboardTextAccepted(

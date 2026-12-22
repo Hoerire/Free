@@ -136,6 +136,7 @@ class MainActivity : ComponentActivity() {
                     onStatusScrollRoundsChange = repository::setStatusScrollRounds,
                     onStatusScrollSpeedChange = repository::setStatusScrollSpeed,
                     onStatusScrollExcludedChange = repository::setBubbleSettings,
+                    onFluidCloudEnabledChange = repository::setFluidCloudEnabled,
                     onZoomExcludedChange = repository::setBubbleSettings,
                     onPanelHiddenChange = repository::setBubbleSettings,
                     onPanelDataSourceChange = repository::setPanelDataSource,

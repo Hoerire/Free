@@ -146,6 +146,8 @@ class ModuleMain : XposedModule() {
                     "_fsi" + settings.takeoverFullscreenActive +
                     // 滚动通知的过滤列表条数：为 0 时表内应用照常滚，排查过滤不生效先看这一位。
                     "_ssf" + settings.statusScrollExcluded.size +
+                    // 流体云通知是否生效（归一值，与滚动通知互斥）：排查胶囊不出现先看这一位。
+                    "_fc" + settings.fluidCloudActive +
                     // 自动贴边：开关（名单非空即开；ColorOS 15 贴边不可用时不生效）与名单条数。
                     "_ad" + (settings.autoDockActive && ColorOsPlatform.isDockingSupported) +
                     "_adN" + settings.autoDockPackages.size +

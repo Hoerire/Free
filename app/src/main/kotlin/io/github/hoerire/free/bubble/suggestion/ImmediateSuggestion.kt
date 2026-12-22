@@ -129,7 +129,7 @@ internal class ImmediateSuggestionController(
             context, host, handler, clipboardManager, packageManager, appLaunch, linkTargets,
         )
     private val fileSave =
-        ImmediateSuggestionFileSave(context, host, packageManager, clipboardManager, clipboard)
+        ImmediateSuggestionFileSave(context, host, packageManager)
     private val keepAwake = ImmediateSuggestionKeepAwake(context, host)
     private var started = false
 
@@ -617,6 +617,7 @@ internal class MaterialSuggestionIcon(val kind: Int) : Drawable() {
         const val PHONE = 8
         const val SEARCH = 9
         const val FILE = 10
+        const val TRANSLATE = 11
 
         /** 字形设计坐标系的边长。 */
         private const val GLYPH_SIZE = 24f
@@ -644,6 +645,7 @@ internal class MaterialSuggestionIcon(val kind: Int) : Drawable() {
             SEARCH -> Color.rgb(94, 53, 177)
             LINK -> Color.rgb(25, 118, 210)
             FILE -> Color.rgb(0, 121, 107)
+            TRANSLATE -> Color.rgb(0, 172, 193)
             else -> Color.rgb(25, 118, 210)
         }
 
@@ -693,6 +695,7 @@ internal class MaterialSuggestionIcon(val kind: Int) : Drawable() {
             PHONE -> drawPhone(canvas)
             SEARCH -> drawSearch(canvas)
             FILE -> drawFile(canvas)
+            TRANSLATE -> drawTranslate(canvas)
             LINK -> drawLink(canvas)
             else -> drawLink(canvas)
         }
@@ -815,6 +818,21 @@ internal class MaterialSuggestionIcon(val kind: Int) : Drawable() {
     private fun drawSearch(canvas: Canvas) {
         canvas.drawCircle(10.5f, 10.5f, 5.2f, strokePaint)
         canvas.drawLine(14.4f, 14.4f, 19.2f, 19.2f, strokePaint)
+    }
+
+    /** Material「translate」：拉丁字母 A 与汉字「文」并置。 */
+    private fun drawTranslate(canvas: Canvas) {
+        path.reset()
+        path.moveTo(6.6f, 18.8f)
+        path.lineTo(9.5f, 7f)
+        path.lineTo(12.4f, 18.8f)
+        canvas.drawPath(path, strokePaint)
+        canvas.drawLine(7.5f, 15.2f, 11.5f, 15.2f, strokePaint)
+        // 「文」：点、横、撇捺各一笔。
+        canvas.drawLine(17.4f, 9.6f, 17.4f, 10.8f, strokePaint)
+        canvas.drawLine(14.9f, 12.2f, 19.9f, 12.2f, strokePaint)
+        canvas.drawLine(15.2f, 18.8f, 19.6f, 13.4f, strokePaint)
+        canvas.drawLine(19.6f, 18.8f, 15.2f, 13.4f, strokePaint)
     }
 
     /** 文档：折角纸张，对应保存文件建议。 */
@@ -971,6 +989,7 @@ internal object ClipboardClassifier {
     const val KIND_ADDRESS = ClipboardKinds.ADDRESS
     const val KIND_COORDINATES = ClipboardKinds.COORDINATES
     const val KIND_SEARCH = ClipboardKinds.SEARCH
+    const val KIND_TRANSLATE = ClipboardKinds.TRANSLATE
 
     /** 一次复制最多给出这么多条建议气泡。 */
     const val MAX_RESULTS = ClipboardKinds.MAX_RESULTS
@@ -1086,11 +1105,6 @@ internal class ImmediateSuggestionClipboard(
         }
     }
 
-    /** 记下本实现自己写入剪贴板的文本：随后的主条目变化与它相同时不进入分类。 */
-    fun rememberClipboardText(text: String) {
-        lastClipboardText = text
-    }
-
     /** 一批剪贴板结果的去重签名；协调器在两条来路上共用。 */
     fun signature(results: List<ClipboardClassifier.Result>): String =
         ImmediateSuggestionClipboardRules.signatureOf(clipItems(results))
@@ -1151,6 +1165,8 @@ internal class ImmediateSuggestionClipboard(
             ClipboardClassifier.KIND_COORDINATES -> showCoordinatesSuggestion(id, result.value)
 
             ClipboardClassifier.KIND_SEARCH -> showSearchSuggestion(id, result.value)
+
+            ClipboardClassifier.KIND_TRANSLATE -> showTranslateSuggestion(id, result.value)
 
             ClipboardClassifier.KIND_SHOPPING,
             ClipboardClassifier.KIND_LINK -> showLinkSuggestion(id, result)
@@ -1220,6 +1236,42 @@ internal class ImmediateSuggestionClipboard(
         showClipboardIntentSuggestion(
             id, intent, "用 Bing 搜索", body, MaterialSuggestionIcon.SEARCH,
         )
+    }
+
+    /**
+     * 「调用系统翻译」：与系统选中文本菜单的「翻译」同一入口。
+     * ColorOS 17 的选中文本菜单即标准 PROCESS_TEXT 机制，「翻译」项为
+     * com.coloros.translate 的文字翻译面板（TextTranslationPanelActivity，
+     * filter：PROCESS_TEXT text/plain + ACTION_TRANSLATE + GLOBAL_TRANSLATION_PANEL）；
+     * 面板在 onCreate/onNewIntent 同时读取 EXTRA_PROCESS_TEXT 与 EXTRA_TEXT（dex 佐证）。
+     * 因此按菜单同款契约调用：PROCESS_TEXT + text/plain + 显式指向面板 + EXTRA_PROCESS_TEXT，
+     * 显式 component 避免多处理器（本机共 8 个）触发选择器。面板类名从处理器列表按包名解析，
+     * 不硬编码；找不到处理器时不弹这一条，「搜索」气泡不受影响。
+     */
+    private fun showTranslateSuggestion(id: String, value: String) {
+        val intent = systemTranslateIntent(value)
+        if (intent == null) {
+            host.logSuggestion("clipboard translate: no system handler", null)
+            return
+        }
+        apps.showIntentSuggestion(
+            id, intent, "调用系统翻译",
+            ImmediateSuggestionClipboardRules.translateBody(value),
+            ImmediateSuggestionTypes.FIXED_TIMEOUT_SECONDS, MaterialSuggestionIcon.TRANSLATE,
+        )
+    }
+
+    /** 系统选中文本菜单「翻译」的同类调用：PROCESS_TEXT 显式指向系统文字翻译面板。 */
+    private fun systemTranslateIntent(value: String): Intent? {
+        val probe = Intent(Intent.ACTION_PROCESS_TEXT).setType("text/plain")
+        val panel = packageManager
+            .queryIntentActivities(probe, PackageManager.MATCH_DEFAULT_ONLY)
+            .firstOrNull { it.activityInfo?.packageName == SYSTEM_TRANSLATE_PACKAGE }
+            ?.activityInfo ?: return null
+        return Intent(Intent.ACTION_PROCESS_TEXT)
+            .setType("text/plain")
+            .setClassName(panel.packageName, panel.name)
+            .putExtra(Intent.EXTRA_PROCESS_TEXT, value)
     }
 
     /**
@@ -1384,6 +1436,9 @@ internal class ImmediateSuggestionClipboard(
     }
 
     private companion object {
+        /** 系统选中文本菜单「翻译」的处理器：ColorOS 系统翻译应用。 */
+        const val SYSTEM_TRANSLATE_PACKAGE = "com.coloros.translate"
+
         /** 主剪贴板条目让位给原生剪贴板浮层的时长（毫秒）。 */
         const val NATIVE_CLIPBOARD_GRACE_MS = 1_800L
     }
@@ -1873,20 +1928,17 @@ internal class FileSaveThumbnailDecoder(private val targetPx: Int) {
  * 「保存文件」场景：文件保存后建议用 MT管理器打开。
  *
  * 路径条件在 logic/ImmediateSuggestionTriggerRules.savedFilePathAccepted，重复判定在
- * logic/ImmediateSuggestionFileSaveDedupe；本类只查找 MT管理器、把路径写入剪贴板、展示建议并执行打开。
+ * logic/ImmediateSuggestionFileSaveDedupe；本类只查找 MT管理器、展示建议并执行打开。
+ *
+ * 弹出建议时不改动剪贴板：文件路径只用于点击气泡后让 MT管理器定位文件。
  *
  * @param host 即时建议控制器的宿主接口：读开关、展示建议、记录日志。
- * @param clipboardManager 宿主的剪贴板服务；取不到时路径不写入剪贴板。
- * @param clipboardMonitor 「复制内容」场景：路径写入剪贴板后由它记下同一文本，本进程的监听不再分类该文本。
  */
 internal class ImmediateSuggestionFileSave(
     private val context: Context,
     private val host: ImmediateSuggestionController.Host,
     private val packageManager: PackageManager,
-    clipboardManager: ClipboardManager?,
-    private val clipboardMonitor: ImmediateSuggestionClipboard,
 ) {
-    private val clipboardService: ClipboardManager? = clipboardManager
     private val dedupe = ImmediateSuggestionFileSaveDedupe(SystemClock::elapsedRealtime)
 
     /**
@@ -1901,7 +1953,6 @@ internal class ImmediateSuggestionFileSave(
         // 通过去重的路径先被记录，之后才判断 MT管理器是否安装：没有安装时的到达同样占用去重窗口。
         if (!dedupe.accepts(path)) return
         val packageName = installedMtPackage() ?: return
-        copyFilePath(path)
         val appIcon = runCatching { packageManager.getApplicationIcon(packageName) }.getOrNull()
         val file = File(path)
         host.showSuggestion(
@@ -1934,21 +1985,6 @@ internal class ImmediateSuggestionFileSave(
         if (!ImmediateSuggestionFileSaveThumbnail.isUsable(bitmap.width, bitmap.height)) return null
         bitmap.density = context.resources.displayMetrics.densityDpi
         return BitmapDrawable(context.resources, bitmap)
-    }
-
-    /**
-     * 气泡弹出时把文件路径写进剪贴板，方便用户直接粘贴。
-     *
-     * 纯路径文本会被 [ClipboardClassifier.isFileOrUriPayload] 判成文件载荷，system_server
-     * 钩子和本进程监听两条来路都会直接跳过，因此不会与「复制内容」建议竞争气泡；
-     * 路径同时被记为上一次的剪贴板文本，本进程的监听不会进入分类流程。
-     */
-    private fun copyFilePath(path: String) {
-        val clipboard = clipboardService ?: return
-        clipboardMonitor.rememberClipboardText(path)
-        runCatching {
-            clipboard.setPrimaryClip(ClipData.newPlainText("文件路径", path))
-        }.onFailure { host.logSuggestion("file save path copy failed: " + path, it) }
     }
 
     /** 已安装的 MT管理器：正式版优先，其次共存版（bin.mt.plus.canary）。 */
