@@ -26,7 +26,9 @@ internal object FluidCloudSettingsRules {
      * 把模块总闸与两个原始开关归一成互斥的生效值。
      *
      * - 总闸关闭：两者皆 false，原始开关原样留在快照里，重新打开总闸即按原值恢复；
-     * - 两个原始开关同时为开（写入层允许，关掉一方时另一方因此能自动恢复）：流体云优先，滚动通知停用。
+     * - 两个原始开关同时为开（写入层允许，关掉一方时另一方因此能自动恢复）：流体云优先，滚动通知停用；
+     * - 流体云通知（灵动通知）仅 ColorOS 17+ 生效：不支持时 [Gate.fluidCloudActive] 恒为 false，
+     *   滚动通知不因它失效（旧配置恢复过来也走这一条）。
      *
      * 本函数不修改任何原始值：是否生效只看返回的 [Gate]。
      */
@@ -34,13 +36,26 @@ internal object FluidCloudSettingsRules {
         masterEnabled: Boolean,
         statusScrollEnabled: Boolean,
         fluidCloudEnabled: Boolean,
+        fluidCloudSupported: Boolean = true,
     ): Gate {
-        val fluidCloudActive = masterEnabled && fluidCloudEnabled
+        val fluidCloudActive = masterEnabled && fluidCloudEnabled && fluidCloudSupported
         return Gate(
             fluidCloudActive = fluidCloudActive,
             statusScrollActive = masterEnabled && statusScrollEnabled && !fluidCloudActive,
         )
     }
+
+    /** 快照版归一：[fluidCloudSupported] 由调用方按 ColorOS 17+ 判定传入，规则本身不依赖平台。 */
+    fun normalize(
+        snapshot: ModuleSettingsSnapshot,
+        fluidCloudSupported: Boolean,
+    ): Gate =
+        normalize(
+            masterEnabled = snapshot.enabled,
+            statusScrollEnabled = snapshot.statusScrollEnabled,
+            fluidCloudEnabled = snapshot.fluidCloudEnabled,
+            fluidCloudSupported = fluidCloudSupported,
+        )
 
     /**
      * 写入层：设置流体云通知开关，不改动滚动通知的原始开关。
@@ -55,11 +70,13 @@ internal object FluidCloudSettingsRules {
     fun withFluidCloudEnabled(
         current: ModuleSettingsSnapshot,
         enabled: Boolean,
+        fluidCloudSupported: Boolean = true,
     ): ModuleSettingsSnapshot =
-        if (enabled) {
-            current.copy(fluidCloudEnabled = true, bubblePreviewEnabled = false)
-        } else {
-            current.copy(fluidCloudEnabled = false)
+        when {
+            // 灵动通知仅 ColorOS 17+ 可开启：不支持的系统上拒绝写入，原有配置保持不变。
+            enabled && !fluidCloudSupported -> current
+            enabled -> current.copy(fluidCloudEnabled = true, bubblePreviewEnabled = false)
+            else -> current.copy(fluidCloudEnabled = false)
         }
 
     /**

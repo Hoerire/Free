@@ -660,6 +660,7 @@ internal class ColorOsFreeformCoordinator(
         ColorOsFreeformMonitorDispatch(
             context = context,
             environment = environment,
+            gestureAllowed = { gate.isGestureEnvironmentAllowed() },
             windowGestures = windowGestures,
             desktopGestures = desktopGestures,
             pointerChannel = pointerChannel,
@@ -1327,6 +1328,7 @@ internal class ColorOsFreeformPointerChannel(
  * 事件继续投递给本进程。这里不执行浮层操作：菜单之外的按下经 Handler 投递到主线程，
  * 角区指针流交给输入通道排队、在主线程消费。
  *
+ * @param gestureAllowed 手势环境门禁（与菜单会话同一口径）：抢流判定只在门禁放行时开始。
  * @param windowGestures 浮动窗口手势（长按静音、双击放大）；与底角手势互不影响，先看它。
  * @param desktopGestures 桌面返回手势与桌面「上下滑动」的识别。
  * @param pointerChannel 输入通道；底角起手的指针流经它排队。
@@ -1338,6 +1340,7 @@ internal class ColorOsFreeformPointerChannel(
 internal class ColorOsFreeformMonitorDispatch(
     private val context: Context,
     private val environment: ModuleEnvironmentState,
+    private val gestureAllowed: () -> Boolean,
     private val windowGestures: ColorOsWindowGestures,
     private val desktopGestures: ColorOsFreeformDesktopGestures,
     private val pointerChannel: ColorOsFreeformPointerChannel,
@@ -1468,9 +1471,9 @@ internal class ColorOsFreeformMonitorDispatch(
             MotionEvent.ACTION_DOWN -> {
                 pilferTracker.reset()
                 val settings = lastSettings
-                // 只有底角手势会抢流。底角手势关闭而输入监视器仍在（为桌面返回手势、长按静音保留）时，
-                // 不能因为角落热区仍在就抢占应用的指针流：菜单不会呼出，该指针流随即被丢弃。
-                if (!settings.cornerInteractionActive || !environment.isGestureAllowed()) {
+                // 只对路由到角区会话、且通过完整手势门禁的按下开始抢流判定：浮层在屏上时角区流不进入会话，
+                // 门禁拒绝（拉起键盘、排除列表、关键系统界面等）时菜单不会呼出，这两种情况下抢流只会白白夺走触摸。
+                if (!cornerStream || !settings.cornerInteractionActive || !gestureAllowed()) {
                     false
                 } else {
                     val metrics = context.resources.displayMetrics
@@ -3867,10 +3870,9 @@ internal class ColorOsFreeformGestureSession(
             }
             is GestureAction.Commit -> {
                 val view = overlay
-                // 「保持挂起」开启时不判误触：该模式下滑动后菜单应保持显示，
-                // 再按「展开动画是否结束」拦截，会表现为需要等待片刻才能保持挂起。
-                if (view != null && !view.isSettled() && !lastSettings.radialKeepOpen) {
-                    // 菜单还在展开中就抬手：快速上滑容易命中第一格而立即启动，按误触处理。
+                // 「保持挂起」开启时不判误触；未开启时，入场放行前只有落在选中格终态命中范围内的松手才提交，
+                // 展开途中扫过的格子仍按误触取消。
+                if (view != null && !view.isSettled() && !lastSettings.radialKeepOpen && !view.isSelectionFinal()) {
                     debug("SYSTEM_GESTURE_COMMIT_TOO_EARLY")
                     view.cancelGesture()
                 } else {

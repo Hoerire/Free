@@ -278,8 +278,10 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
      * 与滚动通知互斥：流体云开启时滚动通知停用（归一值），写入只改自己的开关，
      * 关闭后原本开着的滚动通知自动恢复。
      */
-    fun setFluidCloudEnabled(enabled: Boolean) =
-        revise { FluidCloudSettingsRules.withFluidCloudEnabled(this, enabled) }
+    fun setFluidCloudEnabled(enabled: Boolean) {
+        val supported = ColorOsPlatform.isFluidCloudSupported
+        revise { FluidCloudSettingsRules.withFluidCloudEnabled(this, enabled, supported) }
+    }
 
     fun setStatusScrollRounds(rounds: Int) = revise {
         copy(statusScrollRounds = ModulePreferences.coerceStatusScrollRounds(rounds))

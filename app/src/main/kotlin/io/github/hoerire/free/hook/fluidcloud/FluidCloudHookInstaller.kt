@@ -7,7 +7,7 @@ import android.content.IntentFilter
 import android.os.Handler
 import android.os.Looper
 import io.github.hoerire.free.log.ModuleLog
-import io.github.hoerire.free.platform.coloros.core.RomFlavor
+import io.github.hoerire.free.platform.coloros.core.ColorOsPlatform
 import io.github.hoerire.free.runtime.OemReflection
 import io.github.hoerire.free.runtime.ProcessConfiguration
 import io.github.libxposed.api.XposedInterface
@@ -58,7 +58,7 @@ internal class FluidCloudHookInstaller(
         }
 
     fun install(classLoader: ClassLoader) {
-        if (!RomFlavor.isColorOs17OrNewer) {
+        if (!ColorOsPlatform.isFluidCloudSupported) {
             ModuleLog.info("FLUID_CLOUD_SKIPPED_UNSUPPORTED_ROM_" + android.os.Build.VERSION.SDK_INT)
             return
         }

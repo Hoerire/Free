@@ -602,7 +602,10 @@ internal fun SystemEnhanceGates.SystemEnhanceOverviewPage(
  */
 @Composable
 private fun statusScrollEntrySummary(state: FrameworkConnectionState): String =
-    if (state.settings.fluidCloudEnabled || state.settings.statusScrollEnabled) {
+    if (
+        (state.settings.fluidCloudEnabled && ColorOsPlatform.isFluidCloudSupported) ||
+            state.settings.statusScrollEnabled
+    ) {
         stringResource(R.string.status_scroll_entry_summary_on, state.settings.statusScrollExcluded.size)
     } else {
         stringResource(R.string.status_scroll_entry_summary_off)

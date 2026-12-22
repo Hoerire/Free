@@ -26,7 +26,6 @@ import android.content.IntentFilter
 import android.graphics.Bitmap
 import io.github.hoerire.free.logic.settings.ScopeRestartPolicy
 import io.github.hoerire.free.hook.input.PredictiveBackSwipeHook
-import io.github.hoerire.free.hook.input.CornerInputPilferMonitor
 import io.github.hoerire.free.hook.icon.KeyguardStatusBarHider
 import io.github.hoerire.free.hook.icon.LockIconHider
 import io.github.hoerire.free.hook.notification.NotifBundleHook
@@ -265,29 +264,12 @@ internal class SystemUiHookInstaller(
                             // 单色图标单独留诊断码，便于确认 15/16 是版本门禁跳过而非安装失败。
                             ModuleLog.info("NOTIFICATION_ICON_MONO_SKIPPED_UNSUPPORTED_ROM")
                         }
-                        // 角区抢流（SystemUI 侧 InputMonitor + pilferPointers）**只在 ColorOS 17+ 启用**。
-                        //
-                        // 这条通道在低版本系统上会引起 SystemUI 崩溃循环；17 上角区抢流已改由
-                        // system_server 内建 monitor 承担，本通道在 17 上全程收不到事件
-                        //（日志可见 CORNER_TRACK 始终为 0）。因此低版本不启动该通道：
-                        // 角区手势退回 WMS 旁观者（菜单可用、左滑穿透存在）；
-                        // 低版本以系统界面稳定性优先。
-                        if (RomFlavor.isColorOs17OrNewer) {
-                            runCatching {
-                                CornerInputPilferMonitor(configuration).start(host)
-                            }.onSuccess {
-                                io.github.hoerire.free.log.ModuleLog.info(
-                                    "SYSTEMUI_CORNER_SPY_STARTED",
-                                )
-                            }.onFailure {
-                                ModuleLog.warn("SYSTEMUI_CORNER_SPY_FAILED", it)
-                            }
-                        } else {
-                            ModuleLog.info(
-                                "SYSTEMUI_CORNER_SPY_SKIPPED_LEGACY_ROM_" +
-                                    android.os.Build.VERSION.SDK_INT,
-                            )
-                        }
+                        // 角区抢流已由 system_server 内建 monitor 承担；SystemUI 侧旧通道在 ColorOS 17 收不到事件，
+                        // 在低版本会引起 SystemUI 崩溃循环，两个版本都不再启动，避免第二条 monitor 抢流后让角区会话收不到 MOVE。
+                        ModuleLog.info(
+                            "SYSTEMUI_CORNER_SPY_SKIPPED_SYSTEM_MONITOR_" +
+                                android.os.Build.VERSION.SDK_INT,
+                        )
                     }
                     proceeded
                 }

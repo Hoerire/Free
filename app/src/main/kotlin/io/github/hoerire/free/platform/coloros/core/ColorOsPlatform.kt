@@ -49,6 +49,10 @@ internal object ColorOsPlatform {
     val isMonoIconSupported: Boolean
         get() = ColorOsSupportPolicy.monoIconSupported(support)
 
+    /** 灵动通知（流体云通知）只在 ColorOS 17+ 启用；ColorOS 15/16 与非 ColorOS 返回 false。 */
+    val isFluidCloudSupported: Boolean
+        get() = ColorOsSupportPolicy.fluidCloudSupported(support)
+
     private fun detect(): ColorOsSupport {
         val properties = LinkedHashMap<String, String>()
         for (key in ColorOsSupportPolicy.ROM_PROPERTY_KEYS) {
@@ -285,6 +289,20 @@ internal object ColorOsSupportPolicy {
     /** 逻辑层单色图标是否生效：原开关成立且系统满足 ColorOS 17+（旧配置在 15/16 上不生效）。 */
     fun monoIconActive(baseActive: Boolean, support: ColorOsSupport): Boolean =
         baseActive && monoIconSupported(support)
+
+    /** 灵动通知（流体云通知）：仅 ColorOS 17+ 可用，15/16 与非 ColorOS 不可用。 */
+    fun fluidCloudSupported(support: ColorOsSupport): Boolean = support.isColorOs17OrNewer
+
+    /** 灵动通知「版本不支持」：ColorOS 15/16 与非 ColorOS。 */
+    fun fluidCloudVersionUnsupported(support: ColorOsSupport): Boolean = !fluidCloudSupported(support)
+
+    /** 灵动通知控件可用性：原可用性成立且系统满足 ColorOS 17+。 */
+    fun fluidCloudControlsEnabled(baseEnabled: Boolean, support: ColorOsSupport): Boolean =
+        baseEnabled && fluidCloudSupported(support)
+
+    /** 逻辑层灵动通知是否生效：原开关成立且系统满足 ColorOS 17+（旧配置在 15/16 与非 ColorOS 上不生效）。 */
+    fun fluidCloudActive(baseActive: Boolean, support: ColorOsSupport): Boolean =
+        baseActive && fluidCloudSupported(support)
 
     /** 滚动通知的图标样式：非 ColorOS 17 时即使旧配置为单色也强制回退跟随系统。 */
     fun effectiveTickerIconMode(

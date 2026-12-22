@@ -591,6 +591,14 @@ internal class ColorOsFreeformMorePanel(
             return
         }
         val view = overlay ?: return
+        // 上一个「更多」会话还在进行（未完成或尚未关闭）时不能再开会话：
+        // 不处理会让菜单停在没有超时的交接态，直接收掉菜单并留下阻塞原因。
+        if (sidebar.isPending || sidebar.isPanelActive()) {
+            debug("SYSTEM_MORE_PANEL_BUSY")
+            endMenuGesture()
+            if (overlay?.isPanelHost() != true) overlayHost.removeOverlay()
+            return
+        }
         endMenuGesture()
         // 原生已成功显示过：只走原生通道，不再使用自绘兜底（避免还原生/自绘来回切换）。
         val nativeConfirmed = sidebar.isNativeConfirmed()
@@ -603,7 +611,8 @@ internal class ColorOsFreeformMorePanel(
             showBuiltInMorePanel(view)
             return
         }
-        sidebar.open(
+        val started =
+            sidebar.open(
                 beforeOpen = {
                     val ready =
                         overlay === view && lastSettings.enabled && gate.isGestureEnvironmentAllowed()
@@ -652,6 +661,11 @@ internal class ColorOsFreeformMorePanel(
                 },
                 onClosed = { if (overlay === view) overlayHost.removeOverlay() },
             )
+        if (!started) {
+            debug("SYSTEM_MORE_PANEL_BUSY")
+            endMenuGesture()
+            if (overlay?.isPanelHost() != true) overlayHost.removeOverlay()
+        }
     }
 
     private fun showBuiltInMorePanel(view: CornerRadialOverlayView) {

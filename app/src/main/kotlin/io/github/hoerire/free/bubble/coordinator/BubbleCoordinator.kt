@@ -12,6 +12,7 @@ import android.service.notification.StatusBarNotification
 import android.util.Log
 import android.view.View
 import io.github.hoerire.free.config.CallNotificationGuard
+import io.github.hoerire.free.config.FluidCloudSettingsRules
 import io.github.hoerire.free.config.ModuleSettingsSnapshot
 import io.github.hoerire.free.runtime.ProcessConfiguration
 import io.github.hoerire.free.logic.bubble.BubbleDuplicateWindow
@@ -22,6 +23,7 @@ import io.github.hoerire.free.logic.bubble.BubbleTimeoutRules
 import io.github.hoerire.free.logic.bubble.BubbleOpenRules
 import io.github.hoerire.free.logic.bubble.BubbleOpenStep
 import io.github.hoerire.free.logic.fluidcloud.FluidCloudPreviewRules
+import io.github.hoerire.free.platform.coloros.core.ColorOsPlatform
 import io.github.libxposed.api.XposedModule
 import java.util.concurrent.atomic.AtomicBoolean
 import io.github.hoerire.free.log.ModuleLog
@@ -3865,7 +3867,12 @@ internal data class BubbleSettings(
                 noticeOnly = snapshot.bubbleNoticeOnly,
                 continuousMotion = snapshot.bubbleMotionContinuous,
                 statusScrollEnabled = snapshot.statusScrollEnabled,
-                statusScrollActive = snapshot.statusScrollActive,
+                // 灵动通知仅 ColorOS 17+ 生效：不支持的 ROM 上不得顶掉滚动通知。
+                statusScrollActive =
+                    FluidCloudSettingsRules.normalize(
+                        snapshot,
+                        ColorOsPlatform.isFluidCloudSupported,
+                    ).statusScrollActive,
                 statusScrollRounds =
                     ModulePreferences.coerceStatusScrollRounds(snapshot.statusScrollRounds),
                 statusScrollSpeed =

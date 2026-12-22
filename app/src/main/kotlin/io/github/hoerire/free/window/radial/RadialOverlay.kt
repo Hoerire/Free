@@ -1674,6 +1674,29 @@ internal class CornerRadialOverlayView(
     /** 入场动画是否已经播完；没播完就抬手说明是误触，不该启动应用。 */
     fun isSettled(): Boolean = state.entrySettled
 
+    /**
+     * 当前选中格是否同时落在终态布局的命中范围内。
+     *
+     * 入场放行前只有这种选中格允许提交：手指已到目标格的终态位置时快速轻扫不再被当作误触，
+     * 展开途中扫过、终态位置不在手指下的格子仍然取消。
+     */
+    fun isSelectionFinal(): Boolean {
+        val selected = state.selection.selectedIndex ?: return false
+        val radial = state.metricsState.value?.radial ?: return false
+        val layout = state.layoutState.value
+        if (layout.radius <= 0f) return false
+        val finalHit =
+            RadialGeometry.selection(
+                layout = layout,
+                x = state.latestX,
+                y = state.latestY,
+                previous = null,
+                enterRadius = radial.selectionEnterRadius,
+                keepRadius = radial.selectionKeepRadius,
+            )
+        return finalHit == selected
+    }
+
     /** 菜单显示时刻（uptimeMillis）；触摸窗口的静默窗口从这一刻起算。 */
     fun shownAtUptime(): Long = state.shownAtUptime
 

@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.dp
 import io.github.hoerire.free.R
 import io.github.hoerire.free.apps.repository.SelectableEntry
 import io.github.hoerire.free.bubble.clone.CloneApp
+import io.github.hoerire.free.config.FluidCloudSettingsRules
 import io.github.hoerire.free.config.ModuleSettingsSnapshot
 import io.github.hoerire.free.framework.FrameworkConnectionState
 import io.github.hoerire.free.platform.coloros.core.ColorOsPlatform
@@ -214,7 +215,8 @@ internal fun BubblePreviewPage(
 ) {
     val settings = state.settings
     // 可编辑性只跟模块总开关：「接管横幅」只是气泡通知的总闸（只约束白名单通知，来电通知与即时建议独立），关掉不是让这些设置失效。
-    val bubbleEditable = state.settingsEditable && settings.enabled
+    // 滚动通知或灵动通知接管状态栏时，内容浮层（内容卡）置灰不可改。
+    val bubbleEditable = state.settingsEditable && settings.enabled && !statusDisplayOn(settings)
     SettingsPage(title = stringResource(R.string.bubble_group_preview), onBack = onBack) {
         item(key = "preview") {
             BubbleScreenPreviewGroup(
@@ -652,6 +654,13 @@ internal fun BubblePickerSheet(
     }
 }
 
+/** 滚动通知或灵动通知是否正在接管状态栏显示：接管时气泡通知的内容浮层（内容卡）置灰不可改（灵动通知仅 ColorOS 17+ 生效）。 */
+private fun statusDisplayOn(settings: ModuleSettingsSnapshot): Boolean =
+    FluidCloudSettingsRules.normalize(
+        settings,
+        ColorOsPlatform.isFluidCloudSupported,
+    ).let { it.statusScrollActive || it.fluidCloudActive }
+
 /**
  * 「内容浮层」入口的说明文字：报「贴边时是否弹出内容卡」与「停留方式」。
  * 入口位于「气泡通知」总览页而不在「内容浮层」页内，因此对本包可见。
@@ -959,6 +968,8 @@ internal fun NotificationOverviewScreen(
     // 外观、停留时长、内容卡由气泡通知与即时建议共用；模块开启即可能被使用，
     // 因此在模块总开关之外没有附加条件。
     val sharedEditable = masterEditable
+    // 滚动通知或灵动通知接管状态栏时，气泡通知的「内容浮层」入口置灰不可改。
+    val statusDisplayActive = statusDisplayOn(state.settings)
 
 
     var pickerOpen by remember { mutableStateOf(false) }
@@ -992,7 +1003,7 @@ internal fun NotificationOverviewScreen(
                     if (statusScrollRoot) {
                         // 流体云通知只读取通知内容并以状态栏胶囊显示，仅 ColorOS 17 可用：
                         // 其它版本开关置灰并提示版本不支持（与网速刷新、单色图标同一口径）。
-                        val fluidCloudSupported = ColorOsPlatform.isColorOs17OrNewer
+                        val fluidCloudSupported = ColorOsPlatform.isFluidCloudSupported
                         val fluidCloudEditable = masterEditable && fluidCloudSupported
                         // 流体云开关跟随写入口一起出现：传入了写入口（通知中心根页）才渲染这一行。
                         val setFluidCloudEnabled = onFluidCloudEnabledChange
@@ -1212,9 +1223,12 @@ internal fun NotificationOverviewScreen(
                                 title = stringResource(R.string.bubble_group_preview),
                                 summary = previewSummary(state.settings),
                                 onClick = { navigateTo(BubbleNotificationPage.BubblePreview) },
-                                enabled = sharedEditable,
+                                enabled = sharedEditable && !statusDisplayActive,
                                 startAction = {
-                                    PreferenceIcon(FreeIcons.ContentCopy, sharedEditable)
+                                    PreferenceIcon(
+                                        FreeIcons.ContentCopy,
+                                        sharedEditable && !statusDisplayActive,
+                                    )
                                 },
                             )
                             // 通知模式：气泡不接收触摸，点按与拖动直接穿透到下层应用。
