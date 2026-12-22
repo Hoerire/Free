@@ -216,7 +216,10 @@ internal fun BubblePreviewPage(
     val settings = state.settings
     // 可编辑性只跟模块总开关：「接管横幅」只是气泡通知的总闸（只约束白名单通知，来电通知与即时建议独立），关掉不是让这些设置失效。
     // 滚动通知或灵动通知接管状态栏时，内容浮层（内容卡）置灰不可改。
-    val bubbleEditable = state.settingsEditable && settings.enabled && !statusDisplayOn(settings)
+    val bubbleEditable =
+        state.settingsEditable &&
+            settings.enabled &&
+            statusDisplayOwner(settings) == StatusDisplayOwner.None
     SettingsPage(title = stringResource(R.string.bubble_group_preview), onBack = onBack) {
         item(key = "preview") {
             BubbleScreenPreviewGroup(
@@ -654,12 +657,27 @@ internal fun BubblePickerSheet(
     }
 }
 
-/** 滚动通知或灵动通知是否正在接管状态栏显示：接管时气泡通知的内容浮层（内容卡）置灰不可改（灵动通知仅 ColorOS 17+ 生效）。 */
-private fun statusDisplayOn(settings: ModuleSettingsSnapshot): Boolean =
-    FluidCloudSettingsRules.normalize(
-        settings,
-        ColorOsPlatform.isFluidCloudSupported,
-    ).let { it.statusScrollActive || it.fluidCloudActive }
+/** 接管状态栏显示的是哪一种显示方式：决定相关门禁的提示文案。 */
+private enum class StatusDisplayOwner { None, Scroll, Fluid }
+
+/** 当前接管状态栏显示的方式（灵动通知仅 ColorOS 17+ 生效）；[StatusDisplayOwner.None] 表示两者都未生效。 */
+private fun statusDisplayOwner(settings: ModuleSettingsSnapshot): StatusDisplayOwner {
+    if (!settings.enabled) return StatusDisplayOwner.None
+    val gate = FluidCloudSettingsRules.normalize(settings, ColorOsPlatform.isFluidCloudSupported)
+    return when {
+        gate.fluidCloudActive -> StatusDisplayOwner.Fluid
+        gate.statusScrollActive -> StatusDisplayOwner.Scroll
+        else -> StatusDisplayOwner.None
+    }
+}
+
+/** 滚动通知或灵动通知接管状态栏显示时内容浮层的置灰提示；未接管返回 null。 */
+private fun previewBlockedSummary(settings: ModuleSettingsSnapshot): Int? =
+    when (statusDisplayOwner(settings)) {
+        StatusDisplayOwner.Fluid -> R.string.bubble_preview_summary_blocked_fluid
+        StatusDisplayOwner.Scroll -> R.string.bubble_preview_summary_blocked_scroll
+        StatusDisplayOwner.None -> null
+    }
 
 /**
  * 「内容浮层」入口的说明文字：报「贴边时是否弹出内容卡」与「停留方式」。
@@ -691,6 +709,7 @@ internal fun BubbleScreenPreviewGroup(
     onSettingsChange: (transform: BubbleSettingsTransform) -> Unit,
 ) {
     val settings = state.settings
+    val blockedSummary = previewBlockedSummary(settings)?.let { stringResource(it) }
     SettingsGroup(modifier = Modifier.fillMaxWidth()) {
         SwitchPreference(
             checked = settings.bubblePreviewEnabled,
@@ -698,7 +717,7 @@ internal fun BubbleScreenPreviewGroup(
                 onSettingsChange { it.copy(bubblePreviewEnabled = value) }
             },
             title = stringResource(R.string.bubble_preview_enabled_title),
-            summary = stringResource(R.string.bubble_preview_enabled_summary),
+            summary = blockedSummary ?: stringResource(R.string.bubble_preview_enabled_summary),
             enabled = bubbleEditable,
             startAction = { PreferenceIcon(FreeIcons.Layers, bubbleEditable) },
         )
@@ -969,7 +988,7 @@ internal fun NotificationOverviewScreen(
     // 因此在模块总开关之外没有附加条件。
     val sharedEditable = masterEditable
     // 滚动通知或灵动通知接管状态栏时，气泡通知的「内容浮层」入口置灰不可改。
-    val statusDisplayActive = statusDisplayOn(state.settings)
+    val statusDisplayActive = statusDisplayOwner(state.settings) != StatusDisplayOwner.None
 
 
     var pickerOpen by remember { mutableStateOf(false) }
@@ -1011,6 +1030,8 @@ internal fun NotificationOverviewScreen(
                         // 归一值见 ModuleSettingsSnapshot.statusScrollActive。
                         // 系统不支持灵动通知时它不会生效，滚动通知不应被它置灰（例如设置从其它设备恢复过来）。
                         val scrollTakenOver = state.settings.fluidCloudEnabled && fluidCloudSupported
+                        // 三选一：内容浮层开启时，滚动通知与灵动通知都置灰不可开启。
+                        val previewOn = state.settings.bubblePreviewEnabled
                         // 任一显示方式开启时，停留时长、滚动轮数与滚动速度才可调（两种显示方式共用这三项）。
                         val displayOn = scrollTakenOver || state.settings.statusScrollEnabled
                         item(key = "status_scroll") {
@@ -1025,28 +1046,32 @@ internal fun NotificationOverviewScreen(
                                     onCheckedChange = { value ->
                                         if (!value) {
                                             onStatusScrollEnabledChange(false)
-                                        } else if (!scrollTakenOver) {
+                                        } else if (!scrollTakenOver && !previewOn) {
                                             onStatusScrollEnabledChange(true)
                                         }
                                     },
                                     title = stringResource(R.string.bubble_status_scroll_enabled_title),
                                     summary =
-                                        if (scrollTakenOver) {
-                                            stringResource(R.string.status_scroll_enabled_summary_taken_over)
-                                        } else {
-                                            // 摘要后接「开启后气泡通知的内容浮层自动关闭」：
-                                            // 打开任一显示方式都会关闭内容浮层，见 FluidCloudSettingsRules。
-                                            stringResource(
-                                                R.string.status_scroll_display_summary_with_preview_hint,
-                                                stringResource(R.string.bubble_status_scroll_enabled_summary),
-                                            )
+                                        when {
+                                            scrollTakenOver ->
+                                                stringResource(R.string.status_scroll_enabled_summary_taken_over)
+                                            previewOn && !state.settings.statusScrollEnabled ->
+                                                stringResource(R.string.status_display_blocked_by_preview)
+                                            else ->
+                                                // 摘要后接「开启后内容浮层自动关闭并置灰」：
+                                                // 三选一，打开任一状态栏显示方式都会关闭内容浮层，见 FluidCloudSettingsRules。
+                                                stringResource(
+                                                    R.string.status_scroll_display_summary_with_preview_hint,
+                                                    stringResource(R.string.bubble_status_scroll_enabled_summary),
+                                                )
                                         },
-                                    // 灵动通知开启时本行置灰，先关闭灵动通知才能打开滚动通知。
-                                    enabled = masterEditable && (scrollOn || !scrollTakenOver),
+                                    // 灵动通知或内容浮层开启时本行置灰，先关闭对方才能打开滚动通知。
+                                    enabled =
+                                        masterEditable && (scrollOn || (!scrollTakenOver && !previewOn)),
                                     startAction = {
                                         PreferenceIcon(
                                             FreeIcons.Notifications,
-                                            masterEditable && (scrollOn || !scrollTakenOver),
+                                            masterEditable && (scrollOn || (!scrollTakenOver && !previewOn)),
                                         )
                                     },
                                 )
@@ -1055,7 +1080,7 @@ internal fun NotificationOverviewScreen(
                                 // 滚动通知开启时本行置灰，先关闭滚动通知才能打开灵动通知。
                                 if (setFluidCloudEnabled != null) {
                                     SwitchPreference(
-                                        checked = state.settings.fluidCloudEnabled,
+                                        checked = state.settings.fluidCloudEnabled && fluidCloudSupported,
                                         onCheckedChange = setFluidCloudEnabled,
                                         title = stringResource(R.string.fluid_cloud_enabled_title),
                                         summary =
@@ -1064,22 +1089,26 @@ internal fun NotificationOverviewScreen(
                                                     stringResource(R.string.version_unsupported_row_summary)
                                                 state.settings.statusScrollEnabled ->
                                                     stringResource(R.string.fluid_cloud_enabled_summary_blocked)
-                                                // 同滚动通知：摘要后说明开启后气泡通知的内容浮层自动关闭。
+                                                previewOn && !state.settings.fluidCloudEnabled ->
+                                                    stringResource(R.string.status_display_blocked_by_preview)
+                                                // 同滚动通知：摘要后说明开启后内容浮层自动关闭并置灰。
                                                 else ->
                                                     stringResource(
                                                         R.string.status_scroll_display_summary_with_preview_hint,
                                                         stringResource(R.string.fluid_cloud_enabled_summary),
                                                     )
                                             },
-                                        // 同上：灵动通知已开启时随时可以关闭；只有打开它才要求滚动通知处于关闭状态。
+                                        // 同上：灵动通知已开启时随时可以关闭；只有打开它才要求滚动通知和内容浮层都关闭。
                                         enabled =
                                             fluidCloudEditable &&
-                                                (state.settings.fluidCloudEnabled || !state.settings.statusScrollEnabled),
+                                                (state.settings.fluidCloudEnabled ||
+                                                    (!state.settings.statusScrollEnabled && !previewOn)),
                                         startAction = {
                                             PreferenceIcon(
                                                 FreeIcons.Forum,
                                                 fluidCloudEditable &&
-                                                    (state.settings.fluidCloudEnabled || !state.settings.statusScrollEnabled),
+                                                    (state.settings.fluidCloudEnabled ||
+                                                        (!state.settings.statusScrollEnabled && !previewOn)),
                                             )
                                         },
                                     )
@@ -1091,7 +1120,12 @@ internal fun NotificationOverviewScreen(
                                 isUpdating = state.isUpdating,
                                 enabled = masterEditable && displayOn,
                                 title = stringResource(R.string.bubble_status_scroll_dwell_title),
-                                summary = stringResource(R.string.bubble_status_scroll_dwell_summary),
+                                summary =
+                                    if (masterEditable && !displayOn) {
+                                        stringResource(R.string.status_scroll_option_needs_display)
+                                    } else {
+                                        stringResource(R.string.bubble_status_scroll_dwell_summary)
+                                    },
                                 minDp = ModulePreferences.MIN_STATUS_TICKER_DWELL_SECONDS,
                                 maxDp = ModulePreferences.MAX_STATUS_TICKER_DWELL_SECONDS,
                                 coerceDp = ModulePreferences::coerceStatusTickerDwellSeconds,
@@ -1112,10 +1146,15 @@ internal fun NotificationOverviewScreen(
                                 isUpdating = state.isUpdating,
                                 enabled = masterEditable && displayOn,
                                 title = stringResource(R.string.bubble_status_scroll_speed_title),
-                                summary = stringResource(
-                                    R.string.bubble_status_scroll_speed_summary,
-                                    state.settings.statusScrollSpeed,
-                                ),
+                                summary =
+                                    if (masterEditable && !displayOn) {
+                                        stringResource(R.string.status_scroll_option_needs_display)
+                                    } else {
+                                        stringResource(
+                                            R.string.bubble_status_scroll_speed_summary,
+                                            state.settings.statusScrollSpeed,
+                                        )
+                                    },
                                 minDp = ModulePreferences.MIN_STATUS_SCROLL_SPEED,
                                 maxDp = ModulePreferences.MAX_STATUS_SCROLL_SPEED,
                                 coerceDp = ModulePreferences::coerceStatusScrollSpeed,
@@ -1221,7 +1260,9 @@ internal fun NotificationOverviewScreen(
                             )
                             ArrowPreference(
                                 title = stringResource(R.string.bubble_group_preview),
-                                summary = previewSummary(state.settings),
+                                summary =
+                                    previewBlockedSummary(state.settings)?.let { stringResource(it) }
+                                        ?: previewSummary(state.settings),
                                 onClick = { navigateTo(BubbleNotificationPage.BubblePreview) },
                                 enabled = sharedEditable && !statusDisplayActive,
                                 startAction = {

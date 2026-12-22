@@ -120,7 +120,11 @@
     <string name="fluid_cloud_enabled_summary_blocked">当前以滚动通知显示，关闭滚动通知后可开启</string>
     <string name="status_scroll_enabled_summary_taken_over">当前以灵动通知显示，关闭灵动通知后可开启</string>
     <!-- 通知中心的两种显示方式（滚动通知 / 灵动通知）共用：%1$s 为各自的摘要，开启任一显示方式后气泡通知的内容浮层自动关闭。 -->
-    <string name="status_scroll_display_summary_with_preview_hint">%1$s；开启后气泡通知的内容浮层自动关闭</string>
+    <string name="status_scroll_display_summary_with_preview_hint">%1$s；开启后内容浮层自动关闭并置灰</string>
+    <string name="status_scroll_option_needs_display">需先开启滚动通知或灵动通知</string>
+    <string name="bubble_preview_summary_blocked_scroll">滚动通知显示中，关闭后可设置</string>
+    <string name="bubble_preview_summary_blocked_fluid">灵动通知显示中，关闭后可设置</string>
+    <string name="status_display_blocked_by_preview">内容浮层显示中，关闭后可开启</string>
     <string name="entry_on">开</string>
     <string name="gesture_enhance_summary">返回手势 %1$s</string>
     <string name="gesture_enhance_summary_desktop_back">返回手势 %1$s（桌面支持）</string>
