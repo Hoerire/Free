@@ -9,6 +9,7 @@ import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Field
 import java.lang.reflect.Method
+import java.lang.ref.WeakReference
 import java.lang.reflect.Modifier
 import java.util.WeakHashMap
 
@@ -38,6 +39,8 @@ import java.util.WeakHashMap
  * 不会无限递归（此前分段绘制钩子因无限递归让 SystemUI 反复重启，ANR 记录在 /data/anr/）。
  * 钩子体内不调用任何会回到 setHidden 的模块代码。
  *
+ * 顶替开始、结束以及顶替中容器量出新的宽度时，通知 [FluidCloudCapsulePlaceholderHook] 刷新宿主的状态栏避让区。
+ *
  * 「本模块的胶囊」按布局钩子的通知 key 登记表判定（FluidCloudCapsuleLayoutHook.isModuleCapsule，
  * 与页面识别、宽度限幅同一份登记表），这里不另行登记。没有插件合同解析：容器类、内容状态枚举、
  * 状态字段按类型特征解析，任一项缺失即不安装并记一条 warn（FLUID_CAPSULE_PREEMPT_SKIPPED_原因）。
@@ -50,6 +53,16 @@ internal class FluidCloudCapsulePreemptHook(private val module: XposedModule) {
 
     /** 被顶替隐藏过的系统胶囊视图 → 是否仍被这里强制隐藏；原生恢复时清除。只在主线程读写，键是弱引用。 */
     private val lastForced = WeakHashMap<View, Boolean>()
+
+    /** 正在顶替的胶囊容器；顶替结束后为 null。只在主线程读写。 */
+    private var active: WeakReference<ViewGroup>? = null
+
+    /** 已挂上宽度变化监听的容器；每个容器只挂一次。只在主线程读写，键是弱引用。 */
+    private val listened = WeakHashMap<ViewGroup, Boolean>()
+
+    /** 容器的内容状态字段与 NORMAL 常量，安装时解析。 */
+    private var stateField: Field? = null
+    private var normal: Any? = null
 
     /** 在插件类加载器就绪后安装，与只读钩子同批；插件重新加载后对新类再次安装。 */
     fun install(pluginLoader: ClassLoader) {
@@ -73,7 +86,12 @@ internal class FluidCloudCapsulePreemptHook(private val module: XposedModule) {
                     .intercept { hookCall -> interceptHidden(hookCall, hidden, stateField, normal) }
                 true
             }.onFailure { failed("HOOK", it) }.getOrDefault(false)
-        if (hooked) ModuleLog.info("FLUID_CAPSULE_PREEMPT_INSTALLED")
+        if (hooked) {
+            current = this
+            this.stateField = stateField
+            this.normal = normal
+            ModuleLog.info("FLUID_CAPSULE_PREEMPT_INSTALLED")
+        }
     }
 
     /** setHidden 的钩子体：先执行原生，再按需补正一次可见性。 */
@@ -116,10 +134,13 @@ internal class FluidCloudCapsulePreemptHook(private val module: XposedModule) {
         if (Looper.myLooper() != Looper.getMainLooper()) return null
         val container = view.parent as? ViewGroup ?: return null
         val moduleOwned = moduleCapsule(view)
-        if (!preempting(container, stateField, normal)) {
+        val preempting = preempting(container, stateField, normal)
+        track(container, preempting)
+        if (!preempting) {
             if (!moduleOwned && !native && lastForced[view] == true) {
                 lastForced.remove(view)
                 ModuleLog.info("FLUID_CAPSULE_PREEMPT_FOREIGN_RESTORED")
+            FluidCloudCapsulePlaceholderHook.onPreemptionChanged()
             }
             return null
         }
@@ -127,8 +148,54 @@ internal class FluidCloudCapsulePreemptHook(private val module: XposedModule) {
         if (lastForced[view] != true) {
             lastForced[view] = true
             ModuleLog.info("FLUID_CAPSULE_PREEMPT_FOREIGN_HIDDEN")
+            FluidCloudCapsulePlaceholderHook.onPreemptionChanged()
         }
         return true
+    }
+
+    /**
+     * 记录顶替的开始与结束：两种变化都让占位钩子按新状态刷新状态栏避让区；
+     * 顶替中容器每次量出新的宽度也刷新一次（开始顶替的那一拍容器还没按新内容重新量）。
+     */
+    private fun track(container: ViewGroup, preempting: Boolean) {
+        val current = active?.get()
+        if (preempting) {
+            if (current === container) return
+            active = WeakReference(container)
+            if (listened.put(container, true) == null) {
+                container.addOnLayoutChangeListener { view, _, _, _, _, oldLeft, _, oldRight, _ ->
+                    if (view.right - view.left != oldRight - oldLeft) {
+                        FluidCloudCapsulePlaceholderHook.onPreemptionChanged()
+                    }
+                }
+            }
+        } else if (current === container) {
+            active = null
+        } else {
+            return
+        }
+        FluidCloudCapsulePlaceholderHook.onPreemptionChanged()
+    }
+
+    /**
+     * 正在藏着系统胶囊的顶替容器：登记的容器此刻仍在顶替，并且里面确有系统胶囊被这里隐藏时返回它。
+     * 没有系统胶囊可顶替时为 null（此时插件只按本模块的胶囊上报，不需要改写）。
+     */
+    private fun occupiedContainerOrNull(): ViewGroup? {
+        val container = active?.get() ?: return null
+        val field = stateField ?: return null
+        val state = normal ?: return null
+        if (!preempting(container, field, state)) {
+            active = null
+            return null
+        }
+        for (index in 0 until container.childCount) {
+            val child = container.getChildAt(index)
+            if (child.javaClass.name == CAPSULE_VIEW && !moduleCapsule(child) && lastForced[child] == true) {
+                return container
+            }
+        }
+        return null
     }
 
     /** 顶替是否生效：本模块的胶囊正在这个容器里显示，并且容器内容状态是 NORMAL。 */
@@ -179,6 +246,15 @@ internal class FluidCloudCapsulePreemptHook(private val module: XposedModule) {
 
     private fun skipped(part: String) {
         ModuleLog.warn("FLUID_CAPSULE_PREEMPT_SKIPPED_" + part, null)
+    }
+
+    companion object {
+        /** 最近一次安装成功的钩子；占位钩子经它询问顶替中的容器。 */
+        @Volatile
+        private var current: FluidCloudCapsulePreemptHook? = null
+
+        /** 顶替中的胶囊容器；不在顶替时为 null。只在主线程调用。 */
+        fun occupiedContainer(): ViewGroup? = current?.occupiedContainerOrNull()
     }
 }
 

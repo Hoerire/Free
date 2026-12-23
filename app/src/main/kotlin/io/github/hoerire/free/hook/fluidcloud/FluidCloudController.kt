@@ -152,6 +152,19 @@ internal class FluidCloudController(
 
     private var pendingScroll: PendingScroll? = null
 
+    /**
+     * 等旧胶囊退场后再显示的接续动作：新通知顶替正在显示的内容时，先把旧胶囊收回，
+     * 等它的退场动画播完（[onCapsuleGone]）再执行。等待有上限（[GONE_WAIT_LIMIT_MS]），回调不来也照常显示。
+     */
+    private var afterGone: (() -> Unit)? = null
+
+    /** 等待退场结束的超时：超过后不再等，直接执行接续动作。 */
+    private val goneTimeoutRunnable = Runnable {
+        val next = afterGone ?: return@Runnable
+        afterGone = null
+        next()
+    }
+
     /** 常驻与音乐通知的重复控制，与滚动通知同一规则、同一条路径。 */
     private val repeatGate = StatusTickerRepeatGate()
 
@@ -193,6 +206,7 @@ internal class FluidCloudController(
         if (count == 0) ModuleLog.warn("FLUID_CLOUD_PIPELINE_UNAVAILABLE", null)
         // 胶囊排不出来时布局钩子已经记过原因（FLUID_CAPSULE_LAYOUT_UNAVAILABLE_原因），这里只负责收回。
         FluidCloudCapsuleLayoutHook.onUnavailable = ::onLayoutUnavailable
+        FluidCloudCapsuleLayoutHook.onCapsuleGone = ::onCapsuleGone
         ShadePanelState.addListener(panelListener)
     }
 
@@ -272,22 +286,29 @@ internal class FluidCloudController(
                 requestRefresh()
             }
             FluidCloudCapsuleQueueRules.Action.RESTART -> {
-                // 同一条通知换了文字：立即换成新文字，停留时长或滚动从头开始。
+                // 同一条通知换了文字：先收回旧胶囊，退场结束后以新文字重新开始一轮。
                 log("FLUID_CLOUD_REFRESHED_" + sbn.packageName, null)
                 models[showing.key]?.let { FluidCloudCapsuleMarqueeHook.stopScroll(it.model) }
                 showing.sbn = sbn
                 showing.payload = entry.payload
                 showing.iconStamp = ""
-                begin(showing, config)
                 showing.textChanged = true
-                requestRefresh(0L)
+                endCurrent()
+                afterGone = {
+                    begin(showing, config)
+                    requestRefresh(0L)
+                }
+                awaitGone()
             }
             FluidCloudCapsuleQueueRules.Action.PREEMPT -> {
-                // 新消息优先：立即撤下正在显示的那一条，显示这一条。
+                // 新消息优先：先收回正在显示的那一条，退场结束后显示这一条。
                 log("FLUID_CLOUD_PREEMPTED_" + showing.sbn.packageName, null)
                 endCurrent()
-                begin(entry, config)
-                requestRefresh(0L)
+                afterGone = {
+                    begin(entry, config)
+                    requestRefresh(0L)
+                }
+                awaitGone()
             }
             FluidCloudCapsuleQueueRules.Action.SHOW -> Unit
         }
@@ -384,6 +405,7 @@ internal class FluidCloudController(
     /** 正在展示的条目离开。 */
     private fun leaveAll() {
         pendingScroll = null
+        cancelAwaitGone()
         current?.let { withdraw(it.key) }
         current = null
         // 关闭功能时显式停掉全部滚动会话：除了上面这条之外不应再有，这里只是兜底。
@@ -728,9 +750,35 @@ internal class FluidCloudController(
         if (SystemClock.elapsedRealtime() >= entry.deadline) handler.removeCallbacks(roundRunnable)
     }
 
-    /** 当前这一轮到此为止：收回当前胶囊。 */
+    /**
+     * 开始等旧胶囊退场：[afterGone] 里是退场结束后要做的事。
+     * 胶囊的退场动画由系统播放，正常由 [onCapsuleGone] 在动画播完时结束等待；
+     * 页面没有经过布局钩子（例如排布不可用）时不会有回调，到 [GONE_WAIT_LIMIT_MS] 也照常接续。
+     */
+    private fun awaitGone() {
+        handler.removeCallbacks(goneTimeoutRunnable)
+        handler.postDelayed(goneTimeoutRunnable, GONE_WAIT_LIMIT_MS)
+    }
+
+    /** 作废等待中的接续动作：功能关闭、面板展开、锁屏等结束显示的路径上调用。 */
+    private fun cancelAwaitGone() {
+        afterGone = null
+        handler.removeCallbacks(goneTimeoutRunnable)
+    }
+
+    /** 被收回的胶囊退场结束：执行等待中的接续动作。 */
+    private fun onCapsuleGone(key: String) {
+        val next = afterGone ?: return
+        afterGone = null
+        handler.removeCallbacks(goneTimeoutRunnable)
+        ModuleLog.debug { "FLUID_CLOUD_GONE_" + key }
+        next()
+    }
+
+    /** 当前这一轮到此为止：收回当前胶囊。等待中的接续动作一并作废（顶替的分支会在收回之后重新登记）。 */
     private fun endCurrent() {
         pendingScroll = null
+        cancelAwaitGone()
         handler.removeCallbacks(roundRunnable)
         current?.let { showing -> withdraw(showing.key) }
         current = null
@@ -1068,6 +1116,9 @@ internal class FluidCloudController(
 
         /** 被判为无法排布的通知隔多久再试（毫秒）：原因是环境性的，不必每一帧都重试。 */
         const val LAYOUT_BLOCK_MILLIS = 15_000L
+
+        /** 等旧胶囊退场的上限（毫秒）：系统退场动画 300ms，留出余量；超过后不再等，直接显示新通知。 */
+        const val GONE_WAIT_LIMIT_MS = 500L
 
         /** 记录「无法排布」的通知数量上限，超出后丢掉最早的一条。 */
         const val LAYOUT_BLOCK_LIMIT = 64

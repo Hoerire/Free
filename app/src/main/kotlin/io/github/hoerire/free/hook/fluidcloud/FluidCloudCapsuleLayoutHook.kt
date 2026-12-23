@@ -140,6 +140,13 @@ internal object FluidCloudCapsuleLayoutHook {
     @Volatile
     var onUnavailable: ((key: String, reason: String) -> Unit)? = null
 
+    /**
+     * 已收回的胶囊退场结束时的回调（主线程）：参数是通知 key。
+     * 页面脱离窗口（退场动画播完、系统移除胶囊视图）时触发，每个页面只触发一次。
+     */
+    @Volatile
+    var onCapsuleGone: ((key: String) -> Unit)? = null
+
     /** 视图在窗口里的位置，逐次计算时复用。 */
     private val location = IntArray(2)
 
@@ -590,14 +597,11 @@ internal object FluidCloudCapsuleLayoutHook {
     private fun groupHeight(group: View): Int = if (group.visibility == View.GONE) 0 else group.measuredHeight
 
     /**
-     * 挖孔中心相对胶囊中心的横向偏移（像素，右为正），按布局位置逐级相加得到，不含动画中的平移与缩放。
-     * 胶囊还没有布局过（宽度为 0）时按 0 处理：胶囊由系统居中摆放在摄像头正中。
+     * 挖孔中心相对胶囊中心的横向偏移（像素，右为正）。固定为 0：摄像头在屏幕正中，胶囊显示稳定后由系统居中摆放在
+     * 摄像头正中，避让区因此始终在页面正中。不按胶囊当时的布局位置推算：胶囊进场途中宽度还在变化，
+     * 那一刻量到的胶囊中心不是最终位置，算出的偏移会让避让区偏离摄像头。
      */
-    private fun holeOffset(root: View, hole: Rect): Int {
-        val capsuleView = capsuleViewOf(root) ?: return 0
-        if (capsuleView.width <= 0) return 0
-        return hole.left + hole.width() / 2 - (layoutX(capsuleView) + capsuleView.width / 2)
-    }
+    private fun holeOffset(root: View, hole: Rect): Int = 0
 
     /** 胶囊在上下方向是否与挖孔重叠：按胶囊上一次摆放的位置判断，还没有摆放过时按重叠处理。 */
     private fun overlapsVertically(root: View, hole: Rect): Boolean {
@@ -1314,11 +1318,13 @@ internal object FluidCloudCapsuleLayoutHook {
         anyRetired = pages.values.any { it.retired }
     }
 
-    /** 已注销的页面脱离窗口：注销它并忘掉这个页面。 */
+    /** 已注销的页面脱离窗口：通知退场结束，注销它并忘掉这个页面。 */
     private fun releaseRetired(pageRoot: View) {
         val page = pages[pageRoot] ?: return
         if (!page.retired) return
+        val key = page.key
         release(pageRoot)
+        onCapsuleGone?.invoke(key)
     }
 
     /** 已注销的页面重新归本模块（同一个通知再次登记）：恢复成正常页面，排法不变。 */

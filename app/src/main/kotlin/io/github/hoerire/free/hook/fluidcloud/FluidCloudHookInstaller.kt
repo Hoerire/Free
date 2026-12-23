@@ -21,6 +21,8 @@ import io.github.libxposed.api.XposedModule
  * - H1 `SeedlingPluginManager.onPluginConnected / onPluginDisconnected`：拿插件类加载器，
  *   之后才解析 r8 合并类（[FluidCloudPluginBinding]），并在同一时机装胶囊布局、文字滚动、只读（不可点击）
  *   与系统胶囊顶替（灵动通知激活期间隐藏系统胶囊）钩子；
+ * - 宿主 `CapsulePluginContainerController.notifyRect`：顶替期间状态栏避让区不宽于本模块胶囊的占用宽度，
+ *   避免宿主按插件报来的宽度收起时钟（[FluidCloudCapsulePlaceholderHook]）；
  * - H5 `KeyguardStateControllerImpl.notifyKeyguardState`：锁屏／解锁时重算（锁屏发空列表）；
  * - 息屏／亮屏广播（ACTION_SCREEN_OFF / ACTION_SCREEN_ON）：补一次重算，
  *   免打扰的「锁屏或息屏时跳过」在息屏时也生效，不依赖锁屏回调；
@@ -77,6 +79,9 @@ internal class FluidCloudHookInstaller(
         controller = consumer
         configuration.observe { next -> handler.post { consumer.onSettings(next) } }
         consumer.install(classLoader)
+        // 状态栏避让区：顶替期间避让区不宽于本模块胶囊实际占用的宽度（宿主类，不依赖插件类加载器）。
+        runCatching { FluidCloudCapsulePlaceholderHook(module).install(classLoader) }
+            .onFailure { ModuleLog.warn("FLUID_CAPSULE_PLACEHOLDER_HOOK_FAILED", it) }
         installPluginHooks(classLoader, pluginBinding, consumer)
         installKeyguardHook(classLoader, consumer)
         registerScreenReceiver(context)
