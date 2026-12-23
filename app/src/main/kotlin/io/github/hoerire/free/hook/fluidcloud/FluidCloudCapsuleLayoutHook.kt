@@ -3,7 +3,12 @@ package io.github.hoerire.free.hook.fluidcloud
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
+import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
@@ -14,7 +19,10 @@ import android.view.DisplayCutout
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import io.github.hoerire.free.bubble.ticker.statusScrollDp
 import io.github.hoerire.free.log.ModuleLog
+import io.github.hoerire.free.logic.fluidcloud.FluidCloudCapsuleFade
+import io.github.hoerire.free.logic.fluidcloud.FluidCloudCapsuleFade.Mask
 import io.github.hoerire.free.logic.fluidcloud.FluidCloudCapsuleGeometry
 import io.github.hoerire.free.logic.fluidcloud.FluidCloudCapsuleGeometry.AlignedRow
 import io.github.hoerire.free.logic.fluidcloud.FluidCloudCapsuleGeometry.Break
@@ -55,7 +63,8 @@ import kotlin.math.roundToInt
  *   第一遍画到阈值左边最近的字形边界，第二遍从阈值右边最近的字形边界开始、整体右移
  *   （挖孔右缘 − 阈值）后从挖孔右缘接着画。两遍同速左移、始终按字形边界裁剪，任何一帧都不切字；
  *   正在跨过阈值的那一个字在穿过挖孔期间不画（从挖孔右缘消失，随后从挖孔左侧出现），
- *   其余内容逐帧平滑移动。
+ *   其余内容逐帧平滑移动。滚动期间两遍绘制叠上渐隐遮罩：文字视图两端与挖孔两侧的进出边缘
+ *   使用与滚动通知相同的渐隐宽度，文字进出可见边界时平滑淡入淡出；静止停留不加遮罩。
  * - **文字视图上的原生跑马灯配套一并停掉**（[calmNativeTicker]）：插件绑定文字时把视图置为
  *   selected 并设 MARQUEE 省略方式，framework 的原生跑马灯随即自己起滚（平台固定每秒 30dp），
  *   与这里的滚动叠加；文字溢出时插件还给视图右缘盖上黑渐变前景层、模板另开横向渐隐边缘，
@@ -169,6 +178,11 @@ internal object FluidCloudCapsuleLayoutHook {
      */
     @Volatile
     private var drawingSplit: View? = null
+
+    /** 渐隐遮罩画笔：只经 DST_IN 把遮罩的透明度乘到已经画好的文字层上。 */
+    private val fadePaint: Paint by lazy {
+        Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
+    }
 
     /** 页面根布局的测量、摆放与分段绘制是否都已接管。没有时本模块的胶囊排不出来，不发布。 */
     fun setHooksReady(ready: Boolean) {
@@ -319,6 +333,16 @@ internal object FluidCloudCapsuleLayoutHook {
      * 没有登记（key 为 null）或原生另有安排（应用自带短文本、实时计时）时为 null。
      */
     fun publishedTextOf(key: String): String? = synchronized(owned) { owned[key]?.body }
+
+    /** 文字视图所在的、已按本模块排法摆好的页面根布局；沿父链向上第一个在页面表里的祖先，找不到为 null。 */
+    fun pageRootOf(text: View): View? {
+        var current: View = text
+        while (true) {
+            val parent = current.parent as? View ?: return null
+            if (pages.containsKey(parent)) return parent
+            current = parent
+        }
+    }
 
     // ---- 居中的连续内容：测量 --------------------------------------------------------------------
 
@@ -828,6 +852,11 @@ internal object FluidCloudCapsuleLayoutHook {
      * 两遍各自落在字形边界上；跨过阈值的那一个字（夹在这两个边界之间）这一帧不画，
      * 它在穿过挖孔后从左侧出现。文字静止时分段阈值正好是字形边界，不会被跳过。
      *
+     * 文字滚动时两遍画进同一个离屏层，画完再按文字视图两端、挖孔两侧的渐隐遮罩乘上透明度
+     * （[FluidCloudCapsuleFade]）：挖孔两侧先留出一段最大字宽的全透明平台再渐隐，整字跳进/跳出都落在
+     * 全透明区里，裁剪边仍按字形边界逐帧取；文字视图两端沿用滚动通知的端头渐隐。
+     * 静止停留（scrollX = 0）时不建离屏层、不加遮罩。
+     *
      * @return 是否已由本方法完成这次绘制；为 false 时调用方应执行原生绘制
      *   （不是本模块的页面、页面没有按本模块排法摆好、内容不需要让开挖孔、不在主线程）。
      */
@@ -852,16 +881,26 @@ internal object FluidCloudCapsuleLayoutHook {
         val movedLeft: Float
         val shift: Float
         val moveRight: Boolean
+        // 分段阈值与右移量按是否滚动分别取值：
+        // - 静止时分段线对齐到字缝（grid.anchorX），整行不缺字；右移量取「挖孔右缘 − 字缝」。
+        // - 滚动时分段阈值取挖孔左缘本身，右移量固定为挖孔宽度：右侧内容从挖孔右缘开始画，渐隐地带以挖孔为中心。
+        val anchorX: Float
         if (grid != null && text != null) {
             // 动态分段：两遍的裁剪边都落在字形边界上，两遍的内容都按当前 scrollX 连续左移。
             val scrollX = text.scrollX
-            val target = grid.anchorX + scrollX
+            anchorX = if (scrollX > 0) page.splitX.toFloat() else grid.anchorX
+            val target = anchorX + scrollX
             val positions = grid.positions
             val floor = floorIndex(positions, target)
             val ceil = ceilIndex(positions, target)
             val viewLeft = (grid.inkX - text.compoundPaddingLeft).toFloat()
             keptRight = max(if (floor >= 0) positions[floor] - scrollX else viewLeft, viewLeft)
-            shift = page.splitX + page.holeWidth - grid.anchorX
+            shift =
+                if (scrollX > 0) {
+                    page.holeWidth.toFloat()
+                } else {
+                    (page.splitX + page.holeWidth).toFloat() - grid.anchorX
+                }
             val hasRight = ceil < positions.size
             movedLeft = if (hasRight) positions[ceil] - scrollX + shift else Float.POSITIVE_INFINITY
             moveRight = hasRight && movedLeft < width
@@ -873,14 +912,39 @@ internal object FluidCloudCapsuleLayoutHook {
             keptRight = passes.keptRight.toFloat()
             movedLeft = passes.movedLeft.toFloat()
             shift = passes.shift.toFloat()
+            anchorX = page.splitX.toFloat()
             moveRight = true
         }
+        // 滚动期间给两遍绘制各加渐隐遮罩：挖孔两侧罩住整字裁剪边的跳动，文字视图两端按滚动通知渐隐；静止不建遮罩、不建离屏层。
+        val fade =
+            if (grid != null && text != null && text.scrollX > 0) {
+                FluidCloudCapsuleFade.masks(
+                    viewLeft = (grid.inkX - text.compoundPaddingLeft).toFloat(),
+                    viewWidth = text.width.toFloat(),
+                    compoundPaddingLeft = text.compoundPaddingLeft.toFloat(),
+                    lineWidth = grid.layout.getLineWidth(0),
+                    scrollX = text.scrollX.toFloat(),
+                    threshold = anchorX,
+                    holeRight = anchorX + shift,
+                    keptRight = keptRight,
+                    movedLeft = movedLeft,
+                    shift = shift,
+                    rootWidth = width.toFloat(),
+                    maxFade = pageRoot.resources.statusScrollDp(FluidCloudCapsuleFade.EDGE_FADE_DP).toFloat(),
+                    maxGlyph = grid.maxGlyph,
+                )
+            } else {
+                null
+            }
+        reportFade(page, fade)
         val height = pageRoot.height.toFloat()
         var failure: Throwable? = null
         val saved = canvas.save()
         val previous = drawingSplit
         drawingSplit = pageRoot
         try {
+            // 渐隐遮罩作用于两遍画出的文字：先把两遍画进同一层，全部画完再通过 DST_IN 乘上透明度。
+            if (fade != null) canvas.saveLayer(0f, 0f, width.toFloat(), height, null)
             // 第一遍：分段线左边的内容，按原位置。
             if (keptRight > 0f) {
                 canvas.save()
@@ -901,6 +965,10 @@ internal object FluidCloudCapsuleLayoutHook {
                 } finally {
                     canvas.restore()
                 }
+            }
+            if (fade != null) {
+                fade.first?.let { drawFadeMask(page, canvas, it, height, second = false) }
+                fade.second?.let { drawFadeMask(page, canvas, it, height, second = true) }
             }
         } catch (error: Throwable) {
             failure = error
@@ -935,6 +1003,72 @@ internal object FluidCloudCapsuleLayoutHook {
     }
 
     /**
+     * 把一段文字上的渐隐遮罩乘到当前离屏层上：遮罩的渐变只随边界与渐隐宽度变化，按签名缓存 Shader，
+     * 滚动期间逐帧只更新绘制矩形，不重建 Shader。
+     */
+    private fun drawFadeMask(page: Page, canvas: Canvas, mask: Mask, height: Float, second: Boolean) {
+        val key =
+            FadeKey(
+                mask.gradientLeft,
+                mask.gradientRight,
+                mask.leftPlateau,
+                mask.leftFade,
+                mask.rightPlateau,
+                mask.rightFade,
+            )
+        val cached = if (second) page.fadeSecond else page.fadeFirst
+        val shader =
+            if (cached != null && cached.key == key) {
+                cached.shader
+            } else {
+                // 白色仅作透明度遮罩：DST_IN 只取源 alpha；透明色与不透明色同色，渐变只改透明度。
+                val alphaStops = mask.alphaStops()
+                if (alphaStops.isEmpty()) return
+                val colors = IntArray(alphaStops.size) { if (alphaStops[it].alpha > 0f) FADE_OPAQUE else FADE_CLEAR }
+                val positions = FloatArray(alphaStops.size) { alphaStops[it].position }
+                val created =
+                    LinearGradient(
+                        mask.gradientLeft,
+                        0f,
+                        mask.gradientRight,
+                        0f,
+                        colors,
+                        positions,
+                        Shader.TileMode.CLAMP,
+                    )
+                val entry = FadeShader(key, created)
+                if (second) page.fadeSecond = entry else page.fadeFirst = entry
+                created
+            }
+        val paint = fadePaint
+        paint.shader = shader
+        canvas.drawRect(mask.drawLeft, 0f, mask.drawRight, height, paint)
+    }
+
+    /** 滚动期间渐隐配置（渐变区间、平台与渐隐宽度）变化时记一条日志，供真机核对遮罩已生效。 */
+    private fun reportFade(page: Page, fade: FluidCloudCapsuleFade.Masks?) {
+        if (fade == null) {
+            page.fadeReported = null
+            return
+        }
+        val signature = fade.signature()
+        if (page.fadeReported == signature) return
+        page.fadeReported = signature
+        ModuleLog.debug("FLUID_CAPSULE_LAYOUT_FADE") { signature }
+    }
+
+    /** 两遍遮罩的几何签名（像素取整）。 */
+    private fun FluidCloudCapsuleFade.Masks.signature(): String {
+        fun one(mask: Mask?): String =
+            mask?.let {
+                "g" + it.gradientLeft.roundToInt() + "-" + it.gradientRight.roundToInt() +
+                    " l" + it.leftPlateau.roundToInt() + "/" + it.leftFade.roundToInt() +
+                    " r" + it.rightPlateau.roundToInt() + "/" + it.rightFade.roundToInt()
+            } ?: "-"
+        return "first=" + one(first) + " second=" + one(second)
+    }
+
+    /**
      * 页面文字的字形边界网格：按当前排版建立或复用，排版、文字位置或挖孔位置变了就重建，并算出分段阈值。
      * 没有可用的排版或文字时返回 null（调用方按静态分段退回）。
      */
@@ -955,8 +1089,14 @@ internal object FluidCloudCapsuleLayoutHook {
             return cached
         }
         val positions = glyphPositions(text, layout, content, inkX) ?: return null
+        var maxGlyph = 0f
+        for (index in 1 until positions.size) {
+            val gap = positions[index] - positions[index - 1]
+            if (gap > maxGlyph) maxGlyph = gap
+        }
+        if (maxGlyph <= 0f) return null
         val anchor = anchorFor(positions, page.splitX, page.splitInRow)
-        val grid = GlyphGrid(layout, inkX, positions, anchor, page.splitX, page.splitInRow)
+        val grid = GlyphGrid(layout, inkX, positions, anchor, page.splitX, page.splitInRow, maxGlyph)
         page.glyphGrid = grid
         return grid
     }
@@ -1479,7 +1619,27 @@ internal object FluidCloudCapsuleLayoutHook {
 
         /** 文字的字形边界网格与分段阈值；还没有算出来时为 null（按挖孔左缘静态分段）。 */
         var glyphGrid: GlyphGrid? = null
+
+        /** 两遍渐隐遮罩的 Shader 缓存；遮罩的渐变区间、平台与渐隐宽度不变时复用。 */
+        var fadeFirst: FadeShader? = null
+        var fadeSecond: FadeShader? = null
+
+        /** 上次记过日志的渐隐几何签名。 */
+        var fadeReported: String? = null
     }
+
+    /** 渐隐遮罩 Shader 的缓存签名：渐变区间、两端透明平台与渐隐宽度。 */
+    private data class FadeKey(
+        val left: Float,
+        val right: Float,
+        val leftPlateau: Float,
+        val leftFade: Float,
+        val rightPlateau: Float,
+        val rightFade: Float,
+    )
+
+    /** 缓存的渐隐 Shader 与其签名。 */
+    private class FadeShader(val key: FadeKey, val shader: Shader)
 
     /**
      * 滚动文字的字形边界网格：未滚动时（scrollX = 0）各字形边界在页面根布局里的横坐标，升序。
@@ -1490,6 +1650,7 @@ internal object FluidCloudCapsuleLayoutHook {
      * @property anchorX 分段阈值在页面里的横坐标：静止时正好落在字形边界上，不把字切开。
      * @property splitX 生成网格时的挖孔左缘；挖孔位置变了网格作废。
      * @property splitInRow 生成网格时的静态对齐位置（[Page.splitInRow]）。
+     * @property maxGlyph 相邻字形边界的最大间距：整字裁剪边逐帧跳动的最大幅度。
      */
     private class GlyphGrid(
         val layout: Layout,
@@ -1498,6 +1659,7 @@ internal object FluidCloudCapsuleLayoutHook {
         val anchorX: Float,
         val splitX: Int,
         val splitInRow: Int,
+        val maxGlyph: Float,
     )
 
     /** 已解析的插件资源 id；任一为 0 表示这份插件里没有对应的视图。 */
@@ -1536,5 +1698,9 @@ internal object FluidCloudCapsuleLayoutHook {
 
     /** 求「可用宽度」时传入的内容宽度：足够大，结果只取决于时钟与电池留出的空间。 */
     private const val UNBOUNDED = Int.MAX_VALUE / 4
+
+    /** 渐隐遮罩的不透明与透明颜色（DST_IN 只取 alpha，白色即可）。 */
+    private const val FADE_OPAQUE = -1
+    private const val FADE_CLEAR = 0x00FFFFFF
 }
 

@@ -416,6 +416,11 @@ internal class FluidCloudCapsuleMarqueeHook(private val module: XposedModule) {
             val target: TextView
                 get() = view
 
+            /** 文字视图所在的页面根布局：分段裁剪与渐隐遮罩在它的绘制里，滚动时随文字视图一起重绘。
+             *  每帧现取：会话建立时页面可能还没登记，取早了会一直为空。 */
+            private val pageRoot: View?
+                get() = FluidCloudCapsuleLayoutHook.pageRootOf(view)
+
             /**
              * 重新绑定后这个会话是否需要作废：已经量过宽度、而视图上绑定的文字换了
              * （同一条通知的更新换了文案）。还在等布局的会话由 measure 的核对自行接上，不在这里作废。
@@ -605,6 +610,9 @@ internal class FluidCloudCapsuleMarqueeHook(private val module: XposedModule) {
                 if (offset != lastOffset) {
                     lastOffset = offset
                     view.scrollTo(offset, 0)
+                    // 分段裁剪与渐隐遮罩画在页面根布局的绘制里：滚动只让文字视图重绘时根布局不会重画，
+                    // 这里一并让根布局重绘，遮罩才会按当前偏移逐帧生效。
+                    pageRoot?.invalidate()
                 }
                 if (state.finished) {
                     finish()
