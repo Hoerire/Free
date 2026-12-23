@@ -94,7 +94,13 @@ internal class FluidCloudCapsulePlaceholderHook(private val module: XposedModule
         if (correcting === controller) return
         val state = applied.getOrPut(controller) { HashMap() }
         val reported = widthsOf(controller)?.get(location) as? Int
-        when (val plan = FluidCloudCapsulePlaceholder.plan(reported, occupiedWidth(controller), state[location])) {
+        val occupied = occupiedWidth(controller)
+        val plan = FluidCloudCapsulePlaceholder.plan(reported, occupied, state[location])
+        // 判定依据：插件上报的宽度、胶囊的实际宽度、判定结果；同一组数值只记一次。
+        ModuleLog.debug("FLUID_CAPSULE_PLACEHOLDER_CHECK") {
+            "reported" + reported + " capsule" + occupied + " " + plan.javaClass.simpleName
+        }
+        when (plan) {
             Plan.Keep -> Unit
             Plan.Restore -> {
                 rerun(controller, location, reported, null)
@@ -125,9 +131,13 @@ internal class FluidCloudCapsulePlaceholderHook(private val module: XposedModule
         }
     }
 
-    /** 顶替中的胶囊容器挂在这个控制器持有的视图之下时，返回容器量出的宽度；否则为 null。 */
+    /**
+     * 灵动通知的胶囊容器挂在这个控制器持有的视图之下时，返回容器量出的宽度；否则为 null。
+     * 不论有没有系统胶囊被顶替：没有系统胶囊时插件也可能在胶囊进场途中报出偏大的宽度，
+     * 避让区同样不得宽于胶囊的实际宽度。
+     */
     private fun occupiedWidth(controller: Any): Int? {
-        val container = FluidCloudCapsulePreemptHook.occupiedContainer() ?: return null
+        val container = FluidCloudCapsulePreemptHook.moduleCapsuleContainer() ?: return null
         val hosting = hostingViews(controller)
         var current: View? = container
         while (current != null) {

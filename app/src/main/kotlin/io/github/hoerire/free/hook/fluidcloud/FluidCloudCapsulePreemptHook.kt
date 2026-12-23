@@ -198,6 +198,21 @@ internal class FluidCloudCapsulePreemptHook(private val module: XposedModule) {
         return null
     }
 
+    /**
+     * 灵动通知的胶囊正在其中显示的容器：登记的容器此刻仍在显示本模块的胶囊时返回它。
+     * 与 [occupiedContainerOrNull] 不同，不要求容器里有系统胶囊被隐藏。
+     */
+    private fun moduleCapsuleContainerOrNull(): ViewGroup? {
+        val container = active?.get() ?: return null
+        val field = stateField ?: return null
+        val state = normal ?: return null
+        if (!preempting(container, field, state)) {
+            active = null
+            return null
+        }
+        return container
+    }
+
     /** 顶替是否生效：本模块的胶囊正在这个容器里显示，并且容器内容状态是 NORMAL。 */
     private fun preempting(container: ViewGroup, stateField: Field, normal: Any): Boolean {
         val state =
@@ -255,6 +270,12 @@ internal class FluidCloudCapsulePreemptHook(private val module: XposedModule) {
 
         /** 顶替中的胶囊容器；不在顶替时为 null。只在主线程调用。 */
         fun occupiedContainer(): ViewGroup? = current?.occupiedContainerOrNull()
+
+        /**
+         * 灵动通知的胶囊正在其中显示的容器，不论有没有系统胶囊被顶替；没有时为 null。只在主线程调用。
+         * 状态栏避让区的宽度以它量出的宽度为上限。
+         */
+        fun moduleCapsuleContainer(): ViewGroup? = current?.moduleCapsuleContainerOrNull()
     }
 }
 

@@ -307,9 +307,18 @@ internal object FluidCloudCapsuleLayoutHook {
         }
         val left = FluidCloudCapsuleSizing.resolve(UNBOUNDED, clockRight, center, 0, margin).capsuleWidth
         val right = FluidCloudCapsuleSizing.resolve(UNBOUNDED, center, capsuleRight, 0, margin).capsuleWidth
-        val half = min(left, right)
+        // 每侧再留出一余量：系统按胶囊宽度在屏幕正中划出状态栏避让区，时钟的分钟部分落进区内即被隐藏。
+        // 胶囊本身不压到时钟还不够，避让区也要碰不到时钟。
+        val half = min(left, right) - marginForClock(capsuleView)
         return if (half > 0) half * 2 else null
     }
+
+    /**
+     * 胶囊每侧为时钟额外让出的宽度（像素）：状态栏避让区按胶囊宽度划在屏幕正中，
+     * 这段余量让长消息（胶囊达到宽度上限）的避让区不覆盖时钟的分钟部分。
+     */
+    private fun marginForClock(view: View): Int =
+        (CLOCK_SAFE_DP * view.resources.displayMetrics.density).roundToInt()
 
     /**
      * 挖孔中心在窗口里的横坐标：窗口 insets 的挖孔上缘包围矩形的中点（与 [cutoutRect] 同源，
@@ -1701,6 +1710,9 @@ internal object FluidCloudCapsuleLayoutHook {
 
     /** 摆放后最多等这么多帧，页面还没有经过分段绘制就按「无法排布」处理。 */
     private const val DRAW_CHECK_FRAMES = 3
+
+    /** 胶囊每侧为时钟让出的余量（dp）。 */
+    private const val CLOCK_SAFE_DP = 5f
 
     /** 求「可用宽度」时传入的内容宽度：足够大，结果只取决于时钟与电池留出的空间。 */
     private const val UNBOUNDED = Int.MAX_VALUE / 4
