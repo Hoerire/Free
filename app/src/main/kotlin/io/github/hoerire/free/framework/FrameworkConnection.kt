@@ -14,6 +14,7 @@ import io.github.hoerire.free.config.PredictiveBackMode
 import io.github.hoerire.free.config.RadialGroup
 import io.github.hoerire.free.config.RadialGroupSide
 import io.github.hoerire.free.config.StatusTickerIconMode
+import io.github.hoerire.free.log.DiagnosticKeepAliveService
 import io.github.hoerire.free.log.LogPolicy
 import io.github.hoerire.free.log.ModuleLogStore
 import io.github.hoerire.free.log.VerboseLog
@@ -469,6 +470,13 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
         // 应用进程的诊断模式闸门跟随设置快照（含连接/加载/变更与断开重置）。
         // 宿主进程的闸门由 ProcessConfiguration 在读取/覆盖快照时同步。
         VerboseLog.update(state.settings.verboseLogEnabled)
+        // 诊断模式开启期间以前台服务保持应用进程存活，宿主进程的日志才能源不断地转发过来落盘；
+        // 关闭即停止。放在这里：手动切换、应用启动、连接恢复时读到设置都会经过这里，重启后也能恢复。
+        if (state.settings.verboseLogEnabled) {
+            DiagnosticKeepAliveService.start(appContext)
+        } else {
+            DiagnosticKeepAliveService.stop(appContext)
+        }
     }
 
     /** 本次推送要覆盖的包名集合；选取规则见 [FrameworkConnectionPushTargets]。 */

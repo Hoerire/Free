@@ -10,6 +10,11 @@
     <!-- 应用列表要列出全部已安装应用（排除列表按包名匹配）：没有这条，非桌面应用
          （如「耳机」com.oplus.melody）会被包可见性过滤掉，永远选不到。 -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <!-- 诊断模式运行期间以前台服务保持应用进程存活，诊断日志才不会因应用退到后台而中断；
+         通知权限只用于这条常驻通知，关闭诊断模式即停止。 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
     <queries>
         <package android:name="com.coloros.smartsidebar" />
@@ -62,6 +67,16 @@
             </intent-filter>
         </service>
 
+        <!-- 诊断模式运行期间保持应用进程存活（常驻一条最低优先级通知），关闭诊断模式即停止。 -->
+        <service
+            android:name=".log.DiagnosticKeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="diagnostic_log" />
+        </service>
+
         <!--
             桌面入口单独放在别名上：禁用别名即可隐藏桌面图标，
             主 Activity 仍然可以被设置里的「Free」条目用显式组件拉起。
@@ -93,6 +108,12 @@
                 <action android:name="io.github.hoerire.free.action.LOG_BATCH" />
             </intent-filter>
         </receiver>
+
+        <!-- 日志落盘的第二个入口：系统侧进程经 ContentProvider 直接调用，不受后台广播延迟影响。 -->
+        <provider
+            android:name=".log.LogIngestProvider"
+            android:authorities="io.github.hoerire.free.logingest"
+            android:exported="true" />
 
         <!--
             关于页分享日志：把应用私有缓存目录 log_export 下的导出文本以只读 content:// URI

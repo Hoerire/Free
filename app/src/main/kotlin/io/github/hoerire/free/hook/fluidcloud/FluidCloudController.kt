@@ -667,6 +667,8 @@ internal class FluidCloudController(
         current = entry
         handler.removeCallbacks(roundRunnable)
         handler.postDelayed(roundRunnable, dwellMillis)
+        // 停留定时已安排：记下停留时长，用来核对胶囊显示后定时有没有触发。
+        ModuleLog.debug("FLUID_CLOUD_ROUND_ARMED") { "dwell" + dwellMillis }
         // 新一轮展示作废上一轮挂起的起滚请求：它的到点回调不能接管这一条。
         pendingScroll = null
     }
@@ -678,6 +680,11 @@ internal class FluidCloudController(
      * 文字滚动开始后这里不再计时：只等这次请求的 onFinished 收回，量宽截止或任何剩余宽限都不作数。
      */
     private fun onRoundBoundary() {
+        // 停留定时触发时记一条：有没有当前条目、是否在滚动、是否在等旧胶囊退场。
+        ModuleLog.debug("FLUID_CLOUD_ROUND_FIRED") {
+            "current" + (current != null) + " scrolling" + (current?.scrolling ?: false) +
+                " pending" + (pendingScroll != null) + " waitGone" + (afterGone != null)
+        }
         val showing = current ?: return
         val now = SystemClock.elapsedRealtime()
         // 长消息：停留时长到了才把起滚请求交给跑马灯；量宽回报没回来之前每宽限一拍查一次，
@@ -772,11 +779,19 @@ internal class FluidCloudController(
         afterGone = null
         handler.removeCallbacks(goneTimeoutRunnable)
         ModuleLog.debug { "FLUID_CLOUD_GONE_" + key }
-        next()
+        // 回调在页面绘制的过程中触发：显示新胶囊、安排后续流程放到下一帧，不在绘制途中改动画面与定时。
+        handler.post { next() }
     }
 
     /** 当前这一轮到此为止：收回当前胶囊。等待中的接续动作一并作废（顶替的分支会在收回之后重新登记）。 */
     private fun endCurrent() {
+        // 收回胶囊时记一条：调用来源由调用处的日志体现，这里记录收回前的状态。
+        ModuleLog.debug("FLUID_CLOUD_END_CURRENT") {
+            "current" + (current != null) + " waitGone" + (afterGone != null) +
+                " stack" + Throwable().stackTrace.drop(1).take(3).joinToString("<") {
+                    it.methodName + ":" + it.lineNumber
+                }
+        }
         pendingScroll = null
         cancelAwaitGone()
         handler.removeCallbacks(roundRunnable)

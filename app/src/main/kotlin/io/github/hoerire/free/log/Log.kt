@@ -7,6 +7,8 @@ import io.github.hoerire.free.config.KnownPackages
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
 import android.os.Process
 import io.github.hoerire.free.FreeApplication
 import android.annotation.SuppressLint
@@ -129,6 +131,11 @@ internal object LogExportProtocol {
     const val RECEIVER_PACKAGE = KnownPackages.MODULE
     const val RECEIVER_CLASS = "io.github.hoerire.free.log.LogIngestReceiver"
 
+    /** ContentProvider 入口：应用退到后台后广播会被系统延迟投递，binder 调用不受此限制。 */
+    const val LOG_AUTHORITY = "io.github.hoerire.free.logingest"
+    const val METHOD_LOG_BATCH = "log_batch"
+    const val KEY_ACCEPTED = "log_accepted"
+
     const val EXTRA_PROCESS = "log_process"
     const val EXTRA_PID = "log_pid"
     const val EXTRA_TIMESTAMPS = "log_timestamps"
@@ -197,61 +204,75 @@ class LogIngestReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action != LogExportProtocol.ACTION_LOG_BATCH) return
         if (!LogPolicy.shouldStore(VerboseLog.enabled)) return
-        if (!isTrustedSender(this, context)) return
-        val texts = intent.getStringArrayListExtra(LogExportProtocol.EXTRA_TEXTS) ?: return
-        val priorities = intent.getIntArrayExtra(LogExportProtocol.EXTRA_PRIORITIES) ?: return
-        val timestamps = intent.getLongArrayExtra(LogExportProtocol.EXTRA_TIMESTAMPS) ?: return
-        val count = minOf(texts.size, priorities.size, timestamps.size)
-        if (count <= 0) return
-        val process =
-            LogExportProtocol.sanitizeProcess(
-                intent.getStringExtra(LogExportProtocol.EXTRA_PROCESS),
-            )
-        val pid = intent.getIntExtra(LogExportProtocol.EXTRA_PID, 0)
-        val entries = ArrayList<ModuleLogStore.Entry>(count)
-        for (index in 0 until count) {
-            val text = texts[index] ?: continue
-            if (text.isEmpty()) continue
-            entries +=
-                ModuleLogStore.Entry(
-                    timestamps[index],
-                    priorities[index],
-                    process,
-                    pid,
-                    text,
-                )
-        }
-        if (entries.isEmpty()) return
-        val pending = goAsync()
-        try {
-            ModuleLogStore.submitRemoteBatch(context.applicationContext ?: context, entries) {
-                runCatching { pending.finish() }
-            }
-        } catch (_: Throwable) {
-            runCatching { pending.finish() }
-        }
-    }
-
-    private fun isTrustedSender(receiver: BroadcastReceiver, context: Context): Boolean {
         // 以 UID 为准校验（共享身份由系统背书），避免伪造包名绕过。
-        val senderUid = runCatching { receiver.sentFromUid }.getOrNull() ?: -1
-        if (senderUid < 0) return false
-        if (senderUid == Process.SYSTEM_UID) return true
-        val packages =
-            runCatching { context.packageManager.getPackagesForUid(senderUid) }.getOrNull()
-                ?: return false
-        val trusted = LogExportProtocol.trustedSenderPackages(scopePackages(context))
-        return packages.any { it in trusted }
+        val senderUid = runCatching { sentFromUid }.getOrNull() ?: -1
+        if (!isTrustedUid(context, senderUid)) return
+        val extras = intent.extras ?: return
+        val pending = goAsync()
+        ingest(context, extras) { runCatching { pending.finish() } }
     }
 
-    /** 框架探测到的已授权作用域包名（含当前已加载模块的运行作用域）；未绑定为空，由静态兜底覆盖已知作用域。 */
-    private fun scopePackages(context: Context): Set<String> {
-        val app = context.applicationContext as? FreeApplication ?: return emptySet()
-        return runCatching {
-                val state = app.frameworkConnectionRepository.state.value
-                state.moduleScopes + state.runningScopePackages
+    internal companion object {
+        /** 把一批日志交给应用侧落盘；[onComplete] 在提交完成（或拒绝）时回调。 */
+        fun ingest(context: Context, extras: Bundle, onComplete: () -> Unit = {}) {
+            if (!LogPolicy.shouldStore(VerboseLog.enabled)) {
+                onComplete()
+                return
             }
-            .getOrDefault(emptySet())
+            val texts = extras.getStringArrayList(LogExportProtocol.EXTRA_TEXTS) ?: run { onComplete(); return }
+            val priorities = extras.getIntArray(LogExportProtocol.EXTRA_PRIORITIES) ?: run { onComplete(); return }
+            val timestamps = extras.getLongArray(LogExportProtocol.EXTRA_TIMESTAMPS) ?: run { onComplete(); return }
+            val count = minOf(texts.size, priorities.size, timestamps.size)
+            if (count <= 0) {
+                onComplete()
+                return
+            }
+            val process = LogExportProtocol.sanitizeProcess(extras.getString(LogExportProtocol.EXTRA_PROCESS))
+            val pid = extras.getInt(LogExportProtocol.EXTRA_PID, 0)
+            val entries = ArrayList<ModuleLogStore.Entry>(count)
+            for (index in 0 until count) {
+                val text = texts[index] ?: continue
+                if (text.isEmpty()) continue
+                entries +=
+                    ModuleLogStore.Entry(
+                        timestamps[index],
+                        priorities[index],
+                        process,
+                        pid,
+                        text,
+                    )
+            }
+            if (entries.isEmpty()) {
+                onComplete()
+                return
+            }
+            try {
+                ModuleLogStore.submitRemoteBatch(context.applicationContext ?: context, entries, onComplete)
+            } catch (_: Throwable) {
+                onComplete()
+            }
+        }
+
+        /** 调用方 UID 是否为可信的模块作用域进程（系统进程或模块作用域包）。 */
+        fun isTrustedUid(context: Context, senderUid: Int): Boolean {
+            if (senderUid < 0) return false
+            if (senderUid == Process.SYSTEM_UID) return true
+            val packages =
+                runCatching { context.packageManager.getPackagesForUid(senderUid) }.getOrNull()
+                    ?: return false
+            val trusted = LogExportProtocol.trustedSenderPackages(scopePackages(context))
+            return packages.any { it in trusted }
+        }
+
+        /** 框架探测到的已授权作用域包名（含当前已加载模块的运行作用域）；未绑定为空，由静态兜底覆盖已知作用域。 */
+        private fun scopePackages(context: Context): Set<String> {
+            val app = context.applicationContext as? FreeApplication ?: return emptySet()
+            return runCatching {
+                    val state = app.frameworkConnectionRepository.state.value
+                    state.moduleScopes + state.runningScopePackages
+                }
+                .getOrDefault(emptySet())
+        }
     }
 }
 
@@ -509,16 +530,52 @@ internal object LogMirror {
             }.getOrNull()
         }.getOrNull()
 
-    private fun sendBatch(context: Context, batch: List<LogMirrorQueue.Entry>): Boolean =
+    private fun sendBatch(context: Context, batch: List<LogMirrorQueue.Entry>): Boolean {
+        val texts = ArrayList<String>(batch.size)
+        val timestamps = LongArray(batch.size)
+        val priorities = IntArray(batch.size)
+        batch.forEachIndexed { index, entry ->
+            texts.add(entry.text)
+            timestamps[index] = entry.timestamp
+            priorities[index] = entry.priority
+        }
+        // 优先 ContentProvider：应用退到后台后系统会延迟投递广播，binder 调用不受此限制。
+        if (sendViaProvider(context, texts, timestamps, priorities)) return true
+        return sendViaBroadcast(context, texts, timestamps, priorities)
+    }
+
+    private fun sendViaProvider(
+        context: Context,
+        texts: ArrayList<String>,
+        timestamps: LongArray,
+        priorities: IntArray,
+    ): Boolean =
         try {
-            val texts = ArrayList<String>(batch.size)
-            val timestamps = LongArray(batch.size)
-            val priorities = IntArray(batch.size)
-            batch.forEachIndexed { index, entry ->
-                texts.add(entry.text)
-                timestamps[index] = entry.timestamp
-                priorities[index] = entry.priority
-            }
+            val extras = Bundle()
+            extras.putStringArrayList(LogExportProtocol.EXTRA_TEXTS, texts)
+            extras.putLongArray(LogExportProtocol.EXTRA_TIMESTAMPS, timestamps)
+            extras.putIntArray(LogExportProtocol.EXTRA_PRIORITIES, priorities)
+            extras.putString(LogExportProtocol.EXTRA_PROCESS, processLabel)
+            extras.putInt(LogExportProtocol.EXTRA_PID, pid)
+            val result =
+                context.contentResolver.call(
+                    Uri.parse("content://" + LogExportProtocol.LOG_AUTHORITY),
+                    LogExportProtocol.METHOD_LOG_BATCH,
+                    null,
+                    extras,
+                )
+            result?.getBoolean(LogExportProtocol.KEY_ACCEPTED) == true
+        } catch (_: Throwable) {
+            false
+        }
+
+    private fun sendViaBroadcast(
+        context: Context,
+        texts: ArrayList<String>,
+        timestamps: LongArray,
+        priorities: IntArray,
+    ): Boolean =
+        try {
             val intent =
                 Intent(LogExportProtocol.ACTION_LOG_BATCH)
                     .setPackage(LogExportProtocol.RECEIVER_PACKAGE)
