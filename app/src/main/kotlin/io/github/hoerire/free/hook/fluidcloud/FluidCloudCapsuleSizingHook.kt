@@ -241,9 +241,9 @@ internal class FluidCloudCapsuleSizingHook(private val module: XposedModule) {
         // 容器尚未完成过布局（宽为 0）时不钳位：没有可靠的右界可用，等下一帧。
         if (container.width <= 0 || view.measuredWidth <= 0) return
         val root = container.rootView as? ViewGroup ?: return
-        // 找不到状态栏时钟时不放弃：只跳过宽度钳位（胶囊按居中排法量出的宽度显示），其余处理照常。
+        // 时钟暂时不可见（INVISIBLE）时位置仍有效，照常按它的位置限宽；找不到时钟视图或尚未量出宽度时才跳过本轮限宽。
         val clock = locateClock(root)
-        if (clock == null || clock.width <= 0 || !clock.isShown) {
+        if (clock == null || clock.width <= 0) {
             if (reportedNoClock.put(view, true) == null) {
                 ModuleLog.warn("FLUID_CAPSULE_SIZE_CLAMP_SKIPPED_NO_CLOCK", null)
             }

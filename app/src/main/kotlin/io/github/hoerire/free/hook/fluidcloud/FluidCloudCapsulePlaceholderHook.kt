@@ -3,6 +3,8 @@ package io.github.hoerire.free.hook.fluidcloud
 import android.os.Handler
 import android.os.Looper
 import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
 import io.github.hoerire.free.logic.fluidcloud.FluidCloudCapsulePlaceholder
 import io.github.hoerire.free.logic.fluidcloud.FluidCloudCapsulePlaceholder.Plan
 import io.github.hoerire.free.log.ModuleLog
@@ -16,32 +18,40 @@ import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * 灵动通知顶替期间，宿主的状态栏避让区不得宽于胶囊实际占用的宽度（本机 SystemUI 反编译）：
- * - 插件经 onPreChange 报占位宽度，宿主 CapsulePluginContainerController.notifyRect 按它在屏幕水平居中处划一条
- *   全状态栏高的避让区；时钟的分钟区落在区内时，整个时钟被置为不可见（OplusHomeStatusBarViewModelImpl）；
- * - 占位宽度由插件按动画场景上报，顶替期间报来的可能是系统胶囊的宽度或切换瞬间的宽度，
- *   而屏幕上只有本模块的胶囊。
+ * 本模块灵动通知胶囊显示期间，宿主状态栏避让区不得覆盖时钟分钟区。
  *
- * 机制：挂在 notifyRect 之后。确有系统胶囊被顶替时（容器由 [FluidCloudCapsulePreemptHook.occupiedContainer] 给出）
- * 且插件值超过胶囊容器量出的宽度时，以容器宽度临时替换插件值、重入一次原生 notifyRect（宿主按自己的算法重算避让区），
- * 随后把插件值放回。插件值不超过容器宽度时、顶替结束后，都按插件原值重算。
+ * 本机 SystemUI 反编译结论：
+ * - CapsulePluginContainerController.notifyRect 按 capsuleWithMap[location] 算出
+ *   Rect((screenWidth - width) / 2, 0, (screenWidth + width) / 2, statusBarHeight)，并 post 给 HiddenIconDispatcher；
+ * - 时钟可见性看 HOME 位置的 hiddenAreas 与 StatClock 分钟区 (getLocationOnScreen()[0],
+ *   getLocationOnScreen()[0] + cachedMinutesLayoutWidth) 是否相交：分钟区左缘或右缘落在非空避让区开区间内即隐藏整个时钟；
+ * - 插件上报的 placeholder_width 来自 CapsuleContainer.getMeasuredWidth()（含挖孔两侧月亮留白与非 GONE 的其它胶囊宽度，
+ *   收缩动画还叠加 blankWidth），大于本模块 CapsuleView 宽度，不能作为避让区安全上限。
  *
- * 刷新时机：每次 notifyRect、顶替开始与结束、顶替中容器宽度变化。规则在 [FluidCloudCapsulePlaceholder]。
- * 只改避让区的宽度，不动插件报的其它内容。防重入：重入的那一次 notifyRect 只执行原生。
- * 钩子自身出错只记录，当次不改写。
+ * 因此上限直接取避让矩形左缘不小于分钟区右缘的最大占位宽度 screenWidth - 2*minRight（矩形左缘等于 minRight 时严格不等式不成立）。
+ * 在 notifyRect 执行原生之前把超限的占位宽度换成上限、原生返回后放回插件值：原生这一次只 post 收窄后的避让区，不闪一次宽避让区；
+ * capsuleWithMap 始终保留插件原值。本模块胶囊不在该控制器下显示时不做任何改写，系统行为与原生一致。
+ * 规则在 [FluidCloudCapsulePlaceholder]；防重入由 correcting 保证。
  */
 internal class FluidCloudCapsulePlaceholderHook(private val module: XposedModule) {
 
     private val main = Handler(Looper.getMainLooper())
 
-    /** 宿主控制器 → 各位置此前由本模块收窄并生效的宽度。只在主线程读写，键是弱引用。 */
+    /** 宿主控制器 → 各位置此前由本模块限幅并生效的宽度。只在主线程读写，键是弱引用。 */
     private val applied = WeakHashMap<Any, HashMap<Any, Int>>()
+
+    /** 已挂上布局监听的时钟视图。只在主线程读写，键是弱引用。 */
+    private val clockListened = WeakHashMap<View, Boolean>()
 
     /** 正在由本钩子重算的控制器。只在主线程读写。 */
     private var correcting: Any? = null
 
+    private var minutesFieldClass: Class<*>? = null
+    private var minutesField: Field? = null
+
     private lateinit var notifyRect: Method
     private lateinit var widths: Field
+    private lateinit var screenWidthField: Field
 
     /** 在宿主类加载器下安装；宿主类不随插件重新加载而变，只需安装一次。 */
     fun install(classLoader: ClassLoader) {
@@ -52,17 +62,21 @@ internal class FluidCloudCapsulePlaceholderHook(private val module: XposedModule
                 ?: return skipped("NOTIFY_RECT")
         val map = runCatching { controller.getDeclaredField("capsuleWithMap") }.getOrNull()
             ?: return skipped("WIDTHS")
+        val screenWidth = runCatching { controller.getDeclaredField("screenWidth") }.getOrNull()
+            ?: return skipped("SCREEN_WIDTH")
         notify.isAccessible = true
         map.isAccessible = true
+        screenWidth.isAccessible = true
         notifyRect = notify
         widths = map
+        screenWidthField = screenWidth
         val hooked =
             runCatching {
                 module
                     .hook(notify)
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .setId(HOOK_ID)
-                    .intercept { call -> afterNotify(call) }
+                    .intercept { call -> interceptNotify(call) }
                 true
             }.onFailure { ModuleLog.warn("FLUID_CAPSULE_PLACEHOLDER_HOOK_FAILED", it) }.getOrDefault(false)
         if (!hooked) return
@@ -70,36 +84,67 @@ internal class FluidCloudCapsulePlaceholderHook(private val module: XposedModule
         ModuleLog.info("FLUID_CAPSULE_PLACEHOLDER_INSTALLED")
     }
 
-    /** notifyRect 的钩子体：先执行原生，再按当前状态决定是否收窄。不在主线程时转一拍。 */
-    private fun afterNotify(call: XposedInterface.Chain): Any? {
-        val proceeded = call.proceed()
+    /** notifyRect 的钩子体：原生读取占位宽度前按需换成上限，原生返回后立即放回插件值。 */
+    private fun interceptNotify(call: XposedInterface.Chain): Any? {
         val controller = call.thisObject
         val location = call.getArg(0)
-        if (controller == null || location == null) return proceeded
-        val update = { runCatching { refresh(controller, location) }.onFailure { failed("REFRESH", it) } }
-        if (Looper.myLooper() == Looper.getMainLooper()) update() else main.post { update() }
+        if (controller == null || location == null || correcting === controller) return call.proceed()
+        val map = widthsOf(controller)
+        val reported = map?.get(location) as? Int
+        val state = applied.getOrPut(controller) { HashMap() }
+        val limit = runCatching { narrowingLimit(controller) }
+            .onFailure { failed("LIMIT", it) }
+            .getOrNull()
+        val effective = FluidCloudCapsulePlaceholder.effectiveWidth(reported, limit)
+        if (map != null && reported != null && effective != reported && map.replace(location, reported, effective)) {
+            val hadApplied = state[location] != null
+            try {
+                call.proceed()
+            } finally {
+                map.replace(location, effective, reported)
+            }
+            state[location] = effective
+            logCheck(reported, limit, if (hadApplied) "Keep" else "Apply")
+            if (!hadApplied) ModuleLog.info("FLUID_CAPSULE_PLACEHOLDER_CAPPED")
+            ModuleLog.debug("FLUID_CAPSULE_PLACEHOLDER_CAPPED") { "width" + effective }
+            return null
+        }
+        val proceeded = call.proceed()
+        val label =
+            if (state.remove(location) != null) {
+                ModuleLog.info("FLUID_CAPSULE_PLACEHOLDER_RESTORED")
+                "Restore"
+            } else {
+                "Keep"
+            }
+        logCheck(reported, limit, label)
         return proceeded
     }
 
     /** 刷新已知控制器的全部位置。只在主线程调用。 */
     private fun refreshAll() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { refreshAll() }
+            return
+        }
         for (controller in ArrayList(applied.keys)) {
-            val locations = widthsOf(controller)?.keys?.toList() ?: continue
-            for (location in locations) refresh(controller, location)
+            val state = applied[controller] ?: continue
+            val locations = (widthsOf(controller)?.keys?.toList() ?: emptyList()) + state.keys
+            for (location in locations.distinct()) {
+                runCatching { refresh(controller, location) }
+                    .onFailure { failed("REFRESH", it) }
+            }
         }
     }
 
-    /** 按当前状态刷新一个位置：插件值、顶替中容器的宽度、此前收窄的结果三者交给规则判定。 */
+    /** 非 notifyRect 触发的刷新（时钟或容器位置宽度变化、模块胶囊出现或收起）：按规则补一次或撤掉重算。 */
     private fun refresh(controller: Any, location: Any) {
         if (correcting === controller) return
         val state = applied.getOrPut(controller) { HashMap() }
         val reported = widthsOf(controller)?.get(location) as? Int
-        val occupied = occupiedWidth(controller)
-        val plan = FluidCloudCapsulePlaceholder.plan(reported, occupied, state[location])
-        // 判定依据：插件上报的宽度、胶囊的实际宽度、判定结果；同一组数值只记一次。
-        ModuleLog.debug("FLUID_CAPSULE_PLACEHOLDER_CHECK") {
-            "reported" + reported + " capsule" + occupied + " " + plan.javaClass.simpleName
-        }
+        val limit = narrowingLimit(controller)
+        val plan = FluidCloudCapsulePlaceholder.plan(reported, limit, state[location])
+        logCheck(reported, limit, labelOf(plan))
         when (plan) {
             Plan.Keep -> Unit
             Plan.Restore -> {
@@ -108,10 +153,10 @@ internal class FluidCloudCapsulePlaceholderHook(private val module: XposedModule
                 ModuleLog.info("FLUID_CAPSULE_PLACEHOLDER_RESTORED")
             }
             is Plan.Apply -> {
+                val hadApplied = state[location] != null
                 rerun(controller, location, reported, plan.width)
-                // 只有开始收窄的那一次记 info；顶替中宽度逐帧变化时的更新只记 debug。
-                if (state[location] == null) ModuleLog.info("FLUID_CAPSULE_PLACEHOLDER_CAPPED")
                 state[location] = plan.width
+                if (!hadApplied) ModuleLog.info("FLUID_CAPSULE_PLACEHOLDER_CAPPED")
                 ModuleLog.debug("FLUID_CAPSULE_PLACEHOLDER_CAPPED") { "width" + plan.width }
             }
         }
@@ -132,19 +177,78 @@ internal class FluidCloudCapsulePlaceholderHook(private val module: XposedModule
     }
 
     /**
-     * 灵动通知的胶囊容器挂在这个控制器持有的视图之下时，返回容器量出的宽度；否则为 null。
-     * 不论有没有系统胶囊被顶替：没有系统胶囊时插件也可能在胶囊进场途中报出偏大的宽度，
-     * 避让区同样不得宽于胶囊的实际宽度。
+     * 本模块胶囊容器挂在该控制器下时，返回避让区不碰时钟分钟区的最大占位宽度；未显示时为 null。
+     * 分钟区右缘取 StatClock 的 getLocationOnScreen()[0] + cachedMinutesLayoutWidth，与 StatClock 上报给 ViewModel 的值一致。
      */
-    private fun occupiedWidth(controller: Any): Int? {
+    private fun narrowingLimit(controller: Any): Int? {
         val container = FluidCloudCapsulePreemptHook.moduleCapsuleContainer() ?: return null
         val hosting = hostingViews(controller)
-        var current: View? = container
-        while (current != null) {
-            if (hosting.any { it === current }) return container.measuredWidth
-            current = current.parent as? View
+        if (!isDescendantOfAny(container, hosting)) return null
+        val roots = (listOf(container.rootView) + hosting.map { it.rootView }).distinct()
+        val clock = roots.firstNotNullOfOrNull { locateClock(it) }
+        var screenWidth = runCatching { screenWidthField.getInt(controller) }.getOrDefault(0)
+        if (screenWidth <= 0) screenWidth = container.rootView.width.coerceAtLeast(1)
+        if (clock == null) return screenWidth
+        if (Looper.myLooper() == Looper.getMainLooper()) listenClock(clock)
+        val coords = IntArray(2)
+        clock.getLocationOnScreen(coords)
+        val minRight = coords[0] + minutesLayoutWidth(clock)
+        return FluidCloudCapsulePlaceholder.maxPlaceholderWidth(screenWidth, minRight)
+    }
+
+    /** StatClock 的 cachedMinutesLayoutWidth 就是上报给 ViewModel 的分钟区宽度；字段不可读时按当前文字排版宽度补齐内边距。 */
+    private fun minutesLayoutWidth(clock: View): Int {
+        val cls = clock.javaClass
+        if (minutesFieldClass !== cls) {
+            minutesField = runCatching {
+                cls.getField(MINUTES_WIDTH_FIELD).apply { isAccessible = true }
+            }.getOrNull()
+            minutesFieldClass = cls
+        }
+        val cached = minutesField?.let { runCatching { it.getInt(clock) }.getOrDefault(0) } ?: 0
+        if (cached > 0) return cached
+        val textView = clock as? TextView ?: return clock.width.coerceAtLeast(0)
+        return textView.compoundPaddingLeft + textView.compoundPaddingRight +
+            textView.paint.measureText(textView.text.toString()).toInt()
+    }
+
+    /** 时钟每次排版或移动后，StatClock.onLayout 已更新分钟区范围，这里同步重算避让区上限。 */
+    private fun listenClock(clock: View) {
+        if (clockListened.put(clock, true) == true) return
+        clock.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            runCatching { refreshAll() }.onFailure { failed("CLOCK_LAYOUT", it) }
+        }
+    }
+
+    private fun locateClock(root: View): View? {
+        val group = root as? ViewGroup ?: return null
+        for ((name, packageName) in CLOCK_IDS) {
+            val id = group.resources.getIdentifier(name, "id", packageName)
+            if (id == 0) continue
+            val match = group.findViewById<View>(id)
+            if (match != null) return match
+        }
+        return findByClassName(group)
+    }
+
+    private fun findByClassName(view: View): View? {
+        val cls = view.javaClass
+        if (cls.name == STAT_CLOCK_CLASS || cls.simpleName == "StatClock") return view
+        if (view !is ViewGroup) return null
+        for (index in 0 until view.childCount) {
+            val found = findByClassName(view.getChildAt(index))
+            if (found != null) return found
         }
         return null
+    }
+
+    private fun isDescendantOfAny(view: View, ancestors: List<View>): Boolean {
+        var current: View? = view
+        while (current != null) {
+            if (ancestors.any { it === current }) return true
+            current = current.parent as? View
+        }
+        return false
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -164,6 +268,18 @@ internal class FluidCloudCapsulePlaceholderHook(private val module: XposedModule
             }
             .toList()
 
+    private fun labelOf(plan: Plan): String = when (plan) {
+        Plan.Keep -> "Keep"
+        is Plan.Apply -> "Apply"
+        Plan.Restore -> "Restore"
+    }
+
+    private fun logCheck(reported: Int?, limit: Int?, label: String) {
+        ModuleLog.debug("FLUID_CAPSULE_PLACEHOLDER_CHECK") {
+            "reported" + reported + " limit" + limit + " " + label
+        }
+    }
+
     private fun failed(part: String, throwable: Throwable) {
         ModuleLog.warn("FLUID_CAPSULE_PLACEHOLDER_FAILED_" + part, throwable)
     }
@@ -177,9 +293,11 @@ internal class FluidCloudCapsulePlaceholderHook(private val module: XposedModule
         @Volatile
         private var current: FluidCloudCapsulePlaceholderHook? = null
 
-        /** 顶替开始、结束或顶替中容器宽度变化后调用。只在主线程调用。 */
+        /** 顶替开始、结束或顶替中容器宽度变化后调用。 */
         fun onPreemptionChanged() {
-            runCatching { current?.refreshAll() }.onFailure { ModuleLog.warn("FLUID_CAPSULE_PLACEHOLDER_REFRESH_FAILED", it) }
+            val hook = current ?: return
+            val task = { runCatching { hook.refreshAll() }.onFailure { ModuleLog.warn("FLUID_CAPSULE_PLACEHOLDER_REFRESH_FAILED", it) } }
+            if (Looper.myLooper() == Looper.getMainLooper()) task() else hook.main.post { task() }
         }
     }
 }
@@ -191,3 +309,18 @@ private const val CONTROLLER = "com.oplus.systemui.statusbar.seeding.CapsulePlug
 
 /** 避让区所属的状态栏位置。 */
 private const val LOCATION = "com.android.systemui.statusbar.phone.StatusBarLocation"
+
+/** StatClock 保存分钟区布局宽度的公开字段名。 */
+private const val MINUTES_WIDTH_FIELD = "cachedMinutesLayoutWidth"
+
+/** 状态栏分钟时钟类名（com.oplus.systemui.statusbar.widget.StatClock）。 */
+private const val STAT_CLOCK_CLASS = "com.oplus.systemui.statusbar.widget.StatClock"
+
+/** 状态栏时钟的资源 id 与所在包，顺序即查找顺序。 */
+private val CLOCK_IDS =
+    listOf(
+        "clock" to "com.android.systemui",
+        "status_bar_clock" to "com.android.systemui",
+        "status_bar_clock" to "android",
+        "status_bar_elapsed_time" to "android",
+    )
