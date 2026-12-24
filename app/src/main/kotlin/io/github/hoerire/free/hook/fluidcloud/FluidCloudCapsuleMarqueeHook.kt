@@ -35,7 +35,8 @@ import kotlin.math.roundToInt
  *
  * 只滚动页面当前的主文字视图（由 [bindPageText] 登记的、页面文字组里正在显示的那个）：同一模型上
  * 历史绑定过的其它文字视图（旧页面、隐藏内容页等）不加入滚动，不会把它们的测量超时或隐藏当成完成。
- * 主文字视图被隐藏、移除或量不到布局时静默停止（不是完成，不回调）；[ScrollCallback.onFinished]
+ * 起滚前主文字视图一直不可见或量不到布局时静默停止（不是完成，不回调）；起滚后暂时不可见
+ * （系统胶囊顶替时原生动画把本模块胶囊设为不可见）暂停推进，重新可见后接着滚完；[ScrollCallback.onFinished]
  * 只在整行滚出左侧边界时回调一次。[ScrollCallback.onMeasured] 也只回报一次：需要滚动会在第一帧真正可见、
  * 开始滚动前回报 true，不需要滚动回报 false 且不再有 onFinished。
  *
@@ -293,7 +294,8 @@ internal class FluidCloudCapsuleMarqueeHook(private val module: XposedModule) {
          * 一次滚动请求：只对应页面当前的一个主文字视图（换用新的主文字视图时替换会话）。
          *
          * 量宽结果只回报一次 [ScrollCallback.onMeasured]；量出要滚后，只有当前会话整行滚出左侧边界
-         * 才回报一次 [ScrollCallback.onFinished]。中止（隐藏、移除、量不到布局超时）静默丢弃，不回报；
+         * 才回报一次 [ScrollCallback.onFinished]。起滚前中止（一直不可见、量不到布局超时）静默丢弃，不回报；
+         * 起滚后暂时不可见只暂停推进，重新可见接着滚完。
          * 换绑成新文字时旧会话静默作废，新文字重新量过、整行滚出左侧后才回报完成。
          */
         class ScrollRequest(
@@ -365,7 +367,7 @@ internal class FluidCloudCapsuleMarqueeHook(private val module: XposedModule) {
                 callback.onFinished()
             }
 
-            /** 会话中止（不可见、被移除、测量超时）：静默丢弃，不回报完成。 */
+            /** 起滚前的会话中止（一直不可见、测量超时）：静默丢弃，不回报完成。 */
             fun onAborted(view: ScrollSession) {
                 if (view !== session) return
                 session = null
@@ -404,6 +406,9 @@ internal class FluidCloudCapsuleMarqueeHook(private val module: XposedModule) {
                 private set
             private var startedAtNanos = 0L
             private var lastOffset = 0
+
+            /** 起滚后不可见的起始帧时间；重新可见时把起滚时刻顺延隐藏时长，从暂停处接着滚。 */
+            private var pausedAtNanos = 0L
             private var attempts = 0
             private var hiddenFrames = 0
             private var seenVisible = false
@@ -447,12 +452,16 @@ internal class FluidCloudCapsuleMarqueeHook(private val module: XposedModule) {
                 resetView()
             }
 
-            /** 静默中止（不可见、移除、测量超时）：还原文字视图，不回报完成。 */
-            private fun abort() {
+            /** 起滚前静默中止（一直不可见、测量超时）：还原文字视图，不回报完成。 */
+            private fun abort(reason: String) {
                 if (ended) return
                 ended = true
                 choreographer.removeFrameCallback(measureFrame)
                 choreographer.removeFrameCallback(scrollFrame)
+                ModuleLog.debug("FLUID_CAPSULE_MARQUEE_ABORT") {
+                    reason + " attached" + view.isAttachedToWindow + " shown" + view.isShown +
+                        " aggregated" + capsuleTextVisible(view)
+                }
                 resetView()
                 request.onAborted(this)
             }
@@ -500,7 +509,7 @@ internal class FluidCloudCapsuleMarqueeHook(private val module: XposedModule) {
                         choreographer.postFrameCallback(measureFrame)
                     } else {
                         // 等不到可用布局：静默中止（不回报不滚动、也不回报完成），由调用方的量宽截止收尾。
-                        abort()
+                        abort("MEASURE_TIMEOUT")
                     }
                     return
                 }
@@ -574,22 +583,47 @@ internal class FluidCloudCapsuleMarqueeHook(private val module: XposedModule) {
                 return max(fading, view.width - inset)
             }
 
+            /** 起滚后不可见（系统胶囊顶替时原生动画把本模块胶囊设为不可见）：暂停推进并等重新可见。 */
+            private fun pause(frameNanos: Long) {
+                if (pausedAtNanos == 0L) {
+                    pausedAtNanos = frameNanos
+                    ModuleLog.debug("FLUID_CAPSULE_MARQUEE_PAUSED") {
+                        "attached" + view.isAttachedToWindow + " shown" + view.isShown +
+                            " aggregated" + capsuleTextVisible(view)
+                    }
+                }
+                choreographer.postFrameCallback(scrollFrame)
+            }
+
+            /** 重新可见：起滚时刻顺延隐藏时长，文字从暂停处接着滚，不跳进度。 */
+            private fun resume(frameNanos: Long) {
+                val hiddenNanos = frameNanos - pausedAtNanos
+                startedAtNanos += hiddenNanos
+                pausedAtNanos = 0L
+                ModuleLog.debug("FLUID_CAPSULE_MARQUEE_RESUMED") { "hidden" + hiddenNanos / NANOS_PER_MILLIS }
+            }
+
             private fun step(frameNanos: Long) {
                 if (ended) return
                 val visible = view.isAttachedToWindow && view.isShown && capsuleTextVisible(view)
                 if (visible) {
+                    if (pausedAtNanos != 0L) resume(frameNanos)
                     seenVisible = true
                     hiddenFrames = 0
+                } else if (reportedScroll) {
+                    // 起滚后不可见不中止会话：暂停推进，等重新可见接着滚完；胶囊离开由控制器 stopScroll 结束。
+                    pause(frameNanos)
+                    return
                 } else {
                     if (seenVisible) {
-                        // 滚动中暂时不可见：容忍极短闪烁，持续不可见则静默中止（不是完成）。
+                        // 起滚前暂时不可见：容忍极短闪烁，持续不可见则静默中止，由量宽截止收尾。
                         if (++hiddenFrames > HIDDEN_GRACE_FRAMES) {
-                            abort()
+                            abort("HIDDEN")
                             return
                         }
                     } else if (++attempts >= MAX_WAIT_FRAMES) {
                         // 一直没显示出来：静默中止，不回报完成。
-                        abort()
+                        abort("NEVER_VISIBLE")
                         return
                     }
                     choreographer.postFrameCallback(scrollFrame)
@@ -631,7 +665,7 @@ internal class FluidCloudCapsuleMarqueeHook(private val module: XposedModule) {
         /** 等待文字视图布局或可见的最多帧数（约 1.5 秒@60Hz）。 */
         private const val MAX_WAIT_FRAMES = 90
 
-        /** 滚动中文字视图连续不可见的容忍帧数：超过即静默中止。 */
+        /** 起滚前文字视图连续不可见的容忍帧数：超过即静默中止。 */
         private const val HIDDEN_GRACE_FRAMES = 2
 
         private const val NANOS_PER_MILLIS = 1_000_000L
