@@ -153,16 +153,27 @@ internal class FluidCloudController(
     private var pendingScroll: PendingScroll? = null
 
     /**
-     * 等旧胶囊退场后再显示的接续动作：新通知顶替正在显示的内容时，先把旧胶囊收回，
-     * 等它的退场动画播完（[onCapsuleGone]）再执行。等待有上限（[GONE_WAIT_LIMIT_MS]），回调不来也照常显示。
+     * 等旧胶囊退场后再展示的接续：通知 key [fromKey] 的旧胶囊被收回后，等它的退场动画播完
+     * （[onCapsuleGone]）再展示 [entry]。等待有上限（[GONE_WAIT_LIMIT_MS]），回调不来也照常接续。
+     * [generation] 与 [pendingGeneration] 对应：等待期间新到达/取消/重新排程后旧接续作废。
      */
-    private var afterGone: (() -> Unit)? = null
+    private class PendingShow(
+        val entry: Entry,
+        val config: BubbleSettings,
+        val fromKey: String,
+        val generation: Long,
+    )
 
-    /** 等待退场结束的超时：超过后不再等，直接执行接续动作。 */
+    private var afterGone: PendingShow? = null
+
+    /** 挂起接续的代号：新到达、取消或重新排程都会递增，用来作废已排进消息队列的陈旧接续。 */
+    private var pendingGeneration: Long = 0L
+
+    /** 等待退场结束的超时：超过后不再等，执行仍然有效的接续。 */
     private val goneTimeoutRunnable = Runnable {
-        val next = afterGone ?: return@Runnable
+        val pending = afterGone ?: return@Runnable
         afterGone = null
-        next()
+        executePending(pending, goneKey = null)
     }
 
     /** 常驻与音乐通知的重复控制，与滚动通知同一规则、同一条路径。 */
@@ -236,21 +247,13 @@ internal class FluidCloudController(
                 showing.iconStamp = ""
                 showing.textChanged = true
                 endCurrent()
-                afterGone = {
-                    begin(showing, config)
-                    requestRefresh(0L)
-                }
-                awaitGone()
+                awaitGone(showing, config, showing.key)
             }
             FluidCloudCapsuleQueueRules.Action.PREEMPT -> {
                 // 新消息优先：先收回正在显示的那一条，退场结束后显示这一条。
                 log("FLUID_CLOUD_PREEMPTED_" + showing.sbn.packageName, null)
                 endCurrent()
-                afterGone = {
-                    begin(entry, config)
-                    requestRefresh(0L)
-                }
-                awaitGone()
+                awaitGone(entry, config, showing.key)
             }
             FluidCloudCapsuleQueueRules.Action.SHOW -> Unit
         }
@@ -261,6 +264,11 @@ internal class FluidCloudController(
 
     override fun onRemoved(sbn: StatusBarNotification, reason: Int) {
         val key = sbn.key ?: return
+        // 待显示的条目被移除：作废挂起的退场后接续，旧胶囊退场也不能再把它显示出来。
+        if (FluidCloudCapsuleQueueRules.removalCancelsPending(afterGone?.entry?.key, key)) {
+            log("FLUID_CLOUD_PENDING_CANCELLED_REMOVED_" + (sbn.packageName ?: "?"), null)
+            cancelAwaitGone()
+        }
         // 这一条不再由本模块发布：停止文字滚动、注销布局登记表、丢掉模型。
         withdraw(key)
         if (current?.key != key) {
@@ -508,6 +516,18 @@ internal class FluidCloudController(
         snapshot: ModuleSettingsSnapshot,
     ) {
         val packageName = sbn.packageName ?: return
+        if (current == null) {
+            // 等待旧胶囊退场期间，待显示通知本身被同一条更新改成原生流体云或安全排除：作废挂起接续。
+            if (afterGone?.entry?.key == key) {
+                val excluded =
+                    runCatching { excludedReason(Entry(key, sbn), packageName, config, snapshot) }.getOrNull()
+                if (excluded != null) {
+                    log("FLUID_CLOUD_PENDING_CANCELLED_EXCLUDED_" + excluded + "_" + packageName, null)
+                    cancelAwaitGone()
+                }
+            }
+            return
+        }
         if (current?.key != key) return
         val excluded =
             runCatching { excludedReason(Entry(key, sbn), packageName, config, snapshot) }.getOrNull() ?: return
@@ -595,6 +615,8 @@ internal class FluidCloudController(
      * 文字滚动不在这一次发起：胶囊的模型要等去抖后的重算才构造并交给原生侧，模型还不存在。
      */
     private fun begin(entry: Entry, config: BubbleSettings) {
+        // 开启新一轮：等待旧胶囊退场的旧接续（如果有）作废，旧回调不能覆盖这一轮。
+        cancelAwaitGone()
         val now = SystemClock.elapsedRealtime()
         val dwellMillis = StatusScrollDwell.shortDwellMillis(config.statusTickerDwellSeconds)
         entry.startedAt = now
@@ -700,29 +722,73 @@ internal class FluidCloudController(
     }
 
     /**
-     * 开始等旧胶囊退场：[afterGone] 里是退场结束后要做的事。
+     * 开始等旧胶囊退场：收起 [fromKey] 的旧胶囊后，退场结束再展示 [entry]。
      * 胶囊的退场动画由系统播放，正常由 [onCapsuleGone] 在动画播完时结束等待；
      * 页面没有经过布局钩子（例如排布不可用）时不会有回调，到 [GONE_WAIT_LIMIT_MS] 也照常接续。
      */
-    private fun awaitGone() {
-        handler.removeCallbacks(goneTimeoutRunnable)
+    private fun awaitGone(entry: Entry, config: BubbleSettings, fromKey: String) {
+        cancelAwaitGone()
+        val generation = pendingGeneration
+        afterGone = PendingShow(entry, config, fromKey, generation)
         handler.postDelayed(goneTimeoutRunnable, GONE_WAIT_LIMIT_MS)
     }
 
-    /** 作废等待中的接续动作：功能关闭、面板展开、锁屏等结束显示的路径上调用。 */
+    /** 作废等待中的接续动作：新到达/新展示、功能关闭、面板展开、锁屏门禁等路径上调用。 */
     private fun cancelAwaitGone() {
         afterGone = null
+        pendingGeneration += 1L
         handler.removeCallbacks(goneTimeoutRunnable)
     }
 
-    /** 被收回的胶囊退场结束：执行等待中的接续动作。 */
+    /** 被收回的胶囊退场结束：只接受等待中的旧胶囊 key，执行对应的挂起接续。 */
     private fun onCapsuleGone(key: String) {
-        val next = afterGone ?: return
+        val pending = afterGone ?: return
+        if (pending.fromKey != key) {
+            // 更早的陈旧页面退场：不接续，保留当前挂起的等待（仍由匹配回调或超时收尾）。
+            ModuleLog.debug { "FLUID_CLOUD_GONE_STALE_" + key }
+            return
+        }
         afterGone = null
         handler.removeCallbacks(goneTimeoutRunnable)
         ModuleLog.debug { "FLUID_CLOUD_GONE_" + key }
-        // 回调在页面绘制的过程中触发：显示新胶囊、安排后续流程放到下一帧，不在绘制途中改动画面与定时。
-        handler.post { next() }
+        executePending(pending, goneKey = key)
+    }
+
+    /**
+     * 执行退场后的挂起接续：在下一拍执行（[onCapsuleGone] 可能在绘制过程中触发），
+     * 执行前再用纯规则 [FluidCloudCapsuleQueueRules.shouldRunPending] 核对代号、当前展示条目、
+     * 旧胶囊 key 与当前门禁，避免覆盖等待期间已经开始展示的新通知或绕过锁屏/面板/内容卡限制。
+     */
+    private fun executePending(pending: PendingShow, goneKey: String?) {
+        handler.removeCallbacks(goneTimeoutRunnable)
+        handler.post {
+            val snapshot = settings()
+            val config = pending.config
+            val gateBlocked =
+                !snapshot.fluidCloudActive ||
+                    ShadePanelState.isExpanded ||
+                    blockedByCard(pending.entry) ||
+                    blockedReason(pending.entry, config, snapshot) != null
+            val run =
+                FluidCloudCapsuleQueueRules.shouldRunPending(
+                    expectedGeneration = pending.generation,
+                    liveGeneration = pendingGeneration,
+                    currentKey = current?.key,
+                    pendingFromKey = pending.fromKey,
+                    goneKey = goneKey,
+                    gateBlocked = gateBlocked,
+                )
+            if (!run) {
+                if (pending.generation == pendingGeneration && current == null) {
+                    // 这一条待显示通知仍是最新挂起项但被当前门禁拒绝：正式取消，避免旧的超时/回调残留。
+                    log("FLUID_CLOUD_PENDING_CANCELLED_GATE", null)
+                    cancelAwaitGone()
+                }
+                return@post
+            }
+            begin(pending.entry, config)
+            requestRefresh(0L)
+        }
     }
 
     /** 当前这一轮到此为止：收回当前胶囊。等待中的接续动作一并作废（顶替的分支会在收回之后重新登记）。 */
@@ -756,7 +822,14 @@ internal class FluidCloudController(
 
     /** 面板展开：与滚动通知一致，当前这一轮彻底结束，收起后不恢复。 */
     private fun onPanelExpanded() {
-        if (current == null) return
+        if (current == null) {
+            // 等待旧胶囊退场期间面板展开：挂起的接续作废，收起面板后不恢复。
+            if (afterGone != null) {
+                log("FLUID_CLOUD_PENDING_CANCELLED_PANEL", null)
+                cancelAwaitGone()
+            }
+            return
+        }
         endCurrent()
     }
 
@@ -782,7 +855,16 @@ internal class FluidCloudController(
                 candidateUserId = own.userId,
             )
         }
-        val showing = current ?: return
+        val showing = current
+        if (showing == null) {
+            // 等待旧胶囊退场期间内容卡开始展示：待显示条目属于同一身份时作废挂起接续。
+            val pending = afterGone
+            if (pending != null && sameApp(pending.entry)) {
+                log("FLUID_CLOUD_PENDING_CANCELLED_PREVIEW_CARD", null)
+                cancelAwaitGone()
+            }
+            return
+        }
         if (!sameApp(showing)) return
         withdrawForPreviewCard(showing)
     }
@@ -847,6 +929,19 @@ internal class FluidCloudController(
         }
         val showing = current
         if (showing == null) {
+            // 等待旧胶囊退场期间被锁屏/免打扰/面板/内容卡等门禁拒绝：作废挂起接续，不能等旧胶囊退场后再弹出。
+            afterGone?.let { pending ->
+                val blocked =
+                    when {
+                        ShadePanelState.isExpanded -> "PANEL"
+                        blockedByCard(pending.entry) -> "PREVIEW_CARD"
+                        else -> blockedReason(pending.entry, pending.config, snapshot)
+                    }
+                if (blocked != null) {
+                    log("FLUID_CLOUD_PENDING_CANCELLED_" + blocked, null)
+                    cancelAwaitGone()
+                }
+            }
             publishOrClear(emptyList(), snapshot)
             return
         }
