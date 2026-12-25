@@ -68,6 +68,10 @@ import kotlin.math.roundToInt
  *   与这里的滚动叠加；文字溢出时插件还给视图右缘盖上黑渐变前景层、模板另开横向渐隐边缘，
  *   滚到视图两缘的字被一段段抹黑。页面交还原生时恢复。
  *
+ * - **图标与文字差不多高**：图标组的内容实体（应用图标）按主文字视图高度压成正方形，只压不放大；
+ *   胶囊外高仍保留图标原始高度，图标与文字在内容高度里垂直居中。只改图标视图的 LayoutParams 宽高，
+ *   页面交还原生时恢复，系统原生流体云胶囊不受影响。
+ *
  * 实现分两步，都在钩子里完成，不改插件的布局文件与约束（插件的 ConstraintLayout 经 R8 混淆，
  * 布局参数字段已改名，按字段名改约束不可靠）：
  * 1. 接管页面根布局的测量与摆放（[measure]、[layout]，钩子挂在 [FluidCloudCapsuleSizingHook]）：
@@ -402,15 +406,17 @@ internal object FluidCloudCapsuleLayoutHook {
         }
 
         // 两组的自然宽度（不被挤窄时的宽度）：上限取窗口宽度，胶囊不会比窗口还宽。
+        // 先量文字组得到主文字视图高度，再把图标压到与文字差不多高，最后量图标组。
         val naturalLimit = root.rootView.width.takeIf { it > 0 } ?: NATURAL_LIMIT
-        val naturalLeft = measureGroup(left, naturalLimit, childHeightSpec)
         val naturalRight = measureGroup(right, naturalLimit, childHeightSpec)
-        if (naturalLeft <= 0 && naturalRight <= 0) return false
-
-        // 一行 = 图标 + 间距 + 文字，按两组里实体的宽度计；组里自带的留白叠在间距上，不占宽度。
         // 文字实体按主文字视图解析（模板的文字组里不止一个可见叶子——空置的标题行也是叶子），
         // 与滚动钩子驱动的是同一个视图，测得的宽度才是分段对齐用的那一行。
         val rightText = mainTextOf(right)
+        fitIconHeight(page, root, left, rightText)
+        val naturalLeft = measureGroup(left, naturalLimit, childHeightSpec)
+        if (naturalLeft <= 0 && naturalRight <= 0) return false
+
+        // 一行 = 图标 + 间距 + 文字，按两组里实体的宽度计；组里自带的留白叠在间距上，不占宽度。
         val gap = iconTextGap(root)
         val naturalIcon = inkWidth(inkLeaf(left), naturalLeft)
         val naturalText = inkWidth(rightText, naturalRight)
@@ -458,7 +464,12 @@ internal object FluidCloudCapsuleLayoutHook {
         }
 
         val contentHeight = max(groupHeight(left), groupHeight(right))
-        val minimumHeight = max(root.minimumHeight, root.background?.minimumHeight ?: 0)
+        // 图标压小后胶囊外高保持原样：内容高度下限取图标原始高度加页面上下留白。
+        val minimumHeight =
+            max(
+                max(root.minimumHeight, root.background?.minimumHeight ?: 0),
+                FluidCloudCapsuleGeometry.preservedHeightPx(padTop, padBottom, page.iconOriginalHeight),
+            )
         val neededHeight = padTop + contentHeight + padBottom
         val height =
             when (heightMode) {
@@ -503,6 +514,56 @@ internal object FluidCloudCapsuleLayoutHook {
     /** 图标与文字之间的间距（像素）。 */
     private fun iconTextGap(root: View): Int =
         (FluidCloudCapsuleGeometry.ICON_TEXT_GAP_DP * root.resources.displayMetrics.density).roundToInt()
+
+    /**
+     * 页面左组里的应用图标视图：优先按插件模板 id img_primary 查找（在左组内），
+     * 找不到时退回左组唯一的内容实体。
+     */
+    private fun iconViewOf(root: View, left: View): View? {
+        val id = ids(root)?.iconPrimary ?: 0
+        if (id != 0) {
+            left.findViewById<View>(id)?.let { if (it.visibility == View.VISIBLE) return it }
+        }
+        return inkLeaf(left)
+    }
+
+    /**
+     * 把图标压到与文字差不多高：图标正方形边长取文字视图高度与图标原始边长的较小者（只压不放大）。
+     *
+     * 只改图标视图 LayoutParams 的宽高字段，不调用 requestLayout / setLayoutParams：
+     * 页面根布局的测量由这里接管，随后量左组时 ConstraintLayout 直接按新尺寸测量图标。
+     * 原始宽高记在页面上，页面交还原生时由 [restoreIcon] 恢复，系统原生胶囊不受影响。
+     */
+    private fun fitIconHeight(page: Page, root: View, left: View, text: TextView?) {
+        val icon = iconViewOf(root, left) ?: return
+        if (page.resizedIcon?.get() !== icon) {
+            restoreIcon(page)
+            val lp = icon.layoutParams ?: return
+            if (lp.width <= 0 || lp.height <= 0) return
+            page.resizedIcon = WeakReference(icon)
+            page.iconOriginalWidth = lp.width
+            page.iconOriginalHeight = lp.height
+        }
+        val lp = icon.layoutParams ?: return
+        val originalSide = min(page.iconOriginalWidth, page.iconOriginalHeight)
+        val side = FluidCloudCapsuleGeometry.iconSidePx(originalSide, text?.measuredHeight ?: 0)
+        if (side <= 0) return
+        if (lp.width != side || lp.height != side) {
+            lp.width = side
+            lp.height = side
+        }
+    }
+
+    /** 页面交还原生：把被压小的图标视图恢复成插件原始宽高。 */
+    private fun restoreIcon(page: Page) {
+        val icon = page.resizedIcon?.get() ?: return
+        page.resizedIcon = null
+        val lp = icon.layoutParams ?: return
+        if (page.iconOriginalWidth > 0 && page.iconOriginalHeight > 0) {
+            lp.width = page.iconOriginalWidth
+            lp.height = page.iconOriginalHeight
+        }
+    }
 
     /** 组里唯一可见的内容实体：图标组里是图标，文字组里是文字。没有内容实体，或者不止一个时为 null。 */
     private fun inkLeaf(group: View): View? {
@@ -1239,6 +1300,7 @@ internal object FluidCloudCapsuleLayoutHook {
     private fun release(pageRoot: View) {
         // 页面不再由这里排版：它的文字视图在滚动期间改过的滚动位置与裁剪范围一并还原。
         pages[pageRoot]?.let { page ->
+            restoreIcon(page)
             FluidCloudCapsuleMarqueeHook.releasePageTexts(page.left.get())
             FluidCloudCapsuleMarqueeHook.releasePageTexts(page.right.get())
             // 文字视图交还原生：放回摘掉的前景层，恢复被关掉的横向渐隐边缘
@@ -1441,6 +1503,7 @@ internal object FluidCloudCapsuleLayoutHook {
                 resources = resources,
                 leftSection = resources.getIdentifier("left_section", "id", PLUGIN_PACKAGE),
                 rightSection = resources.getIdentifier("right_section", "id", PLUGIN_PACKAGE),
+                iconPrimary = resources.getIdentifier("img_primary", "id", PLUGIN_PACKAGE),
             )
         if (!resolved.complete) return null
         ids = resolved
@@ -1451,7 +1514,8 @@ internal object FluidCloudCapsuleLayoutHook {
 
     /**
      * 每次摆放后记录一次胶囊的实际排法，用来在真机上核对每一步是否生效；数值与上次相同（或只差 2px 以内）时不重复记录。
-     * left 是图标的宽度，right 是文字实体的宽度，row = left + gap + right；align 是分段线对齐到的字缝（行内横坐标，-1 为不对齐）。
+     * left 是图标的宽度，right 是文字实体的宽度，row = left + gap + right；align 是分段线对齐到的字缝（行内横坐标，-1 为不对齐）；
+     * h 是页面高度，iconH 是图标视图高度，textH 是主文字视图高度（用来核对图标压到与文字差不多高且胶囊外高不变）。
      */
     private fun report(page: Page, root: View, leftGroup: View, rightGroup: View) {
         val text = mainTextOf(rightGroup) ?: mainTextOf(leftGroup)
@@ -1479,6 +1543,9 @@ internal object FluidCloudCapsuleLayoutHook {
                 root.paddingLeft,
                 page.gap,
                 page.splitInRow,
+                root.height,
+                inkLeaf(leftGroup)?.measuredHeight ?: -1,
+                text?.measuredHeight ?: -1,
             )
         val previous = reported[root]
         if (previous != null && previous.size == state.size && previous.indices.all { abs(previous[it] - state[it]) <= 2 }) {
@@ -1493,7 +1560,8 @@ internal object FluidCloudCapsuleLayoutHook {
             "w" + state[0] + " hole" + state[1] + " split" + state[2] +
                 " row" + state[4] + " start" + state[3] + " left" + state[5] + " right" + state[6] +
                 " text" + state[7] + " line" + state[8] + " textX" + state[9] + "-" + state[10] +
-                " padStart" + state[11] + " gap" + state[12] + " align" + state[13]
+                " padStart" + state[11] + " gap" + state[12] + " align" + state[13] +
+                " h" + state[14] + " iconH" + state[15] + " textH" + state[16]
         }
     }
 
@@ -1580,6 +1648,11 @@ internal object FluidCloudCapsuleLayoutHook {
         var leftInset: Int = 0
         var rightInset: Int = -1
 
+        /** 被本模块压小的图标视图，以及它被改前的原始宽高（像素）；页面交还原生时按原始宽高还原。 */
+        var resizedIcon: WeakReference<View>? = null
+        var iconOriginalWidth: Int = 0
+        var iconOriginalHeight: Int = 0
+
         /** 这一行里的各段内容在行内的横向范围：图标不能被分段线切开。 */
         var leaves: List<Leaf> = emptyList()
 
@@ -1645,6 +1718,7 @@ internal object FluidCloudCapsuleLayoutHook {
         val resources: android.content.res.Resources,
         val leftSection: Int,
         val rightSection: Int,
+        val iconPrimary: Int,
     ) {
         val complete: Boolean
             get() = leftSection != 0 && rightSection != 0

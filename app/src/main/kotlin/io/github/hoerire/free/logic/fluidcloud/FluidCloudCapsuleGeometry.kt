@@ -75,6 +75,29 @@ internal object FluidCloudCapsuleGeometry {
         visible && !hasVisibleChildren && measuredWidth > 0 && measuredHeight > 0
 
     /**
+     * 灵动通知胶囊里的图标压到与文字差不多高时的正方形边长（像素）。
+     *
+     * 只压不放大：取图标原始边长与文字视图高度中的较小者；文字高度无效（不大于 0）时保持原边长；
+     * 图标原始边长无效（不大于 0）时返回 0，调用方不改图标。
+     */
+    fun iconSidePx(originalSide: Int, textHeight: Int): Int {
+        if (originalSide <= 0) return 0
+        if (textHeight <= 0) return originalSide
+        return min(originalSide, textHeight)
+    }
+
+    /**
+     * 图标压小后胶囊内容高度的下限（像素）：图标原始高度加页面上下留白，胶囊外高保持不变。
+     * 图标原始高度无效时不设下限（返回 0）。
+     */
+    fun preservedHeightPx(padTop: Int, padBottom: Int, iconOriginalHeight: Int): Int =
+        if (iconOriginalHeight <= 0) {
+            0
+        } else {
+            padTop.coerceAtLeast(0) + iconOriginalHeight + padBottom.coerceAtLeast(0)
+        }
+
+    /**
      * 内容实体实际可见部分的宽度（像素）：测量宽度减去自身左右内边距。
      * 文字视图传 compoundPaddingLeft / compoundPaddingRight，其它视图传 paddingLeft / paddingRight；
      * 内边距之和不小于测量宽度时按 0 处理。
