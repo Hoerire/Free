@@ -4771,8 +4771,9 @@ internal class StatusIconWindowRegistry(
         const val SLOT_PROBE_LIMIT = 40
 
         /**
-         * 绑定图标包装类：Compose 变体（信号格）与非 Compose 变体（WiFi 单图标），
-         * 含系统基类与 Oplus 子类。均继承 ModernStatusBarView，内部 dotView 才带 slot。
+         * 绑定图标包装类：Compose 变体（信号格）与非 Compose 变体（WiFi、蜂窝单图标），
+         * 含系统基类与 Oplus 子类。均继承 ModernStatusBarView，自身或内部 dotView 带 slot。
+         * 类上没有 setVisibleState(int) 时 getDeclaredMethod 返回 null，直接跳过，不报错。
          */
         val BINDABLE_ICON_VIEW_CLASSES =
             listOf(
@@ -4790,6 +4791,15 @@ internal class StatusIconWindowRegistry(
                     ".ModernStatusBarWifiView",
                 "com.oplus.systemui.statusbar.phone.signal.widget" +
                     ".OplusModernStatusBarWifiView",
+                // 蜂窝 Modern 组合视图（id/mobile_combo，slot=mobile）：ColorOS 17 主卡信号走这里，
+                // 类名不含 StatusBarIconView / ComposeIconView，也不继承 StatusBarIconView；
+                // 不登记时勾「信号」只隐藏内层 status_bar_dot，外层仍绘制信号格
+                // （日志显示该视图绘制键为「-」、补位空档只有 WiFi）。
+                // 系统基类 ModernStatusBarMobileView 与 Oplus 子类均声明了 setVisibleState(int) 桥接方法。
+                "com.android.systemui.statusbar.pipeline.mobile.ui.view" +
+                    ".ModernStatusBarMobileView",
+                "com.oplus.systemui.statusbar.phone.signal.widget" +
+                    ".OplusModernStatusBarMobileView",
             )
     }
 }

@@ -251,6 +251,9 @@ internal object FluidCloudCapsuleLayoutHook {
         ModuleLog.debug { "FLUID_CAPSULE_LAYOUT_UNPUBLISH" }
     }
 
+    /** 登记表里是否还有本模块发布的胶囊（胶囊显示/退场期间为真，通知离开并注销后为假）。 */
+    fun hasPublishedCapsules(): Boolean = synchronized(owned) { owned.isNotEmpty() }
+
     /**
      * 这条胶囊是否由本模块发布。
      *

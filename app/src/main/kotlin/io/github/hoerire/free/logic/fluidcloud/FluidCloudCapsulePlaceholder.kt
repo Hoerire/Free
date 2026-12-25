@@ -41,9 +41,19 @@ internal object FluidCloudCapsulePlaceholder {
         return (minLeft > left && minLeft < right) || (minRight > left && minRight < right)
     }
 
-    /** 避让区不覆盖分钟区的最大占位宽度：(screenWidth - width) / 2 >= minRight 等价于 width <= screenWidth - 2*minRight。 */
-    fun maxPlaceholderWidth(screenWidth: Int, minRight: Int): Int =
-        (screenWidth - 2 * minRight).coerceAtLeast(0)
+    /**
+     * 避让区与时钟分钟区右缘之间额外保留的像素：避让矩形左缘严格大于分钟区右缘，
+     * 防止时钟宽度/位置在监听刷新前有 1px 变化就被开区间判定覆盖（只收窄避让区，不影响胶囊宽度）。
+     */
+    const val CLOCK_SAFE_GAP_PX = 1
+
+    /**
+     * 避让区不覆盖分钟区的最大占位宽度：
+     * (screenWidth - width) / 2 >= minRight + gap 等价于 width <= screenWidth - 2*(minRight + gap)。
+     * [gap] 默认 0 时避让矩形左缘恰好等于分钟区右缘；模块钩子传 [CLOCK_SAFE_GAP_PX] 留出 1px 余量。
+     */
+    fun maxPlaceholderWidth(screenWidth: Int, minRight: Int, gap: Int = 0): Int =
+        (screenWidth - 2 * (minRight + gap.coerceAtLeast(0))).coerceAtLeast(0)
 
     /**
      * @param reported 插件报给宿主的占位宽度；宿主没有记录时为 null
@@ -61,5 +71,19 @@ internal object FluidCloudCapsulePlaceholder {
     fun effectiveWidth(reported: Int?, limit: Int?): Int {
         val value = reported ?: 0
         return if (limit != null && value > limit) limit else value
+    }
+
+    /**
+     * 模块胶囊收起、恢复插件占位宽度时的实际取值。
+     *
+     * 系统胶囊与本模块胶囊切换/退场动画期间，插件上报值可能还是同时存在两枚胶囊时的旧宽度
+     * （含月亮留白），直接恢复会把避让区铺到时钟上；此时先恢复到当前时钟安全上限 [safeLimit]，
+     * 等插件下一次按真实布局上报再由 [effectiveWidth] 原样放行（系统原生胶囊宽度仍按插件值生效）。
+     * [safeLimit] 为 null（找不到时钟等无法判断）时按插件原值恢复。
+     */
+    fun restoreWidth(reported: Int?, safeLimit: Int?): Int? {
+        if (reported == null) return null
+        if (safeLimit == null) return reported
+        return minOf(reported, safeLimit)
     }
 }

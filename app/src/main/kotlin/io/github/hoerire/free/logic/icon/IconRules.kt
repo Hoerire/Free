@@ -3146,16 +3146,22 @@ internal object StatusIconSlotMatch {
         }
 
     /**
-     * 非 Compose 的绑定图标包装（WiFi 等单图标）的类名判定。
+     * 非 Compose 的绑定图标包装（WiFi、蜂窝信号等单图标）的类名判定。
      *
-     * 命中的是绑定基类 BindableStatusBarIconView 与独立的 ModernStatusBarWifiView（含厂商子类）。
+     * 命中的是绑定基类 BindableStatusBarIconView、独立的 ModernStatusBarWifiView 与
+     * ModernStatusBarMobileView（含 Oplus 子类 OplusModernStatusBarMobileView 与老
+     * MobileStatusBarView）。蜂窝 Modern 组合视图继承 ModernStatusBarView，自身 getSlot() 返回
+     * mobile（日志显示该视图 slot 为 mobile）；不命中时 sweep 归为 NONE，外层登记不上绘制键：
+     * 勾「信号」只隐藏内层 dot，蜂窝信号仍绘制（日志显示该视图绘制键为「-」、补位空档只有 WiFi）。
      * Compose 变体的类名以「StatusBarComposeIconView」结尾，不含「BindableStatusBarIconView」子串，
      * 因此不会被命中，仍走 Compose 分支；老 StatusBarIconView / StatIconView 自身 getSlot 可用，
      * 同样不被命中。
      */
     fun isBindableStatusIconWrapper(className: String): Boolean =
         className.contains("BindableStatusBarIconView") ||
-            className.contains("ModernStatusBarWifiView")
+            className.contains("ModernStatusBarWifiView") ||
+            className.contains("ModernStatusBarMobileView") ||
+            className.contains("MobileStatusBarView")
 
     /** slot → 选项 key。 */
     fun matchKey(slot: String): String? {
