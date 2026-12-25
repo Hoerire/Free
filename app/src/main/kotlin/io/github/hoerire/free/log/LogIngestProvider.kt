@@ -44,7 +44,10 @@ class LogIngestProvider : ContentProvider() {
         if (method != LogExportProtocol.METHOD_LOG_BATCH || extras == null) return null
         val context = context?.applicationContext ?: return null
         if (!LogIngestReceiver.isTrustedUid(context, Binder.getCallingUid())) return null
-        LogIngestReceiver.ingest(context, extras)
-        return Bundle().apply { putBoolean(LogExportProtocol.KEY_ACCEPTED, true) }
+        // accepted 如实反映应用侧是否已接收：诊断模式尚未在应用进程生效（刚启动、配置未就绪）时
+        // 返回 false，发送方保留队列稍后重试；此前一律返回 true 后再在 ingest 里丢弃，
+        // 会把应用进程启动窗口内的首批日志（含一次性诊断行）当成已送达而丢失。
+        val accepted = LogIngestReceiver.ingest(context, extras)
+        return Bundle().apply { putBoolean(LogExportProtocol.KEY_ACCEPTED, accepted) }
     }
 }

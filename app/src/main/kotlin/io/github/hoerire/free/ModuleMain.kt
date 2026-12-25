@@ -50,9 +50,6 @@ class ModuleMain : XposedModule() {
         // 所有作用域进程统一走本地诊断日志：不再把日志写入 LSPosed 日志。
         io.github.hoerire.free.settings.ModuleRuntime.module = this
         io.github.hoerire.free.settings.HookRuntimeFlag.active = true
-        io.github.hoerire.free.log.ModuleLog.debug(io.github.hoerire.free.log.ModuleLog.TAG) {
-            "MODULE_LOG_ATTACHED_" + LogTag.of(param.processName)
-        }
 
         try {
             val processConfiguration = ProcessConfiguration()
@@ -70,6 +67,12 @@ class ModuleMain : XposedModule() {
                 else -> "MODULE_CONFIG_FAILURE"
             }
             disableForConfigurationFailure(code, caught)
+        }
+        // 进程加载标记放在配置启动之后：VerboseLog 已在读入配置时同步，诊断开启时能立即输出；
+        // 诊断关闭时也进启动摘要，开启后随之冲刷。
+        io.github.hoerire.free.log.ModuleLog.brief("MODULE_LOG_ATTACHED_" + LogTag.of(processName))
+        io.github.hoerire.free.log.ModuleLog.debug(io.github.hoerire.free.log.ModuleLog.TAG) {
+            "MODULE_LOG_ATTACHED_" + LogTag.of(processName)
         }
         configuration?.snapshot?.let { settings ->
             // 配置摘要仅在诊断模式开启时输出，

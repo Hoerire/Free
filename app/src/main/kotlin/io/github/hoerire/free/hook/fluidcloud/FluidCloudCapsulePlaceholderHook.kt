@@ -359,7 +359,16 @@ internal class FluidCloudCapsulePlaceholderHook(private val module: XposedModule
         }
     }
 
+    /** 上次输出的限幅检查状态与时刻：状态变化才记，相同状态每 30 秒最多一行。 */
+    private var lastCheckKey: String? = null
+    private var lastCheckAt = 0L
+
     private fun logCheck(reported: Int?, limit: Int?, label: String) {
+        val key = reported.toString() + "|" + limit + "|" + label
+        val now = android.os.SystemClock.uptimeMillis()
+        if (key == lastCheckKey && now - lastCheckAt < CHECK_LOG_INTERVAL_MS) return
+        lastCheckKey = key
+        lastCheckAt = now
         ModuleLog.debug("FLUID_CAPSULE_PLACEHOLDER_CHECK") {
             "reported" + reported + " limit" + limit + " " + label
         }
@@ -388,6 +397,9 @@ internal class FluidCloudCapsulePlaceholderHook(private val module: XposedModule
 }
 
 private const val HOOK_ID = "free.systemui.fluid_cloud.capsule_placeholder"
+
+/** 限幅检查诊断的同状态最小输出间隔（毫秒）：notifyRect 约每秒回调一次，相同状态不再刷屏。 */
+private const val CHECK_LOG_INTERVAL_MS = 30_000L
 
 /** 宿主的胶囊插件容器控制器：占位宽度在这里变成状态栏避让区。 */
 private const val CONTROLLER = "com.oplus.systemui.statusbar.seeding.CapsulePluginContainerController"

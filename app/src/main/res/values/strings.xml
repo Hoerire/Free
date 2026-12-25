@@ -165,6 +165,8 @@
     <string name="log_export_header_verbose_off">关闭</string>
     <string name="log_export_header_detail">日志内容：详细诊断日志（诊断模式开启时记录）</string>
     <string name="log_export_header_note">说明：开启诊断模式后，模块各进程的详细诊断日志（安装汇总、异常与运行状态）会自动镜像到应用本地保存，不再写入 LSPosed 日志；已过滤常见凭据字段，分享前请自行检查。</string>
+    <string name="log_export_key_begin">----- 关键事件开始 -----</string>
+    <string name="log_export_key_end">----- 关键事件结束 -----</string>
     <string name="log_export_log_begin">----- 日志开始 -----</string>
     <string name="log_export_log_end">----- 日志结束 -----</string>
     <string name="settings_tile_label">Free</string>

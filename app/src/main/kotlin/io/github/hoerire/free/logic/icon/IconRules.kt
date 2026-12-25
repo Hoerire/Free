@@ -3196,6 +3196,21 @@ internal object StatusIconSlotMatch {
 }
 
 /**
+ * 隐藏图标视图树诊断的重试判定（纯逻辑，可单测）。
+ *
+ * 进程刚启动或首次 apply 时状态栏根可能尚未附着/布局（宽 0），或遍历时还没产生任何匹配节点；
+ * 此时不能把一次性标记耗掉，应重新排队重试（有上限），保证 TREE/AREA 在进程启动后也能落盘。
+ */
+internal object StatusIconTreeDumpRules {
+    /** 单次调度周期内的最大尝试次数（每次间隔约 6 秒）。 */
+    const val MAX_ATTEMPTS = 4
+
+    /** 是否应继续重试：根未附着/未布局，或还没有遍历到任何匹配节点，且未达尝试上限。 */
+    fun shouldRetry(attached: Boolean, lineCount: Int, attempts: Int): Boolean =
+        attempts < MAX_ATTEMPTS && (!attached || lineCount == 0)
+}
+
+/**
  * 状态栏图标补位的基准换算（纯数值，可单测）。
  *
  * 补位是把「被隐藏图标占的宽度」加到邻居的 translationX 上。宿主自己的 onLayout

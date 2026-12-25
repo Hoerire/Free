@@ -76,6 +76,8 @@ internal object InstallReport {
      */
     fun mark(name: String) {
         if (recording) installed.incrementAndGet()
+        // 无论诊断模式是否开启都记入启动摘要：开启前装好的项不会在导出日志里消失。
+        ModuleLog.digest("INSTALL " + name)
         if (VerboseLog.enabled) ModuleLog.raw(Log.INFO, name, null)
     }
 
@@ -93,6 +95,7 @@ internal object InstallReport {
             } else {
                 name + "_" + error.javaClass.simpleName + "_" + (error.message ?: "无消息")
             }
+        ModuleLog.digest("FAIL " + line.replace('\n', ' ').take(MAX_FAILURE_CHARS))
         ModuleLog.raw(Log.WARN, line.replace('\n', ' ').take(MAX_FAILURE_CHARS), error)
     }
 
@@ -106,7 +109,6 @@ internal object InstallReport {
         val count = installed.getAndSet(0)
         val failed = ArrayList<Failure>(failures)
         failures.clear()
-        if (VerboseLog.enabled) return
         if (count == 0 && failed.isEmpty()) return
         val builder = StringBuilder("HOOKS_")
         builder.append(process).append("_ok").append(count)
@@ -116,7 +118,11 @@ internal object InstallReport {
                 builder.append('_').append(entry.name)
             }
         }
-        ModuleLog.raw(if (failed.isEmpty()) Log.INFO else Log.WARN, builder.toString(), null)
+        val summary = builder.toString()
+        // 汇总行始终进入启动摘要：诊断关闭时只进摘要（不落盘），诊断开启时逐项已输出，不重复刷详细流。
+        ModuleLog.digest("HOOKS " + summary)
+        if (VerboseLog.enabled) return
+        ModuleLog.raw(if (failed.isEmpty()) Log.INFO else Log.WARN, summary, null)
     }
 }
 
@@ -189,6 +195,248 @@ internal object LogExportProtocol {
 }
 
 /**
+ * 单行日志的清洗与截断（纯逻辑，可单测）。
+ *
+ * 超长行截断到 [maxChars] 以内，并在末尾标注被截掉的原文字符数（`…[+N]`）：
+ * 读者能直接看出这行被截过、原文有多长，而不是只看到一个省略号。
+ */
+internal object LogLineCap {
+    fun clean(text: String): String =
+        text.replace('\n', ' ').replace('\r', ' ').replace('\t', ' ').trim()
+
+    fun cap(text: String, maxChars: Int = LogExportProtocol.MAX_LINE_CHARS): String {
+        val clean = clean(text)
+        if (clean.length <= maxChars) return clean
+        // 截断标记含被截掉的字符数：先按估算预留，再按实际位数重算一次。
+        var suffix = "…[+" + (clean.length - maxChars) + "]"
+        var keep = maxChars - suffix.length
+        if (keep <= 0) return clean.take(maxChars)
+        suffix = "…[+" + (clean.length - keep) + "]"
+        keep = maxChars - suffix.length
+        if (keep <= 0) return clean.take(maxChars)
+        return clean.take(keep) + suffix
+    }
+}
+
+/**
+ * 诊断启动摘要的纯内存环形缓冲（不依赖 Android，便于单测）。
+ *
+ * 诊断模式关闭期间关键事件仍写入这里（安装项、失败、配置摘要、插件/图标状态等），
+ * 诊断模式开启时一次性冲刷进本地日志，避免「开启前发生的事」在导出里消失。
+ * 完全相同的行只保留一份；超过容量时丢弃最旧的条目。
+ */
+internal class LogBootDigest(private val capacity: Int = DEFAULT_CAPACITY) {
+    private val entries = ArrayDeque<String>()
+    private val known = HashSet<String>()
+
+    val size: Int
+        get() = entries.size
+
+    fun add(line: String): Boolean {
+        val clean = LogLineCap.clean(line)
+        if (clean.isEmpty()) return false
+        if (!known.add(clean)) return false
+        entries.addLast(clean)
+        while (entries.size > capacity) {
+            known.remove(entries.removeFirst())
+        }
+        return true
+    }
+
+    fun snapshot(): List<String> = entries.toList()
+
+    fun clear() {
+        entries.clear()
+        known.clear()
+    }
+
+    companion object {
+        const val DEFAULT_CAPACITY = 160
+    }
+}
+
+/**
+ * 关键事件判定：哪些日志行除了详细流之外还要写入独立的 key.log。
+ *
+ * 关键事件 = 所有 WARN 及以上 + 明确列出的关键前缀（插件/胶囊/隐藏图标/模块状态/诊断管线）；
+ * 树、可见性、补位明细等大 dump 不算关键事件，只留在详细流里。
+ * 纯字符串判定，可在 JVM 单测直接验证。
+ */
+internal object LogKeyEvents {
+    private val KEY_PREFIXES =
+        listOf(
+            "FLUID_CLOUD_",
+            "FLUID_CAPSULE_LAYOUT_FALLBACK_",
+            "FLUID_CAPSULE_LAYOUT_CENTERED",
+            "FLUID_CAPSULE_LAYOUT_PAGE_HOOK",
+            "FLUID_CAPSULE_LAYOUT_SPLIT_HOOK",
+            "FLUID_CAPSULE_PLACEHOLDER_INSTALLED",
+            "FLUID_CAPSULE_PLACEHOLDER_CAPPED",
+            "FLUID_CAPSULE_PLACEHOLDER_RESTORED",
+            "FLUID_CAPSULE_PLACEHOLDER_CLOCK_MISSING",
+            "FLUID_CAPSULE_PLACEHOLDER_HOOK",
+            "FLUID_CAPSULE_PREEMPT_",
+            "FLUID_CAPSULE_READONLY_INSTALLED",
+            "FLUID_CAPSULE_READONLY_FAILED_",
+            "FLUID_CAPSULE_SIZE_HOOK",
+            "FLUID_CAPSULE_SIZE_CLAMP_FAILED",
+            "FLUID_CAPSULE_MARQUEE_HOOK",
+            "FLUID_CAPSULE_MARQUEE_ABORT",
+            "FLUID_CAPSULE_MARQUEE_BIND_FAILED",
+            "HIDE_ICON_",
+            "MODULE_",
+            "HOOKS_",
+            "DIAG_",
+            "LOG_STORE_",
+            "LOG_MIRROR_",
+            "LOG_EXPORT_",
+            "ZOOM_LIMIT_",
+            "SYSTEMUI_HOOK_INSTALLED",
+            "SYSTEMUI_FALLBACK_ENTRY_INSTALLED",
+            "INSTALL ",
+            "FAIL ",
+            "HOOKS ",
+        )
+
+    /** 详细流专属的大 dump 前缀：即使以关键前缀开头也不进 key.log。 */
+    private val DETAIL_PREFIXES =
+        listOf(
+            "HIDE_ICON_TREE_",
+            "HIDE_ICON_VISIBLE_",
+            "HIDE_ICON_AREA_",
+            "HIDE_ICON_SHIFT_CHILD_",
+            "HIDE_ICON_SHIFT_PARENT_",
+            "HIDE_ICON_SHIFT_BATTERY_",
+            "HIDE_ICON_PARENT_",
+            "HIDE_ICON_OFFSET_",
+            "HIDE_ICON_LAYOUT_C_",
+        )
+
+    fun isKey(priority: Int, text: String): Boolean {
+        if (priority >= Log.WARN) return true
+        if (DETAIL_PREFIXES.any { text.startsWith(it) }) return false
+        // FLUID_CAPSULE_SIZE_<宽>x<左缘> 是每次测量的尺寸明细，不是关键事件；
+        // 带 HOOK / CLAMP_FAILED 的安装与失败码仍算关键事件。
+        if (
+            text.startsWith("FLUID_CAPSULE_SIZE_") &&
+                !text.startsWith("FLUID_CAPSULE_SIZE_HOOK") &&
+                !text.startsWith("FLUID_CAPSULE_SIZE_CLAMP_FAILED")
+        ) {
+            return false
+        }
+        return KEY_PREFIXES.any { text.startsWith(it) }
+    }
+}
+
+/**
+ * 高频诊断码的聚合节流（纯逻辑，可单测）。
+ *
+ * 同一个 key 在 [windowMs] 内只放行一次；放行时返回需要追加的后缀：无被合并项时为 `""`，
+ * 有被合并项时为 `_x<次数>`（含本次）。只用于高频噪声码，关键事件一律 force 放行。
+ */
+internal class LogThrottle {
+    private class State(var lastAt: Long, var suppressed: Int)
+
+    private val states = HashMap<String, State>()
+
+    fun take(key: String, nowMs: Long, windowMs: Long, force: Boolean = false): String? {
+        synchronized(this) {
+            val state = states[key]
+            if (force) {
+                val suppressed = state?.suppressed ?: 0
+                states[key] = State(nowMs, 0)
+                return if (suppressed > 0) "_x" + (suppressed + 1) else ""
+            }
+            if (state == null) {
+                states[key] = State(nowMs, 0)
+                return ""
+            }
+            if (nowMs - state.lastAt < windowMs) {
+                state.suppressed++
+                return null
+            }
+            val suppressed = state.suppressed
+            state.lastAt = nowMs
+            state.suppressed = 0
+            return if (suppressed > 0) "_x" + (suppressed + 1) else ""
+        }
+    }
+
+    fun reset() {
+        synchronized(this) { states.clear() }
+    }
+}
+
+/** 导出头环境信息的输入（纯数据，便于单测）。 */
+internal data class LogEnvFacts(
+    val screenWidth: Int,
+    val screenHeight: Int,
+    val densityDpi: Int,
+    val density: Float,
+    val fontScale: Float,
+    val cutout: String,
+    val oplusRom: String,
+    val oplusRomDisplay: String,
+    val systemUiVersion: String,
+    val systemUiPath: String,
+    val pluginVersion: String,
+    val pluginPath: String,
+    val scopes: List<String>,
+    val loadedProcesses: List<String>,
+    val settings: String,
+)
+
+/** 导出头日志覆盖信息的输入（纯数据，便于单测）。 */
+internal data class LogCoverageFacts(
+    val moduleFiles: Int,
+    val moduleLines: Int,
+    val moduleFirst: String,
+    val moduleLast: String,
+    val keyFiles: Int,
+    val keyLines: Int,
+    val keyFirst: String,
+    val keyLast: String,
+    val sessionStart: String,
+    val truncatedLines: Int,
+)
+
+/**
+ * 导出头的环境与覆盖信息格式化（纯逻辑，可单测）。
+ *
+ * 屏幕/密度/挖孔、ColorOS 版本、SystemUI 与 SystemUIPlugin 版本路径、作用域与已加载进程、
+ * 当前设置摘要、日志覆盖时间与诊断开启时间，全部逐行输出，便于脱离设备复核。
+ */
+internal object LogHeaderRules {
+    private fun number(value: Float): String =
+        String.format(java.util.Locale.US, "%.2f", value)
+
+    fun envLines(facts: LogEnvFacts): List<String> =
+        listOf(
+            "屏幕：" + facts.screenWidth + "x" + facts.screenHeight + " · " + facts.densityDpi +
+                "dpi（density " + number(facts.density) + "，fontScale " + number(facts.fontScale) +
+                "）· 挖孔 " + facts.cutout.ifBlank { "-" },
+            "系统版本：ColorOS " + facts.oplusRom.ifBlank { "-" } + " / " +
+                facts.oplusRomDisplay.ifBlank { "-" },
+            "SystemUI：" + facts.systemUiVersion.ifBlank { "-" } + " · " +
+                facts.systemUiPath.ifBlank { "-" },
+            "SystemUIPlugin：" + facts.pluginVersion.ifBlank { "-" } + " · " +
+                facts.pluginPath.ifBlank { "-" },
+            "作用域：" + facts.scopes.joinToString(",").ifEmpty { "-" },
+            "已加载进程：" + facts.loadedProcesses.joinToString(",").ifEmpty { "-" },
+            "设置：" + facts.settings.ifBlank { "-" },
+        )
+
+    fun coverageLines(facts: LogCoverageFacts): List<String> =
+        listOf(
+            "详细日志：files=" + facts.moduleFiles + " lines=" + facts.moduleLines +
+                " range=" + facts.moduleFirst.ifBlank { "-" } + ".." + facts.moduleLast.ifBlank { "-" },
+            "关键事件：files=" + facts.keyFiles + " lines=" + facts.keyLines +
+                " range=" + facts.keyFirst.ifBlank { "-" } + ".." + facts.keyLast.ifBlank { "-" },
+            "诊断开启时间：" + facts.sessionStart.ifBlank { "-" } + " · 截断行=" + facts.truncatedLines,
+        )
+}
+
+/**
  * 模块日志接收器：各 Hook 进程把 [ModuleLog] 日志经显式广播发到这里，
  * 由应用写入自己的私有目录，无需 root 也不需要读取 LSPosed 的受保护日志。
  *
@@ -213,19 +461,26 @@ class LogIngestReceiver : BroadcastReceiver() {
     }
 
     internal companion object {
-        /** 把一批日志交给应用侧落盘；[onComplete] 在提交完成（或拒绝）时回调。 */
-        fun ingest(context: Context, extras: Bundle, onComplete: () -> Unit = {}) {
+        /**
+         * 把一批日志交给应用侧落盘；[onComplete] 在提交完成（或拒绝）时回调。
+         *
+         * @return true 表示这一批已被接收（会写入本地日志）；false 表示当前不能接收
+         *   （诊断模式尚未在应用进程生效/配置未就绪/参数不完整），发送方应保留队列稍后重试。
+         *   应用进程刚启动时 ContentProvider 早于 Application.onCreate 可用，此时 VerboseLog 还没
+         *   按设置置位——返回 false 而不是「先答应再丢弃」，避免发送方把首批日志当已送达而丢失。
+         */
+        fun ingest(context: Context, extras: Bundle, onComplete: () -> Unit = {}): Boolean {
             if (!LogPolicy.shouldStore(VerboseLog.enabled)) {
                 onComplete()
-                return
+                return false
             }
-            val texts = extras.getStringArrayList(LogExportProtocol.EXTRA_TEXTS) ?: run { onComplete(); return }
-            val priorities = extras.getIntArray(LogExportProtocol.EXTRA_PRIORITIES) ?: run { onComplete(); return }
-            val timestamps = extras.getLongArray(LogExportProtocol.EXTRA_TIMESTAMPS) ?: run { onComplete(); return }
+            val texts = extras.getStringArrayList(LogExportProtocol.EXTRA_TEXTS) ?: run { onComplete(); return false }
+            val priorities = extras.getIntArray(LogExportProtocol.EXTRA_PRIORITIES) ?: run { onComplete(); return false }
+            val timestamps = extras.getLongArray(LogExportProtocol.EXTRA_TIMESTAMPS) ?: run { onComplete(); return false }
             val count = minOf(texts.size, priorities.size, timestamps.size)
             if (count <= 0) {
                 onComplete()
-                return
+                return false
             }
             val process = LogExportProtocol.sanitizeProcess(extras.getString(LogExportProtocol.EXTRA_PROCESS))
             val pid = extras.getInt(LogExportProtocol.EXTRA_PID, 0)
@@ -244,12 +499,14 @@ class LogIngestReceiver : BroadcastReceiver() {
             }
             if (entries.isEmpty()) {
                 onComplete()
-                return
+                return false
             }
             try {
                 ModuleLogStore.submitRemoteBatch(context.applicationContext ?: context, entries, onComplete)
+                return true
             } catch (_: Throwable) {
                 onComplete()
+                return false
             }
         }
 
@@ -276,8 +533,13 @@ class LogIngestReceiver : BroadcastReceiver() {
     }
 }
 
-/** 日志镜像待发送队列（纯逻辑，不依赖 Android）：诊断模式下只入队、按批取出，不丢弃。 */
-internal class LogMirrorQueue {
+/**
+ * 日志镜像待发送队列（纯逻辑，不依赖 Android）：按批取出，发送失败整批放回队首。
+ *
+ * 队列默认容量 [DEFAULT_CAPACITY] 行：应用进程长时间不可用（如框架重启期间 provider 持续失败）
+ * 时不会无限占用宿主进程内存；超出容量丢弃最旧的行并累计 [droppedCount]，由发送端限频打日志。
+ */
+internal class LogMirrorQueue(private val capacity: Int = DEFAULT_CAPACITY) {
     class Entry(val timestamp: Long, val priority: Int, val text: String)
 
     private val pending = ArrayDeque<Entry>()
@@ -285,19 +547,38 @@ internal class LogMirrorQueue {
     val size: Int
         get() = pending.size
 
+    /** 累计因超出容量而丢弃的行数。 */
+    var droppedCount: Int = 0
+        private set
+
     fun isEmpty(): Boolean = pending.isEmpty()
 
     fun clear() = pending.clear()
 
-    fun add(entry: Entry) {
+    /** 入队；超出容量时丢弃最旧的行。返回本次丢弃的行数（0 或 1）。 */
+    fun add(entry: Entry): Int {
         pending.addLast(entry)
+        var drops = 0
+        while (pending.size > capacity) {
+            pending.removeFirst()
+            droppedCount++
+            drops++
+        }
+        return drops
     }
 
-    /** 发送失败时把整批按原顺序放回队首。 */
-    fun requeueFront(batch: List<Entry>) {
+    /** 发送失败时把整批按原顺序放回队首；若因此超出容量则丢弃最旧的行。返回本次丢弃的行数。 */
+    fun requeueFront(batch: List<Entry>): Int {
         for (index in batch.indices.reversed()) {
             pending.addFirst(batch[index])
         }
+        var drops = 0
+        while (pending.size > capacity) {
+            pending.removeLast()
+            droppedCount++
+            drops++
+        }
+        return drops
     }
 
     /** 按行数与字符预算取一批；队列非空时至少取一条，保证超大单行也能前进。 */
@@ -314,6 +595,31 @@ internal class LogMirrorQueue {
         }
         return result
     }
+
+    companion object {
+        /** 默认容量：约 2 万行（正常 1~2 秒即可送达；仅应用进程长期不可用时才会触顶丢最旧行）。 */
+        const val DEFAULT_CAPACITY = 20_000
+    }
+}
+
+/**
+ * 日志镜像发送路径的纯逻辑判定（可单测）。
+ *
+ * 优先走 ContentProvider：模块应用进程未就绪时首次调用会失败，但稍后重试通常就能把应用拉起并送达；
+ * 只有在 provider 连续失败 [BROADCAST_FALLBACK_AFTER] 次后才降级广播兜底（对应没有 provider 的旧版应用），
+ * 避免在应用进程尚未启动时把广播「已调用」当成「已送达」而把这一批丢掉。
+ */
+internal object LogMirrorDeliveryRules {
+    /** 未确认应用声明了 provider（旧版应用）时，连续失败多少次后才降级广播兜底（1.5 秒一次约 60 秒）。 */
+    const val BROADCAST_FALLBACK_AFTER = 40
+
+    /**
+     * 是否降级广播兜底：已确认模块应用声明了日志接收 provider（4.3.3+ 均有）时永不降级——
+     * provider 失败只是应用进程尚未就绪（锁屏重启/首次启动），保持队列重试直到送达；
+     * 未确认时才按 [BROADCAST_FALLBACK_AFTER] 阈值兜底（覆盖锁屏解锁窗口）。
+     */
+    fun shouldFallbackToBroadcast(providerFailures: Int, providerDeclared: Boolean): Boolean =
+        !providerDeclared && providerFailures >= BROADCAST_FALLBACK_AFTER
 }
 
 /**
@@ -323,11 +629,14 @@ internal class LogMirrorQueue {
  * 发给模块应用，由应用写入自己的私有目录。
  * - 只有 [ModuleLog] 真正 emit 的行才会进来，且仅在诊断模式（[VerboseLog.enabled]）开启时镜像：
  *   关闭时这里直接返回，不做格式化/脱敏/入队/广播；诊断模式动态关闭时清空待发送队列并取消已排队的 flush；
- * - 诊断模式开启时不限速、不去重、不设待发送队列上限，所有日志按产生顺序完整入队；
- * - 单条广播仍受 Binder 载荷上限约束而分批发送；每轮 flush 限发送批次数，剩余队列立即续发，
- *   不丢行也不长时间占用宿主主线程；
- * - 广播只发给模块应用包，接收端再用 share identity 校验发送者；
- * - 发送失败/上下文未就绪时保留全部待发送日志并退避重试，不抛异常、不写 ModuleLog（避免递归）。
+ * - 诊断模式开启时不限速、不去重，所有日志按产生顺序入队；队列有容量上限（[LogMirrorQueue.DEFAULT_CAPACITY]），
+ *   仅在应用进程长期不可用时丢弃最旧行并限频记 LOG_MIRROR_DROP_*；
+ * - 优先经 ContentProvider 发送（应用进程未就绪时会把它拉起，首次可能失败）：provider 未接收时整批放回队首
+ *   延迟重试，直到送达；应用声明了 provider（4.3.3+）时永不降级广播，只有未确认存在 provider
+ *   （旧版应用）时才在连续失败 [LogMirrorDeliveryRules.BROADCAST_FALLBACK_AFTER] 次后降级广播兜底
+ *   （约 60 秒，覆盖锁屏解锁窗口）；降级成功视为已送达、不再重放，避免重复；
+ * - 单批受 Binder 载荷上限约束而分批发送；每轮 flush 限发送批次数，剩余队列立即续发；
+ * - 发送失败/上下文未就绪时不丢行、不抛异常、不写 ModuleLog（避免递归）。
  */
 internal object LogMirror {
     private const val FLUSH_DELAY_MS = 800L
@@ -348,10 +657,29 @@ internal object LogMirror {
 
     private val pid: Int by lazy { Process.myPid() }
 
+    /** 积压告警阈值（行数）：队列越过各阈值时各补一行 LOG_MIRROR_QUEUE_HIGH_<n>。 */
+    private val highWaterMarks = intArrayOf(500, 2000, 5000, 10000, 50000)
+    private var highWaterIndex = 0
+    private var sendFailCount = 0
+
+    /** 连续 provider 失败次数：仅未确认存在 provider 时达到阈值才允许广播兜底。 */
+    private var providerFailCount = 0
+
+    /** 模块应用是否声明了日志接收 provider（4.3.3+ 均有）；首次发送时解析并缓存。 */
+    @Volatile
+    private var providerDeclared: Boolean? = null
+    private var lastSendFailReportAt = 0L
+    private var lastDropReportAt = 0L
+    private const val SEND_FAIL_REPORT_INTERVAL_MS = 10_000L
+    private const val DROP_REPORT_INTERVAL_MS = 10_000L
+
     private val lock = Any()
     private val queue = LogMirrorQueue()
     private var scheduled = false
     private var lastResolveAt = 0L
+
+    /** 当前镜像发送端的进程标签；未启用（应用进程）时为 null。 */
+    internal fun processLabelOrNull(): String? = if (enabled) processLabel else null
 
     private val handler: Handler? by lazy {
         runCatching { Handler(Looper.getMainLooper()) }.getOrNull()
@@ -385,6 +713,8 @@ internal object LogMirror {
         if (enabledNow) return
         synchronized(lock) {
             queue.clear()
+            sendFailCount = 0
+            providerFailCount = 0
         }
         if (enabled) {
             runCatching { handler?.removeCallbacks(flushRunnable) }
@@ -401,8 +731,38 @@ internal object LogMirror {
         if (text.isEmpty()) return
         synchronized(lock) {
             if (!LogPolicy.shouldStore(VerboseLog.enabled)) return
-            queue.add(LogMirrorQueue.Entry(now, priority, text))
+            val drops = queue.add(LogMirrorQueue.Entry(now, priority, text))
+            if (drops > 0) reportDropLocked(now)
+            if (highWaterIndex < highWaterMarks.size && queue.size >= highWaterMarks[highWaterIndex]) {
+                reportQueueHighLocked(now)
+            }
             scheduleFlushLocked(if (queue.size >= BATCH_TRIGGER_LINES) 0L else FLUSH_DELAY_MS)
+        }
+    }
+
+    /** 队列越过下一个阈值：补一行 LOG_MIRROR_QUEUE_HIGH_<当前行数>（直接入队，避免递归进 record）。 */
+    private fun reportQueueHighLocked(now: Long) {
+        while (highWaterIndex < highWaterMarks.size && queue.size >= highWaterMarks[highWaterIndex]) {
+            highWaterIndex++
+        }
+        val text = formatLine("LOG_MIRROR_QUEUE_HIGH_n" + queue.size, null)
+        if (text.isNotEmpty()) {
+            queue.add(LogMirrorQueue.Entry(now, Log.INFO, text))
+        }
+    }
+
+    /** 队列超容丢弃最旧行：限频补一行 LOG_MIRROR_DROP_n<累计丢行>_cap<上限>（直接入队，避免递归）。 */
+    private fun reportDropLocked(now: Long) {
+        if (lastDropReportAt != 0L && now - lastDropReportAt < DROP_REPORT_INTERVAL_MS) return
+        lastDropReportAt = now
+        val text =
+            formatLine(
+                "LOG_MIRROR_DROP_n" + queue.droppedCount +
+                    "_cap" + LogMirrorQueue.DEFAULT_CAPACITY,
+                null,
+            )
+        if (text.isNotEmpty()) {
+            queue.add(LogMirrorQueue.Entry(now, Log.INFO, text))
         }
     }
 
@@ -416,12 +776,7 @@ internal object LogMirror {
         }
         val single = raw.replace('\n', ' ').replace('\r', ' ').trim()
         if (single.isEmpty()) return ""
-        val redacted = LogRedactor.redact(single)
-        return if (redacted.length <= LogExportProtocol.MAX_LINE_CHARS) {
-            redacted
-        } else {
-            redacted.take(LogExportProtocol.MAX_LINE_CHARS - 1) + "…"
-        }
+        return LogLineCap.cap(LogRedactor.redact(single))
     }
 
     private fun scheduleFlushLocked(delayMs: Long) {
@@ -480,10 +835,29 @@ internal object LogMirror {
                         queue.clear()
                         return
                     }
-                    queue.requeueFront(batch)
+                    sendFailCount++
+                    providerFailCount++
+                    val now = System.currentTimeMillis()
+                    if (sendFailCount == 1 || now - lastSendFailReportAt >= SEND_FAIL_REPORT_INTERVAL_MS) {
+                        lastSendFailReportAt = now
+                        val text =
+                            formatLine(
+                                "LOG_MIRROR_SEND_FAIL_n" + sendFailCount + "_p" + providerFailCount,
+                                null,
+                            )
+                        if (text.isNotEmpty()) {
+                            queue.add(LogMirrorQueue.Entry(now, Log.INFO, text))
+                        }
+                    }
+                    val drops = queue.requeueFront(batch)
+                    if (drops > 0) reportDropLocked(now)
                     scheduleFlushLocked(RETRY_DELAY_MS)
                 }
                 return
+            }
+            synchronized(lock) {
+                sendFailCount = 0
+                providerFailCount = 0
             }
         }
         synchronized(lock) {
@@ -530,6 +904,12 @@ internal object LogMirror {
             }.getOrNull()
         }.getOrNull()
 
+    /**
+     * 发送一批日志：优先 ContentProvider；provider 失败时默认返回 false（整批放回队列稍后重试，
+     * 应用进程被 provider 调用拉起后即可送达），仅在连续失败达到
+     * [LogMirrorDeliveryRules.BROADCAST_FALLBACK_AFTER] 次后才降级广播兜底，
+     * 避免启动期把广播「已调用」当成「已送达」而丢掉首批日志。
+     */
     private fun sendBatch(context: Context, batch: List<LogMirrorQueue.Entry>): Boolean {
         val texts = ArrayList<String>(batch.size)
         val timestamps = LongArray(batch.size)
@@ -540,8 +920,33 @@ internal object LogMirror {
             priorities[index] = entry.priority
         }
         // 优先 ContentProvider：应用退到后台后系统会延迟投递广播，binder 调用不受此限制。
+        // 返回 false 表示应用侧当前未接收（进程未起/诊断未就绪），整批放回队首延迟重试。
         if (sendViaProvider(context, texts, timestamps, priorities)) return true
+        val fallback =
+            synchronized(lock) {
+                LogMirrorDeliveryRules.shouldFallbackToBroadcast(
+                    providerFailCount,
+                    providerDeclared(context),
+                )
+            }
+        if (!fallback) return false
         return sendViaBroadcast(context, texts, timestamps, priorities)
+    }
+
+    /**
+     * 模块应用是否声明了日志接收 ContentProvider（4.3.3+ 均有）；结果按进程缓存。
+     *
+     * 受包可见性限制查询不到时按「未确认」处理，仍走 [LogMirrorDeliveryRules.BROADCAST_FALLBACK_AFTER]
+     * 的 40 次重试阈值（约 60 秒）兜底，不会在锁屏重启的数秒内提前降级广播。
+     */
+    private fun providerDeclared(context: Context): Boolean {
+        providerDeclared?.let { return it }
+        val declared =
+            runCatching {
+                context.packageManager.resolveContentProvider(LogExportProtocol.LOG_AUTHORITY, 0) != null
+            }.getOrDefault(false)
+        providerDeclared = declared
+        return declared
     }
 
     private fun sendViaProvider(
@@ -670,6 +1075,9 @@ internal object ModuleLog {
     /** 已经输出过的 code 前缀，用于进程内去重。 */
     private val emitted = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
+    /** 启动摘要环形缓冲：诊断模式关闭期间也保留关键事件，开启时一次性冲刷。 */
+    private val bootDigest = LogBootDigest()
+
     fun attach(next: (priority: Int, code: String, throwable: Throwable?) -> Unit) {
         sink = next
     }
@@ -709,17 +1117,83 @@ internal object ModuleLog {
      * （挖角、启动判定、浮层起落、手势生命周期），逐条判断哪条"重要"必然遗漏，
      * 所以统一收口：只有异常（[warn]）无条件输出。
      * 安装阶段例外：这一步按安装项计数，交给 [InstallReport] 汇总。
+     *
+     * 语义分三类（API 拆分，避免「一次性」与「可重复」混用）：
+     * - [infoOnce]（旧名 [info]）：同一个 code 前缀（到第一个数字为止）在进程内只输出一次；
+     * - [infoRepeatable]：不去重，每次调用都输出（用于连接/断开/状态变化等可重复事件）；
+     * - [raw]：绕过诊断开关与去重（安装汇总与一次性 dump 使用，落盘仍受诊断开关约束）。
+     * 三类 INFO 与 [warn] 都会进入启动摘要（相同行只留一份），诊断开启时一次性冲刷。
      */
-    fun info(code: String, throwable: Throwable? = null) {
+    fun info(code: String, throwable: Throwable? = null) = infoOnce(code, throwable)
+
+    /** 进程内只输出一次的状态日志（按到第一个数字为止的前缀去重）。 */
+    fun infoOnce(code: String, throwable: Throwable? = null) {
         if (InstallReport.recording) {
             InstallReport.mark(code)
             return
         }
-        if (!VerboseLog.enabled) return
         // 同一个 code 在进程内只输出一次：正常路径重复触发没有信息量，
         // 真正要看的是"出现过没有"，以及出现异常时的 WARN（那条不去重）。
         if (!emitted.add(stableKey(code))) return
+        bootDigest.add(briefLine("I", code, throwable))
+        if (!VerboseLog.enabled) return
         emit(Log.INFO, code, throwable)
+    }
+
+    /**
+     * 可重复的状态日志：不去重，只受诊断模式控制（连接/断开/状态变化等事件使用）。
+     *
+     * 不并入安装汇总：安装阶段内发生的运行期事件（如插件连接）仍按原样输出与进入启动摘要，
+     * 不会被 InstallReport 收走而只剩计数。
+     */
+    fun infoRepeatable(code: String, throwable: Throwable? = null) {
+        bootDigest.add(briefLine("I", code, throwable))
+        if (!VerboseLog.enabled) return
+        emit(Log.INFO, code, throwable)
+    }
+
+    /** 只写入启动摘要、不输出到日志流：诊断关闭期间也要留痕的关键状态。 */
+    fun brief(code: String, throwable: Throwable? = null) {
+        bootDigest.add(briefLine("I", code, throwable))
+    }
+
+    /** 原样写入启动摘要的一行（安装项/失败/汇总等已自带级别前缀的内容使用）。 */
+    internal fun digest(line: String) {
+        bootDigest.add(line)
+    }
+
+    private fun briefLine(level: String, code: String, throwable: Throwable?): String {
+        val text =
+            if (throwable == null) {
+                code
+            } else {
+                code +
+                    " | " + throwable.javaClass.simpleName +
+                    (throwable.message?.takeIf { it.isNotEmpty() }?.let { ": " + it } ?: "")
+            }
+        return level + " " + text
+    }
+
+    /**
+     * 诊断模式开启：冲刷启动摘要并清空一次性集合，让可重复状态重新输出。
+     *
+     * 先输出 `DIAG_MODE_ON_<进程>` 与 `DIAG_BOOT_DIGEST_BEGIN/END` 包裹的摘要行，
+     * 摘要里是诊断开启前发生的关键事件（安装项、失败、配置摘要、插件/图标状态）。
+     * 仅在 Hook 进程调用（[LogMirror] 已启用并带进程标签时输出 `DIAG_MODE_ON`）。
+     */
+    internal fun onDiagnosticEnabled(processLabel: String?) {
+        emitted.clear()
+        val lines = bootDigest.snapshot()
+        bootDigest.clear()
+        if (processLabel != null) emit(Log.INFO, "DIAG_MODE_ON_" + processLabel, null)
+        emit(Log.INFO, "DIAG_BOOT_DIGEST_BEGIN_n" + lines.size, null)
+        for (line in lines) emit(Log.INFO, line, null)
+        emit(Log.INFO, "DIAG_BOOT_DIGEST_END_n" + lines.size, null)
+    }
+
+    /** 诊断模式关闭：清空启动摘要（历史日志由应用侧一并清空）。 */
+    internal fun onDiagnosticDisabled() {
+        bootDigest.clear()
     }
 
     /**
@@ -757,6 +1231,7 @@ internal object ModuleLog {
             InstallReport.fail(code, throwable)
             return
         }
+        bootDigest.add(briefLine("W", code, throwable))
         emit(Log.WARN, code, throwable)
     }
 
@@ -771,7 +1246,8 @@ internal object ModuleLog {
         if (target != null) {
             target(priority, code, throwable)
         } else {
-            Log.println(priority, TAG, code + (throwable?.let { " | " + it } ?: ""))
+            // logcat 不可用（如单元测试的 android.jar 桩）不能影响后续镜像与摘要出口。
+            runCatching { Log.println(priority, TAG, code + (throwable?.let { " | " + it } ?: "")) }
         }
         if (LogPolicy.shouldStore(VerboseLog.enabled)) {
             try {
@@ -803,11 +1279,21 @@ internal object ModuleLogStore {
     private const val BACKUP_PREFIX = "module."
     private const val MAX_BACKUP_FILES = 2
     private const val MAX_FILE_BYTES = 256 * 1024
+
+    /** 关键事件独立文件：只收 WARN+ 与关键前缀，轮转容量比详细流小、保留更久。 */
+    private const val KEY_FILE = "key.log"
+    private const val KEY_BACKUP_PREFIX = "key."
+    private const val KEY_MAX_BACKUP_FILES = 1
+    private const val KEY_MAX_FILE_BYTES = 128 * 1024
+
     private const val MAX_LINE_CHARS = LogExportProtocol.MAX_LINE_CHARS
     private const val MIN_VALID_TIMESTAMP = 946_684_800_000L
     private const val FUTURE_TOLERANCE_MS = 5 * 60 * 1000L
     private const val TIME_PATTERN = "yyyy-MM-dd HH:mm:ss.SSS"
     private const val FILE_TIME_PATTERN = "yyyyMMdd-HHmmss"
+    private const val SESSION_PREFS = "diag_session"
+    private const val SESSION_KEY = "started_ms"
+    private val PROCESS_PATTERN = Regex("^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3} [A-Z]/([^\\[]+)\\[")
 
     class Entry(
         val timestamp: Long,
@@ -884,7 +1370,9 @@ internal object ModuleLogStore {
     fun hasLogs(context: Context): Boolean {
         val appContext = context.applicationContext ?: context
         synchronized(lock) {
-            return logFiles(appContext).any { file -> file.isFile && file.length() > 0L }
+            return (logFiles(appContext) + keyFiles(appContext)).any { file ->
+                file.isFile && file.length() > 0L
+            }
         }
     }
 
@@ -903,7 +1391,7 @@ internal object ModuleLogStore {
         val cutoff = System.currentTimeMillis()
         synchronized(lock) {
             if (cutoff > clearedThroughMs) clearedThroughMs = cutoff
-            for (file in logFiles(appContext)) {
+            for (file in logFiles(appContext) + keyFiles(appContext)) {
                 runCatching {
                     if (file.exists()) file.delete()
                 }
@@ -922,6 +1410,7 @@ internal object ModuleLogStore {
     fun clearHistory(context: Context) {
         val appContext = context.applicationContext ?: context
         clearLogs(appContext)
+        clearDiagnosticSessionStart(appContext)
         val dir = File(appContext.cacheDir, EXPORT_CACHE_DIR)
         runCatching {
             dir.listFiles()?.forEach { stale ->
@@ -930,27 +1419,120 @@ internal object ModuleLogStore {
         }
     }
 
-    /** 生成导出文本（带版本/设备/诊断模式头）；没有日志时返回 null。 */
+    /** 记录诊断模式本次开启的时刻（跨应用进程重启保留），导出头展示用。 */
+    fun markDiagnosticSessionStart(context: Context) {
+        val appContext = context.applicationContext ?: context
+        val now = System.currentTimeMillis()
+        runCatching {
+            appContext
+                .getSharedPreferences(SESSION_PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putLong(SESSION_KEY, now)
+                .apply()
+        }
+    }
+
+    private fun clearDiagnosticSessionStart(context: Context) {
+        runCatching {
+            context
+                .getSharedPreferences(SESSION_PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .remove(SESSION_KEY)
+                .apply()
+        }
+    }
+
+    private fun formatSessionStart(context: Context): String {
+        val ms =
+            runCatching {
+                context.getSharedPreferences(SESSION_PREFS, Context.MODE_PRIVATE).getLong(SESSION_KEY, 0L)
+            }.getOrDefault(0L)
+        return if (ms <= 0L) "-" else formatter.format(Instant.ofEpochMilli(ms))
+    }
+
+    /** 导出时扫描一批日志文件得到的覆盖信息。 */
+    private class FileScan(
+        val files: Int,
+        val lines: Int,
+        val first: String,
+        val last: String,
+        val truncated: Int,
+    )
+
+    /** 逐文件拼接并按行统计行数、起止时间、截断行数与出现过的进程。 */
+    private fun scanFiles(
+        files: List<File>,
+        out: StringBuilder,
+        processes: MutableSet<String>,
+    ): FileScan {
+        var count = 0
+        var lines = 0
+        var first = ""
+        var last = ""
+        var truncated = 0
+        for (file in files) {
+            if (!file.isFile) continue
+            val text = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: continue
+            if (text.isEmpty()) continue
+            count++
+            out.append(text)
+            if (!text.endsWith("\n")) out.append('\n')
+            for (line in text.lineSequence()) {
+                if (line.isEmpty()) continue
+                lines++
+                val stamp = line.take(23)
+                if (first.isEmpty()) first = stamp
+                last = stamp
+                if (line.contains("…[+")) truncated++
+                val match = PROCESS_PATTERN.find(line)
+                if (match != null) processes += match.groupValues[1]
+            }
+        }
+        return FileScan(count, lines, first, last, truncated)
+    }
+
+    /** 生成导出文本（带版本/设备/环境/覆盖头 + 关键事件段 + 详细日志段）；没有日志时返回 null。 */
     fun buildExportText(context: Context, verboseEnabled: Boolean): String? {
         val appContext = context.applicationContext ?: context
-        val body: String
+        val detail = StringBuilder()
+        val keys = StringBuilder()
+        val processes = LinkedHashSet<String>()
+        val coverage: LogCoverageFacts
         synchronized(lock) {
-            val builder = StringBuilder()
-            for (file in logFiles(appContext)) {
-                if (!file.isFile) continue
-                val text = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: continue
-                if (text.isNotEmpty()) builder.append(text)
-            }
-            body = builder.toString()
+            val detailScan = scanFiles(logFiles(appContext), detail, processes)
+            val keyScan = scanFiles(keyFiles(appContext), keys, processes)
+            coverage =
+                LogCoverageFacts(
+                    moduleFiles = detailScan.files,
+                    moduleLines = detailScan.lines,
+                    moduleFirst = detailScan.first,
+                    moduleLast = detailScan.last,
+                    keyFiles = keyScan.files,
+                    keyLines = keyScan.lines,
+                    keyFirst = keyScan.first,
+                    keyLast = keyScan.last,
+                    sessionStart = formatSessionStart(appContext),
+                    truncatedLines = detailScan.truncated + keyScan.truncated,
+                )
         }
-        if (body.isBlank()) return null
+        val detailBody = detail.toString()
+        val keyBody = keys.toString()
+        if (detailBody.isBlank() && keyBody.isBlank()) return null
         return buildString {
-            append(buildHeader(appContext, verboseEnabled))
+            append(buildHeader(appContext, verboseEnabled, coverage, processes.toList()))
             append('\n')
+            if (keyBody.isNotBlank()) {
+                append(appContext.getString(R.string.log_export_key_begin))
+                append('\n')
+                append(keyBody)
+                if (!keyBody.endsWith("\n")) append('\n')
+                append(appContext.getString(R.string.log_export_key_end))
+                append('\n')
+            }
             append(appContext.getString(R.string.log_export_log_begin))
             append('\n')
-            append(body)
-            if (!body.endsWith("\n")) append('\n')
+            append(detailBody)
+            if (!detailBody.endsWith("\n")) append('\n')
             append(appContext.getString(R.string.log_export_log_end))
             append('\n')
         }
@@ -982,6 +1564,7 @@ internal object ModuleLogStore {
             val now = System.currentTimeMillis()
             val clearedThrough = clearedThroughMs
             val builder = StringBuilder()
+            val keyBuilder = StringBuilder()
             for (entry in entries) {
                 // 清空前产生、清空后才送达的旧日志不再落盘（时间戳无效的条目按当前时间处理，保留）。
                 if (
@@ -992,16 +1575,62 @@ internal object ModuleLogStore {
                 }
                 val line = formatEntry(entry, now) ?: continue
                 builder.append(line)
+                // 关键事件同时写入 key.log：短日志里即便详细流被噪声轮转掉，关键链条仍在。
+                if (LogKeyEvents.isKey(entry.priority, entry.text)) {
+                    keyBuilder.append(line)
+                }
             }
             if (builder.isEmpty()) return
-            val current = File(dir, ACTIVE_FILE)
-            val bytes = builder.toString().toByteArray(Charsets.UTF_8)
-            if (current.exists() && current.length() + bytes.size > MAX_FILE_BYTES) {
-                rotateLocked(dir)
+            appendRotatingLocked(
+                dir,
+                ACTIVE_FILE,
+                BACKUP_PREFIX,
+                MAX_BACKUP_FILES,
+                MAX_FILE_BYTES,
+                builder.toString(),
+                now,
+            )
+            if (keyBuilder.isNotEmpty()) {
+                appendRotatingLocked(
+                    dir,
+                    KEY_FILE,
+                    KEY_BACKUP_PREFIX,
+                    KEY_MAX_BACKUP_FILES,
+                    KEY_MAX_FILE_BYTES,
+                    keyBuilder.toString(),
+                    now,
+                )
             }
-            FileOutputStream(current, true).use { stream -> stream.write(bytes) }
         }
     }
+
+    /** 追加到当前文件；超过容量先轮转，并在新文件开头写一行轮转标记。 */
+    private fun appendRotatingLocked(
+        dir: File,
+        activeName: String,
+        backupPrefix: String,
+        maxBackups: Int,
+        maxBytes: Int,
+        text: String,
+        now: Long,
+    ) {
+        val current = File(dir, activeName)
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        if (current.exists() && current.length() + bytes.size > maxBytes) {
+            val previousSize = current.length()
+            rotateLocked(dir, activeName, backupPrefix, maxBackups)
+            val marker =
+                formatMarker(now, "LOG_STORE_ROTATE_" + activeName + "_bytes" + previousSize)
+            FileOutputStream(current, true).use { stream ->
+                stream.write(marker.toByteArray(Charsets.UTF_8))
+            }
+        }
+        FileOutputStream(current, true).use { stream -> stream.write(bytes) }
+    }
+
+    private fun formatMarker(now: Long, text: String): String =
+        formatter.format(Instant.ofEpochMilli(now)) +
+            " I/app[" + Process.myPid() + "]: " + text + "\n"
 
     private fun formatEntry(entry: Entry, now: Long): String? {
         val text = capLine(LogRedactor.redact(entry.text))
@@ -1027,25 +1656,17 @@ internal object ModuleLogStore {
         return time + " " + level + "/" + process + "[" + pid + "]: " + text + "\n"
     }
 
-    private fun capLine(text: String): String {
-        val clean =
-            text.replace('\n', ' ').replace('\r', ' ').replace('\t', ' ').trim()
-        return if (clean.length <= MAX_LINE_CHARS) {
-            clean
-        } else {
-            clean.take(MAX_LINE_CHARS - 1) + "…"
-        }
-    }
+    private fun capLine(text: String): String = LogLineCap.cap(text, MAX_LINE_CHARS)
 
-    private fun rotateLocked(dir: File) {
-        val oldest = File(dir, BACKUP_PREFIX + MAX_BACKUP_FILES + ".log")
+    private fun rotateLocked(dir: File, activeName: String, backupPrefix: String, maxBackups: Int) {
+        val oldest = File(dir, backupPrefix + maxBackups + ".log")
         if (oldest.exists()) oldest.delete()
-        for (index in MAX_BACKUP_FILES - 1 downTo 1) {
-            val from = File(dir, BACKUP_PREFIX + index + ".log")
-            if (from.exists()) move(from, File(dir, BACKUP_PREFIX + (index + 1) + ".log"))
+        for (index in maxBackups - 1 downTo 1) {
+            val from = File(dir, backupPrefix + index + ".log")
+            if (from.exists()) move(from, File(dir, backupPrefix + (index + 1) + ".log"))
         }
-        val active = File(dir, ACTIVE_FILE)
-        if (active.exists()) move(active, File(dir, BACKUP_PREFIX + "1.log"))
+        val active = File(dir, activeName)
+        if (active.exists()) move(active, File(dir, backupPrefix + "1.log"))
     }
 
     private fun move(from: File, to: File) {
@@ -1056,17 +1677,33 @@ internal object ModuleLogStore {
         }
     }
 
-    private fun logFiles(context: Context): List<File> {
+    private fun logFiles(context: Context): List<File> =
+        backupFiles(context, ACTIVE_FILE, BACKUP_PREFIX, MAX_BACKUP_FILES)
+
+    private fun keyFiles(context: Context): List<File> =
+        backupFiles(context, KEY_FILE, KEY_BACKUP_PREFIX, KEY_MAX_BACKUP_FILES)
+
+    private fun backupFiles(
+        context: Context,
+        activeName: String,
+        backupPrefix: String,
+        maxBackups: Int,
+    ): List<File> {
         val dir = File(context.filesDir, LOG_DIR)
-        val files = ArrayList<File>(MAX_BACKUP_FILES + 1)
-        for (index in MAX_BACKUP_FILES downTo 1) {
-            files += File(dir, BACKUP_PREFIX + index + ".log")
+        val files = ArrayList<File>(maxBackups + 1)
+        for (index in maxBackups downTo 1) {
+            files += File(dir, backupPrefix + index + ".log")
         }
-        files += File(dir, ACTIVE_FILE)
+        files += File(dir, activeName)
         return files
     }
 
-    private fun buildHeader(context: Context, verboseEnabled: Boolean): String {
+    private fun buildHeader(
+        context: Context,
+        verboseEnabled: Boolean,
+        coverage: LogCoverageFacts,
+        processes: List<String>,
+    ): String {
         val packageInfo =
             runCatching {
                 context.packageManager.getPackageInfo(context.packageName, 0)
@@ -1086,6 +1723,7 @@ internal object ModuleLogStore {
                     R.string.log_export_header_verbose_off
                 },
             )
+        val env = envFacts(context, processes)
         return buildString {
             append(context.getString(R.string.log_export_header_title))
             append('\n')
@@ -1108,10 +1746,117 @@ internal object ModuleLogStore {
             append('\n')
             append(context.getString(R.string.log_export_header_detail))
             append('\n')
+            for (line in LogHeaderRules.envLines(env)) {
+                append(line)
+                append('\n')
+            }
+            for (line in LogHeaderRules.coverageLines(coverage)) {
+                append(line)
+                append('\n')
+            }
             append(context.getString(R.string.log_export_header_note))
             append('\n')
         }
     }
+
+    /** 采集导出头环境信息：屏幕/密度/挖孔、ColorOS、SystemUI、SystemUIPlugin、作用域、设置摘要。 */
+    private fun envFacts(context: Context, processes: List<String>): LogEnvFacts {
+        val dm = context.resources.displayMetrics
+        var width = dm.widthPixels
+        var height = dm.heightPixels
+        var cutout = "无"
+        runCatching {
+            val wm = context.getSystemService(android.view.WindowManager::class.java)
+            val metrics = wm.maximumWindowMetrics
+            val bounds = metrics.bounds
+            if (bounds.width() > 0 && bounds.height() > 0) {
+                width = bounds.width()
+                height = bounds.height()
+            }
+            val rects = metrics.windowInsets.displayCutout?.boundingRects?.filter { !it.isEmpty }
+            cutout =
+                if (rects.isNullOrEmpty()) {
+                    "无"
+                } else {
+                    rects.joinToString(";") {
+                        it.left.toString() + "," + it.top + "-" + it.right + "," + it.bottom
+                    }
+                }
+        }
+        val pm = context.packageManager
+        val sysUi = runCatching { pm.getPackageInfo("com.android.systemui", 0) }.getOrNull()
+        val plugin = runCatching { pm.getPackageInfo("com.oplus.systemui.plugins", 0) }.getOrNull()
+        val state =
+            runCatching {
+                    (context.applicationContext as? FreeApplication)
+                        ?.frameworkConnectionRepository
+                        ?.state
+                        ?.value
+                }
+                .getOrNull()
+        val scopes =
+            (state?.let { it.moduleScopes + it.runningScopePackages } ?: emptySet())
+                .filter { it.isNotBlank() && it != "android" && it != "system" }
+                .sorted()
+        val settings =
+            state?.settings?.let { s ->
+                "enabled=" + s.enabled +
+                    " rev=" + s.revision +
+                    " hiddenIcons=" + s.hiddenStatusIcons.joinToString(",").ifEmpty { "-" } +
+                    " fluidCloud=" + s.fluidCloudActive +
+                    " netSpeed=" + s.netSpeedRefreshEffective +
+                    " vlog=" + s.verboseLogEnabled
+            } ?: "-"
+        return LogEnvFacts(
+            screenWidth = width,
+            screenHeight = height,
+            densityDpi = dm.densityDpi,
+            density = dm.density,
+            fontScale = context.resources.configuration.fontScale,
+            cutout = cutout,
+            oplusRom = readSystemProperty("ro.build.version.oplusrom") ?: readPropFile("ro.build.version.oplusrom") ?: "-",
+            oplusRomDisplay =
+                readSystemProperty("ro.build.version.oplusrom.display") ?:
+                    readPropFile("ro.build.version.oplusrom.display") ?: "-",
+            systemUiVersion =
+                sysUi?.let { it.versionName + " (" + it.longVersionCode + ")" } ?: "-",
+            systemUiPath = sysUi?.applicationInfo?.sourceDir ?: "-",
+            pluginVersion =
+                plugin?.let { it.versionName + " (" + it.longVersionCode + ")" } ?: "-",
+            pluginPath = plugin?.applicationInfo?.sourceDir ?: "-",
+            scopes = scopes,
+            loadedProcesses = processes,
+            settings = settings,
+        )
+    }
+
+    /** 读系统属性（反射 SystemProperties）；受限环境下返回 null，由调用方回退读属性文件。 */
+    private fun readSystemProperty(key: String): String? =
+        runCatching {
+                val cls = Class.forName("android.os.SystemProperties")
+                val method = cls.getMethod("get", String::class.java, String::class.java)
+                (method.invoke(null, key, "") as? String)?.takeIf { it.isNotBlank() }
+            }
+            .getOrNull()
+
+    /** 回退：从可读的 build.prop 里读同名属性（/my_product/build.prop 通常对应用可读）。 */
+    private fun readPropFile(key: String): String? =
+        runCatching {
+                val candidates =
+                    listOf(
+                        "/my_product/build.prop",
+                        "/system_ext/etc/build.prop",
+                        "/system/build.prop",
+                    )
+                for (path in candidates) {
+                    val file = File(path)
+                    if (!file.isFile) continue
+                    val line = file.readLines().firstOrNull { it.startsWith(key + "=") } ?: continue
+                    return@runCatching line.substringAfter('=').trim().takeIf { it.isNotBlank() }
+                }
+                null
+            }
+            .getOrNull()
 }
 
 /**
@@ -1127,6 +1872,18 @@ internal object VerboseLog {
     var enabled: Boolean = false
         private set
 
+    private val listeners = java.util.concurrent.CopyOnWriteArrayList<(Boolean) -> Unit>()
+
+    /**
+     * 诊断模式切换监听（各功能注册一次）。
+     *
+     * 回调在设置状态锁内触发，监听方不得在回调里同步读取配置或阻塞：
+     * 只应投递到自己的主线程 Handler 后再打状态快照、重置一次性 dump 标记。
+     */
+    fun addListener(listener: (Boolean) -> Unit) {
+        if (!listeners.contains(listener)) listeners += listener
+    }
+
     fun update(next: Boolean) {
         if (enabled == next) return
         enabled = next
@@ -1134,6 +1891,23 @@ internal object VerboseLog {
             LogMirror.onDiagnosticModeChanged(next)
         } catch (_: Throwable) {
             // 闸门回调失败不能影响诊断开关本身。
+        }
+        try {
+            if (next) {
+                // 冲刷启动摘要并清空一次性集合；应用进程没有 LogMirror 进程标签，只冲刷摘要。
+                ModuleLog.onDiagnosticEnabled(LogMirror.processLabelOrNull())
+            } else {
+                ModuleLog.onDiagnosticDisabled()
+            }
+        } catch (_: Throwable) {
+            // 摘要冲刷失败不能影响诊断开关本身。
+        }
+        for (listener in listeners) {
+            try {
+                listener(next)
+            } catch (_: Throwable) {
+                // 单个监听失败不影响其它监听与开关本身。
+            }
         }
     }
 }

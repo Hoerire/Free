@@ -39,8 +39,8 @@ import io.github.hoerire.free.ui.shell.FreeTabContent
 import io.github.hoerire.free.ui.shell.LocalFreeTabBarVisibility
 import io.github.hoerire.free.ui.shell.rememberFreeRouteStack
 import io.github.hoerire.free.update.UpdateState
-import androidx.compose.runtime.mutableStateListOf
 import io.github.hoerire.free.logic.navigation.TabSwitchSpec
+import io.github.hoerire.free.logic.navigation.TopLevelBackRules
 import androidx.compose.animation.core.Animatable
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.zIndex
@@ -98,8 +98,8 @@ import io.github.hoerire.free.MainActivity
 /**
  * 底部四个标签的外壳（首页、底角、小窗、系统）：每个标签一条独立返回栈，内容仍由 [PageStackHost] 渲染。
  *
- * 标签栈底是标签根页，根页永远不弹出；返回键只弹当前标签栈里的二级页。栈在根页时返回键退回上一个访问过的
- * 标签，停在首页且没有标签历史时交给系统处理。切标签只换显示，四条栈原样保留。
+ * 标签栈底是标签根页，根页永远不弹出；返回键只弹当前标签栈里的二级页。栈在根页且没有页内二级页时，
+ * 系统返回直接退出应用（见 [TopLevelBackRules]）。切标签只换显示，四条栈原样保留。
  *
  * 不使用第三方导航组件：这类组件的过场会为每条 entry 挂一层全屏
  * `pointerInput` 输入阻断，条件是
@@ -195,6 +195,8 @@ internal fun FreeNavHost(
     updateFlow: kotlinx.coroutines.flow.StateFlow<UpdateState>,
     onCheckUpdate: () -> Unit,
     onDismissUpdate: (String) -> Unit,
+    /** 四个顶层导航页的根节点收到系统返回时退出应用（正常 finish）。 */
+    onExitApp: () -> Unit,
 ) {
     // 四个一级标签各一条返回栈：栈底是标签根页，根页永不弹出。
     // 每条栈按根路由 key 显式保存（不随调用位置变化），旋转/进程重建后逐条恢复，互不影响。
@@ -245,24 +247,14 @@ internal fun FreeNavHost(
 
     // 切标签只换显示：任何一条栈都不动，也不清栈。
     val pagerState = rememberPagerState(initialPage = tabIndex) { FreeTab.entries.size }
-    // 标签访问历史：只有用户主动切标签才入栈；返回是出栈。
-    // 若把「返回导致的切页」也入栈，会在两个标签之间反复切换，无法回到首页。
-    val tabHistory = remember { mutableStateListOf<Int>() }
-    val pushTabHistory: (Int) -> Unit =
-        remember(tabHistory) {
-            { from ->
-                if (tabHistory.size >= 8) tabHistory.removeAt(0)
-                tabHistory.add(from)
-            }
-        }
     // 底栏选中色用的序号，与逻辑标签 tabIndex 分开：
     // 手指在底栏上滑动时跟随「手指所在标签区域」立即变化，不用等 settledPage；
-    // 点击底栏 / 返回切页时和 tabIndex 一起提前指向目标页，保持「选中色即时生效」。
+    // 点击底栏切页时和 tabIndex 一起提前指向目标页，保持「选中色即时生效」。
     var tabBarIndex by remember { mutableIntStateOf(tabIndex) }
-    // 程序化翻页（点击 / 返回 / 底栏区域切换 / 松手落定）的目标页；-1 表示当前没有程序化翻页。
+    // 程序化翻页（点击 / 底栏区域切换 / 松手落定）的目标页；-1 表示当前没有程序化翻页。
     // 程序化动画跨多页时会经过中间页，这段时间不能被 currentPage 带偏。
     var programmaticScrollTarget by remember { mutableIntStateOf(-1) }
-    // 底栏拖动切换的会话状态（代数、驱动协程、拖动中标记、拖动起点标签）。
+    // 底栏拖动切换的会话状态（代数、驱动协程、拖动中标记）。
     val scrubController = remember { TabScrubController() }
     LaunchedEffect(pagerState) {
         launch {
@@ -275,12 +267,10 @@ internal fun FreeNavHost(
             }
         }
         snapshotFlow { pagerState.settledPage }.collect { page ->
-            // 底栏拖动/落定期间由拖动逻辑统一提交一次历史与 tabIndex；
-            // 这里跳过，避免将经过的中间页记为多次切页。
+            // 底栏拖动/落定期间由拖动逻辑统一提交一次 tabIndex，这里跳过，避免中间页误改当前标签。
             if (scrubController.scrubActive) return@collect
-            // 点击切页与返回已经在切换那一刻写过 tabIndex；这里只剩「手指滑页」这一种。
+            // 点击切页已经在切换那一刻写过 tabIndex；这里只剩「手指滑页」这一种。
             if (page != tabIndex) {
-                pushTabHistory(tabIndex)
                 tabIndex = page
             }
             // 落定后底栏选中态与当前页对齐（同时覆盖程序化动画被打断的情况）。
@@ -334,13 +324,12 @@ internal fun FreeNavHost(
         }
     // 切标签：**先**把 tabIndex 写成目标页（底栏配色、页面状态立刻跟上），再让 pager 播动画。
     // 只在 settledPage 回写的话，选中色需等整段翻页动画结束才变化，表现为「更新很慢」。
-    // recordHistory=false 是返回键路径：那条路自己出栈，不该再记一笔。
-    val switchTab: (FreeTab, Boolean) -> Unit =
-        remember(pagerScope, pagerState, pushTabHistory, launchPagerAnimation) {
-            { target, recordHistory ->
+    // 点底栏滚到对应页；滑动切页由 pager 自己处理，currentPage 跟选中色、settledPage 回写 tabIndex。
+    val selectTab: (FreeTab) -> Unit =
+        remember(pagerScope, pagerState, launchPagerAnimation) {
+            { target ->
                 val from = currentTabIndex
                 if (target.ordinal != from) {
-                    if (recordHistory) pushTabHistory(from)
                     tabIndex = target.ordinal
                     tabBarIndex = target.ordinal
                     // 新的切页会打断正在进行的底栏拖动或上一次切页动画。
@@ -349,17 +338,13 @@ internal fun FreeNavHost(
                     scrubController.progressChannel?.close()
                     scrubController.progressChannel = null
                     scrubController.scrubActive = false
-                    scrubController.scrubOrigin = -1
                     launchPagerAnimation(target.ordinal)
                 }
             }
         }
-    // 点底栏滚到对应页；滑动切页由 pager 自己处理，currentPage 跟选中色、settledPage 回写 tabIndex。
-    val selectTab: (FreeTab) -> Unit = remember(switchTab) { { target -> switchTab(target, true) } }
     // 在悬浮底栏上横向拖动：按「手指所在标签区域」绝对映射切换，而不是累积位移滚动 pager。
     // 进入不同区域时立刻更新选中态；页面位置不按区域整页跳，而是由手指 x 映射出的连续
-    // 页面进度直接驱动（scrollToPage 分数位置），跟手平滑；松手时再平滑落定到手指最后
-    // 所在区域，并按「起点 -> 最终落点」只记一次返回历史。
+    // 页面进度直接驱动（scrollToPage 分数位置），跟手平滑；松手时再平滑落定到手指最后所在区域。
     // 回调每次重组新建即可：FreeTabBar 内部用 rememberUpdatedState 保证读到最新值。
     val onTabScrubStart: () -> Unit = {
         val origin = tabIndex.coerceIn(0, FreeTab.entries.lastIndex)
@@ -371,7 +356,6 @@ internal fun FreeNavHost(
         scrubController.driveJob = null
         scrubController.progressChannel?.close()
         scrubController.scrubActive = true
-        scrubController.scrubOrigin = origin
         // 进入拖动：取消程序化目标，选中态由手指区域直接驱动，并立即与逻辑标签对齐。
         programmaticScrollTarget = -1
         tabBarIndex = origin
@@ -413,7 +397,7 @@ internal fun FreeNavHost(
             scrubController.progressChannel?.trySend(rawPosition.coerceIn(0f, last))
         }
     }
-    // 松手 / 手势取消：最终选中态停在手指最后所在的区域；历史只在这里记一次。
+    // 松手 / 手势取消：最终选中态停在手指最后所在的区域。
     val onTabScrubEnd: (Int) -> Unit = { rawTarget ->
         if (scrubController.scrubActive) {
             val target = rawTarget.coerceIn(0, FreeTab.entries.lastIndex)
@@ -431,10 +415,6 @@ internal fun FreeNavHost(
                 tabBarIndex = target
                 launchPagerAnimation(target)
             }
-            val origin = scrubController.scrubOrigin
-            scrubController.scrubOrigin = -1
-            // 与点击切标签一致：只在最终落点不同于起点时入栈一次，中间经过的标签不记历史。
-            if (origin >= 0 && target != origin) pushTabHistory(origin)
             tabIndex = target
             tabBarIndex = target
             scrubController.scrubActive = false
@@ -474,14 +454,12 @@ internal fun FreeNavHost(
         }
     }
 
-    // 系统返回键（标签级）：只在栈底生效——退回上一个标签；停在首页则交给系统退出。
-    // 二级页的返回由每一页自己的 BackHandler 接管（注册更晚，优先级更高）。
-    BackHandler(enabled = stack.size <= 1 && (tab != FreeTab.Home || tabHistory.isNotEmpty())) {
-        val target =
-            tabHistory.removeLastOrNull()
-                ?: FreeTab.Home.ordinal
-        switchTab(FreeTab.entries[target], false)
-    }
+    // 系统返回键：停在四个顶层导航页的根页（当前标签没有压入二级页面）时直接退出应用。
+    // 进入二级页面后由各页自己的 BackHandler 接管（注册更晚，优先级更高），仍逐级返回。
+    val exitOnBack =
+        TopLevelBackRules.onSystemBack(tab.ordinal, stack.size) ==
+            TopLevelBackRules.Action.EXIT_APP
+    BackHandler(enabled = exitOnBack) { onExitApp() }
 
     // 滚动收起：列表向上滚动时收起悬浮底栏，避免遮挡当前阅读内容；
     // 往回滚或回到列表顶部时再出现。换标签、换页后一律恢复显示，
@@ -586,7 +564,11 @@ internal fun FreeNavHost(
                 // 每个标签各自处理「弹二级页」：条件与它自己的栈绑定，不会误判到别的标签。
                 val pageStack = stacks[page]
                 val pageTransition = transitions[page]
-                BackHandler(enabled = page == pagerState.currentPage && pageStack.size > 1) {
+                BackHandler(
+                    enabled =
+                        page == pagerState.currentPage &&
+                            TopLevelBackRules.hasSecondaryPage(pageStack.size),
+                ) {
                     pageStack.removeLastOrNull()
                     pageTransition.switchTo(
                         pageStack.lastOrNull() ?: pageTab.root,
@@ -805,17 +787,14 @@ internal suspend fun scrollPagerToProgress(pagerState: PagerState, position: Flo
  *
  * 同一时间只允许一个 pager 驱动协程（单次切页 / 区域切换 / 松手落定共用同一个动画入口）：
  * 新操作会递增 [generation] 并取消 [pagerJob]，旧协程发现代数不匹配就不再回写状态。
- * [scrubActive] 在拖动开始到松手提交之间为 true，期间 settledPage 收集器不记历史、
- * 不改 tabIndex；区域切换只更新选中态，页面位置由 [progressChannel] + [driveJob]
+ * [scrubActive] 在拖动开始到松手提交之间为 true，期间 settledPage 收集器不改 tabIndex；
+ * 区域切换只更新选中态，页面位置由 [progressChannel] + [driveJob]
  * 按手指连续进度直接驱动（合流通道只保留最新进度，不会积压滞后）。
- * 历史等松手后按「起点 -> 落点」记一次。
- * [scrubOrigin] 是本次拖动开始时的逻辑标签序号，用来在松手时只记一次返回历史。
  */
 internal class TabScrubController {
     var generation = 0
     var pagerJob: Job? = null
     var scrubActive = false
-    var scrubOrigin = -1
     var progressChannel: Channel<Float>? = null
     var driveJob: Job? = null
 }
@@ -957,6 +936,7 @@ internal fun RadialSettingsRoutePage(params: FreeNavRouteContentParams, entries:
 internal fun RadialRangeRoutePage(params: FreeNavRouteContentParams, entries: FreeNavEntries) {
     RadialRangeScreen(
         state = params.state,
+        active = params.activeRoute == AppRoute.RadialRange,
         onBack = entries.popBackStack,
         onCornerTriggerRangeChange = params.onCornerTriggerRangeChange,
         onRadialHitRangeChange = params.onRadialHitRangeChange,
@@ -967,6 +947,7 @@ internal fun RadialRangeRoutePage(params: FreeNavRouteContentParams, entries: Fr
 internal fun RadialSceneBlockRoutePage(params: FreeNavRouteContentParams, entries: FreeNavEntries) {
     RadialSceneBlockScreen(
         state = params.state,
+        active = params.activeRoute == AppRoute.RadialSceneBlock,
         onBack = entries.popBackStack,
         onPauseInLandscapeChange = params.onPauseInLandscapeChange,
         onPauseInGameModeChange = params.onPauseInGameModeChange,
@@ -1050,6 +1031,7 @@ internal fun SystemEnhanceRoutePage(params: FreeNavRouteContentParams, entries: 
 internal fun RadialEffectRoutePage(params: FreeNavRouteContentParams, entries: FreeNavEntries) {
     RadialEffectScreen(
         state = params.state,
+        active = params.activeRoute == AppRoute.RadialEffect,
         onBack = entries.popBackStack,
         onRadialShimmerChange = params.onRadialShimmerChange,
         onNavigateToRadialShimmer = entries.navigateToRadialShimmer,
@@ -1060,6 +1042,7 @@ internal fun RadialEffectRoutePage(params: FreeNavRouteContentParams, entries: F
 internal fun RadialShimmerRoutePage(params: FreeNavRouteContentParams, entries: FreeNavEntries) {
     RadialShimmerScreen(
         state = params.state,
+        active = params.activeRoute == AppRoute.RadialShimmer,
         onBack = entries.popBackStack,
         onRadialShimmerEnabledChange = params.onRadialShimmerEnabledChange,
         onRadialShimmerChange = params.onRadialShimmerChange,
@@ -1070,6 +1053,7 @@ internal fun RadialShimmerRoutePage(params: FreeNavRouteContentParams, entries: 
 internal fun RadialSizeRoutePage(params: FreeNavRouteContentParams, entries: FreeNavEntries) {
     RadialSizeScreen(
         state = params.state,
+        active = params.activeRoute == AppRoute.RadialSize,
         onBack = entries.popBackStack,
         onRadialIconSizeChange = params.onRadialIconSizeChange,
         onRadialRadiusPercentChange = params.onRadialRadiusPercentChange,
@@ -1278,6 +1262,7 @@ internal fun BlacklistPickerRoutePage(params: FreeNavRouteContentParams, entries
 internal fun PinnedAppsRoutePage(params: FreeNavRouteContentParams, entries: FreeNavEntries) {
     PinnedAppsScreen(
         state = params.state,
+        active = params.activeRoute == AppRoute.PinnedApps,
         apps = params.apps,
         sidebarCatalog = params.sidebarCatalog,
         clones = params.clones,

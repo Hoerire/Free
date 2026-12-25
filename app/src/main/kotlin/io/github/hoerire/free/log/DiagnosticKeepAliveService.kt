@@ -28,6 +28,7 @@ internal class DiagnosticKeepAliveService : Service() {
             return START_NOT_STICKY
         }
         startForegroundInternal()
+        ModuleLog.infoOnce("DIAG_KEEPALIVE_ON")
         return START_STICKY
     }
 
@@ -76,16 +77,20 @@ internal class DiagnosticKeepAliveService : Service() {
         fun start(context: Context) {
             val appContext = context.applicationContext ?: context
             runCatching {
-                appContext.startForegroundService(Intent(appContext, DiagnosticKeepAliveService::class.java))
-            }
+                    appContext.startForegroundService(
+                        Intent(appContext, DiagnosticKeepAliveService::class.java)
+                    )
+                }
+                .onFailure { ModuleLog.warn("DIAG_KEEPALIVE_START_FAILED", it) }
         }
 
         /** 诊断模式关闭时停止，常驻通知随之消失；未在运行时不做任何事。 */
         fun stop(context: Context) {
             val appContext = context.applicationContext ?: context
             runCatching {
-                appContext.stopService(Intent(appContext, DiagnosticKeepAliveService::class.java))
-            }
+                    appContext.stopService(Intent(appContext, DiagnosticKeepAliveService::class.java))
+                }
+                .onFailure { ModuleLog.warn("DIAG_KEEPALIVE_STOP_FAILED", it) }
         }
     }
 }

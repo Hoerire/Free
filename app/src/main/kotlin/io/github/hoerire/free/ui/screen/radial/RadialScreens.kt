@@ -94,11 +94,13 @@ import io.github.hoerire.free.ui.screen.system.ScreenContentMaxWidth
 @Composable
 internal fun RadialEffectScreen(
     state: FrameworkConnectionState,
+    /** 本页是否为当前顶层路由：只有为 true 时才接管返回键。 */
+    active: Boolean,
     onBack: () -> Unit,
     onRadialShimmerChange: (BubbleSettingsTransform) -> Unit,
     onNavigateToRadialShimmer: () -> Unit,
 ) {
-    BackHandler(onBack = onBack)
+    BackHandler(enabled = active, onBack = onBack)
     val enabled = state.settingsEditable && state.settings.enabled
     SettingsPage(
         title = stringResource(R.string.radial_effect_group_title),
@@ -312,6 +314,8 @@ internal fun RadialSettingsScreen(
 @Composable
 internal fun RadialRangeScreen(
     state: FrameworkConnectionState,
+    /** 本页是否为当前顶层路由：只有为 true 时才接管返回键。 */
+    active: Boolean,
     onBack: () -> Unit,
     onCornerTriggerRangeChange: (Int) -> Unit,
     onRadialHitRangeChange: (Int) -> Unit,
@@ -327,7 +331,7 @@ internal fun RadialRangeScreen(
     DisposableEffect(previewBroadcaster) {
         onDispose { previewBroadcaster.end() }
     }
-    BackHandler(onBack = onBack)
+    BackHandler(enabled = active, onBack = onBack)
     val left = state.settings.leftCornerEnabled
     val right = state.settings.rightCornerEnabled
 
@@ -399,13 +403,15 @@ internal fun RadialRangeScreen(
 @Composable
 internal fun RadialSceneBlockScreen(
     state: FrameworkConnectionState,
+    /** 本页是否为当前顶层路由：只有为 true 时才接管返回键。 */
+    active: Boolean,
     onBack: () -> Unit,
     onPauseInLandscapeChange: (Boolean) -> Unit,
     onPauseInGameModeChange: (Boolean) -> Unit,
     onPauseInKeyboardChange: (Boolean) -> Unit,
 ) {
     val enabled = state.settingsEditable && state.settings.enabled
-    BackHandler(onBack = onBack)
+    BackHandler(enabled = active, onBack = onBack)
 
     SettingsPage(
         title = stringResource(R.string.radial_scene_block_title),
@@ -501,11 +507,13 @@ private const val RADIAL_PREVIEW_BROADCAST_INTERVAL_MS = 60L
 @Composable
 internal fun RadialShimmerScreen(
     state: FrameworkConnectionState,
+    /** 本页是否为当前顶层路由：只有为 true 时才接管返回键。 */
+    active: Boolean,
     onBack: () -> Unit,
     onRadialShimmerEnabledChange: (Boolean) -> Unit,
     onRadialShimmerChange: (BubbleSettingsTransform) -> Unit,
 ) {
-    BackHandler(onBack = onBack)
+    BackHandler(enabled = active, onBack = onBack)
     val enabled = state.settingsEditable && state.settings.enabled
     val shimmerEnabled = state.settings.radialShimmerEnabled
     val paramsEnabled = enabled && shimmerEnabled
@@ -651,6 +659,8 @@ private fun ShimmerSlider(
 @Composable
 internal fun RadialSizeScreen(
     state: FrameworkConnectionState,
+    /** 本页是否为当前顶层路由：只有为 true 时才接管返回键。 */
+    active: Boolean,
     onBack: () -> Unit,
     onRadialIconSizeChange: (Int) -> Unit,
     onRadialRadiusPercentChange: (Int) -> Unit,
@@ -659,7 +669,7 @@ internal fun RadialSizeScreen(
     onRadialRetractDurationChange: (Int) -> Unit,
     onNavigateToRadialEffect: () -> Unit,
 ) {
-    BackHandler(onBack = onBack)
+    BackHandler(enabled = active, onBack = onBack)
     val enabled = state.settingsEditable && state.settings.enabled
 
     SettingsPage(
@@ -1216,6 +1226,8 @@ internal fun PinnedAppsPickerSheet(
 @Composable
 internal fun PinnedAppsScreen(
     state: FrameworkConnectionState,
+    /** 本页是否为当前顶层路由：只有为 true 时才接管返回键。 */
+    active: Boolean,
     apps: List<SelectableEntry>,
     sidebarCatalog: SidebarCatalogState,
     clones: List<CloneApp>,
@@ -1226,7 +1238,7 @@ internal fun PinnedAppsScreen(
     onPinnedTargetsChange: (RadialGroup, List<PinnedTarget>) -> Unit,
     onSecondaryGroupSideChange: (RadialGroupSide) -> Unit,
 ) {
-    BackHandler(onBack = onBack)
+    BackHandler(enabled = active, onBack = onBack)
     val refreshCatalog by rememberUpdatedState(onRefreshCatalog)
     val refreshClones by rememberUpdatedState(onRefreshClones)
     val cancelCatalog by rememberUpdatedState(onCancelCatalog)

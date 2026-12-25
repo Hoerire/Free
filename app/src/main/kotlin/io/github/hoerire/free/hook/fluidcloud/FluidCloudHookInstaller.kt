@@ -30,7 +30,7 @@ import io.github.libxposed.api.XposedModule
  * - 气泡内容卡：[FluidCloudPreviewWatch] 只读地观察内容卡，出现内容卡时灵动通知让位；
  * - 设置变化：`configuration.observe`，开关关闭立即收回胶囊。
  *
- * 只在 ColorOS 17+（扁平化插件布局）安装；只在快照 `fluidCloudActive` 为真时工作。
+ * 只在 ColorOS 17+（扁平化 r8 或 legacy 未混淆插件布局）安装；只在快照 `fluidCloudActive` 为真时工作。
  */
 internal class FluidCloudHookInstaller(
     private val module: XposedModule,
@@ -78,6 +78,10 @@ internal class FluidCloudHookInstaller(
         binding = pluginBinding
         controller = consumer
         configuration.observe { next -> handler.post { consumer.onSettings(next) } }
+        // 诊断模式重新开启：投递一拍输出当前状态快照（插件合同/开关/模型数）。
+        io.github.hoerire.free.log.VerboseLog.addListener { enabled ->
+            if (enabled) handler.post { runCatching { consumer.logStateSnapshot() } }
+        }
         consumer.install(classLoader)
         // 状态栏避让区：顶替期间避让区不宽于本模块胶囊实际占用的宽度（宿主类，不依赖插件类加载器）。
         runCatching { FluidCloudCapsulePlaceholderHook(module).install(classLoader) }

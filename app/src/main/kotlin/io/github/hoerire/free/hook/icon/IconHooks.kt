@@ -3192,6 +3192,7 @@ internal class StatusIconHider(
     /** 上一次 HIDE_ICON_APPLY 日志的状态；避免每 200ms 刷一行。 */
     private var lastApplyHiddenCount = -1
     private var lastApplyCollapsed = false
+    private var lastApplyKeys: Set<String> = emptySet()
 
     /** 非主状态栏窗口的扫描节流计数（每 10 拍扫描一次）。 */
     private var applySerial = 0
@@ -3201,6 +3202,9 @@ internal class StatusIconHider(
     private var forceSweep = true
 
     private val installed = AtomicBoolean()
+
+    /** 本轮诊断会话是否已输出过 HIDE_ICON_STATE 快照（首次 apply 且诊断已开时补一次）。 */
+    private val stateLogged = AtomicBoolean(false)
 
     /** 解锁广播接收器是否已注册；注册尝试受 [unlockReceiverAttempted] 保护，保持幂等。 */
     @Volatile
@@ -3232,11 +3236,45 @@ internal class StatusIconHider(
     private val shift = StatusIconLayoutShift(module, this)
     private val registry = StatusIconWindowRegistry(module, this, shift)
     private val network = StatusIconNetworkHook(module, this)
-    private val diagnostics = StatusIconTreeDiagnostics(handler)
+    private val diagnostics = StatusIconTreeDiagnostics(handler, this)
 
     fun install(classLoader: ClassLoader) {
         if (!installed.compareAndSet(false, true)) return
         ensureUnlockReceiver()
+        // 诊断模式重新开启：重置一次性视图树 dump 与状态快照标记，立刻扫一遍窗口
+        // （HIDE_ICON_STATE 由 applyTo 在首次拿到已登记 slot 时补输出，保证每轮会话恰好一条）。
+        VerboseLog.addListener { enabled ->
+            if (enabled) {
+                diagnostics.rearm()
+                stateLogged.set(false)
+                forceSweep = true
+                handler.post {
+                    runCatching { apply() }
+                    scheduleTick()
+                }
+            }
+        }
+        // 一次性诊断行的兜底补发（每进程一次）：诊断开启 45 秒后若仍开启，重新允许
+        // HIDE_ICON_STATE / APPLY 输出一次并重臂视图树 dump（TREE/AREA）。
+        // 正常路径下首批日志已由镜像重试送达，这里只多一轮快照，不刷屏；用于覆盖极端丢批。
+        handler.postDelayed(
+            object : Runnable {
+                override fun run() {
+                    if (!VerboseLog.enabled) return
+                    runCatching {
+                        diagnostics.rearm()
+                        stateLogged.set(false)
+                        lastApplyHiddenCount = -1
+                        lastApplyCollapsed = false
+                        lastApplyKeys = emptySet()
+                        forceSweep = true
+                        apply()
+                        scheduleTick()
+                    }
+                }
+            },
+            DIAG_REPLAY_DELAY_MS,
+        )
         configuration.observe { snapshot ->
             val next = snapshot.hiddenStatusIconsEffective.toSet()
             val changed = next != hidden
@@ -3495,7 +3533,8 @@ internal class StatusIconHider(
         // 补位必须每拍执行：宿主在 onLayout 之外重算槽位、属性动画结束时均会将
         // translationX 覆盖回槽位；仅在 hook 成功时执行会使失败设备始终无法补位。
         if (mainBar) shift.applyShifts()
-        diagnostics.scheduleTreeDump(root.rootView)
+        // 仅对主状态栏根调度视图树诊断：首个 applyTo 若落在其它窗口（锁屏/面板）会抓到没有图标的树。
+        if (mainBar) diagnostics.scheduleTreeDump(root.rootView)
         // 仅主状态栏更新全局展开状态；通知中心/控制中心/锁屏头部一律按「展开」处理，
         // 既不参与隐藏，也不会反向修改主状态栏的 reveal。
         if (mainBar) {
@@ -3532,11 +3571,42 @@ internal class StatusIconHider(
         // 每 200ms 每个窗口输出一行会使日志达到 60+ 行/秒，诊断模式开启时本身就会掉帧；
         // 因此仅在状态变化时输出。
         if (mainBar && registry.hasReportedSlots() &&
-            (hidden.size != lastApplyHiddenCount || collapsed != lastApplyCollapsed)
+            (hidden.size != lastApplyHiddenCount || collapsed != lastApplyCollapsed ||
+                hidden != lastApplyKeys)
         ) {
             lastApplyHiddenCount = hidden.size
             lastApplyCollapsed = collapsed
-            ModuleLog.debug(ModuleLog.TAG) { "HIDE_ICON_APPLY_n" + hidden.size + "_c" + collapsed }
+            lastApplyKeys = hidden
+            val keys = hidden.sorted().joinToString(",").ifEmpty { "-" }
+            val rev = runCatching { configuration.snapshot.revision }.getOrDefault(0)
+            val revealValue = (reveal * 100).toInt() / 100f
+            ModuleLog.debug(ModuleLog.TAG) {
+                "HIDE_ICON_APPLY_n" + hidden.size + "_c" + collapsed + "_k" + keys +
+                    "_rev" + rev + "_rv" + revealValue
+            }
+        }
+        // 进程启动时诊断模式已开（没有关→开切换，监听者不会触发）也要有一份状态快照：
+        // 首次 apply 且已见到带 slot 的图标时输出一次 HIDE_ICON_STATE。
+        if (mainBar && VerboseLog.enabled && registry.hasReportedSlots() &&
+            stateLogged.compareAndSet(false, true)
+        ) {
+            runCatching { logStateSnapshot() }
+        }
+    }
+
+    /**
+     * 诊断状态快照：诊断模式开启时输出一次，列出隐藏名单、已登记绘制键数量、
+     * 补位钩子与显现程度，避免「开启前的一次性日志已去重」导致现场空白。
+     */
+    private fun logStateSnapshot() {
+        val keys = hidden.sorted().joinToString(",").ifEmpty { "-" }
+        val shiftHooked = runCatching { shift.layoutShiftActive() }.getOrDefault(false)
+        ModuleLog.debug(ModuleLog.TAG) {
+            "HIDE_ICON_STATE_hidden_n" + hidden.size + "_k" + keys +
+                "_drawKeys" + drawKeys.size +
+                "_shift" + (if (shiftHooked) 1 else 0) +
+                "_reveal" + ((reveal * 100).toInt() / 100f) +
+                "_collapsed" + !panel.shadeOpen
         }
     }
 
@@ -3570,6 +3640,9 @@ internal class StatusIconHider(
 
         /** 设置兜底重读间隔：正常情况下靠广播推送，丢广播才需要这么久补一次。 */
         const val CONFIG_RELOAD_FALLBACK_MS = 15_000L
+
+        /** 一次性诊断行（STATE/APPLY/TREE/AREA）的兜底补发延迟：每进程一次，覆盖极端丢批。 */
+        const val DIAG_REPLAY_DELAY_MS = 45_000L
     }
 }
 
@@ -4046,6 +4119,10 @@ internal class StatusIconVisibility(
     fun install(classLoader: ClassLoader) {
         if (!installed.compareAndSet(false, true)) return
         state.setPresentationListener { invalidatePresentation() }
+        // 诊断模式重新开启：重置容器子视图清单的一次性 dump 标记，让 VISIBLE/AREA 能重新输出。
+        VerboseLog.addListener { enabled ->
+            if (enabled) visibleContainerDumped.clear()
+        }
         runCatching { hookDrawChild() }
             .onFailure { ModuleLog.warn("HIDE_ICON_DRAW_CHILD_FAILED", it) }
         runCatching { hookMirrorFrames(classLoader) }
@@ -4338,7 +4415,8 @@ internal class StatusIconVisibility(
     }
 
     private fun report(code: String) {
-        if (reported.add(code)) ModuleLog.info(code)
+        // raw：一次性集合已是闸门，不再叠加 info 的 stableKey 去重，避免诊断开启前触发过就消失。
+        if (reported.add(code)) ModuleLog.raw(android.util.Log.INFO, code, null)
     }
 
     private companion object {
@@ -4502,7 +4580,8 @@ internal class StatusIconWindowRegistry(
 
     private fun reportSlot(slot: String) {
         if (reportedSlots.add(slot) && reportedSlots.size <= SLOT_PROBE_LIMIT) {
-            ModuleLog.info("HIDE_ICON_SLOT_" + slot)
+            // raw：同包不同 slot 只差包名后的十六进制，info 的 stableKey 会把它们并成一条。
+            ModuleLog.raw(android.util.Log.INFO, "HIDE_ICON_SLOT_" + slot, null)
         }
     }
 
@@ -5060,20 +5139,38 @@ internal class StatusIconLayoutShift(
         }
     }
 
-    /** 诊断：宿主重排时把容器几何输出一行，定位叠位用（每次重排一行，量很小）。 */
+    /**
+     * 诊断：宿主重排时把容器几何拆成摘要 + 每个可见子视图一行。
+     *
+     * 原来整行拼接会超过单行 600 字符上限被截断（19 个子视图里 15 个还是 GONE）；
+     * 现在 GONE 只计数，可见子视图逐行输出，并带上各自的绘制键。
+     */
     private fun logGroupLayout(group: android.view.ViewGroup) {
-        val builder = StringBuilder("HIDE_ICON_LAYOUT_w").append(group.width)
-            .append("_n").append(group.childCount)
+        var visible = 0
+        var gone = 0
+        val children = StringBuilder()
         for (index in 0 until group.childCount) {
             val child = group.getChildAt(index)
-            builder.append('|').append(index).append(':')
-                .append(child.javaClass.simpleName).append(':')
-                .append(child.visibility).append(':')
-                .append(child.left).append(':')
-                .append(child.translationX.toInt()).append(':')
-                .append(child.width)
+            if (child.visibility == View.GONE) {
+                gone++
+                continue
+            }
+            visible++
+            children.append("HIDE_ICON_LAYOUT_C_").append(index).append('_')
+                .append(child.javaClass.simpleName).append("_v").append(child.visibility)
+                .append("_l").append(child.left)
+                .append("_tx").append(child.translationX.toInt())
+                .append("_w").append(child.width)
+                .append("_k").append(owner.drawKeyOf(child) ?: "-")
+                .append('\n')
         }
-        ModuleLog.debug(ModuleLog.TAG) { builder.toString() }
+        ModuleLog.debug(ModuleLog.TAG) {
+            "HIDE_ICON_LAYOUT_w" + group.width + "_n" + group.childCount +
+                "_vis" + visible + "_gone" + gone
+        }
+        for (line in children.toString().split('\n')) {
+            if (line.isNotEmpty()) ModuleLog.debug(ModuleLog.TAG) { line }
+        }
     }
 
     /**
@@ -5121,6 +5218,7 @@ internal class StatusIconLayoutShift(
         // 宿主动过某一格（重排/入场动画）就以宿主为准，见 syncBaseWithHost。
         val rebased = syncBaseWithHost(group)
         val holes = ArrayList<StatusIconShiftGeometry.Hole>()
+        val holeSummary = StringBuilder()
         if (factor > 0.01f) {
             for (index in 0 until group.childCount) {
                 val child = group.getChildAt(index)
@@ -5131,6 +5229,12 @@ internal class StatusIconLayoutShift(
                 if (!owner.selectedForHide(key)) continue
                 val base = baseTranslations[child] ?: child.translationX
                 holes.add(StatusIconShiftGeometry.Hole(base, child.width.toFloat()))
+                // 空档摘要（key:宽@基准），诊断里直接看出补位为谁让位。
+                if (holeSummary.length < 160) {
+                    if (holeSummary.isNotEmpty()) holeSummary.append(',')
+                    holeSummary.append(key).append(':').append(child.width).append('@')
+                        .append(base.toInt())
+                }
             }
         }
         for (index in 0 until group.childCount) {
@@ -5168,7 +5272,8 @@ internal class StatusIconLayoutShift(
             if (!owner.revealAnimating()) scheduleShiftInvalidate()
         }
         val signature = "h" + holes.size + "_s" + (if (anyShift) 1 else 0) +
-            "_c" + cancelled + "_r" + rebased + "_f" + (if (factor >= 0.999f) 1 else 0)
+            "_c" + cancelled + "_r" + rebased + "_f" + (if (factor >= 0.999f) 1 else 0) +
+            "_hl" + (if (holeSummary.isEmpty()) "-" else holeSummary.toString())
         if (signature != shiftApplySignature) {
             shiftApplySignature = signature
             ModuleLog.debug(ModuleLog.TAG) {
@@ -5278,9 +5383,14 @@ internal class StatusIconLayoutShift(
         runCatching { group.getLocationOnScreen(loc) }
         // raw：绕过 ModuleLog.info 的 stableKey 去重（"_l0" 会使多个容器 key 冲突）；
         // 每个容器仅输出一次，不会刷屏。
+        var visibleChildren = 0
+        for (index in 0 until group.childCount) {
+            if (group.getChildAt(index).visibility != View.GONE) visibleChildren++
+        }
         ModuleLog.raw(
             android.util.Log.INFO,
-            "HIDE_ICON_SHIFT_PARENT_w" + group.width + "_n" + group.childCount + "_" +
+            "HIDE_ICON_SHIFT_PARENT_w" + group.width + "_n" + group.childCount +
+                "_vis" + visibleChildren + "_" +
                 group.javaClass.simpleName + "_l" + group.left +
                 "_x" + group.x.toInt() +
                 "_scr" + loc[0] + "," + loc[1],
@@ -5288,6 +5398,8 @@ internal class StatusIconLayoutShift(
         )
         for (index in 0 until group.childCount) {
             val child = group.getChildAt(index)
+            // GONE 子视图不参与布局与补位，不再逐行输出（原来 23 行里 15 行是 GONE）。
+            if (child.visibility == View.GONE) continue
             ModuleLog.raw(
                 android.util.Log.INFO,
                 "HIDE_ICON_SHIFT_CHILD_" + index + "_" + child.javaClass.simpleName +
@@ -5331,27 +5443,75 @@ internal class StatusIconLayoutShift(
  *
  * 输出一次状态栏视图树与图标区两层子视图，每个进程只执行一次，不参与隐藏与补位。
  */
-internal class StatusIconTreeDiagnostics(private val handler: Handler) {
+internal class StatusIconTreeDiagnostics(
+    private val handler: Handler,
+    private val owner: StatusIconHider,
+) {
     /** 一次性视图树诊断：仅在首次调度后执行一次，用于确认图标的实际绘制者。 */
     private val treeDumped = AtomicBoolean()
 
-    /** 延迟 6 秒输出一次状态栏视图树（只输出图标相关节点，最多 70 行）。 */
+    /** 本轮调度周期内已重试的次数：根未就绪或尚未遍历到匹配节点时有上限地重新排队。 */
+    private var attempts = 0
+
+    /** 诊断模式重新开启或需要重新输出：允许再调度一次（每次诊断会话一份）。 */
+    fun rearm() {
+        attempts = 0
+        treeDumped.set(false)
+    }
+
+    /**
+     * 延迟 6 秒输出一次状态栏视图树（只输出图标相关节点，最多 70 行），随后输出图标区两层子视图。
+     *
+     * 根未附着/未布局，或本次没有遍历到任何匹配节点（进程启动初期状态栏还没建好）时不消耗一次性标记：
+     * 按 [StatusIconTreeDumpRules] 有上限地重新排队，避免启动期的 TREE/AREA 因一次空跑或丢批而永久缺失。
+     */
     fun scheduleTreeDump(root: View) {
         // 一次性视图树诊断仅在诊断模式开启时调度。
         if (!VerboseLog.enabled) return
         if (!treeDumped.compareAndSet(false, true)) return
+        attempts = 0
         handler.postDelayed(
-            {
-                runCatching {
-                    if (!VerboseLog.enabled) return@runCatching
-                    val lines = ArrayList<String>()
-                    walkTree(root, 0, lines, intArrayOf(0))
-                    for (line in lines.take(70)) ModuleLog.info(line)
-                    dumpIconArea(root)
+            object : Runnable {
+                override fun run() {
+                    runCatching {
+                        if (!VerboseLog.enabled) {
+                            // 诊断关闭：让下次开启后还能重新调度。
+                            rearm()
+                            return@runCatching
+                        }
+                        val attached = root.isAttachedToWindow && root.width > 0
+                        val lines = ArrayList<String>()
+                        if (attached) walkTree(root, 0, lines, intArrayOf(0))
+                        if (
+                            io.github.hoerire.free.logic.icon.StatusIconTreeDumpRules.shouldRetry(
+                                attached,
+                                lines.size,
+                                attempts,
+                            )
+                        ) {
+                            attempts++
+                            handler.postDelayed(this, TREE_DUMP_DELAY_MS)
+                            return@runCatching
+                        }
+                        if (lines.isEmpty()) {
+                            // 超过重试上限仍无匹配节点：放弃本轮，下次容器重建/诊断开启再试。
+                            rearm()
+                            return@runCatching
+                        }
+                        attempts = 0
+                        // raw：绕过 ModuleLog.info 的 stableKey 去重（HIDE_ICON_TREE_ 会被截到
+                        // 第一个数字之前，整棵树只留一行）。
+                        for (line in lines.take(70)) ModuleLog.raw(android.util.Log.INFO, line, null)
+                        dumpIconArea(root)
+                    }
                 }
             },
-            6000L,
+            TREE_DUMP_DELAY_MS,
         )
+    }
+
+    private companion object {
+        const val TREE_DUMP_DELAY_MS = 6000L
     }
 
     /**
@@ -5428,9 +5588,13 @@ internal class StatusIconTreeDiagnostics(private val handler: Handler) {
             name.contains("Compose") ||
             name.contains("Speed")
         ) {
+            // 附带归属分支与绘制键：NONE / k- 一眼可辨（蜂窝 Modern 外层未登记时为 NONE / -）。
+            val branch = StatusIconSlotMatch.captureBranch(view.javaClass.name)
+            val drawKey = owner.drawKeyOf(view) ?: "-"
             out.add(
                 "HIDE_ICON_TREE_" + depth + "_" + name + "_" + (idNameOf(view) ?: "-") +
-                    "_v" + view.visibility + "_" + (slot ?: "-"),
+                    "_v" + view.visibility + "_" + (slot ?: "-") +
+                    "_b" + branch.name + "_k" + drawKey,
             )
         }
         if (view is android.view.ViewGroup) {
@@ -5959,6 +6123,10 @@ internal class NetSpeedRefreshHook(
     private var tickCostMs = 0L
     private var noViewLogged = false
 
+    /** 诊断节流：上次输出 NET_SPEED_TICK 的布局签名与时刻（速度变化不再每秒刷一行）。 */
+    private var lastTickLogSignature = ""
+    private var lastTickLogAt = 0L
+
     private val tick =
         object : Runnable {
             override fun run() {
@@ -6199,11 +6367,18 @@ internal class NetSpeedRefreshHook(
         } else {
             noViewLogged = false
         }
-        ModuleLog.debug(ModuleLog.TAG) {
-            "NET_SPEED_TICK_s" + speedBps + "_n" + views.size + "_a" + applied +
-                "_sh" + visibleCount() +
+        // 布局相关字段变化或每 30 秒才输出一行：每秒 tick 的噪声（10 分钟数百行）会挤掉关键日志。
+        val layoutSignature =
+            "n" + views.size + "_a" + applied + "_sh" + visibleCount() +
                 "_v" + views.keys.count { it.visibility == View.VISIBLE } +
-                "_w" + maxCellWidth + "_ms" + tickCostMs
+                "_w" + maxCellWidth
+        val now = android.os.SystemClock.uptimeMillis()
+        if (layoutSignature != lastTickLogSignature || now - lastTickLogAt >= TICK_LOG_INTERVAL_MS) {
+            lastTickLogSignature = layoutSignature
+            lastTickLogAt = now
+            ModuleLog.debug(ModuleLog.TAG) {
+                "NET_SPEED_TICK_s" + speedBps + "_" + layoutSignature + "_ms" + tickCostMs
+            }
         }
     }
 
@@ -6404,6 +6579,7 @@ internal class NetSpeedRefreshHook(
 
     private companion object {
         const val INTERVAL_MS = 1000L
+        const val TICK_LOG_INTERVAL_MS = 30_000L
         const val MIN_SAMPLE_WINDOW_MS = 200L
         const val PROC_NET_DEV = "/proc/net/dev"
         const val STATE_CLASS =

@@ -146,6 +146,7 @@ class MainActivity : ComponentActivity() {
                     updateFlow = updateChecker.state,
                     onCheckUpdate = { updateChecker.check(force = true) },
                     onDismissUpdate = updateChecker::dismiss,
+                    onExitApp = { finish() },
                     )
                 } else {
                     // 未同意前不组合主界面，避免通过返回键、分屏等方式绕过协议。

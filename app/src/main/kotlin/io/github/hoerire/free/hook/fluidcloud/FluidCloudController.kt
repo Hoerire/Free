@@ -817,6 +817,22 @@ internal class FluidCloudController(
         }
     }
 
+    /**
+     * 诊断状态快照：诊断模式开启时输出一次，列出开关、插件合同状态、已建模型数、
+     * 当前是否有展示中的胶囊与面板状态，避免「开启前的 WAIT_PLUGIN 已轮转掉」造成空白。
+     */
+    internal fun logStateSnapshot() {
+        val snapshot = settings()
+        runCatching { binding.logReadySummary() }
+        ModuleLog.debug {
+            "FLUID_CLOUD_STATE_fc" + snapshot.fluidCloudActive +
+                "_plugin_" + binding.stateSummary() +
+                "_models" + models.size +
+                "_current" + (if (current != null) 1 else 0) +
+                "_panel" + ShadePanelState.isExpanded
+        }
+    }
+
     private fun refreshLocked() {
         val snapshot = settings()
         if (!snapshot.fluidCloudActive) {
@@ -825,7 +841,8 @@ internal class FluidCloudController(
             return
         }
         if (!binding.isReady) {
-            ModuleLog.debug { "FLUID_CLOUD_WAIT_PLUGIN" }
+            // 带插件状态摘要：区分「插件没连」「合同不匹配」「连接过又断开」。
+            ModuleLog.debug { "FLUID_CLOUD_WAIT_PLUGIN_" + binding.stateSummary() }
             return
         }
         val showing = current

@@ -469,7 +469,14 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
             if (state.systemSupported == supported) state else state.copy(systemSupported = supported)
         // 应用进程的诊断模式闸门跟随设置快照（含连接/加载/变更与断开重置）。
         // 宿主进程的闸门由 ProcessConfiguration 在读取/覆盖快照时同步。
+        val wasVerbose = VerboseLog.enabled
         VerboseLog.update(state.settings.verboseLogEnabled)
+        // 诊断会话开启留痕：记录开启时刻（跨进程重启保留，导出头展示）并写一行会话开始标记。
+        // 关闭切换会按策略清空历史日志，因此关闭侧不再补标记。
+        if (state.settings.verboseLogEnabled && !wasVerbose) {
+            runCatching { ModuleLogStore.markDiagnosticSessionStart(appContext) }
+            ModuleLog.infoRepeatable("DIAG_SESSION_ON_rev" + state.settings.revision)
+        }
         // 诊断模式开启期间以前台服务保持应用进程存活，宿主进程的日志才能源不断地转发过来落盘；
         // 关闭即停止。放在这里：手动切换、应用启动、连接恢复时读到设置都会经过这里，重启后也能恢复。
         if (state.settings.verboseLogEnabled) {

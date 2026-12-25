@@ -10,7 +10,8 @@ import io.github.hoerire.free.logic.fluidcloud.FluidCloudCapsuleText
 /**
  * 通知副本：喂给原生解析器的 [StatusBarNotification] 必须与通知栏里的原对象分开。
  *
- * 原生模型 `r8.ix0.getExtras()` 从 `notification.extras["oplus_small_icon"]`（一个 [Icon]）
+ * 原生模型（扁平化 `r8.ix0` / legacy `notification.origin.d`）的 `getExtras()` 从
+ * `notification.extras["oplus_small_icon"]`（一个 [Icon]）
  * 读取胶囊左侧图标，取不到才退回通知自带的 smallIcon。我们把图标放进**副本**的 extras，
  * 原通知对象不受影响，通知栏图标也不会被改写。
  *

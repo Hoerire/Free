@@ -945,6 +945,10 @@ internal class SystemServerGestureMonitor(
     private var downCount = 0L
     private var moveCount = 0L
 
+    /** 高频触摸诊断节流：同窗口内只放行一次（慢处理事件强制放行），放行时带被合并次数。 */
+    private val touchLogThrottle = io.github.hoerire.free.log.LogThrottle()
+    private val sessionLogThrottle = io.github.hoerire.free.log.LogThrottle()
+
     /** 建 monitor；返回 false 表示没建起来，调用方自行回退。 */
     fun start(name: String): Boolean {
         if (receiver != null) return true
@@ -1034,12 +1038,20 @@ internal class SystemServerGestureMonitor(
             MotionEvent.ACTION_MOVE -> moveCount++
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 if (io.github.hoerire.free.log.VerboseLog.enabled) {
-                    logger(
-                        Log.DEBUG,
-                        "MONITOR_SESSION_END_" + (if (pilferActive) "PILFERED" else "PASSIVE") +
-                            "_down=" + downCount + "_move=" + moveCount,
-                        null,
-                    )
+                    val suffix =
+                        sessionLogThrottle.take(
+                            "MONITOR_SESSION_END",
+                            android.os.SystemClock.uptimeMillis(),
+                            TOUCH_LOG_INTERVAL_MS,
+                        )
+                    if (suffix != null) {
+                        logger(
+                            Log.DEBUG,
+                            "MONITOR_SESSION_END_" + (if (pilferActive) "PILFERED" else "PASSIVE") +
+                                "_down=" + downCount + "_move=" + moveCount + suffix,
+                            null,
+                        )
+                    }
                 }
             }
         }
@@ -1053,14 +1065,24 @@ internal class SystemServerGestureMonitor(
                 event.actionMasked == MotionEvent.ACTION_CANCEL ||
                 cost >= SLOW_DISPATCH_MS
             ) {
-                logger(
-                    Log.DEBUG,
-                    "SYSTEM_TOUCH_a" + event.actionMasked +
-                        "_x" + event.rawX.toInt() + "_y" + event.rawY.toInt() +
-                        "_cost" + cost + "_pc" + event.pointerCount +
-                        "_p" + (if (wantsPilfer) 1 else 0),
-                    null,
-                )
+                // 慢处理强制放行（保留逐次记录），普通触摸按窗口聚合，放行行带 _x<次数>。
+                val suffix =
+                    touchLogThrottle.take(
+                        "SYSTEM_TOUCH",
+                        android.os.SystemClock.uptimeMillis(),
+                        TOUCH_LOG_INTERVAL_MS,
+                        force = cost >= SLOW_DISPATCH_MS,
+                    )
+                if (suffix != null) {
+                    logger(
+                        Log.DEBUG,
+                        "SYSTEM_TOUCH_a" + event.actionMasked +
+                            "_x" + event.rawX.toInt() + "_y" + event.rawY.toInt() +
+                            "_cost" + cost + "_pc" + event.pointerCount +
+                            "_p" + (if (wantsPilfer) 1 else 0) + suffix,
+                        null,
+                    )
+                }
             }
         }
         if (wantsPilfer && !pilferActive) {
@@ -1103,6 +1125,7 @@ internal class SystemServerGestureMonitor(
 
         /** 单帧处理超过这个毫秒数就打一行诊断（触摸卡顿定位）。 */
         const val SLOW_DISPATCH_MS = 8L
+        const val TOUCH_LOG_INTERVAL_MS = 5_000L
         const val THREAD_NAME = "Free-corner-system"
         val INPUT_MONITOR_CLASS: Class<*> = Class.forName("android.view.InputMonitor")
     }
@@ -4096,6 +4119,9 @@ internal class ColorOsFreeformGestureSession(
  * @param performAction 执行返回手势动作：打开「更多」面板或切换焦点应用的形态。
  * @param currentSettings 协调器的设置快照；每次读取都取最新值。
  */
+/** 桌面手势起手被拒诊断的同因最小输出间隔（毫秒）：起手被拒每次滑动都触发，按原因聚合。 */
+private const val SWIPE_REJECT_LOG_INTERVAL_MS = 5_000L
+
 internal class ColorOsFreeformDesktopGestures(
     private val context: Context,
     private val handler: Handler,
@@ -4113,6 +4139,9 @@ internal class ColorOsFreeformDesktopGestures(
 ) {
     /** 设置快照与协调器共用：每次读取都取最新值。 */
     private val lastSettings: ModuleSettingsSnapshot get() = currentSettings()
+
+    /** 起手被拒诊断节流：按原因每 5 秒最多一行，放行时带 _x<次数>。 */
+    private val rejectLogThrottle = io.github.hoerire.free.log.LogThrottle()
     /** 桌面返回手势：只在「返回手势 → 桌面支持」开启且桌面在前台时介入。 */
     internal val desktopBackTracker = PredictiveBackDesktopTracker()
 
@@ -4274,7 +4303,13 @@ internal class ColorOsFreeformDesktopGestures(
     private fun canStartDesktopBack(event: MotionEvent): Boolean {
         val reason = desktopBackStartBlockReason(event)
         if (reason != null) {
-            debug("DESKTOP_BACK_SWIPE_START_REJECT_" + reason)
+            val suffix =
+                rejectLogThrottle.take(
+                    "DESKTOP_BACK_SWIPE_REJECT_" + reason,
+                    android.os.SystemClock.uptimeMillis(),
+                    SWIPE_REJECT_LOG_INTERVAL_MS,
+                )
+            if (suffix != null) debug("DESKTOP_BACK_SWIPE_START_REJECT_" + reason + suffix)
             return false
         }
         return true
@@ -4313,7 +4348,15 @@ internal class ColorOsFreeformDesktopGestures(
                 desktopSwipeTracker.reset()
                 val reason = desktopSwipeStartBlockReason(event)
                 if (reason != null) {
-                    debug("DESKTOP_SWIPE_PANEL_START_REJECT_" + reason)
+                    val suffix =
+                        rejectLogThrottle.take(
+                            "DESKTOP_SWIPE_PANEL_REJECT_" + reason,
+                            android.os.SystemClock.uptimeMillis(),
+                            SWIPE_REJECT_LOG_INTERVAL_MS,
+                        )
+                    if (suffix != null) {
+                        debug("DESKTOP_SWIPE_PANEL_START_REJECT_" + reason + suffix)
+                    }
                     return false
                 }
                 desktopSwipeTracker.begin(event.rawY, android.os.SystemClock.uptimeMillis())
