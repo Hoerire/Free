@@ -5,8 +5,10 @@ import android.graphics.Canvas
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import io.github.hoerire.free.hook.system.StatusBarClockLocator
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.logic.fluidcloud.FluidCloudCapsuleSizing
+import io.github.hoerire.free.logic.ticker.StatusBarClockRules
 import io.github.hoerire.free.runtime.OemReflection
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
@@ -23,6 +25,8 @@ import kotlin.math.roundToInt
  * 只管本模块发布的胶囊（[FluidCloudCapsuleLayoutHook.isShownByModule]）：系统自己的胶囊（音乐、导航、充电等）
  * 不在登记表里，原生测量之后直接返回，宽度、位置、点击与展开都是系统原有的行为。
  * 本模块的胶囊无论有没有由模块整理的文字（应用自己指定了短文本、显示实时计时的也一样）都受这里的限幅。
+ * 同一次测量钩子里还同步本模块胶囊的透明无边框外观（[FluidCloudCapsuleLayoutHook.syncCapsuleBackground]），
+ * 系统胶囊保持原样。
  *
  * - 内容宽度：原生 `CapsuleView` 自己量出的宽度；
  * - 时钟右缘：与时钟同窗口的状态栏时钟（按 id / 类名定位，与滚动通知的时钟定位同一套 id）；
@@ -95,6 +99,12 @@ internal class FluidCloudCapsuleSizingHook(private val module: XposedModule) {
                         } finally {
                             clamping = previous
                         }
+                    }
+                    if (view != null) {
+                        runCatching { FluidCloudCapsuleLayoutHook.syncCapsuleBackground(view) }
+                            .onFailure {
+                                ModuleLog.debug("FLUID_CAPSULE_BACKGROUND_SYNC_FAILED", it) { "sync" }
+                            }
                     }
                     proceeded
                 }
@@ -468,34 +478,14 @@ internal class FluidCloudCapsuleSizingHook(private val module: XposedModule) {
     private fun locateClock(root: ViewGroup): TextView? {
         val cached = cachedClock
         if (clockRoot === root && cached != null && cached.parent != null) return cached
-        val found = searchClock(root)
+        val found =
+            StatusBarClockLocator.find(
+                root,
+                StatusBarClockRules.Priority.ANDROID_STATUS_BAR_CLOCK_FIRST,
+            )
         clockRoot = root
         cachedClock = found
         return found
-    }
-
-    private fun searchClock(root: ViewGroup): TextView? {
-        val resources = root.resources
-        for ((name, packageName) in CLOCK_IDS) {
-            val id = resources.getIdentifier(name, "id", packageName)
-            if (id == 0) continue
-            val match = root.findViewById<View>(id)
-            if (match is TextView) return match
-        }
-        return findByClassName(root)
-    }
-
-    private fun findByClassName(view: View): TextView? {
-        if (view is TextView) {
-            val name = view.javaClass.name
-            if (name.endsWith("Clock") || name.contains(".ClockController")) return view
-        }
-        if (view !is ViewGroup) return null
-        for (index in 0 until view.childCount) {
-            val found = findByClassName(view.getChildAt(index))
-            if (found != null) return found
-        }
-        return null
     }
 
     /** 原生胶囊宽度封顶对应的尺寸，按插件资源缓存。 */
@@ -550,13 +540,5 @@ internal class FluidCloudCapsuleSizingHook(private val module: XposedModule) {
                 "netspeed" to "com.android.systemui",
             )
 
-        /** 时钟的资源 id 与所在包，顺序即查找顺序。 */
-        val CLOCK_IDS =
-            listOf(
-                "status_bar_clock" to "android",
-                "clock" to "com.android.systemui",
-                "status_bar_clock" to "com.android.systemui",
-                "status_bar_elapsed_time" to "android",
-            )
     }
 }

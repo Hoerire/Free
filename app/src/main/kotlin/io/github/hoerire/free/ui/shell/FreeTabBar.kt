@@ -124,6 +124,9 @@ private fun routeOfKey(key: String): AppRoute? =
         AppRoute.PanelHiddenPicker.key -> AppRoute.PanelHiddenPicker
         AppRoute.StatusScrollFilter.key -> AppRoute.StatusScrollFilter
         AppRoute.StatusScrollFilterPicker.key -> AppRoute.StatusScrollFilterPicker
+        AppRoute.StatusIcons.key -> AppRoute.StatusIcons
+        AppRoute.HiddenIcons.key -> AppRoute.HiddenIcons
+        AppRoute.LockScreen.key -> AppRoute.LockScreen
         AppRoute.AutoDock.key -> AppRoute.AutoDock
         AppRoute.AutoDockPicker.key -> AppRoute.AutoDockPicker
         AppRoute.DragUnlock.key -> AppRoute.DragUnlock
@@ -600,7 +603,7 @@ internal fun RowScope.FreeTabBarItem(
  *
  * 1. **滚动收起**：页面列表向上滚动（查看后面的内容）时，悬浮底栏会遮挡列表靠近底部的一段；
  *    此时将其收起；往回滚动（查看前面的内容）或回到列表顶部时再放出。
- * 2. **页面声明收起**：标签页内部还有自己的 pageStack（例如系统页的「通知图标」、
+ * 2. **页面声明收起**：标签页内部还有自己的 pageStack（例如系统页内部的手势相关/贴边浮标/更多面板二级页、
  *    气泡通知页的子页）。这些页面不经 [io.github.hoerire.free.ui.navigation.FreeNavHost] 的顶层栈，
  *    由对应标签页在离开根页时调用 [pushImmersive]、回到根页时调用 [popImmersive] 登记；
  *    栈里只要还有一层二级页，底栏就不出现。

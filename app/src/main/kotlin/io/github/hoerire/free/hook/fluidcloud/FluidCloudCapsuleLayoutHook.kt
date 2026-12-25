@@ -1,10 +1,14 @@
 package io.github.hoerire.free.hook.fluidcloud
 
+import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.Shader
@@ -12,13 +16,18 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.os.Looper
+import android.os.SystemClock
 import android.text.Layout
 import android.view.DisplayCutout
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
+import android.widget.ImageView
 import android.widget.TextView
 import io.github.hoerire.free.bubble.ticker.statusScrollDp
+import io.github.hoerire.free.hook.system.StatusBarClockLocator
 import io.github.hoerire.free.log.ModuleLog
+import io.github.hoerire.free.logic.fluidcloud.FluidCloudCapsuleAppearance
 import io.github.hoerire.free.logic.fluidcloud.FluidCloudCapsuleFade
 import io.github.hoerire.free.logic.fluidcloud.FluidCloudCapsuleFade.Mask
 import io.github.hoerire.free.logic.fluidcloud.FluidCloudCapsuleGeometry
@@ -29,6 +38,9 @@ import io.github.hoerire.free.logic.fluidcloud.FluidCloudCapsuleGeometry.DrawPas
 import io.github.hoerire.free.logic.fluidcloud.FluidCloudCapsuleGeometry.Leaf
 import io.github.hoerire.free.logic.fluidcloud.FluidCloudCapsuleSizing
 import io.github.hoerire.free.logic.fluidcloud.FluidCloudCapsuleText
+import io.github.hoerire.free.logic.ticker.StatusBarClockRules
+import io.github.hoerire.free.logic.ticker.StatusScrollForeground
+import io.github.hoerire.free.runtime.NotificationIconMonoBridge
 import java.lang.ref.WeakReference
 import java.lang.reflect.Field
 import java.lang.reflect.Method
@@ -71,6 +83,11 @@ import kotlin.math.roundToInt
  * - **图标与文字差不多高**：图标组的内容实体（应用图标）按主文字视图高度压成正方形，只压不放大；
  *   胶囊外高仍保留图标原始高度，图标与文字在内容高度里垂直居中。只改图标视图的 LayoutParams 宽高，
  *   页面交还原生时恢复，系统原生流体云胶囊不受影响。
+ * - **透明无边框外观**：本模块发布的胶囊始终把底板（CapsuleView 的 background）与前景描边
+ *   （foreground，即边框）透明度调为 0；图标、文字跟随状态栏前景色在亮色页面变黑、深色页面保持白色
+ *   （见 [syncPageForeground]），间距、挖孔两侧分段绘制、滚动都不变，系统原生胶囊保持原样。
+ *   页面交还原生、胶囊视图被回收给系统胶囊或插件重连时恢复原透明度（见 [syncCapsuleBackground]）
+ *   与原前景色（见 [restorePageForeground]）。
  *
  * 实现分两步，都在钩子里完成，不改插件的布局文件与约束（插件的 ConstraintLayout 经 R8 混淆，
  * 布局参数字段已改名，按字段名改约束不可靠）：
@@ -92,6 +109,20 @@ internal object FluidCloudCapsuleLayoutHook {
      * 这一条仍然是本模块发布的胶囊：同样排成居中的一行、同样受宽度钳位，与其它本模块胶囊没有区别。
      */
     private val owned = LinkedHashMap<String, FluidCloudCapsuleText.CapsuleText?>()
+
+    /** 已调成透明无边框外观的本模块胶囊：胶囊视图 → 原背景、边框与原透明度。只在主线程读写。 */
+    private val transparentCapsules = WeakHashMap<View, BackgroundState>()
+
+    /** 状态栏时钟的缓存（按窗口根视图）：用来取状态栏前景色，与滚动通知同一条取色规则。只在主线程读写。 */
+    private var clockRoot: WeakReference<View>? = null
+    private var clockView: WeakReference<TextView>? = null
+
+    /** 时钟未找到的负缓存：同窗口下到时间前不再每帧重查视图树。只在主线程读写。 */
+    private var clockMissing: Boolean = false
+    private var clockNextSearchAt: Long = 0L
+
+    /** 与滚动通知一致的样式色缓存：时钟取不到时作为次要来源，避免退回到不准确的夜间模式猜测。只在主线程读写。 */
+    private var foregroundStyleColor: Int = StatusScrollForeground.UNSET
 
     /** 已识别的胶囊页面：页面根布局 → 页面。只在主线程读写。 */
     private val pages = WeakHashMap<View, Page>()
@@ -194,6 +225,7 @@ internal object FluidCloudCapsuleLayoutHook {
     /** 插件（重新）连接：上一个插件的胶囊连同反射缓存、资源 id 一并作废。 */
     fun onPluginConnected() {
         if (Looper.myLooper() == Looper.getMainLooper()) {
+            restoreAllCapsuleBackgrounds()
             for (pageRoot in pages.keys.toList()) {
                 release(pageRoot)
             }
@@ -275,6 +307,113 @@ internal object FluidCloudCapsuleLayoutHook {
         if (isModuleCapsule(capsuleView)) return true
         if (!anyRetired || Looper.myLooper() != Looper.getMainLooper()) return false
         return pages.entries.any { (pageRoot, page) -> page.retired && pageRoot.parent?.parent === capsuleView }
+    }
+
+    // ---- 透明无边框外观：只改本模块胶囊的底板与边框 ----------------------------------------------
+
+    /**
+     * 让胶囊底板与边框保持透明无边框外观，或在本模块胶囊视图被回收给系统胶囊时恢复原样。
+     *
+     * 只处理本模块发布的胶囊（[isShownByModule]）：系统原生胶囊不改；
+     * 本模块胶囊被回收去显示系统胶囊时，会在这里把背景与边框恢复成原透明度。
+     * 只调 background 与 foreground 两个 drawable 的 alpha：背景透明、前景描边（边框）透明去掉；
+     * 形状、圆角轮廓（clipToOutline）与内容都不变，因此图标、文字、间距、挖孔两侧分段绘制、滚动、只读、
+     * 时钟避让与系统胶囊顶替都不受影响。只调 alpha 不触发重新测量，可在 onMeasure 钩子里调用。
+     */
+    fun syncCapsuleBackground(capsuleView: View) {
+        if (Looper.myLooper() != Looper.getMainLooper()) return
+        val state = transparentCapsules[capsuleView]
+        val module = isShownByModule(capsuleView)
+        val current = capsuleView.background
+        val currentForeground = capsuleView.foreground
+        if (FluidCloudCapsuleAppearance.shouldUseTransparentBackground(module)) {
+            if (current == null) {
+                if (state != null) {
+                    restoreDrawableAlpha(state)
+                    transparentCapsules.remove(capsuleView)
+                }
+                return
+            }
+            if (state != null && state.drawable === current && state.foreground === currentForeground) {
+                val target = FluidCloudCapsuleAppearance.backgroundAlpha(module, state.originalAlpha)
+                if (current.alpha != target) {
+                    runCatching { current.alpha = target }
+                        .onFailure {
+                            ModuleLog.debug("FLUID_CAPSULE_BACKGROUND_TRANSPARENT_FAILED", it) { "alpha" }
+                        }
+                }
+                currentForeground?.let { foreground ->
+                    val borderTarget =
+                        FluidCloudCapsuleAppearance.borderAlpha(module, state.foregroundAlpha)
+                    if (foreground.alpha != borderTarget) {
+                        runCatching { foreground.alpha = borderTarget }
+                            .onFailure {
+                                ModuleLog.debug("FLUID_CAPSULE_BACKGROUND_TRANSPARENT_FAILED", it) { "border" }
+                            }
+                    }
+                }
+                return
+            }
+            if (state != null) restoreDrawableAlpha(state)
+            val originalAlpha = FluidCloudCapsuleAppearance.restoredAlpha(current.alpha)
+            val borderOriginal = currentForeground?.let { FluidCloudCapsuleAppearance.restoredAlpha(it.alpha) }
+            val target = FluidCloudCapsuleAppearance.backgroundAlpha(module, originalAlpha)
+            val applied =
+                runCatching {
+                    current.mutate()
+                    current.alpha = target
+                }.onFailure {
+                    ModuleLog.debug("FLUID_CAPSULE_BACKGROUND_TRANSPARENT_FAILED", it) { "alpha" }
+                }.isSuccess
+            if (!applied) return
+            if (currentForeground != null && borderOriginal != null) {
+                runCatching {
+                    currentForeground.mutate()
+                    currentForeground.alpha =
+                        FluidCloudCapsuleAppearance.borderAlpha(module, borderOriginal)
+                }.onFailure {
+                    ModuleLog.debug("FLUID_CAPSULE_BACKGROUND_TRANSPARENT_FAILED", it) { "border" }
+                }
+            }
+            transparentCapsules[capsuleView] =
+                BackgroundState(current, originalAlpha, currentForeground, borderOriginal ?: 255)
+            ModuleLog.debug { "FLUID_CAPSULE_BACKGROUND_TRANSPARENT" }
+            return
+        }
+        if (state == null) return
+        restoreDrawableAlpha(state)
+        transparentCapsules.remove(capsuleView)
+        ModuleLog.debug { "FLUID_CAPSULE_BACKGROUND_RESTORED" }
+    }
+
+    /** 恢复被改成透明的背景与边框 drawable 的原透明度。 */
+    private fun restoreDrawableAlpha(state: BackgroundState) {
+        runCatching {
+            state.drawable.alpha = FluidCloudCapsuleAppearance.restoredAlpha(state.originalAlpha)
+        }.onFailure {
+            ModuleLog.debug("FLUID_CAPSULE_BACKGROUND_RESTORE_FAILED", it) { "alpha" }
+        }
+        state.foreground?.let { foreground ->
+            runCatching {
+                foreground.alpha = FluidCloudCapsuleAppearance.restoredAlpha(state.foregroundAlpha)
+            }.onFailure {
+                ModuleLog.debug("FLUID_CAPSULE_BACKGROUND_RESTORE_FAILED", it) { "border" }
+            }
+        }
+    }
+
+    /** 恢复某个胶囊视图被改过的背景与边框并忘掉记录。只在主线程调用。 */
+    private fun restoreCapsuleBackground(capsuleView: View) {
+        val state = transparentCapsules.remove(capsuleView) ?: return
+        restoreDrawableAlpha(state)
+    }
+
+    /** 插件重新连接：恢复并忘掉旧插件胶囊的背景记录（旧视图随插件一起作废）。只在主线程调用。 */
+    private fun restoreAllCapsuleBackgrounds() {
+        for (state in transparentCapsules.values) {
+            restoreDrawableAlpha(state)
+        }
+        transparentCapsules.clear()
     }
 
     /**
@@ -362,6 +501,8 @@ internal object FluidCloudCapsuleLayoutHook {
                 .getOrDefault(false)
         refreshManual()
         if (wasManual && !page.manual) redrawNatively(pageRoot)
+        runCatching { syncPageForeground(page, pageRoot) }
+            .onFailure { ModuleLog.debug("FLUID_CAPSULE_FOREGROUND_SYNC_FAILED", it) { "measure" } }
         return handled
     }
 
@@ -776,6 +917,8 @@ internal object FluidCloudCapsuleLayoutHook {
                 .onFailure { fallback(page, "PLACE_FAILED", it) }
                 .getOrDefault(false)
         refreshManual()
+        runCatching { syncPageForeground(page, pageRoot) }
+            .onFailure { ModuleLog.debug("FLUID_CAPSULE_FOREGROUND_SYNC_FAILED", it) { "layout" } }
         return handled
     }
 
@@ -1301,8 +1444,11 @@ internal object FluidCloudCapsuleLayoutHook {
 
     /** 这个页面不再由这里排版：注销它，并让它按原样重新画一遍（之后交给原生测量与摆放）。只在主线程调用。 */
     private fun release(pageRoot: View) {
+        capsuleViewOf(pageRoot)?.let(::restoreCapsuleBackground)
         // 页面不再由这里排版：它的文字视图在滚动期间改过的滚动位置与裁剪范围一并还原。
         pages[pageRoot]?.let { page ->
+            restorePageForeground(page)
+            detachForegroundObserver(page)
             restoreIcon(page)
             FluidCloudCapsuleMarqueeHook.releasePageTexts(page.left.get())
             FluidCloudCapsuleMarqueeHook.releasePageTexts(page.right.get())
@@ -1603,6 +1749,208 @@ internal object FluidCloudCapsuleLayoutHook {
         }
     }
 
+    // ---- 透明无边框外观：前景（文字、图标）跟随状态栏亮暗 ----------------------------------------
+
+    /**
+     * 同步本模块胶囊的前景颜色，规则与滚动通知一致 [StatusScrollForeground]：亮色页面变黑、深色页面白色。
+     *
+     * 只作用于本模块发布的胶囊页面；页面交还原生或不再由本模块显示时恢复原色。
+     * 首次应用时在页面根布局上挂一个 preDraw 监听：胶囊显示期间页面从亮色切到深色（或反之）也能立刻换色，
+     * 颜色没变时不做任何写入，不产生额外重绘。
+     */
+    private fun syncPageForeground(page: Page, root: View) {
+        if (Looper.myLooper() != Looper.getMainLooper()) return
+        val capsule = capsuleViewOf(root)
+        val adapt =
+            capsule != null &&
+                FluidCloudCapsuleAppearance.shouldAdaptForeground(
+                    moduleCapsule = isShownByModule(capsule),
+                )
+        if (!adapt) {
+            restorePageForeground(page)
+            detachForegroundObserver(page)
+            return
+        }
+        val color = statusBarForeground(root)
+        val changed = color != page.foregroundColor
+        applyPageForeground(page, root, color, changed)
+        if (changed) {
+            page.foregroundColor = color
+            ModuleLog.debug("FLUID_CAPSULE_FOREGROUND_ADAPTED") {
+                "color#" + Integer.toHexString(color)
+            }
+        }
+        ensureForegroundObserver(page, root)
+    }
+
+    /** 按当前状态栏前景色设置页面文字与图标滤镜；保存原值以便恢复。 */
+    private fun applyPageForeground(page: Page, root: View, color: Int, colorChanged: Boolean) {
+        val left = page.left.get()
+        val right = page.right.get()
+        if (left != null) applyTextForeground(page, left, color)
+        if (right != null) applyTextForeground(page, right, color)
+        val icon = left?.let { iconViewOf(root, it) as? ImageView }
+        if (icon != null) {
+            var saved = page.savedIconFilters[icon]
+            if (saved == null) {
+                saved = SavedFilter(icon.colorFilter)
+                page.savedIconFilters[icon] = saved
+            }
+            // 系统或插件可能重置/换掉滤镜：每帧比对实际 colorFilter，发现被重置就重新套用，避免自适应丢失。
+            val needsApply = colorChanged || saved.applied == null || icon.colorFilter !== saved.applied
+            if (needsApply) {
+                val filter = PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN)
+                runCatching { icon.colorFilter = filter }
+                    .onSuccess { saved.applied = filter }
+                    .onFailure { ModuleLog.debug("FLUID_CAPSULE_FOREGROUND_FAILED", it) { "icon" } }
+            }
+        }
+    }
+
+    private fun applyTextForeground(page: Page, group: View, color: Int) {
+        findTexts(group) { text ->
+            if (text.currentTextColor != color) {
+                if (!page.savedTextColors.containsKey(text)) {
+                    page.savedTextColors[text] = SavedTextColor(text.textColors, text.currentTextColor)
+                }
+                runCatching { text.setTextColor(color) }
+                    .onFailure { ModuleLog.debug("FLUID_CAPSULE_FOREGROUND_FAILED", it) { "text" } }
+            }
+        }
+    }
+
+    /** 恢复透明胶囊外观下改过的文字颜色与图标滤镜。 */
+    private fun restorePageForeground(page: Page) {
+        var restored = false
+        for ((text, saved) in page.savedTextColors.entries.toList()) {
+            runCatching {
+                val colors = saved.colors
+                if (colors != null) text.setTextColor(colors) else text.setTextColor(saved.color)
+            }.onFailure { ModuleLog.debug("FLUID_CAPSULE_FOREGROUND_FAILED", it) { "text restore" } }
+            restored = true
+        }
+        page.savedTextColors.clear()
+        for ((icon, saved) in page.savedIconFilters.entries.toList()) {
+            runCatching { icon.colorFilter = saved.original }
+                .onFailure { ModuleLog.debug("FLUID_CAPSULE_FOREGROUND_FAILED", it) { "icon restore" } }
+            restored = true
+        }
+        page.savedIconFilters.clear()
+        if (restored || page.foregroundColor != StatusScrollForeground.UNSET) {
+            ModuleLog.debug("FLUID_CAPSULE_FOREGROUND_RESTORED") { "restore" }
+        }
+        page.foregroundColor = StatusScrollForeground.UNSET
+    }
+
+    /** 页面根布局第一次应用透明前景时挂上 preDraw 监听，页面亮暗切换时同步换色。 */
+    private fun ensureForegroundObserver(page: Page, root: View) {
+        if (page.foregroundObserver?.get() != null && page.foregroundListener != null) return
+        val pageRef = WeakReference(page)
+        val listener =
+            ViewTreeObserver.OnPreDrawListener {
+                val currentPage = pageRef.get()
+                val currentRoot = currentPage?.root?.get()
+                if (currentPage != null && currentRoot != null) {
+                    runCatching { syncPageForeground(currentPage, currentRoot) }
+                        .onFailure {
+                            ModuleLog.debug("FLUID_CAPSULE_FOREGROUND_SYNC_FAILED", it) { "preDraw" }
+                        }
+                }
+                true
+            }
+        runCatching { root.viewTreeObserver.addOnPreDrawListener(listener) }
+            .onSuccess {
+                page.foregroundObserver = WeakReference(root)
+                page.foregroundListener = listener
+            }.onFailure {
+                ModuleLog.debug("FLUID_CAPSULE_FOREGROUND_OBSERVER_FAILED", it) { "add" }
+            }
+    }
+
+    private fun detachForegroundObserver(page: Page) {
+        val view = page.foregroundObserver?.get()
+        val listener = page.foregroundListener
+        page.foregroundObserver = null
+        page.foregroundListener = null
+        if (view != null && listener != null) {
+            runCatching { view.viewTreeObserver.removeOnPreDrawListener(listener) }
+                .onFailure {
+                    ModuleLog.debug("FLUID_CAPSULE_FOREGROUND_OBSERVER_FAILED", it) { "remove" }
+                }
+        }
+    }
+
+    /**
+     * 状态栏此刻的前景色：沿用滚动通知的 [StatusScrollForeground.resolve] 取色顺序
+     * （时钟色 → 样式色 → 状态栏图标色 → 夜间模式兜底）；样式色缓存与滚动通知一样保留最近一次
+     * 取到的实际前景色，避免时钟暂时取不到时退化到夜间模式猜测。
+     */
+    private fun statusBarForeground(root: View): Int {
+        val clockColor = locateClock(root)?.currentTextColor
+        if (clockColor != null && StatusScrollForeground.hasAlpha(clockColor)) {
+            foregroundStyleColor = clockColor
+        }
+        val night =
+            (root.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                Configuration.UI_MODE_NIGHT_YES
+        val color =
+            StatusScrollForeground.resolve(
+                clockColor = { clockColor },
+                styleColor = foregroundStyleColor,
+                statusBarIconColor = {
+                    NotificationIconMonoBridge.access?.lastStatusBarColor ?: StatusScrollForeground.UNSET
+                },
+                nightMode = { night },
+            )
+        if (color != StatusScrollForeground.UNSET) {
+            foregroundStyleColor = color
+        }
+        return color
+    }
+
+    /**
+     * 定位状态栏时钟（按窗口根缓存）：优先资源 id，取不到时按类名/资源名兜底；共用
+     * [StatusBarClockLocator]。找不到时做负缓存，默认 1 秒内不重复遍历视图树（preDraw 每帧调用）。
+     */
+    private fun locateClock(root: View): TextView? {
+        val windowRoot = root.rootView
+        val sameWindow = clockRoot?.get() === windowRoot
+        val cached = clockView?.get()
+        if (sameWindow) {
+            if (cached != null && cached.parent != null) return cached
+            if (cached == null && clockMissing && SystemClock.uptimeMillis() < clockNextSearchAt) {
+                return null
+            }
+        }
+        val found =
+            StatusBarClockLocator.find(
+                windowRoot,
+                StatusBarClockRules.Priority.ANDROID_STATUS_BAR_CLOCK_FIRST,
+            )
+        clockRoot = WeakReference(windowRoot)
+        clockView = found?.let { WeakReference(it) }
+        clockMissing = found == null
+        clockNextSearchAt =
+            if (found == null) SystemClock.uptimeMillis() + CLOCK_MISSING_RETRY_MS else 0L
+        return found
+    }
+
+    /** 被调成透明无边框外观的胶囊背景与边框：原 drawable（用于核对是否仍是同一份）与原透明度。 */
+    private class BackgroundState(
+        val drawable: Drawable,
+        val originalAlpha: Int,
+        val foreground: Drawable?,
+        val foregroundAlpha: Int,
+    )
+
+    /** 文字视图被透明前景改色前的原颜色（ColorStateList 与单色兜底）。 */
+    private class SavedTextColor(val colors: ColorStateList?, val color: Int)
+
+    /** 图标视图被透明前景加上滤镜前的原滤镜与本次套用的滤镜（用于被系统/插件重置后补回）。 */
+    private class SavedFilter(val original: ColorFilter?) {
+        var applied: ColorFilter? = null
+    }
+
     /** 一个胶囊页面：根布局（左组 | 避让区 | 右组）里的左右两组、所属胶囊的通知 key，以及最近一次测量与摆放的结果。 */
     private class Page(key: String, root: View, left: View, right: View) {
         /** 所属胶囊的通知 key：与当前胶囊的 key 不同、或登记表里没有这个 key 时，这个页面不再归布局处理。 */
@@ -1680,6 +2028,19 @@ internal object FluidCloudCapsuleLayoutHook {
 
         /** 上次记过日志的渐隐几何签名。 */
         var fadeReported: String? = null
+
+        /** 透明前景改过颜色的文字视图 → 原颜色。 */
+        val savedTextColors = WeakHashMap<TextView, SavedTextColor>()
+
+        /** 透明前景加过滤镜的图标视图 → 原滤镜。 */
+        val savedIconFilters = WeakHashMap<ImageView, SavedFilter>()
+
+        /** 当前页面上应用的透明前景色；未应用时为 StatusScrollForeground.UNSET。 */
+        var foregroundColor: Int = StatusScrollForeground.UNSET
+
+        /** 透明前景 preDraw 监听所在的页面根布局与监听器。 */
+        var foregroundObserver: WeakReference<View>? = null
+        var foregroundListener: ViewTreeObserver.OnPreDrawListener? = null
     }
 
     /** 渐隐遮罩 Shader 的缓存签名：渐变区间、两端透明平台与渐隐宽度。 */
@@ -1754,5 +2115,8 @@ internal object FluidCloudCapsuleLayoutHook {
     /** 渐隐遮罩的不透明与透明颜色（DST_IN 只取 alpha，白色即可）。 */
     private const val FADE_OPAQUE = -1
     private const val FADE_CLEAR = 0x00FFFFFF
+
+    /** 时钟找不到时的重查间隔：preDraw 每帧调用定位，负缓存避免反复遍历整棵状态栏视图树。 */
+    private const val CLOCK_MISSING_RETRY_MS = 1000L
 }
 

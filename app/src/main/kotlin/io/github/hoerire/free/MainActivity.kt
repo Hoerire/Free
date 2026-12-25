@@ -1,5 +1,6 @@
 package io.github.hoerire.free
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -146,7 +147,7 @@ class MainActivity : ComponentActivity() {
                     updateFlow = updateChecker.state,
                     onCheckUpdate = { updateChecker.check(force = true) },
                     onDismissUpdate = updateChecker::dismiss,
-                    onExitApp = { finish() },
+                    onBackToHome = ::backToHome,
                     )
                 } else {
                     // 未同意前不组合主界面，避免通过返回键、分屏等方式绕过协议。
@@ -164,6 +165,22 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
+        }
+    }
+
+    /**
+     * 顶层导航页根节点按系统返回：把任务移到后台回到桌面，不结束 Activity，
+     * 保留任务栈与当前页面状态；moveTaskToBack 不可用时退回启动桌面。
+     */
+    private fun backToHome() {
+        if (moveTaskToBack(true)) return
+        runCatching {
+            startActivity(
+                Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_HOME)
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                },
+            )
         }
     }
 

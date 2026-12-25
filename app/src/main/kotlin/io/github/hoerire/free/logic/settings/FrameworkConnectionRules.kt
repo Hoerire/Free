@@ -1,5 +1,6 @@
 package io.github.hoerire.free.logic.settings
 
+import io.github.hoerire.free.config.FluidCloudSettingsRules
 import io.github.hoerire.free.config.KnownPackages
 import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.config.ModuleSettingsSnapshot
@@ -63,20 +64,26 @@ internal object FrameworkConnectionPushTargets {
  * 设置写入前的内容合并：把界面提交的修改折进当前快照，并维护设置版本号。
  *
  * 合并与版本号在同一步完成：
+ * - 先把与状态栏显示方式冲突的内容浮层归为关闭（[FluidCloudSettingsRules.normalizeContentOverlay]），
+ *   再比较内容，避免把界面误提交的内容浮层重新落盘；
  * - 只比内容，不比版本号，否则每一笔提交都会被当成有变化而落盘；
  * - 每落一笔设置就抬一版，接收方据此丢弃自己的过期读数（见 ProcessConfiguration）。
  */
 internal object FrameworkConnectionSettingsMerge {
     /**
-     * 把 [change] 应用到 [current]，得到待写入的快照。
+     * 把 [change] 应用到 [current]，按 [FluidCloudSettingsRules] 规整内容浮层后得到待写入的快照。
      *
+     * @param fluidCloudSupported 灵动通知在当前系统是否生效，由调用方按 ColorOS 17+ 判定传入。
      * @return 内容没有变化时为 null，调用方据此整笔放弃：不抬版本号，也不进入写入流程。
      */
     fun merge(
         current: ModuleSettingsSnapshot,
+        fluidCloudSupported: Boolean = true,
         change: (ModuleSettingsSnapshot) -> ModuleSettingsSnapshot,
     ): ModuleSettingsSnapshot? {
-        val changed = change(current)
+        val requested = change(current)
+        val changed =
+            FluidCloudSettingsRules.normalizeContentOverlay(requested, fluidCloudSupported)
         if (changed.copy(revision = current.revision) == current) return null
         return changed.copy(revision = current.revision + 1)
     }

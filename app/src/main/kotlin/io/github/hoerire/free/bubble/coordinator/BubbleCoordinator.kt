@@ -3847,8 +3847,13 @@ internal data class BubbleSettings(
                 suggestionsActive = false,
             )
 
-        fun from(snapshot: ModuleSettingsSnapshot): BubbleSettings =
-            BubbleSettings(
+        fun from(snapshot: ModuleSettingsSnapshot): BubbleSettings {
+            val displayOwner =
+                FluidCloudSettingsRules.displayOwner(
+                    snapshot,
+                    ColorOsPlatform.isFluidCloudSupported,
+                )
+            return BubbleSettings(
                 active = snapshot.bubbleActive,
                 whitelist = snapshot.bubbleWhitelist.toSet(),
                 cloneWhitelist = snapshot.bubbleCloneWhitelist.toSet(),
@@ -3858,7 +3863,10 @@ internal data class BubbleSettings(
                 timeoutSeconds =
                     ModulePreferences.coerceBubbleTimeoutSeconds(snapshot.bubbleTimeoutSeconds),
                 dimOnTimeout = snapshot.bubbleDimOnTimeout,
-                previewEnabled = snapshot.bubblePreviewEnabled,
+                // 内容浮层在滚动通知或灵动通知接管状态栏时不可生效；设置层已同步置为关闭，这里再按规则兜底。
+                previewEnabled =
+                    snapshot.bubblePreviewEnabled &&
+                        displayOwner == FluidCloudSettingsRules.DisplayOwner.None,
                 previewSuppressBanner = snapshot.bubblePreviewSuppressBanner,
                 previewEdgeOnly = snapshot.bubblePreviewEdgeOnly,
                 previewAlpha = ModulePreferences.coerceBubblePreviewAlpha(snapshot.bubblePreviewAlpha),
@@ -3869,10 +3877,7 @@ internal data class BubbleSettings(
                 statusScrollEnabled = snapshot.statusScrollEnabled,
                 // 灵动通知仅 ColorOS 17+ 生效：不支持的 ROM 上不得顶掉滚动通知。
                 statusScrollActive =
-                    FluidCloudSettingsRules.normalize(
-                        snapshot,
-                        ColorOsPlatform.isFluidCloudSupported,
-                    ).statusScrollActive,
+                    displayOwner == FluidCloudSettingsRules.DisplayOwner.Scroll,
                 statusScrollRounds =
                     ModulePreferences.coerceStatusScrollRounds(snapshot.statusScrollRounds),
                 statusScrollSpeed =
@@ -3885,8 +3890,8 @@ internal data class BubbleSettings(
                 skipGame = snapshot.bubbleSkipGame,
                 skipLocked = snapshot.bubbleSkipLocked,
                 // 取有效值：模块总开关关闭时应与 FullScreenNotificationHook 的判断一致，
-    // 否则会出现「全屏页不再拦截、气泡却仍在」的不一致。
-    takeoverFullscreen = snapshot.takeoverFullscreenActive,
+                // 否则会出现「全屏页不再拦截、气泡却仍在」的不一致。
+                takeoverFullscreen = snapshot.takeoverFullscreenActive,
                 suggestionsActive = snapshot.suggestionsActive,
                 suggestionFlashlight = snapshot.suggestionFlashlight,
                 suggestionMusic = snapshot.suggestionMusic,
@@ -3894,8 +3899,8 @@ internal data class BubbleSettings(
                 suggestionClipboard = snapshot.suggestionClipboard,
                 suggestionKeepAwake = snapshot.suggestionKeepAwake,
                 suggestionFileSave = snapshot.suggestionFileSave,
-        
             )
+        }
     }
 }
 

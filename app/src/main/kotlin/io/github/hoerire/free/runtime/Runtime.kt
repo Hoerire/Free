@@ -16,6 +16,7 @@ import android.provider.Settings
 import android.view.Display
 import io.github.hoerire.free.log.LogMirror
 import java.util.concurrent.CopyOnWriteArraySet
+import io.github.hoerire.free.config.FluidCloudSettingsRules
 import io.github.hoerire.free.config.KnownPackages
 import io.github.hoerire.free.config.ColorOsSystemSettings
 import android.graphics.Bitmap
@@ -749,6 +750,9 @@ internal class ProcessConfiguration {
     private val watchers = CopyOnWriteArrayList<(ModuleSettingsSnapshot) -> Unit>()
     private var source: SharedPreferences? = null
 
+    /** 灵动通知在当前系统是否生效：由进程入口按 ColorOS 17+ 传入，用于规整内容浮层。 */
+    private var fluidCloudSupported: Boolean = true
+
     /** 最近一次收到推送的时刻：过期读数保护只在推过之后的一小段时间内生效。 */
     @Volatile
     private var lastPushAt = 0L
@@ -762,8 +766,9 @@ internal class ProcessConfiguration {
      * 此处不注册跨进程 OnSharedPreferenceChangeListener：其在 hook 进程中不可靠；
      * 设置变更的实时同步改由模块应用广播 → 接收方 forceReload + override 完成。
      */
-    fun start(remotePreferences: SharedPreferences) {
+    fun start(remotePreferences: SharedPreferences, fluidCloudSupported: Boolean = true) {
         source = remotePreferences
+        this.fluidCloudSupported = fluidCloudSupported
         reload(remotePreferences, initial = true)
     }
 
@@ -790,22 +795,24 @@ internal class ProcessConfiguration {
 
     /** 接收设置广播里推下来的快照（调用方已校验 UID），省得等目标进程自己重读。 */
     fun override(next: ModuleSettingsSnapshot) {
+        val normalized =
+            FluidCloudSettingsRules.normalizeContentOverlay(next, fluidCloudSupported)
         synchronized(stateLock) {
             isAvailable = true
             // 广播按设计只推最新快照，但多进程并发写入时旧广播可能后到；与 reload 共用同一过期判定，
             // 保护窗口外接受版本号回退（模块数据被清空/重装后 revision 归零视为重置）。
-            if (isStaleRevision(next.revision, snapshot.revision)) {
+            if (isStaleRevision(normalized.revision, snapshot.revision)) {
                 ModuleLog.debug(ModuleLog.TAG) {
-                    "MODULE_STATE_STALE_PUSH_IGNORED_in" + next.revision +
+                    "MODULE_STATE_STALE_PUSH_IGNORED_in" + normalized.revision +
                         "_mem" + snapshot.revision
                 }
                 return
             }
-            if (next == snapshot) return
-            VerboseLog.update(next.verboseLogEnabled)
-            snapshot = next
+            if (normalized == snapshot) return
+            VerboseLog.update(normalized.verboseLogEnabled)
+            snapshot = normalized
             lastPushAt = android.os.SystemClock.uptimeMillis()
-            notifyWatchers(next)
+            notifyWatchers(normalized)
         }
     }
 
@@ -841,7 +848,10 @@ internal class ProcessConfiguration {
 
     private fun read(preferences: SharedPreferences): ModuleSettingsSnapshot =
         try {
-            ModuleSettingsSnapshot.readFrom(preferences).also { isAvailable = true }
+            FluidCloudSettingsRules.normalizeContentOverlay(
+                ModuleSettingsSnapshot.readFrom(preferences),
+                fluidCloudSupported,
+            ).also { isAvailable = true }
         } catch (failure: ClassCastException) {
             isAvailable = false
             ModuleLog.warn("MODULE_CONFIG_TYPE_MISMATCH", failure)

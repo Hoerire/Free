@@ -68,7 +68,8 @@ import io.github.hoerire.free.ui.navigation.RouteTransitionState
 
 /*
  * 「气泡通知」与「通知中心」页面的骨架：气泡通知的五个二级页（应用范围、气泡外观、气泡停留、内容浮层、即时建议）
- * 与通知中心根页（滚动通知与流体云通知两种互斥的显示方式）共用同一套分组渲染。
+ * 与通知中心根页（通知图标/息屏锁屏入口、滚动通知与流体云通知两种互斥显示方式、气泡通知入口）
+ * 共用同一套分组渲染。
  *
  * 本文件包含各分组骨架、分组内容与「添加应用」弹层。
  *
@@ -215,11 +216,14 @@ internal fun BubblePreviewPage(
 ) {
     val settings = state.settings
     // 可编辑性只跟模块总开关：「接管横幅」只是气泡通知的总闸（只约束白名单通知，来电通知与即时建议独立），关掉不是让这些设置失效。
-    // 滚动通知或灵动通知接管状态栏时，内容浮层（内容卡）置灰不可改。
+    // 滚动通知或灵动通知接管状态栏时，内容浮层（内容卡）自动关闭并置灰不可改。
     val bubbleEditable =
         state.settingsEditable &&
             settings.enabled &&
-            statusDisplayOwner(settings) == StatusDisplayOwner.None
+            !FluidCloudSettingsRules.contentOverlayBlocked(
+                settings,
+                ColorOsPlatform.isFluidCloudSupported,
+            )
     SettingsPage(title = stringResource(R.string.bubble_group_preview), onBack = onBack) {
         item(key = "preview") {
             BubbleScreenPreviewGroup(
@@ -657,26 +661,14 @@ internal fun BubblePickerSheet(
     }
 }
 
-/** 接管状态栏显示的是哪一种显示方式：决定相关门禁的提示文案。 */
-private enum class StatusDisplayOwner { None, Scroll, Fluid }
-
-/** 当前接管状态栏显示的方式（灵动通知仅 ColorOS 17+ 生效）；[StatusDisplayOwner.None] 表示两者都未生效。 */
-private fun statusDisplayOwner(settings: ModuleSettingsSnapshot): StatusDisplayOwner {
-    if (!settings.enabled) return StatusDisplayOwner.None
-    val gate = FluidCloudSettingsRules.normalize(settings, ColorOsPlatform.isFluidCloudSupported)
-    return when {
-        gate.fluidCloudActive -> StatusDisplayOwner.Fluid
-        gate.statusScrollActive -> StatusDisplayOwner.Scroll
-        else -> StatusDisplayOwner.None
-    }
-}
-
 /** 滚动通知或灵动通知接管状态栏显示时内容浮层的置灰提示；未接管返回 null。 */
 private fun previewBlockedSummary(settings: ModuleSettingsSnapshot): Int? =
-    when (statusDisplayOwner(settings)) {
-        StatusDisplayOwner.Fluid -> R.string.bubble_preview_summary_blocked_fluid
-        StatusDisplayOwner.Scroll -> R.string.bubble_preview_summary_blocked_scroll
-        StatusDisplayOwner.None -> null
+    when (FluidCloudSettingsRules.displayOwner(settings, ColorOsPlatform.isFluidCloudSupported)) {
+        FluidCloudSettingsRules.DisplayOwner.Fluid ->
+            R.string.bubble_preview_summary_blocked_fluid
+        FluidCloudSettingsRules.DisplayOwner.Scroll ->
+            R.string.bubble_preview_summary_blocked_scroll
+        FluidCloudSettingsRules.DisplayOwner.None -> null
     }
 
 /**
@@ -917,7 +909,11 @@ internal fun BubbleScreenTimingGroup(
 }
 
 /**
- * 「气泡通知」与「通知中心」共用的根页骨架。
+ * 「通知中心」与「气泡通知」共用的根页骨架。
+ *
+ * 通知中心页（[statusScrollRoot]）把通知相关入口集中在一处：顶部是通知图标与息屏锁屏入口，
+ * 随后是滚动通知/灵动通知两个互斥显示方式、气泡通知入口、停留时长、滚动速度与过滤列表；
+ * 气泡通知页复用同一骨架，只渲染气泡通知自己的设置分组。
  *
  * 本页常驻组合，故 BackHandler 必须同时判 [active]（本路由是顶层）。
  */
@@ -940,16 +936,21 @@ internal fun NotificationOverviewScreen(
     clones: List<CloneApp>,
     onRefreshClones: () -> Unit,
     onBubbleSettingsChange: (BubbleSettingsTransform) -> Unit,
-    onStatusScrollEnabledChange: (Boolean) -> Unit,
+    /** 通知中心页内的通知显示设置写入口与入口回调：气泡通知根页不需要，默认空操作。 */
+    onStatusScrollEnabledChange: (Boolean) -> Unit = {},
     /**
      * 流体云通知开关的写入口，与滚动通知互斥。
      *
      * 只有「通知中心」根页传入；为 null（默认）时不渲染流体云开关，页面与加入该开关之前一致。
      */
     onFluidCloudEnabledChange: ((Boolean) -> Unit)? = null,
-    onStatusScrollRoundsChange: (Int) -> Unit,
-    onStatusScrollSpeedChange: (Int) -> Unit,
-    onNavigateToStatusScrollFilter: () -> Unit,
+    onStatusScrollRoundsChange: (Int) -> Unit = {},
+    onStatusScrollSpeedChange: (Int) -> Unit = {},
+    onNavigateToStatusScrollFilter: () -> Unit = {},
+    /** 通知中心页内的入口：气泡通知、通知图标、息屏锁屏（返回都回到通知中心）。 */
+    onNavigateToBubbleNotification: () -> Unit = {},
+    onNavigateToStatusIcons: () -> Unit = {},
+    onNavigateToLockScreen: () -> Unit = {},
     /** true 表示「通知中心」根页；false 表示「气泡通知」根页。两条根页共用一份分组骨架。 */
     statusScrollRoot: Boolean,
 ) {
@@ -987,8 +988,11 @@ internal fun NotificationOverviewScreen(
     // 外观、停留时长、内容卡由气泡通知与即时建议共用；模块开启即可能被使用，
     // 因此在模块总开关之外没有附加条件。
     val sharedEditable = masterEditable
-    // 滚动通知或灵动通知接管状态栏时，气泡通知的「内容浮层」入口置灰不可改。
-    val statusDisplayActive = statusDisplayOwner(state.settings) != StatusDisplayOwner.None
+    val fluidCloudSupported = ColorOsPlatform.isFluidCloudSupported
+    val displayOwner =
+        FluidCloudSettingsRules.displayOwner(state.settings, fluidCloudSupported)
+    // 滚动通知或灵动通知接管状态栏时，气泡通知的「内容浮层」入口置灰不可改；气泡通知主开关不受影响。
+    val statusDisplayActive = displayOwner != FluidCloudSettingsRules.DisplayOwner.None
 
 
     var pickerOpen by remember { mutableStateOf(false) }
@@ -1017,278 +1021,305 @@ internal fun NotificationOverviewScreen(
                     onBack = goBack,
                     // 返回箭头保持骨架默认值：本页压在「系统相关」的返回栈上，是二级页，不是标签根页。
                 ) {
-                    // 通知中心：滚动通知与流体云通知是两个互斥的显示方式，任一开启后后面三个数值行才能调；
+                    // 通知中心：滚动通知与流体云通知是两个互斥的显示方式，任一开启后停留时长与滚动速度才能调；
                     // 过滤列表为两种显示方式共用，名单要维护，单开二级页。
                     if (statusScrollRoot) {
                         // 流体云通知只读取通知内容并以状态栏胶囊显示，仅 ColorOS 17 可用：
                         // 其它版本开关置灰并提示版本不支持（与网速刷新、单色图标同一口径）。
-                        val fluidCloudSupported = ColorOsPlatform.isFluidCloudSupported
                         val fluidCloudEditable = masterEditable && fluidCloudSupported
                         // 流体云开关跟随写入口一起出现：传入了写入口（通知中心根页）才渲染这一行。
                         val setFluidCloudEnabled = onFluidCloudEnabledChange
                         // 两个开关互斥：可以都关闭；打开一个后另一个置灰。原始开关保持原样，
                         // 归一值见 ModuleSettingsSnapshot.statusScrollActive。
                         // 系统不支持灵动通知时它不会生效，滚动通知不应被它置灰（例如设置从其它设备恢复过来）。
-                        val scrollTakenOver = state.settings.fluidCloudEnabled && fluidCloudSupported
-                        // 三选一：内容浮层开启时，滚动通知与灵动通知都置灰不可开启。
-                        val previewOn = state.settings.bubblePreviewEnabled
-                        // 任一显示方式开启时，停留时长、滚动轮数与滚动速度才可调（两种显示方式共用这三项）。
-                        val displayOn = scrollTakenOver || state.settings.statusScrollEnabled
+                        val scrollTakenOver =
+                            displayOwner == FluidCloudSettingsRules.DisplayOwner.Fluid
+                        // 任一显示方式开启时，停留时长与滚动速度才可调（两种显示方式共用；滚动轮数字段保留但不显示）。
+                        // 内容浮层不阻止两种显示方式开启：开启时由 FluidCloudSettingsRules 自动关闭内容浮层。
+                        val displayOn = statusDisplayActive
+                        // 通知相关外观与锁屏入口：通知图标（网速刷新、图标样式、隐藏图标）与
+                        // 息屏锁屏（息屏通知、锁定标识、隐藏状态），位于通知中心页最上方（滚动通知之前），
+                        // 不显示分组小标题；两者各有独立路由，返回回到通知中心。
+                        item(key = "notification_surfaces") {
+                            SettingsSection {
+                                ArrowPreference(
+                                    title = stringResource(R.string.status_icons_title),
+                                    summary = stringResource(R.string.status_icons_entry_summary),
+                                    onClick = onNavigateToStatusIcons,
+                                    enabled = masterEditable,
+                                    startAction = {
+                                        PreferenceIcon(FreeIcons.SignalCellularAlt, masterEditable)
+                                    },
+                                )
+                                ArrowPreference(
+                                    title = stringResource(R.string.lock_screen_title),
+                                    summary = stringResource(R.string.lock_screen_entry_summary),
+                                    onClick = onNavigateToLockScreen,
+                                    enabled = masterEditable,
+                                    startAction = { PreferenceIcon(FreeIcons.Lock, masterEditable) },
+                                )
+                            }
+                        }
                         item(key = "status_scroll") {
-                            SettingsSection(
-                                title = stringResource(R.string.status_scroll_title),
-                            ) {
-                                // 开关本身随时可以关：只有「打开」才要求另一个开关处于关闭状态，
-                                // 否则两个开关互相置灰，谁也动不了。
+                            // 分组不显示小标题：页面顶栏已写「通知中心」。
+                            SettingsSection {
+                                // 开关本身随时可以关：只有「打开」才要求滚动通知与灵动通知互斥的另一方关闭，
+                                // 内容浮层开启时仍可直接打开（写入层会自动关闭内容浮层）。
                                 val scrollOn = state.settings.statusScrollEnabled && !scrollTakenOver
                                 SwitchPreference(
                                     checked = scrollOn,
                                     onCheckedChange = { value ->
                                         if (!value) {
                                             onStatusScrollEnabledChange(false)
-                                        } else if (!scrollTakenOver && !previewOn) {
+                                        } else if (!scrollTakenOver) {
                                             onStatusScrollEnabledChange(true)
                                         }
                                     },
                                     title = stringResource(R.string.bubble_status_scroll_enabled_title),
                                     summary =
-                                        when {
-                                            scrollTakenOver ->
-                                                stringResource(R.string.status_scroll_enabled_summary_taken_over)
-                                            previewOn && !state.settings.statusScrollEnabled ->
-                                                stringResource(R.string.status_display_blocked_by_preview)
-                                            else ->
-                                                // 摘要后接「开启后内容浮层自动关闭并置灰」：
-                                                // 三选一，打开任一状态栏显示方式都会关闭内容浮层，见 FluidCloudSettingsRules。
-                                                stringResource(
-                                                    R.string.status_scroll_display_summary_with_preview_hint,
-                                                    stringResource(R.string.bubble_status_scroll_enabled_summary),
-                                                )
+                                        if (scrollTakenOver) {
+                                            stringResource(R.string.status_scroll_enabled_summary_taken_over)
+                                        } else {
+                                            // 摘要后接「开启后内容浮层自动关闭并置灰」：
+                                            // 打开滚动通知或灵动通知都会关闭内容浮层，见 FluidCloudSettingsRules。
+                                            stringResource(
+                                                R.string.status_scroll_display_summary_with_preview_hint,
+                                                stringResource(R.string.bubble_status_scroll_enabled_summary),
+                                            )
                                         },
-                                    // 灵动通知或内容浮层开启时本行置灰，先关闭对方才能打开滚动通知。
-                                    enabled =
-                                        masterEditable && (scrollOn || (!scrollTakenOver && !previewOn)),
+                                    // 灵动通知接管时本行置灰，先关闭灵动通知才能打开滚动通知。
+                                    enabled = masterEditable && (scrollOn || !scrollTakenOver),
                                     startAction = {
                                         PreferenceIcon(
                                             FreeIcons.Notifications,
-                                            masterEditable && (scrollOn || (!scrollTakenOver && !previewOn)),
+                                            masterEditable && (scrollOn || !scrollTakenOver),
                                         )
                                     },
                                 )
                                 // 灵动通知：与滚动通知互斥，开启后以状态栏胶囊代替滚动显示；
-                                // 没有专属设置，停留时长、滚动轮数、滚动速度与过滤列表都沿用本页。
-                                // 滚动通知开启时本行置灰，先关闭滚动通知才能打开灵动通知。
+                                // 没有专属设置，停留时长、滚动速度与过滤列表都沿用本页。
+                                // 滚动通知开启时本行置灰，先关闭滚动通知才能打开灵动通知；内容浮层不阻止开启。
                                 if (setFluidCloudEnabled != null) {
                                     SwitchPreference(
                                         checked = state.settings.fluidCloudEnabled && fluidCloudSupported,
                                         onCheckedChange = setFluidCloudEnabled,
                                         title = stringResource(R.string.fluid_cloud_enabled_title),
                                         summary =
-                                            when {
-                                                !fluidCloudSupported ->
-                                                    stringResource(R.string.version_unsupported_row_summary)
-                                                state.settings.statusScrollEnabled ->
-                                                    stringResource(R.string.fluid_cloud_enabled_summary_blocked)
-                                                previewOn && !state.settings.fluidCloudEnabled ->
-                                                    stringResource(R.string.status_display_blocked_by_preview)
+                                            if (!fluidCloudSupported) {
+                                                stringResource(R.string.version_unsupported_row_summary)
+                                            } else if (displayOwner == FluidCloudSettingsRules.DisplayOwner.Scroll) {
+                                                stringResource(R.string.fluid_cloud_enabled_summary_blocked)
+                                            } else {
                                                 // 同滚动通知：摘要后说明开启后内容浮层自动关闭并置灰。
-                                                else ->
-                                                    stringResource(
-                                                        R.string.status_scroll_display_summary_with_preview_hint,
-                                                        stringResource(R.string.fluid_cloud_enabled_summary),
-                                                    )
+                                                stringResource(
+                                                    R.string.status_scroll_display_summary_with_preview_hint,
+                                                    stringResource(R.string.fluid_cloud_enabled_summary),
+                                                )
                                             },
-                                        // 同上：灵动通知已开启时随时可以关闭；只有打开它才要求滚动通知和内容浮层都关闭。
+                                        // 同上：灵动通知已开启时随时可以关闭；只有打开它才要求滚动通知关闭，
+                                        // 内容浮层开启时仍可直接打开（写入层会自动关闭内容浮层）。
                                         enabled =
                                             fluidCloudEditable &&
                                                 (state.settings.fluidCloudEnabled ||
-                                                    (!state.settings.statusScrollEnabled && !previewOn)),
+                                                    !state.settings.statusScrollEnabled),
                                         startAction = {
                                             PreferenceIcon(
                                                 FreeIcons.Forum,
                                                 fluidCloudEditable &&
                                                     (state.settings.fluidCloudEnabled ||
-                                                        (!state.settings.statusScrollEnabled && !previewOn)),
+                                                        !state.settings.statusScrollEnabled),
                                             )
                                         },
                                     )
                                 }
-                            // 停留时长：只对不滚动的短通知生效；长通知滚动结束后即消失。
-                            RemoteDpSliderPreference(
-                                icon = FreeIcons.Timer,
-                                confirmedValue = state.settings.statusTickerDwellSeconds,
-                                isUpdating = state.isUpdating,
-                                enabled = masterEditable && displayOn,
-                                title = stringResource(R.string.bubble_status_scroll_dwell_title),
-                                summary =
-                                    if (masterEditable && !displayOn) {
-                                        stringResource(R.string.status_scroll_option_needs_display)
-                                    } else {
-                                        stringResource(R.string.bubble_status_scroll_dwell_summary)
+                                // 气泡通知入口排在灵动通知之后（停留时长之前）；
+                                // 页面内容与设置保持独立，这里只负责进入气泡通知二级页。
+                                ArrowPreference(
+                                    title = stringResource(R.string.bubble_feature_title),
+                                    summary = bubbleEntrySummary(state),
+                                    onClick = onNavigateToBubbleNotification,
+                                    enabled = masterEditable,
+                                    startAction = {
+                                        PreferenceIcon(FreeIcons.Banner, masterEditable)
                                     },
-                                minDp = ModulePreferences.MIN_STATUS_TICKER_DWELL_SECONDS,
-                                maxDp = ModulePreferences.MAX_STATUS_TICKER_DWELL_SECONDS,
-                                coerceDp = ModulePreferences::coerceStatusTickerDwellSeconds,
-                                onPreviewChange = {},
-                                onCommit = { value ->
-                                    onBubbleSettingsChange {
-                                        it.copy(statusTickerDwellSeconds = value)
-                                    }
-                                },
-                                showDpUnit = false,
-                                valueUnitRes = R.string.bubble_status_scroll_dwell_value,
-                            )
-                            // 「滚动轮数」不再显示：长消息固定只滚一遍、滚完即收，滚动通知不读取这一项。
-                            // 配置键、快照字段与 onStatusScrollRoundsChange 的参数透传保留，这里不渲染这一行。
-                            RemoteDpSliderPreference(
-                                icon = FreeIcons.Speed,
-                                confirmedValue = state.settings.statusScrollSpeed,
-                                isUpdating = state.isUpdating,
-                                enabled = masterEditable && displayOn,
-                                title = stringResource(R.string.bubble_status_scroll_speed_title),
-                                summary =
-                                    if (masterEditable && !displayOn) {
-                                        stringResource(R.string.status_scroll_option_needs_display)
-                                    } else {
-                                        stringResource(
-                                            R.string.bubble_status_scroll_speed_summary,
-                                            state.settings.statusScrollSpeed,
-                                        )
+                                )
+                                // 停留时长：只对不滚动的短通知生效；长通知滚动结束后即消失。
+                                RemoteDpSliderPreference(
+                                    icon = FreeIcons.Timer,
+                                    confirmedValue = state.settings.statusTickerDwellSeconds,
+                                    isUpdating = state.isUpdating,
+                                    enabled = masterEditable && displayOn,
+                                    title = stringResource(R.string.bubble_status_scroll_dwell_title),
+                                    summary =
+                                        if (masterEditable && !displayOn) {
+                                            stringResource(R.string.status_scroll_option_needs_display)
+                                        } else {
+                                            stringResource(R.string.bubble_status_scroll_dwell_summary)
+                                        },
+                                    minDp = ModulePreferences.MIN_STATUS_TICKER_DWELL_SECONDS,
+                                    maxDp = ModulePreferences.MAX_STATUS_TICKER_DWELL_SECONDS,
+                                    coerceDp = ModulePreferences::coerceStatusTickerDwellSeconds,
+                                    onPreviewChange = {},
+                                    onCommit = { value ->
+                                        onBubbleSettingsChange {
+                                            it.copy(statusTickerDwellSeconds = value)
+                                        }
                                     },
-                                minDp = ModulePreferences.MIN_STATUS_SCROLL_SPEED,
-                                maxDp = ModulePreferences.MAX_STATUS_SCROLL_SPEED,
-                                coerceDp = ModulePreferences::coerceStatusScrollSpeed,
-                                onPreviewChange = {},
-                                onCommit = onStatusScrollSpeedChange,
-                                showDpUnit = false,
-                            )
-                            // 过滤列表：有名单要维护，单开二级页（与「面板过滤」同一节奏）。
-                            ArrowPreference(
-                                title = stringResource(R.string.status_scroll_filter_title),
-                                summary = statusScrollFilterSummary(state),
-                                onClick = onNavigateToStatusScrollFilter,
-                                enabled = masterEditable,
-                                startAction = { PreferenceIcon(FreeIcons.Block, masterEditable) },
-                            )
+                                    showDpUnit = false,
+                                    valueUnitRes = R.string.bubble_status_scroll_dwell_value,
+                                )
+                                // 「滚动轮数」不再显示：长消息固定只滚一遍、滚完即收，滚动通知不读取这一项。
+                                // 配置键、快照字段与 onStatusScrollRoundsChange 的参数透传保留，这里不渲染这一行。
+                                RemoteDpSliderPreference(
+                                    icon = FreeIcons.Speed,
+                                    confirmedValue = state.settings.statusScrollSpeed,
+                                    isUpdating = state.isUpdating,
+                                    enabled = masterEditable && displayOn,
+                                    title = stringResource(R.string.bubble_status_scroll_speed_title),
+                                    summary =
+                                        if (masterEditable && !displayOn) {
+                                            stringResource(R.string.status_scroll_option_needs_display)
+                                        } else {
+                                            stringResource(
+                                                R.string.bubble_status_scroll_speed_summary,
+                                                state.settings.statusScrollSpeed,
+                                            )
+                                        },
+                                    minDp = ModulePreferences.MIN_STATUS_SCROLL_SPEED,
+                                    maxDp = ModulePreferences.MAX_STATUS_SCROLL_SPEED,
+                                    coerceDp = ModulePreferences::coerceStatusScrollSpeed,
+                                    onPreviewChange = {},
+                                    onCommit = onStatusScrollSpeedChange,
+                                    showDpUnit = false,
+                                )
+                                // 过滤列表：有名单要维护，单开二级页（与「面板过滤」同一节奏）。
+                                ArrowPreference(
+                                    title = stringResource(R.string.status_scroll_filter_title),
+                                    summary = statusScrollFilterSummary(state),
+                                    onClick = onNavigateToStatusScrollFilter,
+                                    enabled = masterEditable,
+                                    startAction = { PreferenceIcon(FreeIcons.Block, masterEditable) },
+                                )
                             }
                         }
                     }
-                    // 气泡通知：整组只跟模块总开关走。
+                    // 气泡通知：整组只跟模块总开关走，与滚动通知/灵动通知互不互斥。
                     // 「接管横幅」是气泡通知的总闸：只约束应用范围白名单内的通知，
-                    // 与来电通知、即时建议独立，互不连带。
+                    // 与来电通知、即时建议独立，互不连带；内容浮层另由显示方式规则自动关闭。
                     if (!statusScrollRoot) {
-                    item(key = "bubble") {
-                        SettingsSection(title = stringResource(R.string.bubble_feature_title)) {
-                            // 接管横幅：气泡通知总闸；开启时白名单应用不再弹出系统横幅，改用气泡呈现。
-                            SwitchPreference(
-                                checked = state.settings.bubblePreviewSuppressBanner,
-                                onCheckedChange = { value ->
-                                    onBubbleSettingsChange {
-                                        it.copy(bubblePreviewSuppressBanner = value)
-                                    }
-                                },
-                                title = stringResource(R.string.bubble_suppress_banner_title),
-                                summary = stringResource(R.string.bubble_suppress_banner_summary),
-                                enabled = masterEditable,
-                                startAction = { PreferenceIcon(FreeIcons.Banner, masterEditable) },
-                            )
-                            // 来电通知：靠气泡窗口呈现，不看「应用范围」，放在即时建议之前。
-                            SwitchPreference(
-                                checked = state.settings.takeoverFullscreen,
-                                onCheckedChange = { value ->
-                                    onBubbleSettingsChange {
-                                        it.copy(takeoverFullscreen = value)
-                                    }
-                                },
-                                title = stringResource(R.string.takeover_fullscreen_title),
-                                summary = stringResource(R.string.takeover_fullscreen_summary),
-                                enabled = masterEditable,
-                                startAction = {
-                                    PreferenceIcon(FreeIcons.Phone, masterEditable)
-                                },
-                            )
-                            ArrowPreference(
-                                title = stringResource(R.string.bubble_group_suggestions),
-                                summary =
-                                    stringResource(
-                                        if (state.settings.suggestionsActive) {
-                                            R.string.bubble_suggestions_summary_on
-                                        } else {
-                                            R.string.bubble_suggestions_summary_off
-                                        },
-                                    ),
-                                onClick = { navigateTo(BubbleNotificationPage.BubbleSuggestions) },
-                                // 即时建议是独立功能，不受「接管横幅」这一气泡通知总闸约束。
-                                enabled = masterEditable,
-                                startAction = {
-                                    PreferenceIcon(FreeIcons.Lightbulb, masterEditable)
-                                },
-                            )
-                            ArrowPreference(
-                                title = stringResource(R.string.bubble_group_apps),
-                                summary =
-                                    stringResource(
-                                        R.string.bubble_apps_summary,
-                                        state.settings.bubbleWhitelist.size,
-                                        state.settings.bubbleCloneWhitelist.size,
-                                    ),
-                                onClick = { navigateTo(BubbleNotificationPage.BubbleApps) },
-                                // 应用范围只决定哪些应用的通知以气泡呈现（受「接管横幅」总闸约束），不约束来电通知与即时建议。
-                                enabled = masterEditable,
-                                startAction = { PreferenceIcon(FreeIcons.Widgets, masterEditable) },
-                            )
-                            ArrowPreference(
-                                title = stringResource(R.string.bubble_group_appearance),
-                                summary =
-                                    stringResource(
-                                        R.string.bubble_appearance_summary,
-                                        state.settings.bubbleSizePercent,
-                                        state.settings.bubbleIconPercent,
-                                    ),
-                                onClick = { navigateTo(BubbleNotificationPage.BubbleAppearance) },
-                                enabled = sharedEditable,
-                                startAction = { PreferenceIcon(FreeIcons.Layers, sharedEditable) },
-                            )
-                            ArrowPreference(
-                                title = stringResource(R.string.bubble_group_timing),
-                                summary = timingSummary(state.settings),
-                                onClick = { navigateTo(BubbleNotificationPage.BubbleTiming) },
-                                enabled = sharedEditable,
-                                startAction = {
-                                    PreferenceIcon(FreeIcons.Timer, sharedEditable)
-                                },
-                            )
-                            ArrowPreference(
-                                title = stringResource(R.string.bubble_group_preview),
-                                summary =
-                                    previewBlockedSummary(state.settings)?.let { stringResource(it) }
-                                        ?: previewSummary(state.settings),
-                                onClick = { navigateTo(BubbleNotificationPage.BubblePreview) },
-                                enabled = sharedEditable && !statusDisplayActive,
-                                startAction = {
-                                    PreferenceIcon(
-                                        FreeIcons.ContentCopy,
-                                        sharedEditable && !statusDisplayActive,
-                                    )
-                                },
-                            )
-                            // 通知模式：气泡不接收触摸，点按与拖动直接穿透到下层应用。
-                            SwitchPreference(
-                                checked = state.settings.bubbleNoticeOnly,
-                                onCheckedChange = { value ->
-                                    onBubbleSettingsChange {
-                                        it.copy(bubbleNoticeOnly = value)
-                                    }
-                                },
-                                title = stringResource(R.string.bubble_notice_only_title),
-                                summary = stringResource(R.string.bubble_notice_only_summary),
-                                enabled = sharedEditable,
-                                startAction = {
-                                    PreferenceIcon(FreeIcons.Notifications, sharedEditable)
-                                },
-                            )
+                        item(key = "bubble") {
+                            // 顶栏已显示「气泡通知」，内容区不再重复同名分组小标题，直接从开关开始。
+                            SettingsSection {
+                                // 接管横幅：气泡通知总闸；开启时白名单应用不再弹出系统横幅，改用气泡呈现。
+                                SwitchPreference(
+                                    checked = state.settings.bubblePreviewSuppressBanner,
+                                    onCheckedChange = { value ->
+                                        onBubbleSettingsChange {
+                                            it.copy(bubblePreviewSuppressBanner = value)
+                                        }
+                                    },
+                                    title = stringResource(R.string.bubble_suppress_banner_title),
+                                    summary = stringResource(R.string.bubble_suppress_banner_summary),
+                                    enabled = masterEditable,
+                                    startAction = { PreferenceIcon(FreeIcons.Banner, masterEditable) },
+                                )
+                                // 来电通知：靠气泡窗口呈现，不看「应用范围」，放在即时建议之前。
+                                SwitchPreference(
+                                    checked = state.settings.takeoverFullscreen,
+                                    onCheckedChange = { value ->
+                                        onBubbleSettingsChange {
+                                            it.copy(takeoverFullscreen = value)
+                                        }
+                                    },
+                                    title = stringResource(R.string.takeover_fullscreen_title),
+                                    summary = stringResource(R.string.takeover_fullscreen_summary),
+                                    enabled = masterEditable,
+                                    startAction = {
+                                        PreferenceIcon(FreeIcons.Phone, masterEditable)
+                                    },
+                                )
+                                ArrowPreference(
+                                    title = stringResource(R.string.bubble_group_suggestions),
+                                    summary =
+                                        stringResource(
+                                            if (state.settings.suggestionsActive) {
+                                                R.string.bubble_suggestions_summary_on
+                                            } else {
+                                                R.string.bubble_suggestions_summary_off
+                                            },
+                                        ),
+                                    onClick = { navigateTo(BubbleNotificationPage.BubbleSuggestions) },
+                                    // 即时建议是独立功能，不受「接管横幅」这一气泡通知总闸约束。
+                                    enabled = masterEditable,
+                                    startAction = {
+                                        PreferenceIcon(FreeIcons.Lightbulb, masterEditable)
+                                    },
+                                )
+                                ArrowPreference(
+                                    title = stringResource(R.string.bubble_group_apps),
+                                    summary =
+                                        stringResource(
+                                            R.string.bubble_apps_summary,
+                                            state.settings.bubbleWhitelist.size,
+                                            state.settings.bubbleCloneWhitelist.size,
+                                        ),
+                                    onClick = { navigateTo(BubbleNotificationPage.BubbleApps) },
+                                    // 应用范围只决定哪些应用的通知以气泡呈现（受「接管横幅」总闸约束），不约束来电通知与即时建议。
+                                    enabled = masterEditable,
+                                    startAction = { PreferenceIcon(FreeIcons.Widgets, masterEditable) },
+                                )
+                                ArrowPreference(
+                                    title = stringResource(R.string.bubble_group_appearance),
+                                    summary =
+                                        stringResource(
+                                            R.string.bubble_appearance_summary,
+                                            state.settings.bubbleSizePercent,
+                                            state.settings.bubbleIconPercent,
+                                        ),
+                                    onClick = { navigateTo(BubbleNotificationPage.BubbleAppearance) },
+                                    enabled = sharedEditable,
+                                    startAction = { PreferenceIcon(FreeIcons.Layers, sharedEditable) },
+                                )
+                                ArrowPreference(
+                                    title = stringResource(R.string.bubble_group_timing),
+                                    summary = timingSummary(state.settings),
+                                    onClick = { navigateTo(BubbleNotificationPage.BubbleTiming) },
+                                    enabled = sharedEditable,
+                                    startAction = {
+                                        PreferenceIcon(FreeIcons.Timer, sharedEditable)
+                                    },
+                                )
+                                ArrowPreference(
+                                    title = stringResource(R.string.bubble_group_preview),
+                                    summary =
+                                        previewBlockedSummary(state.settings)?.let { stringResource(it) }
+                                            ?: previewSummary(state.settings),
+                                    onClick = { navigateTo(BubbleNotificationPage.BubblePreview) },
+                                    enabled = sharedEditable && !statusDisplayActive,
+                                    startAction = {
+                                        PreferenceIcon(
+                                            FreeIcons.ContentCopy,
+                                            sharedEditable && !statusDisplayActive,
+                                        )
+                                    },
+                                )
+                                // 通知模式：气泡不接收触摸，点按与拖动直接穿透到下层应用。
+                                SwitchPreference(
+                                    checked = state.settings.bubbleNoticeOnly,
+                                    onCheckedChange = { value ->
+                                        onBubbleSettingsChange {
+                                            it.copy(bubbleNoticeOnly = value)
+                                        }
+                                    },
+                                    title = stringResource(R.string.bubble_notice_only_title),
+                                    summary = stringResource(R.string.bubble_notice_only_summary),
+                                    enabled = sharedEditable,
+                                    startAction = {
+                                        PreferenceIcon(FreeIcons.Notifications, sharedEditable)
+                                    },
+                                )
+                            }
                         }
-                    }
                     }
                 }
             BubbleNotificationPage.BubbleApps ->
@@ -1365,7 +1396,10 @@ internal fun NotificationOverviewScreen(
     }
 }
 
-/** 「通知中心」二级页：滚动通知与流体云通知两个互斥开关、停留时长、滚动轮数、滚动速度与过滤列表入口。 */
+/**
+ * 「通知中心」二级页：通知图标与息屏锁屏入口、滚动通知与流体云通知两个互斥开关、气泡通知入口、
+ * 停留时长、滚动速度与过滤列表。
+ */
 @Composable
 internal fun StatusScrollScreen(
     state: FrameworkConnectionState,
@@ -1378,6 +1412,9 @@ internal fun StatusScrollScreen(
     /** 停留时长沿用的统一写入口：页面只描述下一份快照，与其它设置页同一个入口。 */
     onBubbleSettingsChange: (BubbleSettingsTransform) -> Unit,
     onNavigateToStatusScrollFilter: () -> Unit,
+    onNavigateToBubbleNotification: () -> Unit,
+    onNavigateToStatusIcons: () -> Unit,
+    onNavigateToLockScreen: () -> Unit,
 ) {
     NotificationOverviewScreen(
         state = state,
@@ -1392,6 +1429,9 @@ internal fun StatusScrollScreen(
         onStatusScrollRoundsChange = onStatusScrollRoundsChange,
         onStatusScrollSpeedChange = onStatusScrollSpeedChange,
         onNavigateToStatusScrollFilter = onNavigateToStatusScrollFilter,
+        onNavigateToBubbleNotification = onNavigateToBubbleNotification,
+        onNavigateToStatusIcons = onNavigateToStatusIcons,
+        onNavigateToLockScreen = onNavigateToLockScreen,
         statusScrollRoot = true,
     )
 }
@@ -1415,10 +1455,6 @@ internal fun BubbleNotificationScreen(
         clones = clones,
         onRefreshClones = onRefreshClones,
         onBubbleSettingsChange = onBubbleSettingsChange,
-        onStatusScrollEnabledChange = {},
-        onStatusScrollRoundsChange = {},
-        onStatusScrollSpeedChange = {},
-        onNavigateToStatusScrollFilter = {},
         statusScrollRoot = false,
     )
 }
@@ -1431,12 +1467,14 @@ internal fun BubbleNotificationScreen(
  */
 @Composable
 private fun SettingsSection(
-    title: String,
+    title: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
-        SectionTitle(text = title)
-        Spacer(Modifier.height(FreeTokens.itemGap))
+        if (title != null) {
+            SectionTitle(text = title)
+            Spacer(Modifier.height(FreeTokens.itemGap))
+        }
         SettingsGroup(modifier = Modifier.fillMaxWidth(), content = content)
     }
 }
@@ -1459,6 +1497,15 @@ private fun timingSummary(settings: ModuleSettingsSnapshot): String =
         )
     } else {
         stringResource(R.string.bubble_timing_summary_off)
+    }
+
+/** 气泡通知入口摘要：接管横幅开启时显示白名单数量，关闭时显示未开启。 */
+@Composable
+private fun bubbleEntrySummary(state: FrameworkConnectionState): String =
+    if (state.settings.bubblePreviewSuppressBanner) {
+        stringResource(R.string.bubble_entry_summary_on, state.settings.bubbleWhitelist.size)
+    } else {
+        stringResource(R.string.bubble_entry_summary_off)
     }
 
 /** 过滤列表入口：显示已配置条数；未配置时用一句话说明作用。 */

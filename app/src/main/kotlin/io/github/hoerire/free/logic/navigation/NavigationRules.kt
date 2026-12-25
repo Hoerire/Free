@@ -69,8 +69,8 @@ internal object TabSwitchSpec {
 /**
  * 悬浮底栏四个顶层导航页（首页、底角、小窗、系统）的系统返回规则。
  *
- * 顶层标签的返回栈栈底固定是标签根页：当前标签停在根页、没有压入二级页面时，系统返回直接退出应用；
- * 压入二级页面后，系统返回仍由页面自己的返回处理逐级返回，不直接退出。
+ * 顶层标签的返回栈栈底固定是标签根页：当前标签停在根页、没有压入二级页面时，系统返回回到桌面
+ * （应用不退出，保留后台任务与当前页面状态）；压入二级页面后，系统返回由返回栈与页面自己的返回处理逐级返回。
  * 判定不依赖界面状态，放在纯逻辑层以便在 JVM 单测中固定取值。
  */
 internal object TopLevelBackRules {
@@ -79,10 +79,10 @@ internal object TopLevelBackRules {
 
     /** 系统返回键在顶层导航页上的落点。 */
     enum class Action {
-        /** 停在顶层导航页根节点（没有进入二级页面）：直接退出应用。 */
-        EXIT_APP,
+        /** 停在顶层导航页根节点（没有进入二级页面）：回到桌面，应用不退出。 */
+        BACK_TO_HOME,
 
-        /** 已进入二级页面（栈内压着二级页）：交给页面的返回处理，不退出应用。 */
+        /** 已进入二级页面（栈内压着二级页）：交给页面的返回处理，逐级返回。 */
         SECONDARY_PAGE,
     }
 
@@ -90,14 +90,14 @@ internal object TopLevelBackRules {
      * 系统返回键在当前顶层导航页上的落点。
      *
      * 标签栈栈底固定是标签根页，栈大小大于 1 表示压入了二级页面；序号在四个顶层标签之外的
-     * 异常输入按二级页处理，不从这里退出。
+     * 异常输入按二级页处理，不从这里回到桌面。
      *
      * @param tabIndex 当前顶层导航页的序号，应在 `0 until TOP_LEVEL_TAB_COUNT` 内。
      * @param stackSize 当前标签的返回栈大小（含栈底根页）。
      */
     fun onSystemBack(tabIndex: Int, stackSize: Int): Action =
         if (tabIndex in 0 until TOP_LEVEL_TAB_COUNT && !hasSecondaryPage(stackSize)) {
-            Action.EXIT_APP
+            Action.BACK_TO_HOME
         } else {
             Action.SECONDARY_PAGE
         }

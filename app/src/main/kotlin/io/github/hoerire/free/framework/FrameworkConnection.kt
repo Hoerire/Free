@@ -73,13 +73,20 @@ internal object FrameworkConnectionPolicy {
  */
 internal object FrameworkConnectionRemotePreferences {
     /**
-     * 读取整份设置；存量值的类型与设置协议不符时按默认值重写一次。
+     * 读取整份设置；存量值的类型与设置协议不符时按默认值重写一次，
+     * 滚动通知或灵动通知已生效而内容浮层仍为开启的旧数据按规则关闭并落盘。
      *
      * @return 重写也失败时为 null。
      */
     fun readOrRepair(prefs: SharedPreferences): ModuleSettingsSnapshot? =
         try {
-            ModuleSettingsSnapshot.readFrom(prefs)
+            val loaded = ModuleSettingsSnapshot.readFrom(prefs)
+            val normalized =
+                FluidCloudSettingsRules.normalizeContentOverlay(
+                    loaded,
+                    ColorOsPlatform.isFluidCloudSupported,
+                )
+            if (normalized == loaded) loaded else if (write(prefs, normalized)) normalized else null
         } catch (_: ClassCastException) {
             val defaults = ModuleSettingsSnapshot()
             if (write(prefs, defaults)) defaults else null
@@ -268,16 +275,24 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
      * 滚动通知：最新通知在状态栏时钟位置滚动显示，与气泡总闸互不依赖。
      *
      * 与流体云通知互斥：两者都接管状态栏，归一后不会同时生效；写入只改自己的开关，
-     * 流体云关闭后原本开着的滚动通知自动恢复。
+     * 流体云关闭后原本开着的滚动通知自动恢复。开启时自动关闭气泡通知的「内容浮层」，
+     * 不改气泡通知主开关；关闭后内容浮层按规则可重新设置。
      */
     fun setStatusScrollEnabled(enabled: Boolean) =
-        revise { FluidCloudSettingsRules.withStatusScrollEnabled(this, enabled) }
+        revise {
+            FluidCloudSettingsRules.withStatusScrollEnabled(
+                this,
+                enabled,
+                ColorOsPlatform.isFluidCloudSupported,
+            )
+        }
 
     /**
      * 流体云通知：普通通知以系统流体云胶囊显示（仅 ColorOS 17）。
      *
      * 与滚动通知互斥：流体云开启时滚动通知停用（归一值），写入只改自己的开关，
-     * 关闭后原本开着的滚动通知自动恢复。
+     * 关闭后原本开着的滚动通知自动恢复。开启时自动关闭气泡通知的「内容浮层」，
+     * 不改气泡通知主开关；关闭后内容浮层按规则可重新设置。
      */
     fun setFluidCloudEnabled(enabled: Boolean) {
         val supported = ColorOsPlatform.isFluidCloudSupported
@@ -420,7 +435,12 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
     private fun updateSettings(change: (ModuleSettingsSnapshot) -> ModuleSettingsSnapshot) = post {
         val link = registry.currentLink ?: return@post
         val before = published.value
-        val after = FrameworkConnectionSettingsMerge.merge(before.settings, change) ?: return@post
+        val after =
+            FrameworkConnectionSettingsMerge.merge(
+                before.settings,
+                fluidCloudSupported = ColorOsPlatform.isFluidCloudSupported,
+                change = change,
+            ) ?: return@post
         val permitted =
             FrameworkConnectionWriteGate.permits(
                 ordinaryGate = before.canChangeSettings,

@@ -103,17 +103,17 @@
     <string name="drag_unlock_empty_title">未选择应用</string>
     <string name="drag_unlock_empty_summary">名单为空即关闭</string>
     <string name="drag_unlock_restart_tip">修改名单后需重启对应应用生效</string>
-    <!-- 系统相关 → 通知中心：通知在状态栏的两种互斥显示方式（滚动通知 / 灵动通知）及其共用的设置。 -->
+    <!-- 系统相关 → 通知中心：通知相关设置集中页（通知图标与息屏锁屏入口、滚动通知/灵动通知两种互斥显示方式、气泡通知入口）。 -->
     <string name="status_scroll_title">通知中心</string>
     <!-- 过滤列表：滚动通知与灵动通知共用，表内应用的通知两种方式下都不显示。 -->
     <string name="status_scroll_filter_title">过滤列表</string>
-    <string name="status_scroll_filter_summary">表内应用的通知不在状态栏显示</string>
-    <string name="status_scroll_filter_entry_on">已过滤 %1$d 个应用</string>
+    <string name="status_scroll_filter_summary">表内应用不显示滚动通知和灵动通知</string>
+    <string name="status_scroll_filter_entry_on">已过滤 %1$d 个应用（滚动通知、灵动通知）</string>
     <string name="status_scroll_filter_screen_title">过滤列表</string>
     <string name="status_scroll_filter_add_action">添加应用</string>
-    <string name="status_scroll_filter_add_summary">选中的应用，通知不再在状态栏显示</string>
+    <string name="status_scroll_filter_add_summary">选中的应用不显示滚动通知和灵动通知</string>
     <string name="status_scroll_filter_empty_title">未过滤任何应用</string>
-    <string name="status_scroll_filter_empty_summary">添加后，这些应用的通知不会在状态栏显示</string>
+    <string name="status_scroll_filter_empty_summary">添加后，这些应用不显示滚动通知和灵动通知</string>
     <!-- 通知中心 → 灵动通知：与滚动通知互斥的另一种显示方式，仅 ColorOS 17；没有专属设置，其余沿用通知中心页。 -->
     <string name="fluid_cloud_enabled_title">灵动通知</string>
     <string name="fluid_cloud_enabled_summary">以状态栏胶囊代替滚动显示</string>
@@ -124,7 +124,6 @@
     <string name="status_scroll_option_needs_display">需先开启滚动通知或灵动通知</string>
     <string name="bubble_preview_summary_blocked_scroll">滚动通知显示中，关闭后可设置</string>
     <string name="bubble_preview_summary_blocked_fluid">灵动通知显示中，关闭后可设置</string>
-    <string name="status_display_blocked_by_preview">内容浮层显示中，关闭后可开启</string>
     <string name="entry_on">开</string>
     <string name="gesture_enhance_summary">返回手势 %1$s</string>
     <string name="gesture_enhance_summary_desktop_back">返回手势 %1$s（桌面支持）</string>
@@ -295,7 +294,7 @@
     <string name="aod_icon_mono_summary">息屏显示通知图标的显示方式</string>
     <string name="notification_icon_style_system">跟随系统</string>
     <string name="notification_icon_style_mono">单色图标</string>
-    <!-- 系统相关 → 通知图标：网速刷新从总览页搬进来。 -->
+    <!-- 通知中心 → 通知图标：网速刷新从总览页搬进来。 -->
     <string name="status_icons_title">通知图标</string>
     <string name="status_icons_entry_summary">网速刷新 · 图标样式 · 隐藏图标</string>
     <!-- 隐藏图标：列表与 ColorOS 自带「状态栏图标」页对齐；收起隐藏、下拉恢复。 -->
@@ -507,7 +506,7 @@
     <string name="user_agreement_decline_action">不同意并退出</string>
     <string name="user_agreement_agree_disabled_a11y">请先滚动阅读至协议底部</string>
 
-    <string name="status_scroll_entry_summary_on">过滤名单 %1$d 个应用</string>
+    <string name="status_scroll_entry_summary_on">已过滤 %1$d 个应用（滚动通知、灵动通知）</string>
     <string name="status_scroll_entry_summary_off">滚动通知与灵动通知均未开启</string>
     <string name="bubble_entry_summary_on">白名单 %1$d 个应用</string>
     <string name="bubble_entry_summary_off">接管横幅未开启</string>

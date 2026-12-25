@@ -81,6 +81,9 @@ import io.github.hoerire.free.ui.screen.radial.RadialSettingsScreen
 import io.github.hoerire.free.ui.screen.radial.RadialShimmerScreen
 import io.github.hoerire.free.ui.screen.radial.RadialSizeScreen
 import io.github.hoerire.free.ui.screen.system.SystemEnhanceScreen
+import io.github.hoerire.free.ui.screen.system.SystemEnhanceStatusIconsScreen
+import io.github.hoerire.free.ui.screen.system.SystemEnhanceLockScreenScreen
+import io.github.hoerire.free.ui.screen.system.SystemEnhanceHiddenIconsScreen
 import io.github.hoerire.free.ui.screen.zoom.ZoomLaunchScenesScreen
 import io.github.hoerire.free.ui.screen.zoom.ZoomOptionsScreen
 import io.github.hoerire.free.ui.screen.zoom.ZoomSceneExcludedScreen
@@ -99,7 +102,7 @@ import io.github.hoerire.free.MainActivity
  * 底部四个标签的外壳（首页、底角、小窗、系统）：每个标签一条独立返回栈，内容仍由 [PageStackHost] 渲染。
  *
  * 标签栈底是标签根页，根页永远不弹出；返回键只弹当前标签栈里的二级页。栈在根页且没有页内二级页时，
- * 系统返回直接退出应用（见 [TopLevelBackRules]）。切标签只换显示，四条栈原样保留。
+ * 系统返回回到桌面（应用不退出，见 [TopLevelBackRules]）。切标签只换显示，四条栈原样保留。
  *
  * 不使用第三方导航组件：这类组件的过场会为每条 entry 挂一层全屏
  * `pointerInput` 输入阻断，条件是
@@ -195,8 +198,8 @@ internal fun FreeNavHost(
     updateFlow: kotlinx.coroutines.flow.StateFlow<UpdateState>,
     onCheckUpdate: () -> Unit,
     onDismissUpdate: (String) -> Unit,
-    /** 四个顶层导航页的根节点收到系统返回时退出应用（正常 finish）。 */
-    onExitApp: () -> Unit,
+    /** 四个顶层导航页的根节点收到系统返回时回到桌面（不退出应用）。 */
+    onBackToHome: () -> Unit,
 ) {
     // 四个一级标签各一条返回栈：栈底是标签根页，根页永不弹出。
     // 每条栈按根路由 key 显式保存（不随调用位置变化），旋转/进程重建后逐条恢复，互不影响。
@@ -454,12 +457,12 @@ internal fun FreeNavHost(
         }
     }
 
-    // 系统返回键：停在四个顶层导航页的根页（当前标签没有压入二级页面）时直接退出应用。
-    // 进入二级页面后由各页自己的 BackHandler 接管（注册更晚，优先级更高），仍逐级返回。
-    val exitOnBack =
+    // 系统返回键：停在四个顶层导航页的根页（当前标签没有压入二级页面）时回到桌面，不退出应用。
+    // 进入二级页面后由标签返回栈的 BackHandler（以及页内二级页各自的 BackHandler）接管，仍逐级返回。
+    val backToHome =
         TopLevelBackRules.onSystemBack(tab.ordinal, stack.size) ==
-            TopLevelBackRules.Action.EXIT_APP
-    BackHandler(enabled = exitOnBack) { onExitApp() }
+            TopLevelBackRules.Action.BACK_TO_HOME
+    BackHandler(enabled = backToHome) { onBackToHome() }
 
     // 滚动收起：列表向上滚动时收起悬浮底栏，避免遮挡当前阅读内容；
     // 往回滚或回到列表顶部时再出现。换标签、换页后一律恢复显示，
@@ -831,6 +834,15 @@ internal sealed interface AppRoute {
     object StatusScrollFilter : AppRoute { override val key = "status_scroll_filter" }
     object StatusScrollFilterPicker : AppRoute { override val key = "status_scroll_filter_picker" }
 
+    /** 「通知中心」的「通知图标」：网速刷新、图标样式与隐藏图标入口（返回回通知中心）。 */
+    object StatusIcons : AppRoute { override val key = "status_icons" }
+
+    /** 「通知图标」的「隐藏图标」：隐藏状态栏图标名单（返回回通知图标）。 */
+    object HiddenIcons : AppRoute { override val key = "hidden_icons" }
+
+    /** 「通知中心」的「息屏锁屏」：息屏通知、锁定标识与隐藏状态（返回回通知中心）。 */
+    object LockScreen : AppRoute { override val key = "lock_screen" }
+
     /** 「自动贴边」名单：名单内的应用回到后台时自动收成贴边浮标。 */
     object AutoDock : AppRoute { override val key = "auto_dock" }
     object AutoDockPicker : AppRoute { override val key = "auto_dock_picker" }
@@ -863,10 +875,13 @@ internal sealed interface AppRoute {
     /** 「小窗手势」二级页：快速上滑 / 长按静音 / 关闭方式。 */
     object ZoomGesture : AppRoute { override val key = "zoom_gesture" }
 
-    /** 「系统相关」标签根页：横条沉浸 / 手势相关 / 内容拖拽 / 通知图标 / 息屏锁屏 / 贴边浮标 / 更多面板 / 通知中心 / 气泡通知。 */
+    /** 「系统相关」标签根页：横条沉浸 / 手势相关 / 内容拖拽 / 贴边浮标 / 更多面板 / 通知中心。 */
     object SystemEnhance : AppRoute { override val key = "system_enhance" }
 
-    /** 「通知中心」二级页：滚动通知与流体云通知两个互斥开关、停留时长、滚动轮数、滚动速度与过滤列表入口。 */
+    /**
+     * 「通知中心」二级页：通知图标与息屏锁屏入口、滚动通知与流体云通知两个互斥开关、气泡通知入口、
+     * 停留时长、滚动速度、过滤列表。
+     */
     object StatusScrollNotification : AppRoute { override val key = "status_scroll_notification" }
 
     /** 「气泡通知」二级页：应用范围、外观、停留、内容浮层与即时建议入口。 */
@@ -979,6 +994,40 @@ internal fun StatusScrollNotificationRoutePage(params: FreeNavRouteContentParams
         // 停留时长滑块经统一写入口提交下一份快照（与滚动轮数、滚动速度各自的入口互不影响）。
         onBubbleSettingsChange = params.onBubbleSettingsChange,
         onNavigateToStatusScrollFilter = entries.navigateToStatusScrollFilter,
+        onNavigateToBubbleNotification = entries.navigateToBubbleNotification,
+        onNavigateToStatusIcons = entries.navigateToStatusIcons,
+        onNavigateToLockScreen = entries.navigateToLockScreen,
+    )
+}
+
+@Composable
+internal fun StatusIconsRoutePage(params: FreeNavRouteContentParams, entries: FreeNavEntries) {
+    SystemEnhanceStatusIconsScreen(
+        state = params.state,
+        onBack = entries.popBackStack,
+        onNavigateToHiddenIcons = entries.navigateToHiddenIcons,
+        onNetSpeedRefreshChange = params.onNetSpeedRefreshChange,
+        onNotificationIconStyleChange = params.onNotificationIconStyleChange,
+    )
+}
+
+@Composable
+internal fun HiddenIconsRoutePage(params: FreeNavRouteContentParams, entries: FreeNavEntries) {
+    SystemEnhanceHiddenIconsScreen(
+        state = params.state,
+        onBack = entries.popBackStack,
+        onHiddenStatusIconsChange = params.onHiddenStatusIconsChange,
+    )
+}
+
+@Composable
+internal fun LockScreenRoutePage(params: FreeNavRouteContentParams, entries: FreeNavEntries) {
+    SystemEnhanceLockScreenScreen(
+        state = params.state,
+        onBack = entries.popBackStack,
+        onAodIconStyleChange = params.onAodIconStyleChange,
+        onHideLockIconChange = params.onHideLockIconChange,
+        onHideKeyguardStatusBarChange = params.onHideKeyguardStatusBarChange,
     )
 }
 
@@ -1016,14 +1065,7 @@ internal fun SystemEnhanceRoutePage(params: FreeNavRouteContentParams, entries: 
         onFloatHandleWhiteBarAlphaChange = params.onFloatHandleWhiteBarAlphaChange,
         onFloatHandleMaxCountChange = params.onFloatHandleMaxCountChange,
         onNavigateToAutoDock = entries.navigateToAutoDock,
-        onNetSpeedRefreshChange = params.onNetSpeedRefreshChange,
-        onNotificationIconStyleChange = params.onNotificationIconStyleChange,
-        onAodIconStyleChange = params.onAodIconStyleChange,
-        onHideLockIconChange = params.onHideLockIconChange,
-        onHideKeyguardStatusBarChange = params.onHideKeyguardStatusBarChange,
-        onHiddenStatusIconsChange = params.onHiddenStatusIconsChange,
         onNavigateToStatusScrollNotification = entries.navigateToStatusScrollNotification,
-        onNavigateToBubbleNotification = entries.navigateToBubbleNotification,
     )
 }
 
@@ -1308,6 +1350,9 @@ internal class FreeNavEntries(
     val navigateToBubbleNotification: () -> Unit,
     val navigateToStatusScrollFilter: () -> Unit,
     val navigateToStatusScrollFilterPicker: () -> Unit,
+    val navigateToStatusIcons: () -> Unit,
+    val navigateToLockScreen: () -> Unit,
+    val navigateToHiddenIcons: () -> Unit,
     val navigateToAutoDock: () -> Unit,
     val navigateToAutoDockPicker: () -> Unit,
     val navigateToDragUnlock: () -> Unit,
@@ -1372,6 +1417,12 @@ internal fun rememberFreeNavEntries(
         remember(pushRoute) { { pushRoute(AppRoute.StatusScrollFilter) } }
     val navigateToStatusScrollFilterPicker: () -> Unit =
         remember(pushRoute) { { pushRoute(AppRoute.StatusScrollFilterPicker) } }
+    val navigateToStatusIcons: () -> Unit =
+        remember(pushRoute) { { pushRoute(AppRoute.StatusIcons) } }
+    val navigateToLockScreen: () -> Unit =
+        remember(pushRoute) { { pushRoute(AppRoute.LockScreen) } }
+    val navigateToHiddenIcons: () -> Unit =
+        remember(pushRoute) { { pushRoute(AppRoute.HiddenIcons) } }
     val navigateToAutoDock: () -> Unit = remember(pushRoute) { { pushRoute(AppRoute.AutoDock) } }
     val navigateToAutoDockPicker: () -> Unit =
         remember(pushRoute) { { pushRoute(AppRoute.AutoDockPicker) } }
@@ -1406,6 +1457,9 @@ internal fun rememberFreeNavEntries(
             navigateToBubbleNotification = navigateToBubbleNotification,
             navigateToStatusScrollFilter = navigateToStatusScrollFilter,
             navigateToStatusScrollFilterPicker = navigateToStatusScrollFilterPicker,
+            navigateToStatusIcons = navigateToStatusIcons,
+            navigateToLockScreen = navigateToLockScreen,
+            navigateToHiddenIcons = navigateToHiddenIcons,
             navigateToAutoDock = navigateToAutoDock,
             navigateToAutoDockPicker = navigateToAutoDockPicker,
             navigateToDragUnlock = navigateToDragUnlock,
@@ -1774,6 +1828,9 @@ internal fun FreeNavRouteContent(
         AppRoute.RadialSettings -> RadialSettingsRoutePage(params, entries)
         AppRoute.ZoomGesture -> ZoomGestureRoutePage(params, entries)
         AppRoute.StatusScrollNotification -> StatusScrollNotificationRoutePage(params, entries)
+        AppRoute.StatusIcons -> StatusIconsRoutePage(params, entries)
+        AppRoute.HiddenIcons -> HiddenIconsRoutePage(params, entries)
+        AppRoute.LockScreen -> LockScreenRoutePage(params, entries)
         AppRoute.BubbleNotification -> BubbleNotificationRoutePage(params, entries)
         AppRoute.SystemEnhance -> SystemEnhanceRoutePage(params, entries)
         AppRoute.RadialEffect -> RadialEffectRoutePage(params, entries)

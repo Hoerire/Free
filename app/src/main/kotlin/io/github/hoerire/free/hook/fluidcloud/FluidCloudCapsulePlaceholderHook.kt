@@ -5,8 +5,10 @@ import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import io.github.hoerire.free.hook.system.StatusBarClockLocator
 import io.github.hoerire.free.logic.fluidcloud.FluidCloudCapsulePlaceholder
 import io.github.hoerire.free.logic.fluidcloud.FluidCloudCapsulePlaceholder.Plan
+import io.github.hoerire.free.logic.ticker.StatusBarClockRules
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.runtime.OemReflection
 import io.github.libxposed.api.XposedInterface
@@ -295,27 +297,11 @@ internal class FluidCloudCapsulePlaceholderHook(private val module: XposedModule
         }
     }
 
-    private fun locateClock(root: View): View? {
-        val group = root as? ViewGroup ?: return null
-        for ((name, packageName) in CLOCK_IDS) {
-            val id = group.resources.getIdentifier(name, "id", packageName)
-            if (id == 0) continue
-            val match = group.findViewById<View>(id)
-            if (match != null) return match
-        }
-        return findByClassName(group)
-    }
-
-    private fun findByClassName(view: View): View? {
-        val cls = view.javaClass
-        if (cls.name == STAT_CLOCK_CLASS || cls.simpleName == "StatClock") return view
-        if (view !is ViewGroup) return null
-        for (index in 0 until view.childCount) {
-            val found = findByClassName(view.getChildAt(index))
-            if (found != null) return found
-        }
-        return null
-    }
+    private fun locateClock(root: View): View? =
+        StatusBarClockLocator.find(
+            root,
+            StatusBarClockRules.Priority.SYSTEM_UI_CLOCK_FIRST,
+        )
 
     private fun isDescendantOfAny(view: View, ancestors: List<View>): Boolean {
         var current: View? = view
@@ -409,15 +395,3 @@ private const val LOCATION = "com.android.systemui.statusbar.phone.StatusBarLoca
 
 /** StatClock 保存分钟区布局宽度的公开字段名。 */
 private const val MINUTES_WIDTH_FIELD = "cachedMinutesLayoutWidth"
-
-/** 状态栏分钟时钟类名（com.oplus.systemui.statusbar.widget.StatClock）。 */
-private const val STAT_CLOCK_CLASS = "com.oplus.systemui.statusbar.widget.StatClock"
-
-/** 状态栏时钟的资源 id 与所在包，顺序即查找顺序。 */
-private val CLOCK_IDS =
-    listOf(
-        "clock" to "com.android.systemui",
-        "status_bar_clock" to "com.android.systemui",
-        "status_bar_clock" to "android",
-        "status_bar_elapsed_time" to "android",
-    )

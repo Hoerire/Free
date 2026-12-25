@@ -19,8 +19,8 @@ import io.github.libxposed.api.XposedModule
  * 由 SystemUiHookInstaller 经 installStep("SYSTEM_FLUID_CLOUD_INSTALL_FAILED") 调用，
  * 任何失败只记录、不影响其它功能。安装项：
  * - H1 `SeedlingPluginManager.onPluginConnected / onPluginDisconnected`：拿插件类加载器，
- *   之后才解析 r8 合并类（[FluidCloudPluginBinding]），并在同一时机装胶囊布局、文字滚动、只读（不可点击）
- *   与系统胶囊顶替（灵动通知激活期间隐藏系统胶囊）钩子；
+ *   之后才解析 r8 合并类（[FluidCloudPluginBinding]），并在同一时机装胶囊布局与尺寸/透明外观、文字滚动、
+ *   只读（不可点击）与系统胶囊顶替（灵动通知激活期间隐藏系统胶囊）钩子；
  * - 宿主 `CapsulePluginContainerController.notifyRect`：顶替期间状态栏避让区不宽于本模块胶囊的占用宽度，
  *   避免宿主按插件报来的宽度收起时钟（[FluidCloudCapsulePlaceholderHook]）；
  * - H5 `KeyguardStateControllerImpl.notifyKeyguardState`：锁屏／解锁时重算（锁屏发空列表）；
@@ -150,7 +150,7 @@ internal class FluidCloudHookInstaller(
         if (plugin === connectedPlugin && pluginBinding.isReady) return
         connectedPlugin = plugin
         pluginBinding.onPluginConnected(plugin, pluginContext)
-        // 胶囊尺寸钩子需要插件类加载器：与 H2 同批安装，重复安装由钩子自身幂等处理。
+        // 胶囊尺寸与透明外观钩子需要插件类加载器：与 H2 同批安装，重复安装由钩子自身幂等处理。
         pluginBinding.pluginClassLoader?.let { loader ->
             runCatching { FluidCloudCapsuleSizingHook(module).install(loader) }
                 .onFailure { ModuleLog.warn("FLUID_CAPSULE_SIZE_HOOK_FAILED", it) }

@@ -786,7 +786,7 @@ internal data class ModuleSettingsSnapshot(
     val bubbleBadgePercent: Int = ModulePreferences.DEFAULT_BUBBLE_BADGE_PERCENT,
     val bubbleTimeoutSeconds: Int = ModulePreferences.DEFAULT_BUBBLE_TIMEOUT_SECONDS,
     val bubbleDimOnTimeout: Boolean = ModulePreferences.DEFAULT_BUBBLE_DIM_ON_TIMEOUT,
-    /** 内容浮层：点气泡后展开的预览卡。 */
+    /** 内容浮层：点气泡后展开的预览卡；滚动通知或灵动通知接管状态栏时由规则自动关闭。 */
     val bubblePreviewEnabled: Boolean = ModulePreferences.DEFAULT_BUBBLE_PREVIEW_ENABLED,
     /** 接管横幅：白名单应用不再弹系统横幅，改用气泡呈现。独立开关，不连带其它选项。 */
     val bubblePreviewSuppressBanner: Boolean =
@@ -821,7 +821,7 @@ internal data class ModuleSettingsSnapshot(
     /**
      * 流体云通知的原始开关：「通知中心」里与滚动通知并列的显示方式，通知以系统流体云胶囊显示（仅 ColorOS 17）。
      *
-     * 流体云通知没有专属设置，停留时长、滚动轮数、滚动速度与过滤列表全部沿用滚动通知的那几项。
+     * 没有专属设置：胶囊固定使用透明无边框外观，停留时长、滚动轮数、滚动速度与过滤列表全部沿用滚动通知的那几项。
      * 是否生效看 [fluidCloudActive]；与滚动通知互斥，归一口径见 [FluidCloudSettingsRules.normalize]。
      */
     val fluidCloudEnabled: Boolean = ModulePreferences.DEFAULT_FLUID_CLOUD_ENABLED,

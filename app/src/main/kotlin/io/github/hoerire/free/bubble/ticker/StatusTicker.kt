@@ -10,6 +10,7 @@ import android.view.ViewGroup
 import android.widget.TextView
 import io.github.hoerire.free.config.KnownPackages
 import io.github.hoerire.free.config.StatusTickerIconMode
+import io.github.hoerire.free.hook.system.StatusBarClockLocator
 import io.github.hoerire.free.logic.icon.NotificationGlyphSource
 import io.github.hoerire.free.logic.ticker.TickerAdmission
 import io.github.hoerire.free.logic.ticker.TickerAdmission.Verdict
@@ -46,6 +47,7 @@ import android.view.ViewTreeObserver
 import android.widget.LinearLayout
 import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.log.ModuleLog
+import io.github.hoerire.free.logic.ticker.StatusBarClockRules
 import io.github.hoerire.free.logic.ticker.StatusScrollDisplay
 import io.github.hoerire.free.logic.ticker.StatusScrollDwell
 import io.github.hoerire.free.logic.ticker.StatusScrollForeground
@@ -67,7 +69,6 @@ import io.github.hoerire.free.logic.ticker.StatusScrollEdgeFade
 import io.github.hoerire.free.logic.ticker.StatusScrollFrameStats
 import io.github.hoerire.free.logic.ticker.StatusScrollMotion
 import io.github.hoerire.free.logic.ticker.StatusScrollWidthTable
-import java.util.Locale
 
 /**
  * 滚动通知的编排：决定一条通知何时进入滚动、何时被新消息挤下、何时收回。
@@ -3840,59 +3841,11 @@ internal class StatusScrollClockTracker(
      * 依次按 id（android 与宿主包名下的 status_bar_clock、clock、status_bar_elapsed_time）、
      * 类名、资源名查找；都找不到时返回 null。
      */
-    fun find(root: ViewGroup): View? {
-        var clockId = resources.getIdentifier("status_bar_clock", "id", "android")
-        if (clockId == 0) {
-            clockId = resources.getIdentifier("clock", "id", KnownPackages.SYSTEM_UI)
-        }
-        if (clockId == 0) {
-            clockId = resources.getIdentifier("status_bar_clock", "id", KnownPackages.SYSTEM_UI)
-        }
-        if (clockId == 0) {
-            clockId = resources.getIdentifier("status_bar_elapsed_time", "id", "android")
-        }
-        if (clockId != 0) {
-            val match = root.findViewById<View>(clockId)
-            if (match is TextView) return match
-        }
-        val byClass = findClockByClass(root)
-        return byClass ?: findClockByResourceName(root)
-    }
-
-    private fun findClockByClass(view: View): View? {
-        if (view is TextView) {
-            val name = view.javaClass.name
-            if (name.endsWith("Clock") || name.contains(".ClockController")) return view
-        }
-        if (view !is ViewGroup) return null
-        for (i in 0 until view.childCount) {
-            val found = findClockByClass(view.getChildAt(i))
-            if (found != null) return found
-        }
-        return null
-    }
-
-    private fun findClockByResourceName(view: View?): View? {
-        if (view == null) return null
-        try {
-            if (view.id != View.NO_ID) {
-                val name = view.resources.getResourceEntryName(view.id)
-                if (name != null && name.lowercase(Locale.ROOT).contains("clock") &&
-                    view is TextView
-                ) {
-                    return view
-                }
-            }
-        } catch (ignored: Throwable) {
-        }
-        if (view is ViewGroup) {
-            for (i in 0 until view.childCount) {
-                val found = findClockByResourceName(view.getChildAt(i))
-                if (found != null) return found
-            }
-        }
-        return null
-    }
+    fun find(root: ViewGroup): View? =
+        StatusBarClockLocator.find(
+            root,
+            StatusBarClockRules.Priority.ANDROID_STATUS_BAR_CLOCK_FIRST,
+        )
 
     private companion object {
         /** 时钟取不到时滚动通知使用的默认字号（sp）。 */

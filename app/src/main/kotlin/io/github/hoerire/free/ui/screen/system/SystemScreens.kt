@@ -143,7 +143,11 @@ import io.github.hoerire.free.agreement.AgreementText
  * 系统相关。
  *
  * 总览页**只有一张卡片**：一功能一行，参数一律进二级页，否则页面长度会超出可浏览范围。
- * 通知图标二级页 `SystemEnhancePage.StatusIcons`：网速刷新位于该二级页，总览只留一行入口。
+ * 通知相关入口（气泡通知、通知图标、息屏锁屏）集中在「通知中心」页；通知图标、隐藏图标与息屏锁屏的
+ * 页面仍定义在本文件，由通知中心经独立路由进入，返回依次回通知中心/通知图标（气泡通知页在
+ * ui/screen/notification/NotificationScreens.kt）：
+ * 通知图标页 `SystemEnhanceStatusIconsPage`（网速刷新、图标样式、隐藏图标入口）、隐藏图标页
+ * `SystemEnhanceHiddenIconsPage` 与息屏锁屏页 `SystemEnhanceLockScreenPage`（息屏通知、锁定标识、隐藏状态）。
  * 贴边浮标那一组（不在「灵动小窗」页）同样收为一个入口，入口指向二级页
  * `SystemEnhancePage.FloatHandle`，**行序固定**：自动贴边 → 贴边挂机 →
  * 贴边白条 → 透明程度 → 贴边数量（自动贴边在最上面）。
@@ -152,15 +156,10 @@ import io.github.hoerire.free.agreement.AgreementText
  *
  * 二级页走与顶层路由同一套滑动转场：graphicsLayer 平移，不重排页面、不产生输入阻断层。
  *
- * 各页的卡片与入口摘要在同包的 `SystemScreens.kt` 中；
- * 可用性门禁集中为 [SystemEnhanceGates]，在入口计算一次后下发。
+ * 各页的卡片与入口摘要都在本文件中；可用性门禁集中为 [SystemEnhanceGates]，在入口计算一次后下发。
  */
 internal enum class SystemEnhancePage {
     Overview,
-    StatusIcons,
-    /** 息屏锁屏：单色通知（息屏显示）、锁定标识与隐藏状态。 */
-    LockScreen,
-    HiddenIcons,
     PredictiveBack,
     FloatHandle,
     /** 更多面板：面板过滤与数据来源（系统相关下的二级页）。 */
@@ -190,20 +189,8 @@ internal fun SystemEnhanceScreen(
     onFloatHandleWhiteBarAlphaChange: (Int) -> Unit,
     onFloatHandleMaxCountChange: (Int) -> Unit,
     onNavigateToAutoDock: () -> Unit,
-    onNetSpeedRefreshChange: (Boolean) -> Unit,
-    // 通知图标单色：跟随系统当前通知图标颜色，压掉应用自带的彩色。
-    onNotificationIconStyleChange: (StatusTickerIconMode) -> Unit,
-    // 息屏显示：息屏时钟下方通知图标的显示方式，与上面那条互不影响。
-    onAodIconStyleChange: (StatusTickerIconMode) -> Unit,
-    // 锁定标识：锁屏顶部的锁标识（上锁 / 解锁两种状态）都不显示。
-    onHideLockIconChange: (Boolean) -> Unit,
-    // 隐藏状态：锁屏页面下隐藏整条状态栏。
-    onHideKeyguardStatusBarChange: (Boolean) -> Unit,
-    // 隐藏图标：收起时隐藏选中的状态图标，下拉面板展开后恢复。
-    onHiddenStatusIconsChange: (BubbleSettingsTransform) -> Unit,
-    // 通知中心（滚动通知与流体云通知）与气泡通知两个二级页的入口。
+    // 通知中心（滚动通知与流体云通知）二级页的入口；通知图标、息屏锁屏、气泡通知也在通知中心内。
     onNavigateToStatusScrollNotification: () -> Unit,
-    onNavigateToBubbleNotification: () -> Unit,
 ) {
     val pageStack = remember { mutableStateListOf(SystemEnhancePage.Overview) }
     val transition = remember { RouteTransitionState(SystemEnhancePage.Overview) }
@@ -236,13 +223,10 @@ internal fun SystemEnhanceScreen(
         }
     }
     val goBack: () -> Unit = { if (page == SystemEnhancePage.Overview) onBack() else backOne() }
-    val colorOsSupport = remember { ColorOsPlatform.support }
-    // 门禁只由连接状态与系统版本推出：按这两个输入 remember 缓存，内容不变时保持同一实例，
-    // 页面容器的路由分发据此跳过；输入变化时重建，门禁不会停在旧值上。
-    val gates = remember(state, colorOsSupport) { systemEnhanceGates(state, colorOsSupport) }
+    val gates = rememberSystemEnhanceGates(state)
 
-    // 二级页在顶层路由之内：系统返回键必须先退出二级页，再退出本页。
-    // **必须同时判 active**：本页在 PageStackHost 里常驻组合，若压了别的路由（如气泡通知），
+    // 二级页在顶层路由之内：系统返回键必须先退出本页内部的二级页；回到总览后由外壳按顶层返回处理（回桌面）。
+    // **必须同时判 active**：本页在 PageStackHost 里常驻组合，若压了别的路由（如通知中心），
     // 只判 page 会让这里的 BackHandler 抢走返回键——表现为「按返回没反应、再按直接回总览」。
     BackHandler(enabled = active && page != SystemEnhancePage.Overview) { backOne() }
 
@@ -271,14 +255,7 @@ internal fun SystemEnhanceScreen(
             onFloatHandleWhiteBarAlphaChange = onFloatHandleWhiteBarAlphaChange,
             onFloatHandleMaxCountChange = onFloatHandleMaxCountChange,
             onNavigateToAutoDock = onNavigateToAutoDock,
-            onNetSpeedRefreshChange = onNetSpeedRefreshChange,
-            onNotificationIconStyleChange = onNotificationIconStyleChange,
-            onAodIconStyleChange = onAodIconStyleChange,
-            onHideLockIconChange = onHideLockIconChange,
-            onHideKeyguardStatusBarChange = onHideKeyguardStatusBarChange,
-            onHiddenStatusIconsChange = onHiddenStatusIconsChange,
             onNavigateToStatusScrollNotification = onNavigateToStatusScrollNotification,
-            onNavigateToBubbleNotification = onNavigateToBubbleNotification,
         )
     }
 }
@@ -324,6 +301,13 @@ internal class SystemEnhanceGates(
     /** 贴边白条开关可用：模块总开关成立且 ColorOS 17+。 */
     val whiteBarEnabled: Boolean,
 )
+
+/** 系统相关页与已移入通知中心的通知图标（含隐藏图标）/息屏锁屏页共用同一套门禁计算：按连接状态与系统版本 remember。 */
+@Composable
+private fun rememberSystemEnhanceGates(state: FrameworkConnectionState): SystemEnhanceGates {
+    val colorOsSupport = remember { ColorOsPlatform.support }
+    return remember(state, colorOsSupport) { systemEnhanceGates(state, colorOsSupport) }
+}
 
 /**
  * 按当前连接状态与系统版本推出各页门禁。
@@ -387,7 +371,7 @@ private fun systemEnhanceGates(
 }
 
 /**
- * 路由到页面的分发，分支顺序与 [SystemEnhancePage] 的声明顺序一致。
+ * 路由到页面的分发，覆盖 [SystemEnhancePage] 的全部取值。
  *
  * 页面 composable 以 [SystemEnhanceGates] 为扩展接收者，
  * 因此这里只转发状态、返回、页内导航与各页自己的回调。
@@ -412,14 +396,7 @@ private fun SystemEnhanceGates.SystemEnhanceRouteContent(
     onFloatHandleWhiteBarAlphaChange: (Int) -> Unit,
     onFloatHandleMaxCountChange: (Int) -> Unit,
     onNavigateToAutoDock: () -> Unit,
-    onNetSpeedRefreshChange: (Boolean) -> Unit,
-    onNotificationIconStyleChange: (StatusTickerIconMode) -> Unit,
-    onAodIconStyleChange: (StatusTickerIconMode) -> Unit,
-    onHideLockIconChange: (Boolean) -> Unit,
-    onHideKeyguardStatusBarChange: (Boolean) -> Unit,
-    onHiddenStatusIconsChange: (BubbleSettingsTransform) -> Unit,
     onNavigateToStatusScrollNotification: () -> Unit,
-    onNavigateToBubbleNotification: () -> Unit,
 ) {
     when (page) {
         SystemEnhancePage.Overview ->
@@ -430,29 +407,6 @@ private fun SystemEnhanceGates.SystemEnhanceRouteContent(
                 onExternalHandleEnabledChange = onExternalHandleEnabledChange,
                 onNavigateToDragUnlock = onNavigateToDragUnlock,
                 onNavigateToStatusScrollNotification = onNavigateToStatusScrollNotification,
-                onNavigateToBubbleNotification = onNavigateToBubbleNotification,
-            )
-        SystemEnhancePage.StatusIcons ->
-            SystemEnhanceStatusIconsPage(
-                state = state,
-                goBack = goBack,
-                navigateTo = navigateTo,
-                onNetSpeedRefreshChange = onNetSpeedRefreshChange,
-                onNotificationIconStyleChange = onNotificationIconStyleChange,
-            )
-        SystemEnhancePage.LockScreen ->
-            SystemEnhanceLockScreenPage(
-                state = state,
-                goBack = goBack,
-                onAodIconStyleChange = onAodIconStyleChange,
-                onHideLockIconChange = onHideLockIconChange,
-                onHideKeyguardStatusBarChange = onHideKeyguardStatusBarChange,
-            )
-        SystemEnhancePage.HiddenIcons ->
-            SystemEnhanceHiddenIconsPage(
-                state = state,
-                goBack = goBack,
-                onHiddenStatusIconsChange = onHiddenStatusIconsChange,
             )
         SystemEnhancePage.FloatHandle ->
             SystemEnhanceFloatHandlePage(
@@ -498,7 +452,6 @@ internal fun SystemEnhanceGates.SystemEnhanceOverviewPage(
     onExternalHandleEnabledChange: (Boolean) -> Unit,
     onNavigateToDragUnlock: () -> Unit,
     onNavigateToStatusScrollNotification: () -> Unit,
-    onNavigateToBubbleNotification: () -> Unit,
 ) {
     SettingsPage(
         title = stringResource(R.string.system_enhance_title),
@@ -532,22 +485,6 @@ internal fun SystemEnhanceGates.SystemEnhanceOverviewPage(
                     enabled = enabled,
                     startAction = { PreferenceIcon(FreeIcons.LockOpen, enabled) },
                 )
-                // 网速刷新的开关在「通知图标」二级页，总览只保留该二级页的入口。
-                ArrowPreference(
-                    title = stringResource(R.string.status_icons_title),
-                    summary = stringResource(R.string.status_icons_entry_summary),
-                    onClick = { navigateTo(SystemEnhancePage.StatusIcons) },
-                    enabled = enabled,
-                    startAction = { PreferenceIcon(FreeIcons.SignalCellularAlt, enabled) },
-                )
-                // 息屏锁屏：息屏通知、锁定标识、隐藏状态，都只作用于息屏与锁屏。
-                ArrowPreference(
-                    title = stringResource(R.string.lock_screen_title),
-                    summary = stringResource(R.string.lock_screen_entry_summary),
-                    onClick = { navigateTo(SystemEnhancePage.LockScreen) },
-                    enabled = enabled,
-                    startAction = { PreferenceIcon(FreeIcons.Lock, enabled) },
-                )
                 // 贴边浮标整组只跟模块总开关走，不受小窗「启用交互」总闸管理。
                 ArrowPreference(
                     title = stringResource(R.string.float_group_title),
@@ -575,20 +512,13 @@ internal fun SystemEnhanceGates.SystemEnhanceOverviewPage(
                         PreferenceIcon(FreeIcons.Widgets, enabled)
                     },
                 )
-                // 通知中心（滚动通知与流体云通知）与气泡通知分别作为二级页，入口排在更多面板之后。
+                // 通知中心二级页：滚动通知、灵动通知、气泡通知、通知图标与息屏锁屏都在通知中心内。
                 ArrowPreference(
                     title = stringResource(R.string.status_scroll_title),
                     summary = statusScrollEntrySummary(state),
                     onClick = onNavigateToStatusScrollNotification,
                     enabled = enabled,
                     startAction = { PreferenceIcon(FreeIcons.Notifications, enabled) },
-                )
-                ArrowPreference(
-                    title = stringResource(R.string.bubble_feature_title),
-                    summary = bubbleEntrySummary(state),
-                    onClick = onNavigateToBubbleNotification,
-                    enabled = enabled,
-                    startAction = { PreferenceIcon(FreeIcons.Banner, enabled) },
                 )
             }
         }
@@ -609,15 +539,6 @@ private fun statusScrollEntrySummary(state: FrameworkConnectionState): String =
         stringResource(R.string.status_scroll_entry_summary_on, state.settings.statusScrollExcluded.size)
     } else {
         stringResource(R.string.status_scroll_entry_summary_off)
-    }
-
-/** 气泡通知入口摘要：接管横幅开启时显示白名单数量，关闭时显示未开启。 */
-@Composable
-private fun bubbleEntrySummary(state: FrameworkConnectionState): String =
-    if (state.settings.bubblePreviewSuppressBanner) {
-        stringResource(R.string.bubble_entry_summary_on, state.settings.bubbleWhitelist.size)
-    } else {
-        stringResource(R.string.bubble_entry_summary_off)
     }
 
 /**
@@ -1206,7 +1127,7 @@ internal fun SystemEnhanceGates.SystemEnhancePredictiveBackPage(
 internal fun SystemEnhanceGates.SystemEnhanceStatusIconsPage(
     state: FrameworkConnectionState,
     goBack: () -> Unit,
-    navigateTo: (SystemEnhancePage) -> Unit,
+    onNavigateToHiddenIcons: () -> Unit,
     onNetSpeedRefreshChange: (Boolean) -> Unit,
     onNotificationIconStyleChange: (StatusTickerIconMode) -> Unit,
 ) {
@@ -1266,7 +1187,7 @@ internal fun SystemEnhanceGates.SystemEnhanceStatusIconsPage(
                 ArrowPreference(
                     title = stringResource(R.string.hidden_icons_title),
                     summary = hiddenIconsSummary(state),
-                    onClick = { navigateTo(SystemEnhancePage.HiddenIcons) },
+                    onClick = onNavigateToHiddenIcons,
                     enabled = enabled,
                     startAction = {
                         PreferenceIcon(FreeIcons.VisibilityOff, enabled)
@@ -1275,6 +1196,60 @@ internal fun SystemEnhanceGates.SystemEnhanceStatusIconsPage(
             }
         }
     }
+}
+
+/**
+ * 通知中心 → 通知图标：独立路由页面，返回回到通知中心。
+ *
+ * 页面内容与门禁沿用 [SystemEnhanceStatusIconsPage]；隐藏图标作为下一级路由进入。
+ */
+@Composable
+internal fun SystemEnhanceStatusIconsScreen(
+    state: FrameworkConnectionState,
+    onBack: () -> Unit,
+    onNavigateToHiddenIcons: () -> Unit,
+    onNetSpeedRefreshChange: (Boolean) -> Unit,
+    onNotificationIconStyleChange: (StatusTickerIconMode) -> Unit,
+) {
+    rememberSystemEnhanceGates(state).SystemEnhanceStatusIconsPage(
+        state = state,
+        goBack = onBack,
+        onNavigateToHiddenIcons = onNavigateToHiddenIcons,
+        onNetSpeedRefreshChange = onNetSpeedRefreshChange,
+        onNotificationIconStyleChange = onNotificationIconStyleChange,
+    )
+}
+
+/** 通知中心 → 息屏锁屏：独立路由页面，返回回到通知中心。 */
+@Composable
+internal fun SystemEnhanceLockScreenScreen(
+    state: FrameworkConnectionState,
+    onBack: () -> Unit,
+    onAodIconStyleChange: (StatusTickerIconMode) -> Unit,
+    onHideLockIconChange: (Boolean) -> Unit,
+    onHideKeyguardStatusBarChange: (Boolean) -> Unit,
+) {
+    rememberSystemEnhanceGates(state).SystemEnhanceLockScreenPage(
+        state = state,
+        goBack = onBack,
+        onAodIconStyleChange = onAodIconStyleChange,
+        onHideLockIconChange = onHideLockIconChange,
+        onHideKeyguardStatusBarChange = onHideKeyguardStatusBarChange,
+    )
+}
+
+/** 通知中心 → 通知图标 → 隐藏图标：独立路由页面，返回回到通知图标。 */
+@Composable
+internal fun SystemEnhanceHiddenIconsScreen(
+    state: FrameworkConnectionState,
+    onBack: () -> Unit,
+    onHiddenStatusIconsChange: (BubbleSettingsTransform) -> Unit,
+) {
+    rememberSystemEnhanceGates(state).SystemEnhanceHiddenIconsPage(
+        state = state,
+        goBack = onBack,
+        onHiddenStatusIconsChange = onHiddenStatusIconsChange,
+    )
 }
 
 /**

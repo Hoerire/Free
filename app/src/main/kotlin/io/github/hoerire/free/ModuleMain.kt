@@ -57,7 +57,7 @@ class ModuleMain : XposedModule() {
                 getRemotePreferences(
                     io.github.hoerire.free.config.ModulePreferences.GROUP,
                 )
-            processConfiguration.start(preferences)
+            processConfiguration.start(preferences, ColorOsPlatform.isFluidCloudSupported)
             configuration = processConfiguration
         } catch (caught: RuntimeException) {
             val code = when (caught) {
