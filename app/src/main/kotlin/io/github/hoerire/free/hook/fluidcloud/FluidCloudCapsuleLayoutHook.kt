@@ -1,6 +1,5 @@
 package io.github.hoerire.free.hook.fluidcloud
 
-import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -13,7 +12,6 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.os.Looper
-import android.os.PowerManager
 import android.text.Layout
 import android.view.DisplayCutout
 import android.view.View
@@ -78,8 +76,9 @@ import kotlin.math.roundToInt
  *    不依赖各个文字视图自己的绘制方法，也不改它们的内边距。
  *
  * 胶囊本身的位置仍由系统决定（居中在摄像头上），这里不平移胶囊。所有入口都不向宿主抛异常；
- * 取不到可信的挖孔位置、识别不出页面结构，或者分段绘制没有生效时，这条通知**不显示胶囊**：
- * 记一条 warn（FLUID_CAPSULE_LAYOUT_UNAVAILABLE_原因）并经 [onUnavailable] 通知控制器收回（见 [unavailable]）。
+ * 个别页面排不出本模块的排法（取不到可信的挖孔位置、识别不出页面结构、测量或绘制失败）时，
+ * 只记一条 warn（FLUID_CAPSULE_LAYOUT_FALLBACK_原因）并交回宿主原生测量、摆放与绘制继续显示，
+ * 绝不因此收回或不发布胶囊（见 [fallback]）。
  */
 internal object FluidCloudCapsuleLayoutHook {
     /**
@@ -107,7 +106,7 @@ internal object FluidCloudCapsuleLayoutHook {
     /** 每个页面根布局上一次记录过的分段绘制范围，用来去重绘制日志。只在主线程读写。 */
     private val reportedPasses = WeakHashMap<View, IntArray>()
 
-    /** 每个页面根布局已经报告过的「无法排布」的原因，同一个页面同一个原因只报告一次。只在主线程读写。 */
+    /** 每个页面根布局已经报告过的退回原生排法原因，同一个页面同一个原因只报告一次。只在主线程读写。 */
     private val reportedReasons = WeakHashMap<View, String>()
 
     /** 停掉原生跑马灯的方法（TextView.stopMarquee，protected，沿类链查找），按视图类缓存；主线程读写。 */
@@ -128,17 +127,6 @@ internal object FluidCloudCapsuleLayoutHook {
     /** 插件资源 id：同一份插件资源只解析一次。 */
     @Volatile
     private var ids: Ids? = null
-
-    /**
-     * 页面根布局的测量、摆放与分段绘制钩子是否都已挂上；由 [FluidCloudCapsuleSizingHook] 每次安装后设置。
-     * 没有挂齐时本模块不发布胶囊（[isReady]）。
-     */
-    @Volatile
-    private var hooksReady: Boolean = false
-
-    /** 这条通知的胶囊无法按本模块的排法显示时的回调（主线程）：参数是通知 key 与原因（大写的日志码片段）。 */
-    @Volatile
-    var onUnavailable: ((key: String, reason: String) -> Unit)? = null
 
     /**
      * 已收回的胶囊退场结束时的回调（主线程）：参数是通知 key。
@@ -190,14 +178,6 @@ internal object FluidCloudCapsuleLayoutHook {
     private val fadePaint: Paint by lazy {
         Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
     }
-
-    /** 页面根布局的测量、摆放与分段绘制是否都已接管。没有时本模块的胶囊排不出来，不发布。 */
-    fun setHooksReady(ready: Boolean) {
-        hooksReady = ready
-    }
-
-    /** 本模块的胶囊现在能否显示：测量、摆放与分段绘制都已接管。 */
-    fun isReady(): Boolean = hooksReady && groupDispatchDraw != null
 
     /** 是否有按本模块排法摆好的页面。供绘制钩子在查页面表之前快速判断。 */
     fun hasManualPages(): Boolean = anyManual
@@ -371,7 +351,7 @@ internal object FluidCloudCapsuleLayoutHook {
         val wasManual = page.manual
         val handled =
             runCatching { measurePage(page, pageRoot, widthSpec, heightSpec, setDimension) }
-                .onFailure { unavailable(page, "MEASURE_FAILED", it) }
+                .onFailure { fallback(page, "MEASURE_FAILED", it) }
                 .getOrDefault(false)
         refreshManual()
         if (wasManual && !page.manual) redrawNatively(pageRoot)
@@ -403,10 +383,10 @@ internal object FluidCloudCapsuleLayoutHook {
         val available =
             if (widthMode == View.MeasureSpec.UNSPECIFIED) null else (widthSize - padStart - padEnd).coerceAtLeast(0)
 
-        // 挖孔：取不到可信的位置时这条胶囊不显示（文字会被摄像头挡住，或者被排成左右分开的样子）。
+        // 挖孔：取不到可信的位置时退回宿主原生的测量与摆放继续显示（本模块的居中排法需要挖孔位置）。
         val hole = cutoutRect(root)
         if (hole == null) {
-            unavailable(page, "CUTOUT", null)
+            fallback(page, "CUTOUT", null)
             return false
         }
         val minimumWidth = minimumWidthOf(root)
@@ -470,10 +450,10 @@ internal object FluidCloudCapsuleLayoutHook {
                 else -> FluidCloudCapsuleGeometry.measuredSize(contentWidth, minimumWidth, null)
             }
         // 挖孔左缘在根布局里的位置，它同时是绘制时的分段线。挖孔只压住内容区的一部分（胶囊没有以挖孔为中心）时
-        // 内容避不开摄像头：这条胶囊不显示。
+        // 本模块排法排不下：退回宿主原生的测量与摆放继续显示，不收回胶囊。
         val splitX = (width - holeWidth) / 2 + holeOffset(root, hole)
         if (holeWidth > 0 && (splitX < padStart || splitX + holeWidth > width - padEnd)) {
-            unavailable(page, "CUTOUT_POSITION", null)
+            fallback(page, "CUTOUT_POSITION", null)
             return false
         }
 
@@ -524,7 +504,7 @@ internal object FluidCloudCapsuleLayoutHook {
     private fun iconTextGap(root: View): Int =
         (FluidCloudCapsuleGeometry.ICON_TEXT_GAP_DP * root.resources.displayMetrics.density).roundToInt()
 
-    /** 组里唯一可见的叶子视图：图标组里是图标，文字组里是文字。没有可见的叶子，或者不止一个时为 null。 */
+    /** 组里唯一可见的内容实体：图标组里是图标，文字组里是文字。没有内容实体，或者不止一个时为 null。 */
     private fun inkLeaf(group: View): View? {
         var found: View? = null
         var count = 0
@@ -535,28 +515,42 @@ internal object FluidCloudCapsuleLayoutHook {
         return if (count == 1) found else null
     }
 
-    /** 找出 [view] 子树里可见的叶子视图：它自己不是 ViewGroup，或者没有可见的子视图。 */
+    /**
+     * 找出 [view] 子树里可见的内容实体（[FluidCloudCapsuleGeometry.isInkLeaf]）：
+     * 不进入不可见节点，有可见子节点的容器不算实体，测量宽高为 0 的空占位容器（如未使用的 fl_title）也不算。
+     */
     private fun findLeaves(view: View, found: (View) -> Unit) {
         if (view.visibility != View.VISIBLE) return
+        var visibleChildren = 0
         if (view is ViewGroup) {
-            var children = 0
             for (index in 0 until view.childCount) {
                 val child = view.getChildAt(index)
                 if (child.visibility != View.VISIBLE) continue
-                children++
+                visibleChildren++
                 findLeaves(child, found)
             }
-            if (children > 0) return
         }
-        found(view)
+        if (FluidCloudCapsuleGeometry.isInkLeaf(
+                visible = true,
+                hasVisibleChildren = visibleChildren > 0,
+                measuredWidth = view.measuredWidth,
+                measuredHeight = view.measuredHeight,
+            )
+        ) {
+            found(view)
+        }
     }
 
-    /** 组里实体的宽度：文字视图去掉左右内边距，其余视图就是自身的宽度；组里没有唯一的实体时为整组的宽度。 */
+    /**
+     * 组里实体的宽度：实体自身准确到可见内容（文字视图去掉 compound 左右内边距，
+     * 图标等其它视图去掉左右内边距）；组里没有唯一实体时退回整组宽度。
+     */
     private fun inkWidth(leaf: View?, groupWidth: Int): Int =
         when {
             leaf == null -> groupWidth
-            leaf is TextView -> (leaf.measuredWidth - leaf.compoundPaddingLeft - leaf.compoundPaddingRight).coerceAtLeast(0)
-            else -> leaf.measuredWidth
+            leaf is TextView ->
+                FluidCloudCapsuleGeometry.inkWidth(leaf.measuredWidth, leaf.compoundPaddingLeft, leaf.compoundPaddingRight)
+            else -> FluidCloudCapsuleGeometry.inkWidth(leaf.measuredWidth, leaf.paddingLeft, leaf.paddingRight)
         }
 
     /**
@@ -715,7 +709,7 @@ internal object FluidCloudCapsuleLayoutHook {
         val page = pageOf(pageRoot) ?: return false
         val handled =
             runCatching { layoutPage(page, pageRoot) }
-                .onFailure { unavailable(page, "PLACE_FAILED", it) }
+                .onFailure { fallback(page, "PLACE_FAILED", it) }
                 .getOrDefault(false)
         refreshManual()
         return handled
@@ -757,8 +751,6 @@ internal object FluidCloudCapsuleLayoutHook {
         calmNativeTicker(page)
         // 分段的位置随摆放变化：让页面重新录制一遍绘制内容。
         root.invalidate()
-        // 需要让开挖孔的页面：过几帧仍没有经过分段绘制，说明分段绘制没有生效，这条胶囊不显示。
-        if (page.holeWidth > 0) verifyDraw(page, root, DRAW_CHECK_FRAMES)
         // 状态日志只是辅助，出错也不影响已经摆好的内容。
         runCatching { report(page, root, leftGroup, rightGroup) }
         return true
@@ -813,9 +805,9 @@ internal object FluidCloudCapsuleLayoutHook {
         return inkWidth(leaf, group.measuredWidth) to actual
     }
 
-    /** 实体在组内的横坐标：从它到组逐级加上布局位置，文字再算上自己的左内边距。 */
+    /** 实体在组内的横坐标（可见内容起点）：从它到组逐级加上布局位置，再算上实体自己的左内边距。 */
     private fun inkLeftWithin(group: View, leaf: View): Int {
-        var x = if (leaf is TextView) leaf.compoundPaddingLeft else 0
+        var x = if (leaf is TextView) leaf.compoundPaddingLeft else leaf.paddingLeft
         var current: View? = leaf
         while (current != null && current !== group) {
             x += current.left
@@ -823,27 +815,6 @@ internal object FluidCloudCapsuleLayoutHook {
         }
         return x
     }
-
-    /**
-     * 摆放后核对分段绘制是否生效：再过 [frames] 帧页面还没有经过 [drawSplit]，而它正显示在亮着的屏幕上，
-     * 就按「无法排布」处理（原因 SPLIT_NOT_DRAWN）。页面已经不归这里排版、或者已经画过时不做任何事。
-     */
-    private fun verifyDraw(page: Page, root: View, frames: Int) {
-        if (pages[root] !== page || !page.manual || page.drawn) return
-        if (frames <= 0) {
-            // 只在页面确实会画出来的时候核对：显示在可见的窗口里，屏幕亮着。否则（胶囊隐藏、息屏）等下一次摆放再核对。
-            if (root.isShown && root.windowVisibility == View.VISIBLE && isInteractive(root)) {
-                unavailable(page, "SPLIT_NOT_DRAWN", null)
-            }
-            return
-        }
-        root.postOnAnimation { verifyDraw(page, root, frames - 1) }
-    }
-
-    /** 屏幕是否亮着（可以绘制）。取不到时按亮着处理。 */
-    private fun isInteractive(root: View): Boolean =
-        runCatching { (root.context.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive }
-            .getOrNull() ?: true
 
     // ---- 挖孔处跳过去：分段绘制 ------------------------------------------------------------------
 
@@ -874,9 +845,9 @@ internal object FluidCloudCapsuleLayoutHook {
         if (page.holeWidth <= 0) return false
         val dispatch = groupDispatchDraw
         if (dispatch == null) {
-            // 画不出分段的内容：这一帧什么都不画，也不按原样画（内容会被摄像头挡住）。
-            unavailable(page, "DRAW_METHOD", null)
-            return true
+            // 画不出分段的内容：退回宿主原生绘制，内容照常显示。
+            fallback(page, "DRAW_METHOD", null)
+            return false
         }
         val width = pageRoot.width
         if (width <= 0) return false
@@ -983,8 +954,9 @@ internal object FluidCloudCapsuleLayoutHook {
         }
         val error = failure
         if (error != null) {
-            unavailable(page, "DRAW_FAILED", error)
-            return true
+            // 分段绘制失败：退回宿主原生绘制，内容照常显示。
+            fallback(page, "DRAW_FAILED", error)
+            return false
         }
         val firstDraw = !page.drawn
         page.drawn = true
@@ -1254,13 +1226,13 @@ internal object FluidCloudCapsuleLayoutHook {
 
     // ---- 页面的登记与注销 ------------------------------------------------------------------------
 
-    /** 这条通知的胶囊无法按本模块的排法显示：记一条 warn（每个页面每个原因只记一次），并通知控制器收回。 */
-    private fun unavailable(page: Page, reason: String, error: Throwable?) {
+    /**
+     * 这个页面排不出本模块的排法：记一条 warn（每个页面每个原因只记一次）后交回宿主原生处理。
+     * 只记录、不收回胶囊，也不熔断；下一次测量会重新尝试本模块排法。
+     */
+    private fun fallback(page: Page, reason: String, error: Throwable?) {
         val root = page.root.get() ?: return
-        if (reportedReasons[root] == reason) return
-        reportedReasons[root] = reason
-        ModuleLog.warn(UNAVAILABLE + reason, error)
-        onUnavailable?.invoke(page.key, reason)
+        reportFallback(root, reason, error)
     }
 
     /** 这个页面不再由这里排版：注销它，并让它按原样重新画一遍（之后交给原生测量与摆放）。只在主线程调用。 */
@@ -1375,7 +1347,7 @@ internal object FluidCloudCapsuleLayoutHook {
         val right = resolved?.rightSection?.let { pageRoot.findViewById<View>(it) }
         if (left == null || right == null) {
             // 胶囊里不是页面的布局（分节等）认不出左右两组是正常的；只有页面根布局自己认不出才是无法排布。
-            if (isPageRootOf(pageRoot, capsuleView)) reportUnavailable(key, pageRoot, "SECTIONS", null)
+            if (isPageRootOf(pageRoot, capsuleView)) reportFallback(pageRoot, "SECTIONS", null)
             return null
         }
         val page = Page(key, pageRoot, left, right)
@@ -1386,12 +1358,11 @@ internal object FluidCloudCapsuleLayoutHook {
     /** [pageRoot] 是不是这个胶囊视图的页面根布局：按本机插件的结构，它是胶囊视图的上一层的上一层。 */
     private fun isPageRootOf(pageRoot: View, capsuleView: View): Boolean = pageRoot.parent?.parent === capsuleView
 
-    /** 还没有登记成页面时就发现无法排布：按通知 key 记一条 warn（每个视图每个原因只记一次），并通知控制器。 */
-    private fun reportUnavailable(key: String, root: View, reason: String, error: Throwable?) {
+    /** 还没有登记成页面时就发现排不出本模块排法：记一条 warn（每个视图每个原因只记一次），不收回胶囊。 */
+    private fun reportFallback(root: View, reason: String, error: Throwable?) {
         if (reportedReasons[root] == reason) return
         reportedReasons[root] = reason
-        ModuleLog.warn(UNAVAILABLE + reason, error)
-        onUnavailable?.invoke(key, reason)
+        ModuleLog.warn(FALLBACK + reason, error)
     }
 
     /** 从 [view] 向上找胶囊视图（CapsuleView）；向上有限几层之内找不到时为 null。 */
@@ -1566,7 +1537,7 @@ internal object FluidCloudCapsuleLayoutHook {
         /** 所属胶囊的通知 key：与当前胶囊的 key 不同、或登记表里没有这个 key 时，这个页面不再归布局处理。 */
         val key: String = key
 
-        /** 页面根布局：报告「无法排布」时按它去重。 */
+        /** 页面根布局：记录退回原生排法的原因时按它去重。 */
         val root = WeakReference(root)
 
         /**
@@ -1584,7 +1555,7 @@ internal object FluidCloudCapsuleLayoutHook {
         /** 最近一次测量是否由这里完成：是则摆放与分段绘制由这里接管，否则交还原生。 */
         var manual: Boolean = false
 
-        /** 最近一次摆放之后是否已经经过分段绘制（见 [drawSplit]）；不需要让开挖孔的页面不核对。 */
+        /** 最近一次摆放之后是否已经经过分段绘制（见 [drawSplit]）；用来每次摆放后只记录一次绘制范围。 */
         var drawn: Boolean = false
 
         /** 这一行内容的宽度（图标 + 间距 + 文字，不含挖孔）。 */
@@ -1679,8 +1650,8 @@ internal object FluidCloudCapsuleLayoutHook {
             get() = leftSection != 0 && rightSection != 0
     }
 
-    /** 「无法排布」的日志码前缀，后面接原因：FLUID_CAPSULE_LAYOUT_UNAVAILABLE_<原因>。 */
-    private const val UNAVAILABLE = "FLUID_CAPSULE_LAYOUT_UNAVAILABLE_"
+    /** 退回宿主原生排法的日志码前缀，后面接原因：FLUID_CAPSULE_LAYOUT_FALLBACK_<原因>。 */
+    private const val FALLBACK = "FLUID_CAPSULE_LAYOUT_FALLBACK_"
 
     /** 流体云插件（SystemUIPlugin.apk）的资源包名。 */
     private const val PLUGIN_PACKAGE = "com.oplus.systemui.plugins"
@@ -1699,9 +1670,6 @@ internal object FluidCloudCapsuleLayoutHook {
 
     /** 向上找胶囊视图最多经过的层数：页面根布局之上是 2 层，页面里的文字视图之上是 7 层，再多留几层。 */
     private const val MAX_ANCESTORS = 12
-
-    /** 摆放后最多等这么多帧，页面还没有经过分段绘制就按「无法排布」处理。 */
-    private const val DRAW_CHECK_FRAMES = 3
 
     /** 求「可用宽度」时传入的内容宽度：足够大，结果只取决于时钟与电池留出的空间。 */
     private const val UNBOUNDED = Int.MAX_VALUE / 4

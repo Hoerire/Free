@@ -50,8 +50,8 @@ import io.github.libxposed.api.XposedModule
  *   不在末尾停留、不重复滚动；「滚动轮数」对灵动通知不生效。都不常驻；
  * - 胶囊的最大宽度：原生 capsule_view_max_width，在不超过时钟与电池的前提下可以放宽到居中限幅
  *   （见 FluidCloudCapsuleSizingHook）；文字可用宽度 = 它减去两侧留白、挖孔宽度与图标组；
- * - 排法：本模块的胶囊一律排成居中的连续一行、在摄像头挖孔两侧接着显示。排不出来（挖孔位置取不到、
- *   分段绘制没有生效等）的通知不显示胶囊，通知照常留在通知栏，见 [isLayoutBlocked]；
+ * - 排法：本模块的胶囊一律排成居中的连续一行、在摄像头挖孔两侧接着显示。个别页面排不出本模块的排法时
+ *   （挖孔位置取不到、分段绘制没有生效等）沿用宿主原生排法继续显示，绝不因此收回或不发布胶囊；
  * - 顶替：灵动通知到达即发布；本模块胶囊激活期间，系统自己的胶囊（音乐、导航、充电等）由
  *   FluidCloudCapsulePreemptHook 在原生胶囊容器里隐藏，本模块胶囊收起后由原生在同一次状态应用里恢复。
  *   出现气泡内容卡时同样让位（与滚动通知一致）：同应用、同用户的内容卡正在展示时不显示胶囊，
@@ -62,7 +62,7 @@ import io.github.libxposed.api.XposedModule
  * 与气泡通知（及与它共用管线的滚动通知）互不相干。全部状态只在主线程读写；
  * 任何异常都回到「发布空列表」，不影响气泡与滚动通知。
  *
- * 任何一条离开（通知移除、停留时间到、文字滚完、面板展开、功能关闭、插件断开、构造失败、被淘汰、排不出来）都经过 [withdraw]
+ * 任何一条离开（通知移除、停留时间到、文字滚完、面板展开、功能关闭、插件断开、构造失败、被淘汰）都经过 [withdraw]
  * 或 [releaseCapsule]：停止它的文字滚动、把它从布局登记表注销。之后系统若为同一个通知 key 显示自己的胶囊，
  * 不会被当成本模块的。
  *
@@ -174,16 +174,6 @@ internal class FluidCloudController(
      */
     private val recentKeys = BubbleDuplicateWindow(SystemClock::elapsedRealtime)
 
-    /**
-     * 被布局钩子判为「无法排布」的通知 key → 可以再次尝试的时刻（elapsedRealtime 毫秒）。
-     * 布局钩子报告某条通知的胶囊排不出来（挖孔位置取不到、分段绘制没有生效等）时记下，
-     * 在此之前不为它发布胶囊；只在主线程读写。
-     */
-    private val layoutBlockedUntil = LinkedHashMap<String, Long>()
-
-    /** 「布局钩子没有挂齐」是否已经报告过：整个进程只报一次。 */
-    private var layoutUnavailableReported: Boolean = false
-
     /** 面板展开期间跳过的诊断码记录资格：同一次展开只记一行。 */
     private val panelSkipLatch = TickerPanelSkipLatch()
 
@@ -204,57 +194,9 @@ internal class FluidCloudController(
                 logPrefix = LOG_PREFIX,
             )
         if (count == 0) ModuleLog.warn("FLUID_CLOUD_PIPELINE_UNAVAILABLE", null)
-        // 胶囊排不出来时布局钩子已经记过原因（FLUID_CAPSULE_LAYOUT_UNAVAILABLE_原因），这里只负责收回。
-        FluidCloudCapsuleLayoutHook.onUnavailable = ::onLayoutUnavailable
+        // 胶囊退场结束时接续等待中的动作（新消息顶替、内容更新换新文字）。
         FluidCloudCapsuleLayoutHook.onCapsuleGone = ::onCapsuleGone
         ShadePanelState.addListener(panelListener)
-    }
-
-    /** 布局钩子报告某条通知的胶囊无法按本模块的排法显示：一段时间内不再为它发布胶囊，正在显示的在下一次重算收回。 */
-    fun onLayoutUnavailable(key: String, reason: String) {
-        if (Looper.myLooper() != Looper.getMainLooper()) {
-            handler.post { onLayoutUnavailable(key, reason) }
-            return
-        }
-        val now = SystemClock.elapsedRealtime()
-        // 报告可能来自同一条胶囊的每一帧测量：只在第一次（或上一次的封锁已过期）时调整记录。
-        val alreadyBlocked = layoutBlockedUntil[key]?.let { it > now } == true
-        if (!alreadyBlocked) {
-            if (layoutBlockedUntil.size >= LAYOUT_BLOCK_LIMIT) {
-                // 先清掉已经过期的；还是满的话丢掉最早的一条。
-                layoutBlockedUntil.entries.removeAll { it.value <= now }
-                if (layoutBlockedUntil.size >= LAYOUT_BLOCK_LIMIT) layoutBlockedUntil.remove(layoutBlockedUntil.keys.first())
-            }
-            layoutBlockedUntil[key] = now + LAYOUT_BLOCK_MILLIS
-        }
-        if (current?.key != key) return
-        log("FLUID_CLOUD_LAYOUT_WITHDRAWN_" + reason, null)
-        requestRefresh(0L)
-    }
-
-    /**
-     * 这条通知此刻能否显示胶囊。
-     *
-     * 布局钩子没有挂齐时任何通知都不能显示（整个进程只记一次 FLUID_CAPSULE_LAYOUT_UNAVAILABLE_HOOKS）；
-     * 这条通知刚被布局钩子判为无法排布时（原因由布局钩子记为 FLUID_CAPSULE_LAYOUT_UNAVAILABLE_原因）
-     * 暂时不为它发布，过一阵再试。原因多半是环境性的（取不到挖孔位置、分段绘制没有生效），
-     * 这时显示出来的胶囊要么文字被摄像头挡住、要么排成左右分开的样子，不如不显示。
-     */
-    private fun isLayoutBlocked(key: String): Boolean {
-        if (!FluidCloudCapsuleLayoutHook.isReady()) {
-            if (!layoutUnavailableReported) {
-                layoutUnavailableReported = true
-                ModuleLog.warn("FLUID_CAPSULE_LAYOUT_UNAVAILABLE_HOOKS", null)
-            }
-            return true
-        }
-        val now = SystemClock.elapsedRealtime()
-        val until = layoutBlockedUntil[key] ?: return false
-        if (until <= now) {
-            layoutBlockedUntil.remove(key)
-            return false
-        }
-        return true
     }
 
     // ---- 通知事件（主线程） ------------------------------------------------------
@@ -902,13 +844,6 @@ internal class FluidCloudController(
             publishOrClear(emptyList(), snapshot)
             return
         }
-        if (isLayoutBlocked(showing.key)) {
-            // 这一条不显示胶囊：停止滚动、注销登记，按「构造失败」结束它并接续排队的那一条。
-            withdraw(showing.key)
-            endCurrentForBuildFailure()
-            publishOrClear(emptyList(), snapshot)
-            return
-        }
         publishOrClear(listOf(showing), snapshot)
     }
 
@@ -1129,14 +1064,8 @@ internal class FluidCloudController(
          *  只约束量宽阶段：一旦量出要滚（onMeasured(true)），只由这次请求的滚完回报收回，不再有截止。 */
         const val SCROLL_MEASURE_LIMIT_MS = 3_000L
 
-        /** 被判为无法排布的通知隔多久再试（毫秒）：原因是环境性的，不必每一帧都重试。 */
-        const val LAYOUT_BLOCK_MILLIS = 15_000L
-
         /** 等旧胶囊退场的上限（毫秒）：系统退场动画 300ms，留出余量；超过后不再等，直接显示新通知。 */
         const val GONE_WAIT_LIMIT_MS = 500L
-
-        /** 记录「无法排布」的通知数量上限，超出后丢掉最早的一条。 */
-        const val LAYOUT_BLOCK_LIMIT = 64
 
         /** 通知模板 extras 键（android.template）。 */
         const val EXTRA_TEMPLATE = "android.template"

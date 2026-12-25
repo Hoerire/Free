@@ -7,7 +7,7 @@ import kotlin.math.min
 /**
  * 灵动通知胶囊内容的几何规则：内容连成一行并整体居中，在摄像头挖孔处「跳过去」。
  *
- * 规则只做算术，不依赖 android.*，可在 JVM 单测中直接验证。单位都是像素。
+ * 规则只做算术与视图树判定，不依赖 android.*，可在 JVM 单测中直接验证。单位都是像素。
  *
  * 胶囊被系统居中在摄像头挖孔上。本模块发布的胶囊把内容（图标 + 文字）连成一行：
  * - 内容本身是一段连续的行（图标紧贴文字），宽度是 [rowWidth]；
@@ -57,6 +57,30 @@ internal object FluidCloudCapsuleGeometry {
 
     /** 这一行里的一段内容在行内的横向范围 [start, end)；[text] 为 true 表示这一段是文字，可以从中间分开。 */
     data class Leaf(val start: Int, val end: Int, val text: Boolean)
+
+    /**
+     * 视图节点是不是内容实体（图标视图或文字视图），用来在组里找出真正显示内容的那一个叶节点。
+     *
+     * 可见、下面没有可见子节点、而且测量宽高都大于 0 才算。模板里未使用的占位容器不是内容实体：
+     * 例如图标组里的 fl_title（自身可见，唯一的子视图 GONE，测量宽高为 0，却带着 4dp 左右边距）。
+     * 把它当成内容实体，图标组就会看起来有两个叶节点，整组宽度（含空占位边距）被当作图标宽度，
+     * 图标与文字之间于是多出一段空白。
+     *
+     * @param visible 节点是否可见。
+     * @param hasVisibleChildren 是否有可见子节点。
+     * @param measuredWidth 测量宽度（像素）。
+     * @param measuredHeight 测量高度（像素）。
+     */
+    fun isInkLeaf(visible: Boolean, hasVisibleChildren: Boolean, measuredWidth: Int, measuredHeight: Int): Boolean =
+        visible && !hasVisibleChildren && measuredWidth > 0 && measuredHeight > 0
+
+    /**
+     * 内容实体实际可见部分的宽度（像素）：测量宽度减去自身左右内边距。
+     * 文字视图传 compoundPaddingLeft / compoundPaddingRight，其它视图传 paddingLeft / paddingRight；
+     * 内边距之和不小于测量宽度时按 0 处理。
+     */
+    fun inkWidth(measuredWidth: Int, paddingStart: Int, paddingEnd: Int): Int =
+        (measuredWidth - paddingStart - paddingEnd).coerceAtLeast(0)
 
     /**
      * 容下一行内容所需的胶囊宽度：两侧留白 + 行宽 + 挖孔宽度。

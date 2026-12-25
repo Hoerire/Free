@@ -40,7 +40,7 @@ import kotlin.math.roundToInt
  *   把整行内容按挖孔左缘分两遍画，落在挖孔里的那一段接在挖孔右侧，内容不被摄像头挡住。
  *
  * 不改约束、不置避让区宽度：原生测量之前改这两样都会让页面根布局塌缩到最小宽度，文字被挤到胶囊之外。
- * 三件事没有全部接管时本模块不发布胶囊（[FluidCloudCapsuleLayoutHook.isReady]）：排不出来就不显示。
+ * 页面钩子或宽度钩子挂不上时只记日志：胶囊照常发布，布局退回宿主原生测量、摆放与绘制。
  * 容器尚未布局（宽为 0）时跳过钳位，下一次测量再钳位。
  */
 internal class FluidCloudCapsuleSizingHook(private val module: XposedModule) {
@@ -63,46 +63,42 @@ internal class FluidCloudCapsuleSizingHook(private val module: XposedModule) {
                 ModuleLog.warn("FLUID_CAPSULE_SIZE_HOOK_SKIPPED", null)
                 return
             }
-        // 新插件实例：上一份插件的胶囊登记与资源 id 一并作废；页面钩子重新挂好之前不算就绪。
+        // 新插件实例：上一份插件的胶囊登记与资源 id 一并作废。
         FluidCloudCapsuleLayoutHook.onPluginConnected()
-        FluidCloudCapsuleLayoutHook.setHooksReady(false)
-        val pageHooks = installPageLayout(pluginLoader)
-        val drawHooked = installSplitDraw(pluginLoader)
-        val measureHooked =
-            runCatching {
-                val onMeasure =
-                    viewClass.getDeclaredMethod(
-                        "onMeasure",
-                        Int::class.javaPrimitiveType!!,
-                        Int::class.javaPrimitiveType!!,
-                    )
-                onMeasure.isAccessible = true
-                module
-                    .hook(onMeasure)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .setId("free.systemui.fluid_cloud.capsule_measure")
-                    .intercept { hookCall ->
-                        val view = hookCall.thisObject as? View
-                        val widthSpec = hookCall.getArg(0) as? Int
-                        val heightSpec = hookCall.getArg(1) as? Int
-                        val proceeded = hookCall.proceed()
-                        // 钳位里会用更小的宽度规格重新测量同一个视图，再次进入本钩子：
-                        // 重入的那一次只做原生测量，不再钳位，否则会无限递归。
-                        if (view != null && clamping !== view) {
-                            val previous = clamping
-                            clamping = view
-                            try {
-                                runCatching { clamp(view = view, widthSpec = widthSpec, heightSpec = heightSpec) }
-                                    .onFailure { ModuleLog.warn("FLUID_CAPSULE_SIZE_CLAMP_FAILED", it) }
-                            } finally {
-                                clamping = previous
-                            }
+        installPageLayout(pluginLoader)
+        installSplitDraw(pluginLoader)
+        runCatching {
+            val onMeasure =
+                viewClass.getDeclaredMethod(
+                    "onMeasure",
+                    Int::class.javaPrimitiveType!!,
+                    Int::class.javaPrimitiveType!!,
+                )
+            onMeasure.isAccessible = true
+            module
+                .hook(onMeasure)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId("free.systemui.fluid_cloud.capsule_measure")
+                .intercept { hookCall ->
+                    val view = hookCall.thisObject as? View
+                    val widthSpec = hookCall.getArg(0) as? Int
+                    val heightSpec = hookCall.getArg(1) as? Int
+                    val proceeded = hookCall.proceed()
+                    // 钳位里会用更小的宽度规格重新测量同一个视图，再次进入本钩子：
+                    // 重入的那一次只做原生测量，不再钳位，否则会无限递归。
+                    if (view != null && clamping !== view) {
+                        val previous = clamping
+                        clamping = view
+                        try {
+                            runCatching { clamp(view = view, widthSpec = widthSpec, heightSpec = heightSpec) }
+                                .onFailure { ModuleLog.warn("FLUID_CAPSULE_SIZE_CLAMP_FAILED", it) }
+                        } finally {
+                            clamping = previous
                         }
-                        proceeded
                     }
-                true
-            }.onFailure { ModuleLog.warn("FLUID_CAPSULE_SIZE_HOOK_FAILED", it) }.getOrDefault(false)
-        FluidCloudCapsuleLayoutHook.setHooksReady(pageHooks == 2 && drawHooked && measureHooked)
+                    proceeded
+                }
+        }.onFailure { ModuleLog.warn("FLUID_CAPSULE_SIZE_HOOK_FAILED", it) }
     }
 
     /**
@@ -113,7 +109,7 @@ internal class FluidCloudCapsuleSizingHook(private val module: XposedModule) {
      * 由 [FluidCloudCapsuleLayoutHook.measure] / [FluidCloudCapsuleLayoutHook.layout] 完成；
      * 其余 ConstraintLayout（系统自己的胶囊、胶囊里的分节、卡片）原样执行。
      *
-     * @return 挂上了几个（0 到 2）。挂不上的那一个记一条 warn：没有它们本模块的胶囊排不出来，不会发布。
+     * @return 挂上了几个（0 到 2）。挂不上的那一个记一条 warn：没有它们本模块胶囊退回宿主原生测量与摆放继续显示。
      */
     private fun installPageLayout(pluginLoader: ClassLoader): Int {
         val layoutClass =
@@ -189,7 +185,7 @@ internal class FluidCloudCapsuleSizingHook(private val module: XposedModule) {
      * 注意重入：[FluidCloudCapsuleLayoutHook.drawSplit] 画两遍内容时会反射调用 dispatchDraw，再次进入本钩子；
      * 它在重入期间返回 false，这里就执行原生绘制，所以两遍各画一次，不会无限递归。
      *
-     * @return 是否挂上。挂不上时记一条 warn：没有它内容会被摄像头挡住，本模块的胶囊不会发布。
+     * @return 是否挂上。挂不上时记一条 warn：没有它内容不会被本模块分段，胶囊退回宿主原生绘制（可能被挖孔挡住）。
      */
     private fun installSplitDraw(pluginLoader: ClassLoader): Boolean {
         val layoutClass =
