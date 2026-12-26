@@ -1,6 +1,12 @@
 package io.github.hoerire.free.platform.coloros.autodock
 
+import android.app.ActivityOptions
+import android.app.KeyguardManager
 import android.graphics.Rect
+import android.os.Bundle
+import android.os.PowerManager
+import java.lang.ref.WeakReference
+import java.util.concurrent.ConcurrentHashMap
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -49,11 +55,97 @@ internal class ColorOsAutoDock(
     private val reader = ColorOsAutoDockTaskReader(controller, logger)
     private val handles = ColorOsAutoDockFloatHandles(controller, logger) { logOnce(it) }
     private val direct = ColorOsAutoDockDirectDock(controller, reader, handles, logger) { logOnce(it) }
-    private val twoStep = ColorOsAutoDockTwoStepDock(controller, handler, reader, logger) { logOnce(it) }
+    private val twoStep = ColorOsAutoDockTwoStepDock(
+        controller, handler, reader, logger, { logOnce(it) }, ::rememberDesktopTarget,
+    )
     private val orientation = ColorOsAutoDockOrientation(reader)
 
     /** 正在收的任务：同一任务短时间内只接管一次，连续切换不会收两遍。 */
     private val takeover = AutoDockTakeoverWindow()
+
+    // 实验性桌面恢复仅针对本次问题：只记录本模块实际自动收窗的微信任务，按用户区分。
+    // 不根据包名任意挑一个后台 Task，避免误展开分身或用户手动贴边的窗口。
+    private val autoDockedWechat = ConcurrentHashMap<Int, DesktopTarget>()
+
+    internal data class DesktopTarget(
+        val userId: Int,
+        val taskId: Int,
+        val task: WeakReference<Any>,
+    )
+
+    private fun rememberDesktopTarget(task: Any, packageName: String) {
+        if (packageName != AutoDockDesktopReturn.WECHAT) return
+        val userId = reader.userIdOf(task) ?: return
+        val taskId = reader.taskIdOf(task).takeIf { it > 0 } ?: return
+        if (AutoDockDesktopReturn.isPermitted(taskId)) return
+        autoDockedWechat[userId] = DesktopTarget(userId, taskId, WeakReference(task))
+    }
+
+    /** 桌面入口发起恢复前，确认原任务仍确实在贴边列表中。 */
+    fun desktopTarget(userId: Int): DesktopTarget? {
+        val target = autoDockedWechat[userId] ?: return null
+        val task = target.task.get()
+        val handle = handles.instance()
+        if (task == null || handle == null ||
+            handles.isFloating(handle, target.taskId) != true ||
+            reader.userIdOf(task) != userId ||
+            reader.taskIdOf(task) != target.taskId ||
+            reader.packageOfTask(task) != AutoDockDesktopReturn.WECHAT
+        ) {
+            autoDockedWechat.remove(userId, target)
+            return null
+        }
+        return target
+    }
+
+    fun forgetRestoredDesktopTarget(userId: Int?, taskId: Int) {
+        val target = autoDockedWechat[userId ?: return] ?: return
+        if (target.taskId != taskId) return
+        val handle = handles.instance() ?: return
+        if (handles.isFloating(handle, taskId) == false) autoDockedWechat.remove(userId, target)
+    }
+
+    /**
+     * 须在桌面启动成功、转场收尾且微信仍获焦时执行。
+     * 先让系统正常处理桌面入口；只有旧任务依旧贴边，才经系统最近任务入口恢复精确 taskId。
+     * 不直接改 Task 字段、不强删贴边浮标、不自行猜测厂商 exit/reset 标志。
+     */
+    fun restoreDesktopTarget(target: DesktopTarget) {
+        if (!AutoDockDesktopReturn.isPermitted(target.taskId) || desktopTarget(target.userId) != target) return
+        val context = OemReflection.systemContext() ?: return
+        val keyguard = context.getSystemService(KeyguardManager::class.java) ?: return
+        val power = context.getSystemService(PowerManager::class.java) ?: return
+        if (keyguard.isKeyguardLocked || !power.isInteractive) return
+        val tasks = reader.tasksOfFocusedDisplay() ?: return
+        val task = target.task.get() ?: return
+        if (tasks.none { it === task }) return
+        val focused = tasks.firstOrNull { reader.isTaskFocused(it) } ?: return
+        if (reader.packageOfTask(focused) != AutoDockDesktopReturn.WECHAT ||
+            reader.userIdOf(focused) != target.userId ||
+            io.github.hoerire.free.hook.system.TaskCloseGuard.active(target.taskId) ||
+            io.github.hoerire.free.hook.system.TaskCloseGuard.active(reader.taskIdOf(focused))
+        ) return
+        // 用户已离开微信/切到另一用户时绝不抢前台；此时确定原任务还在贴边列表。
+        val atms = OemReflection.readField(controller, "mAtms") ?: return
+        val start = OemReflection.findMethod(
+            atms.javaClass, "startActivityFromRecents", Int::class.javaPrimitiveType!!, Bundle::class.java,
+        ) ?: run {
+            logger("AUTO_DOCK_DESKTOP_RETURN_NO_RECENTS_API", null)
+            return
+        }
+        val setMode = OemReflection.findMethod(
+            ActivityOptions::class.java, "setLaunchWindowingMode", Int::class.javaPrimitiveType!!,
+        ) ?: return
+        val options = ActivityOptions.makeBasic()
+        setMode.invoke(options, 1) // WINDOWING_MODE_FULLSCREEN
+        AutoDockDesktopReturn.permit(target.taskId)
+        val result = start.invoke(atms, target.taskId, options.toBundle()) as? Int
+        if (result == 0 || result == 2 || result == 3) {
+            autoDockedWechat.remove(target.userId, target)
+        }
+        logger("AUTO_DOCK_DESKTOP_RETURN_RESULT_task" + target.taskId + "_r" + result, null)
+        // 不重复启动、不强行删除浮标。宿主不接受时保留原状，靠诊断记录继续定位。
+    }
 
     /**
      * 安装时记录直建贴边浮标所需的控制器、方法和信息类是否可用。
@@ -75,18 +167,20 @@ internal class ColorOsAutoDock(
      * 回到后台后调用（主线程）：找到该应用的全屏任务并收成贴边浮标。
      *
      * [taskId] 是前台记录里的任务号：主应用与分身包名相同，只按包名会选到另一个实例，
-     * 有任务号时优先精确匹配；记录的任务号在任务表里找不到时退回到按包名选定。
+     * 有任务号时必须精确匹配；找不到时跳过，防止误收同包的其它任务。
      */
-    fun dockInBackground(packageName: String, taskId: Int = 0) {
+    fun dockInBackground(packageName: String, taskId: Int = 0, userId: Int? = null): Boolean {
         val tasks = reader.tasksOfFocusedDisplay()
         if (tasks == null) {
             logOnce("AUTO_DOCK_NO_TASKS")
-            return
+            return false
         }
-        val mine = tasks.filter { reader.packageOfTask(it) == packageName }
+        val mine = tasks.filter {
+            reader.packageOfTask(it) == packageName && (userId == null || reader.userIdOf(it) == userId)
+        }
         if (mine.isEmpty()) {
             logOnce("AUTO_DOCK_NO_TASK_" + packageName + "_" + reader.describe(tasks))
-            return
+            return false
         }
         val selection =
             AutoDockActionGate.selectTarget(
@@ -96,19 +190,20 @@ internal class ColorOsAutoDock(
                 inFlexibleScenario = { reader.isFlexibleScenario(it) },
             )
         if (selection.recordedTaskIdMissed) {
-            // 记录里的任务号在任务表里找不到（任务已被合并 / 重建）：记录日志码后，按包名选定的目标继续。
+            // 有明确的任务号却找不到时，不随意收同包的另一个页面或分身任务。
             logger("AUTO_DOCK_TASK_ID_MISS_" + packageName + "_" + taskId, null)
+            return false
         }
         val task = selection.task
         if (task == null) {
             logger("AUTO_DOCK_SKIP_WINDOW_" + packageName, null)
-            return
+            return false
         }
         // 目标自己不在全屏形态（分屏 / 画中画 / 自由窗）时不接管：它没有真正回到后台，
         // 收成贴边浮标会把用户正在看的那块窗口抽走。
         if (reader.isPartialWindow(task)) {
             logger("AUTO_DOCK_SKIP_PARTIAL_SELF_" + packageName, null)
-            return
+            return false
         }
         // 新前台只是普通小窗 / 迷你窗 / 分屏 / 画中画盖在目标上面时，目标仍可见、没有回到后台，同样不收。
         // 判据不看目标自己的 isVisible：贴边挂机保活会把它的可见性留住，全屏切走时也会读到「仍可见」。
@@ -126,17 +221,17 @@ internal class ColorOsAutoDock(
                     "_fg_" + reader.packageOfTask(covering) + "#" + reader.taskIdOf(covering),
                 null,
             )
-            return
+            return false
         }
         val taskId = reader.taskIdOf(task)
         // 兜底：任务正在关闭（标题栏 × / 横条 / 点窗外）时不要再收一次。
         if (io.github.hoerire.free.hook.system.TaskCloseGuard.active(taskId)) {
             logger("AUTO_DOCK_SKIP_CLOSING_" + packageName, null)
-            return
+            return false
         }
         if (takeover.isPending(taskId, nowMs = { SystemClock.uptimeMillis() })) {
             logger("AUTO_DOCK_PENDING_" + packageName, null)
-            return
+            return false
         }
         takeover.markPending(taskId, SystemClock.uptimeMillis())
         // 此刻窗口仍是全屏，bounds 就是收窗动画的起点。
@@ -146,32 +241,35 @@ internal class ColorOsAutoDock(
             "AUTO_DOCK_ORIENT_" + packageName + "_v" + decided.orientation + "_src" + decided.source,
             null,
         )
-        dock(task, packageName, startBounds, decided.orientation)
+        return dock(task, packageName, startBounds, decided.orientation)
     }
 
     /** 收窗：按任务形态确认需要收，再直建贴边浮标；直建失败才回退两步转换。 */
-    private fun dock(task: Any, packageName: String, startBounds: Rect?, orientation: Int) {
+    private fun dock(task: Any, packageName: String, startBounds: Rect?, orientation: Int): Boolean {
         val state = ColorOsFlexibleWindowState.zoomStateOf(task)
         when (AutoDockActionFallback.route(state, inFlexibleScenario = { reader.isFlexibleScenario(task) })) {
             AutoDockActionFallback.Route.AlreadyDocked -> {
                 logger("AUTO_DOCK_ALREADY_" + state + "_" + packageName, null)
-                return
+                return false
             }
             AutoDockActionFallback.Route.SkipFloatingTask -> {
                 logger("AUTO_DOCK_SKIP_WINDOW_" + packageName, null)
-                return
+                return false
             }
             AutoDockActionFallback.Route.DockFullscreen -> Unit
         }
         logger("AUTO_DOCK_DOCKING_" + packageName, null)
         // 主路径：跳过普通小窗形态，直接建立贴边浮标；两步宿主调用的顺序见 ColorOsAutoDockDirectDock。
         if (direct.directToFloat(task, packageName, startBounds, orientation)) {
+            // 只记录本次自动贴边，实际恢复还要重新查贴边列表。
+            rememberDesktopTarget(task, packageName)
             logger("AUTO_DOCKED_" + packageName, null)
-            return
+            return true
         }
         // 兜底：直建失败时退回「全屏 → 小窗 → 贴边浮标」两步转换。
         logger("AUTO_DOCK_DIRECT_FAILED_" + packageName, null)
         twoStep.start(task, packageName, startBounds)
+        return true
     }
 
     /**
@@ -202,12 +300,12 @@ internal class ColorOsAutoDock(
      *
      * 供小窗转全屏补判用：那一刻焦点一直在普通小窗上，没有前台切换事件可等。
      */
-    fun fullscreenFocusedTask(): Pair<String, Int>? {
+    fun fullscreenFocusedTask(): Triple<String, Int, Int?>? {
         val tasks = reader.tasksOfFocusedDisplay() ?: return null
         val focused = tasks.firstOrNull { reader.isTaskFocused(it) } ?: return null
         if (reader.isFlexibleScenario(focused) || reader.isPartialWindow(focused)) return null
         val packageName = reader.packageOfTask(focused) ?: return null
-        return packageName to reader.taskIdOf(focused)
+        return Triple(packageName, reader.taskIdOf(focused), reader.userIdOf(focused))
     }
 
     /** 同一日志码在本执行器内只记录一次。 */
@@ -369,6 +467,7 @@ internal class ColorOsAutoDockTwoStepDock(
     private val reader: ColorOsAutoDockTaskReader,
     private val logger: (String, Throwable?) -> Unit,
     private val logOnce: (String) -> Unit,
+    private val onDockSubmitted: (Any, String) -> Unit,
 ) {
 
     /** 开始两步转换：转成普通小窗并轮询形态，转换完成后收成贴边浮标。 */
@@ -498,6 +597,7 @@ internal class ColorOsAutoDockTwoStepDock(
         }
         val result = runCatching { submitFloatExit(task, startBounds) }
         result.exceptionOrNull()?.let { logger("AUTO_DOCK_EXIT_ERROR", it as? RuntimeException) }
+        if (result.getOrDefault(false)) onDockSubmitted(task, packageName)
         logger(
             (if (result.getOrDefault(false)) "AUTO_DOCKED_" else "AUTO_DOCK_FAILED_") + packageName,
             null,
@@ -875,6 +975,17 @@ internal class ColorOsAutoDockTaskReader(
                     .invoke(task) as? Int
             }.getOrNull()
         return AutoDockActionGate.isPartialWindowingMode(windowingMode)
+    }
+
+    /** 主应用和分身按 Android 用户号区分，不能把不同的 Task ID 当成分身。 */
+    fun userIdOf(task: Any): Int? {
+        val direct = (OemReflection.readField(task, "mUserId") as? Int
+            ?: OemReflection.readField(task, "userId") as? Int)?.takeIf { it >= 0 }
+        if (direct != null) return direct
+        val record = OemReflection.callNoArg(task, "getTopNonFinishingActivity")
+        return (OemReflection.readField(record, "mUserId") as? Int
+            ?: (OemReflection.callNoArg(record, "getUid") as? Int)?.takeIf { it >= 0 }?.div(100_000))
+            ?.takeIf { it >= 0 }
     }
 
     /** 任务编号；读不到返回 -1。 */
