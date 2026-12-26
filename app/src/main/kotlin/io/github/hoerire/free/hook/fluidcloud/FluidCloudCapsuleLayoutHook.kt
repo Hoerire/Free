@@ -84,7 +84,8 @@ import kotlin.math.roundToInt
  *   胶囊外高仍保留图标原始高度，图标与文字在内容高度里垂直居中。只改图标视图的 LayoutParams 宽高，
  *   页面交还原生时恢复，系统原生流体云胶囊不受影响。
  * - **透明无边框外观**：本模块发布的胶囊始终把底板（CapsuleView 的 background）与前景描边
- *   （foreground，即边框）透明度调为 0；图标、文字跟随状态栏前景色在亮色页面变黑、深色页面保持白色
+ *   （foreground，即边框）透明度调为 0；文字与模块生成的单色字形图标跟随状态栏前景色在亮色页面变黑、
+ *   深色页面保持白色，跟随系统的原色图标保留插件原色、不套前景滤镜
  *   （见 [syncPageForeground]），间距、挖孔两侧分段绘制、滚动都不变，系统原生胶囊保持原样。
  *   页面交还原生、胶囊视图被回收给系统胶囊或插件重连时恢复原透明度（见 [syncCapsuleBackground]）
  *   与原前景色（见 [restorePageForeground]）。
@@ -103,12 +104,20 @@ import kotlin.math.roundToInt
  */
 internal object FluidCloudCapsuleLayoutHook {
     /**
-     * 本模块发布的胶囊：通知 key → 这一条的胶囊文字。
+     * 本模块发布的胶囊：通知 key → 这一条登记的胶囊文字与图标是否单色字形。
      *
-     * 值为 null 只表示原生另有安排、没有由本模块整理的文字（应用自己指定了短文本，或显示实时计时）；
+     * [Owned.text] 为 null 只表示原生另有安排、没有由本模块整理的文字（应用自己指定了短文本，或显示实时计时）；
      * 这一条仍然是本模块发布的胶囊：同样排成居中的一行、同样受宽度钳位，与其它本模块胶囊没有区别。
+     * [Owned.monochromeIcon] 来自发布时的图标样式：只有它为真（图标是模块生成的单色字形）时，
+     * 前景自适应才给图标套状态栏前景色滤镜；跟随系统的原色图标必须保留原色。
      */
-    private val owned = LinkedHashMap<String, FluidCloudCapsuleText.CapsuleText?>()
+    private val owned = LinkedHashMap<String, Owned>()
+
+    /** 一条已登记的本模块胶囊：胶囊文字（可为 null）与图标是否单色字形。 */
+    private class Owned(
+        val text: FluidCloudCapsuleText.CapsuleText?,
+        val monochromeIcon: Boolean,
+    )
 
     /** 已调成透明无边框外观的本模块胶囊：胶囊视图 → 原背景、边框与原透明度。只在主线程读写。 */
     private val transparentCapsules = WeakHashMap<View, BackgroundState>()
@@ -249,12 +258,18 @@ internal object FluidCloudCapsuleLayoutHook {
      *
      * @param text 这一条的胶囊文字；为 null 表示原生另有安排（应用自己指定了短文本，或显示实时计时），
      *   没有由本模块整理的文字。它仍是本模块发布的胶囊，[isModuleCapsule] 同样返回 true。
+     * @param monochromeIcon 这一条的图标是否为模块生成的单色字形（透明底 + 单色字形）；
+     *   只有为真时前景自适应才给图标套状态栏前景色滤镜，跟随系统的原色图标传 false。
      */
-    fun publish(key: String?, text: FluidCloudCapsuleText.CapsuleText?) {
+    fun publish(
+        key: String?,
+        text: FluidCloudCapsuleText.CapsuleText?,
+        monochromeIcon: Boolean = false,
+    ) {
         if (key == null) return
         val evicted = ArrayList<String>(1)
         synchronized(owned) {
-            owned[key] = text
+            owned[key] = Owned(text, monochromeIcon)
             while (owned.size > OWNED_LIMIT) {
                 // 被淘汰的条目如果还有胶囊在显示，与通知离开同样处理：页面沿用注销前的排法到离开窗口为止。
                 val earliest = owned.keys.first()
@@ -466,7 +481,7 @@ internal object FluidCloudCapsuleLayoutHook {
      * 重新绑定落后于发布，量到旧文字的布局就起滚会让长消息不滚（见 FluidCloudCapsuleMarqueeHook）。
      * 没有登记（key 为 null）或原生另有安排（应用自带短文本、实时计时）时为 null。
      */
-    fun publishedTextOf(key: String): String? = synchronized(owned) { owned[key]?.body }
+    fun publishedTextOf(key: String): String? = synchronized(owned) { owned[key]?.text?.body }
 
     /** 文字视图所在的、已按本模块排法摆好的页面根布局；沿父链向上第一个在页面表里的祖先，找不到为 null。 */
     fun pageRootOf(text: View): View? {
@@ -1561,7 +1576,8 @@ internal object FluidCloudCapsuleLayoutHook {
             if (isPageRootOf(pageRoot, capsuleView)) reportFallback(pageRoot, "SECTIONS", null)
             return null
         }
-        val page = Page(key, pageRoot, left, right)
+        val monochromeIcon = synchronized(owned) { owned[key]?.monochromeIcon == true }
+        val page = Page(key, pageRoot, left, right, monochromeIcon)
         pages[pageRoot] = page
         return page
     }
@@ -1749,7 +1765,7 @@ internal object FluidCloudCapsuleLayoutHook {
         }
     }
 
-    // ---- 透明无边框外观：前景（文字、图标）跟随状态栏亮暗 ----------------------------------------
+    // ---- 透明无边框外观：前景（文字、单色字形图标）跟随状态栏亮暗 ----------------------------------
 
     /**
      * 同步本模块胶囊的前景颜色，规则与滚动通知一致 [StatusScrollForeground]：亮色页面变黑、深色页面白色。
@@ -1761,11 +1777,10 @@ internal object FluidCloudCapsuleLayoutHook {
     private fun syncPageForeground(page: Page, root: View) {
         if (Looper.myLooper() != Looper.getMainLooper()) return
         val capsule = capsuleViewOf(root)
+        val moduleCapsule = capsule != null && isShownByModule(capsule)
         val adapt =
             capsule != null &&
-                FluidCloudCapsuleAppearance.shouldAdaptForeground(
-                    moduleCapsule = isShownByModule(capsule),
-                )
+                FluidCloudCapsuleAppearance.shouldAdaptForeground(moduleCapsule = moduleCapsule)
         if (!adapt) {
             restorePageForeground(page)
             detachForegroundObserver(page)
@@ -1773,7 +1788,7 @@ internal object FluidCloudCapsuleLayoutHook {
         }
         val color = statusBarForeground(root)
         val changed = color != page.foregroundColor
-        applyPageForeground(page, root, color, changed)
+        applyPageForeground(page, root, color, changed, moduleCapsule)
         if (changed) {
             page.foregroundColor = color
             ModuleLog.debug("FLUID_CAPSULE_FOREGROUND_ADAPTED") {
@@ -1783,14 +1798,27 @@ internal object FluidCloudCapsuleLayoutHook {
         ensureForegroundObserver(page, root)
     }
 
-    /** 按当前状态栏前景色设置页面文字与图标滤镜；保存原值以便恢复。 */
-    private fun applyPageForeground(page: Page, root: View, color: Int, colorChanged: Boolean) {
+    /**
+     * 按当前状态栏前景色设置页面文字与图标滤镜；保存原值以便恢复。
+     *
+     * 文字一律换前景色；图标只在它是模块生成的单色字形时（[FluidCloudCapsuleAppearance.shouldTintIcon]）
+     * 才套 SRC_IN 前景滤镜。跟随系统时图标是插件按原色渲染的应用图标/备用图，SRC_IN 会把整块
+     * 不透明区域压成同一种颜色（实心黑/白圆点），所以必须保留原色：原本没套滤镜的不动，
+     * 之前套过（样式从单色切成跟随系统）的恢复原滤镜并忘掉记录。
+     */
+    private fun applyPageForeground(
+        page: Page,
+        root: View,
+        color: Int,
+        colorChanged: Boolean,
+        moduleCapsule: Boolean,
+    ) {
         val left = page.left.get()
         val right = page.right.get()
         if (left != null) applyTextForeground(page, left, color)
         if (right != null) applyTextForeground(page, right, color)
-        val icon = left?.let { iconViewOf(root, it) as? ImageView }
-        if (icon != null) {
+        val icon = left?.let { iconViewOf(root, it) as? ImageView } ?: return
+        if (FluidCloudCapsuleAppearance.shouldTintIcon(moduleCapsule, monochromeIconOf(page))) {
             var saved = page.savedIconFilters[icon]
             if (saved == null) {
                 saved = SavedFilter(icon.colorFilter)
@@ -1804,7 +1832,23 @@ internal object FluidCloudCapsuleLayoutHook {
                     .onSuccess { saved.applied = filter }
                     .onFailure { ModuleLog.debug("FLUID_CAPSULE_FOREGROUND_FAILED", it) { "icon" } }
             }
+        } else {
+            val saved = page.savedIconFilters.remove(icon) ?: return
+            runCatching { icon.colorFilter = saved.original }
+                .onFailure { ModuleLog.debug("FLUID_CAPSULE_FOREGROUND_FAILED", it) { "icon restore" } }
         }
+    }
+
+    /**
+     * 这条胶囊当前的图标是否是模块生成的单色字形。
+     *
+     * 登记表里还在时以最新发布值为准（同一条通知的图标样式可能从单色切成跟随系统、反之亦然）；
+     * 已注销、退场动画期间仍挂在窗口上的页面沿用注销前最后一次登记的值。
+     */
+    private fun monochromeIconOf(page: Page): Boolean {
+        val current = synchronized(owned) { owned[page.key]?.monochromeIcon }
+        if (current != null) page.monochromeIcon = current
+        return page.monochromeIcon
     }
 
     private fun applyTextForeground(page: Page, group: View, color: Int) {
@@ -1952,9 +1996,18 @@ internal object FluidCloudCapsuleLayoutHook {
     }
 
     /** 一个胶囊页面：根布局（左组 | 避让区 | 右组）里的左右两组、所属胶囊的通知 key，以及最近一次测量与摆放的结果。 */
-    private class Page(key: String, root: View, left: View, right: View) {
+    private class Page(
+        key: String,
+        root: View,
+        left: View,
+        right: View,
+        monochromeIcon: Boolean,
+    ) {
         /** 所属胶囊的通知 key：与当前胶囊的 key 不同、或登记表里没有这个 key 时，这个页面不再归布局处理。 */
         val key: String = key
+
+        /** 图标是否为模块生成的单色字形（见 [monochromeIconOf]）；只有为真时才给图标套前景色滤镜。 */
+        var monochromeIcon: Boolean = monochromeIcon
 
         /** 页面根布局：记录退回原生排法的原因时按它去重。 */
         val root = WeakReference(root)

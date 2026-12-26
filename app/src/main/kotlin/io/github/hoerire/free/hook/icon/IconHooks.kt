@@ -857,8 +857,44 @@ internal class NotificationIconMonoRenderer(
         val useNotificationIcon =
             MonoIconLogic.usesNotificationIconSource(pkg, isSystemNotificationPackage(context, pkg))
         val diagPkg = pkg?.takeIf { it.isNotEmpty() } ?: "?"
+        // 未接来电按通知元数据换成手绘听筒：ColorOS 的未接来电挂在系统包名下，单色来源是通知
+        // 自带的彩色启动图标（浅绿听筒 + 绿渐变底），形状提取会失败；这个 override 对状态栏、
+        // 灵动通知、滚动通知与息屏显示统一生效，不依赖包名表，也不受图标来源分支影响。
+        val (overrideCategory, overrideTag, overrideChannel) =
+            NotificationIconMonoNotificationReader.overrideMeta(notification)
+        val missedCallSelection =
+            NotificationIconOverrideRules.missedCallOverride(
+                overrideCategory,
+                overrideTag,
+                overrideChannel,
+            )
+        val missedCallBitmap =
+            if (missedCallSelection is NotificationIconOverrideSelection.HandDrawn) {
+                runCatching {
+                    NotificationIconOverrides.pathFor(
+                        pkg,
+                        overrideCategory,
+                        overrideTag,
+                        overrideChannel,
+                    )
+                }.getOrNull()?.let { path ->
+                    val pathBitmap =
+                        runCatching {
+                            NotificationIconOverrides.render(
+                                path = path,
+                                color = color,
+                                canvas = surface.renderCanvasPx,
+                                targetHeight = surface.renderTargetHeightPx,
+                            )
+                        }.getOrNull()
+                    pathBitmap?.takeIf { bitmaps.hasVisiblePixels(it) }
+                }
+            } else {
+                null
+            }
+        if (missedCallBitmap != null) state.report("MONO_ICON_OVERRIDE")
         val rendered: Bitmap? =
-            if (useNotificationIcon) {
+            missedCallBitmap ?: if (useNotificationIcon) {
                 val fromSource =
                     renderNotificationIconMono(
                         context = context,

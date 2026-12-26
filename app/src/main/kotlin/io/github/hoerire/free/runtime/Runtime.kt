@@ -30,6 +30,7 @@ import io.github.hoerire.free.config.ModuleSettingsSnapshot
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.log.VerboseLog
 import java.util.concurrent.CopyOnWriteArrayList
+import io.github.hoerire.free.logic.settings.SettingsRevisionGuard
 import io.github.hoerire.free.logic.ticker.PanelExpansionTracker
 
 /**
@@ -753,11 +754,11 @@ internal class ProcessConfiguration {
     /** 灵动通知在当前系统是否生效：由进程入口按 ColorOS 17+ 传入，用于规整内容浮层。 */
     private var fluidCloudSupported: Boolean = true
 
-    /** 最近一次收到推送的时刻：过期读数保护只在推过之后的一小段时间内生效。 */
+    /** 最近一次收到推送的时刻：只用于广播推送的迟到旧快照保护（见 [SettingsRevisionGuard.rejectsPush]）。 */
     @Volatile
     private var lastPushAt = 0L
 
-    /** reload 与 override 共用的状态锁：过期判定与快照写入必须原子，防止读盘期间推送抬版后旧读数仍被采纳。 */
+    /** reload 与 override 共用的状态锁：版本判定与快照写入必须原子，防止读盘期间推送抬版后旧读数仍被采纳。 */
     private val stateLock = Any()
 
     /**
@@ -799,9 +800,16 @@ internal class ProcessConfiguration {
             FluidCloudSettingsRules.normalizeContentOverlay(next, fluidCloudSupported)
         synchronized(stateLock) {
             isAvailable = true
-            // 广播按设计只推最新快照，但多进程并发写入时旧广播可能后到；与 reload 共用同一过期判定，
-            // 保护窗口外接受版本号回退（模块数据被清空/重装后 revision 归零视为重置）。
-            if (isStaleRevision(normalized.revision, snapshot.revision)) {
+            // 广播按设计只推最新快照，但多进程并发写入时旧广播可能后到；只过滤保护窗口内的迟到旧推送，
+            // 窗口外仍接受版本号回退（模块数据被清空/重装后 revision 归零视为重置）。
+            if (
+                SettingsRevisionGuard.rejectsPush(
+                    nextRevision = normalized.revision,
+                    currentRevision = snapshot.revision,
+                    lastPushAt = lastPushAt,
+                    now = android.os.SystemClock.uptimeMillis(),
+                )
+            ) {
                 ModuleLog.debug(ModuleLog.TAG) {
                     "MODULE_STATE_STALE_PUSH_IGNORED_in" + normalized.revision +
                         "_mem" + snapshot.revision
@@ -823,9 +831,13 @@ internal class ProcessConfiguration {
         synchronized(stateLock) {
             val previous = snapshot
             // 过期读数直接丢弃：兜底重读所用的远程偏好句柄在 hook 进程中可能读不到刚写入的新值，
-            // 此时读回的 revision 小于内存中已被广播提升的值。全部采纳会将新快照覆盖回旧值，
-            // 表现为「开关关闭数秒后自行打开」。进程启动那次（initial）不设限：磁盘即权威。
-            if (!initial && isStaleRevision(next.revision, previous.revision)) {
+            // 甚至长期停留在旧值；读回 revision 小于内存中已被广播提升的值时一律拒绝，
+            // 不受距上次推送时间影响（否则两分钟后下一次兜底重读会把新快照覆盖回旧值，
+            // 表现为「开关关闭数秒/几分钟后自行变回去」）。进程启动那次（initial）不设限：磁盘即权威。
+            if (
+                !initial &&
+                SettingsRevisionGuard.rejectsDiskRead(next.revision, previous.revision)
+            ) {
                 ModuleLog.debug(ModuleLog.TAG) {
                     "MODULE_STATE_STALE_IGNORED_disk" + next.revision + "_mem" + previous.revision
                 }
@@ -866,22 +878,7 @@ internal class ProcessConfiguration {
         watchers.forEach { watcher -> watcher(next) }
     }
 
-    /**
-     * 低版本是否按过期读数丢弃：仅在最近一次采纳推送后的保护窗口内拒绝回退；
-     * 窗口过期后接受回退，避免模块数据被清空/重装（revision 归零）后进程永久锁在旧值。
-     */
-    private fun isStaleRevision(nextRevision: Int, currentRevision: Int): Boolean =
-        nextRevision < currentRevision &&
-            lastPushAt > 0L &&
-            android.os.SystemClock.uptimeMillis() - lastPushAt < STALE_READ_GUARD_MS
-
     private companion object {
-        /**
-         * 过期读数保护窗口：兜底重读周期最长 15 秒，两分钟窗口足以覆盖；
-         * 同时避免在极端情况（如模块数据被清空、版本号从 0 重新开始）下永久锁死进程。
-         */
-        const val STALE_READ_GUARD_MS = 120_000L
-
         val CLOSED_DEFAULT = ModuleSettingsSnapshot(
             enabled = false,
             leftCornerEnabled = false,

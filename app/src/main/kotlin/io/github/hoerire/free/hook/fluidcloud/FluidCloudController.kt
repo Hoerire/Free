@@ -120,6 +120,10 @@ internal class FluidCloudController(
         @Volatile
         var icon: Icon? = null
 
+        /** 当前图标是否为模块生成的单色字形（透明底 + 单色字形）；只有它为真时布局钩子才给图标套前景色滤镜。 */
+        @Volatile
+        var iconMonochromeGlyph: Boolean = false
+
         /** 图标样式戳：样式变了即使通知没更新也要刷新模型里的图标。 */
         @Volatile
         var iconStamp: String = ""
@@ -964,7 +968,13 @@ internal class FluidCloudController(
         val result = ArrayList<Built>(entries.size)
         val keep = HashSet<String>(entries.size)
         for (entry in entries) {
-            val sbn = FluidCloudNotificationClone.withCapsuleIcon(entry.sbn, capsuleIcon(entry, snapshot))
+            val icon = capsuleIcon(entry, snapshot)
+            val sbn =
+                FluidCloudNotificationClone.withCapsuleIcon(
+                    entry.sbn,
+                    icon,
+                    monochromeIcon = entry.iconMonochromeGlyph,
+                )
             if (sbn == null) {
                 // 构造不出通知副本：这一条按离开处理（停掉它上一次的滚动、丢掉旧模型）。
                 withdraw(entry.key)
@@ -1138,13 +1148,20 @@ internal class FluidCloudController(
         return built
     }
 
-    /** 胶囊左侧图标：图标样式与滚动通知同一个设置，按样式缓存。 */
+    /**
+     * 胶囊左侧图标：图标样式与滚动通知同一个设置，按样式缓存。
+     *
+     * 同时记下图标是否是模块生成的单色字形（[Entry.iconMonochromeGlyph]）：只有单色字形才允许布局钩子
+     * 套状态栏前景色滤镜；跟随系统的原色图标保留原色，避免被 SRC_IN 压成实心圆点。
+     */
     private fun capsuleIcon(entry: Entry, snapshot: ModuleSettingsSnapshot): Icon? {
         val stamp = snapshot.notificationIconStyleEffective.name
         if (entry.iconStamp == stamp) return entry.icon
-        entry.icon = runCatching {
-            NotificationGlyphRenderer.render(hostContext, entry.sbn, snapshot)
+        val rendered = runCatching {
+            NotificationGlyphRenderer.renderForCapsule(hostContext, entry.sbn, snapshot)
         }.getOrNull()
+        entry.icon = rendered?.icon
+        entry.iconMonochromeGlyph = rendered?.monochromeGlyph == true
         entry.iconStamp = stamp
         return entry.icon
     }

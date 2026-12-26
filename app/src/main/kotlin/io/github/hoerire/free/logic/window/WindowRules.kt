@@ -382,13 +382,91 @@ internal object AutoDockPolicy {
         packageName != null && packageName in TRANSIENT_FOREGROUND_PACKAGES
 
     /**
+     * 选图界面所在的包：系统照片选择器与 ColorOS 图库。
+     *
+     * 只凭包名不能豁免：用户直接切去图库看照片时，名单应用确实回到了后台，应照常贴边。
+     * 这两个包只作为「同任务」判定的辅助信号，见 [isPickerForeground]，不放进
+     * [TRANSIENT_FOREGROUND_PACKAGES] 一刀切名单。
+     */
+    val PICKER_PACKAGES =
+        setOf(
+            "com.android.photopicker",
+            "com.google.android.photopicker",
+            "com.coloros.gallery3d",
+        )
+
+    /**
+     * 「盖上去等一个结果」的选图 / 选文件 / 拍摄动作。
+     *
+     * 以这些动作启动的 Activity 只可能由调用方拉起等回传，用户无法从桌面直接进入；
+     * 它成为前台不代表调用方回到了后台。
+     */
+    val PICKER_ACTIONS =
+        setOf(
+            "android.provider.action.PICK_IMAGES",
+            "android.intent.action.GET_CONTENT",
+            "android.intent.action.PICK",
+            "android.intent.action.OPEN_DOCUMENT",
+            "android.intent.action.OPEN_DOCUMENT_TREE",
+            "android.intent.action.CREATE_DOCUMENT",
+            "android.media.action.IMAGE_CAPTURE",
+            "android.media.action.VIDEO_CAPTURE",
+        )
+
+    /**
+     * 新前台是不是原应用拉起的选图界面（不算原应用回到后台）。
+     *
+     * 满足任一即豁免：
+     * - 启动动作是选图类动作（[PICKER_ACTIONS]）：无论选择器落在哪个任务，它都是调用方
+     *   拉起等回传的流程界面；
+     * - 新前台是选择器 / 图库包（[PICKER_PACKAGES]）且与原应用**同一任务**：
+     *   动作读不到或厂商使用自定义动作时靠这一条兜底。
+     *
+     * 直接切去图库看照片时启动动作是 MAIN、任务也不同，两条都不命中，名单应用照常贴边。
+     * 原应用与新前台同包时是应用内跳转，不走这里。
+     */
+    fun isPickerForeground(
+        previousPackage: String?,
+        previousTaskId: Int,
+        foregroundPackage: String?,
+        foregroundTaskId: Int,
+        foregroundAction: String?,
+    ): Boolean {
+        if (previousPackage == null || foregroundPackage == null) return false
+        if (previousPackage == foregroundPackage) return false
+        if (foregroundAction != null && foregroundAction in PICKER_ACTIONS) return true
+        val sameTask = previousTaskId > 0 && foregroundTaskId == previousTaskId
+        return sameTask && foregroundPackage in PICKER_PACKAGES
+    }
+
+    /**
+     * 同一用户下，同一包的 Activity 可以落在不同 Task（例如微信主界面与视频号）。
+     * Task ID 不同不代表分身；只有用户不同才是独立应用实例。
+     * 用户号缺失时仍沿用旧版的任务号判据。
+     */
+    fun sameAppInstance(
+        previousPackage: String?,
+        previousTaskId: Int,
+        previousUserId: Int?,
+        foregroundPackage: String?,
+        foregroundTaskId: Int,
+        foregroundUserId: Int?,
+    ): Boolean {
+        if (previousPackage == null || previousPackage != foregroundPackage) return false
+        if (previousUserId != null && foregroundUserId != null) {
+            return previousUserId == foregroundUserId
+        }
+        return previousTaskId <= 0 || foregroundTaskId <= 0 || previousTaskId == foregroundTaskId
+    }
+
+    /**
      * 一次前台切换是否构成「名单里的应用回到后台」。
      *
      * 已经在小窗/迷你/贴边的任务由调用方按任务状态排除；用户主动关窗也由调用方排除。
      *
-     * [sameInstance] 表示切换前后是**同一个任务实例**（包名与任务号都一致）。分身与
-     * 主应用共用包名，只看包名会把「主应用 ↔ 分身」当成「没切换」——两个微信互相
-     * 覆盖时自动贴边就失效了；调用方按任务号判断后把它传进来。
+     * [sameInstance] 表示切换前后是**同一个应用实例**（包名与用户号一致）。同一实例
+     * 可包含多个 Task；分身由不同用户号区分，只看包名会把「主应用 ↔ 分身」当成
+     * 「没切换」，两个微信互相覆盖时自动贴边就失效了。
      */
     fun shouldDock(
         moduleEnabled: Boolean,
@@ -425,6 +503,111 @@ internal object AutoDockPolicy {
             userLeaving &&
             packageName != null &&
             packages.contains(packageName)
+}
+
+/**
+ * 自动贴边的桌面恢复判定：从桌面图标重新打开已自动贴边的微信时，允许恢复原来的任务。
+ *
+ * 恢复只针对桌面图标的明确启动，且只在桌面启动成功并稳定下来后执行；不按包名任意挑一个
+ * 后台任务，避免误展开分身或用户手动贴边的窗口。
+ */
+internal object AutoDockDesktopReturnPolicy {
+
+    /** 桌面恢复放行窗时长（毫秒）：覆盖桌面启动、转场与旧任务恢复。 */
+    const val PERMIT_MS = 4_000L
+
+    /** 桌面启动成功后等待转场收尾再恢复旧任务的延迟（毫秒）。 */
+    const val RESTORE_DELAY_MS = 1_200L
+
+    /** ActivityStarter 启动结果：START_SUCCESS。 */
+    const val START_SUCCESS = 0
+
+    /** ActivityStarter 启动结果：START_TASK_TO_FRONT。 */
+    const val START_TASK_TO_FRONT = 2
+
+    /** ActivityStarter 启动结果：START_DELIVERED_TO_TOP。 */
+    const val START_DELIVERED_TO_TOP = 3
+
+    /** 全屏 windowing mode：恢复旧任务时按全屏展开。 */
+    const val WINDOWING_MODE_FULLSCREEN = 1
+
+    /** 桌面图标启动可来自的桌面包。 */
+    val LAUNCHER_PACKAGES: Set<String> =
+        KnownPackages.LAUNCHERS_OHOME + KnownPackages.LAUNCHERS_COLOROS3
+
+    /** ActivityStarter.execute 的返回值是否表示启动已成功提交。 */
+    fun startAccepted(result: Int?): Boolean =
+        result == START_SUCCESS ||
+            result == START_TASK_TO_FRONT ||
+            result == START_DELIVERED_TO_TOP
+
+    /**
+     * 是否为指定应用的桌面图标启动。
+     *
+     * 只认桌面 MAIN/LAUNCHER、显式组件指向目标包、无 data、无 PendingIntent 且用户号一致的启动；
+     * 通知、网页链接、应用内跳转与 PendingIntent 不命中，避免拦截其它启动来源。
+     */
+    fun isLauncherMainLaunch(
+        callerPackage: String?,
+        action: String?,
+        hasLauncherCategory: Boolean,
+        targetPackage: String?,
+        expectedPackage: String,
+        hasData: Boolean,
+        hasPendingIntent: Boolean,
+        requestUserId: Int?,
+        cachedUserId: Int?,
+    ): Boolean {
+        if (callerPackage == null || callerPackage !in LAUNCHER_PACKAGES) return false
+        if (action != "android.intent.action.MAIN" || !hasLauncherCategory) return false
+        if (targetPackage != expectedPackage || hasData || hasPendingIntent) return false
+        if (requestUserId == null || requestUserId < 0) return false
+        if (cachedUserId != null && cachedUserId >= 0 && cachedUserId != requestUserId) return false
+        return true
+    }
+}
+
+/**
+ * 桌面恢复的短时放行窗：按任务号记录代次与截止时刻。
+ *
+ * 放行窗只对命中的任务有效，不按包名放行其它任务或分身；代次用于确认延迟恢复仍属于
+ * 同一次桌面启动，旧代次在重新放行后自动失效。时刻由调用方传入，可在 JVM 单测中直接验证。
+ */
+internal class AutoDockDesktopReturnPermits(
+    private val permitMs: Long = AutoDockDesktopReturnPolicy.PERMIT_MS,
+) {
+    private data class Permit(val generation: Long, val until: Long)
+
+    private val permitByTask = ConcurrentHashMap<Int, Permit>()
+    private val generationCounter = AtomicLong()
+
+    /** 为任务打开放行窗并返回代次；任务号无效时返回 0。 */
+    fun permit(taskId: Int, nowMs: Long): Long {
+        if (taskId <= 0) return 0L
+        permitByTask.entries.removeIf { it.value.until <= nowMs }
+        val permit = Permit(generationCounter.incrementAndGet(), nowMs + permitMs)
+        permitByTask[taskId] = permit
+        return permit.generation
+    }
+
+    /** 任务当前是否处于放行窗内；过期条目在读取时清除。 */
+    fun isPermitted(taskId: Int, nowMs: Long): Boolean {
+        if (taskId <= 0) return false
+        val permit = permitByTask[taskId] ?: return false
+        if (nowMs < permit.until) return true
+        permitByTask.remove(taskId, permit)
+        return false
+    }
+
+    /** 指定代次是否仍是该任务当前有效的放行窗。 */
+    fun isCurrent(taskId: Int, generation: Long, nowMs: Long): Boolean =
+        permitByTask[taskId]?.let { it.generation == generation && nowMs < it.until } == true
+
+    /** 仅当任务仍处于指定代次时清除放行窗。 */
+    fun clear(taskId: Int, generation: Long) {
+        val current = permitByTask[taskId] ?: return
+        if (current.generation == generation) permitByTask.remove(taskId, current)
+    }
 }
 
 /**
@@ -1019,6 +1202,37 @@ internal object FloatKeepAlivePolicy {
      */
     fun shouldKeepVisible(kept: Boolean, relayouting: Boolean): Boolean = kept && !relayouting
 
+    /**
+     * 已回到前台的应用是否让路：同包、同任务，且不是「用户离开前台页面」的那次暂停。
+     *
+     * 已回前台的应用仍可能留在贴边浮标列表里（点图标或任务栏切回不摘浮标）。这时再按保活
+     * 接管会拦掉应用内跳转的暂停、拒绝新页面抬可见性。只豁免与前台同一任务内的记录：
+     * - 同任务内的其它页面（旧页面）一律让路；
+     * - 前台记录本身在可见性守卫（[foregroundExempt]）或已确认的应用内跳转中让路；
+     * - 用户离开前台页面的那次暂停仍要接管保活。
+     * 分身与本体同包名不同任务：前台是分身时，本体贴边任务仍要保活，不能按包名豁免。
+     */
+    fun foregroundYields(
+        recordPackage: String?,
+        recordTaskId: Int,
+        foregroundPackage: String?,
+        foregroundTaskId: Int,
+        recordIsForeground: Boolean,
+        userLeaving: Boolean,
+        foregroundExempt: Boolean,
+    ): Boolean {
+        if (recordPackage == null || recordPackage != foregroundPackage) return false
+        if (recordTaskId <= 0 || foregroundTaskId <= 0 || recordTaskId != foregroundTaskId) return false
+        return (foregroundExempt && !userLeaving) || !recordIsForeground
+    }
+
+    /** 任务栈顶已是另一个同包 Activity 时，是应用内跳转而非离开应用。 */
+    fun isInternalNavigation(
+        recordPackage: String?,
+        topPackage: String?,
+        topIsSameRecord: Boolean,
+    ): Boolean = !topIsSameRecord && recordPackage != null && recordPackage == topPackage
+
     // ==================== 可见性请求的处置 ====================
 
     /** 一次可见性请求的处置。 */
@@ -1136,6 +1350,16 @@ internal object FloatKeepAlivePolicy {
      */
     fun shouldSkipFullScreenReset(effective: Boolean, keptFloat: () -> Boolean, guarded: () -> Boolean): Boolean =
         effective && keptFloat() && guarded()
+
+    /**
+     * 放回全屏的守卫条件：锁屏/息屏始终拦截；应用自己起新页面或解锁过渡期间拦截，
+     * 但用户明确从桌面恢复该任务（[userReturn]）时让路，避免把用户要看的旧任务重新按回贴边。
+     */
+    fun shouldGuardDesktopReturn(
+        userReturn: Boolean,
+        lockedOrOff: Boolean,
+        selfStartOrUnlock: Boolean,
+    ): Boolean = lockedOrOff || (!userReturn && selfStartOrUnlock)
 
     /**
      * 调用栈是否经过「应用自己启动新页面」的入口。

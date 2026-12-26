@@ -33,4 +33,15 @@ internal object FluidCloudCapsuleAppearance {
      */
     fun shouldAdaptForeground(moduleCapsule: Boolean): Boolean =
         shouldUseTransparentBackground(moduleCapsule)
+
+    /**
+     * 是否给胶囊左侧图标套状态栏前景色滤镜（SRC_IN）。
+     *
+     * 只在本模块发布、且图标确由模块生成的单色字形（透明底 + 单色字形）时成立：
+     * 只有这种字形经 SRC_IN 才会正确变成前景色；跟随系统时交给插件的是原色图标
+     * （应用图标/备用图），SRC_IN 会把整块不透明区域涂成单一颜色，变成实心圆点。
+     * 系统原生胶囊不改，永远不套。
+     */
+    fun shouldTintIcon(moduleCapsule: Boolean, monochromeGlyph: Boolean): Boolean =
+        shouldUseTransparentBackground(moduleCapsule) && monochromeGlyph
 }

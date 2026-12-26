@@ -2598,6 +2598,25 @@ internal object NotificationIconOverrideRules {
         return NotificationIconOverrideSelection.None
     }
 
+    /**
+     * 通知自带图标路径的未接来电 override：只按通知元数据识别，命中返回手绘听筒，否则返回 None。
+     *
+     * 系统包（例如 ColorOS 把未接来电挂在 com.android.contacts 名下）的单色来源是通知自带的
+     * smallIcon，不经过按包名的应用图标链路；未接来电的 smallIcon 可能是彩色应用启动图标，
+     * 提取链路处理不了，因此在这里按 category / tag / channel 统一换成手绘听筒。
+     * 按包名登记的字形仍只走应用图标路径，这里不查包名表。
+     */
+    fun missedCallOverride(
+        category: String?,
+        tag: String?,
+        channel: String?,
+    ): NotificationIconOverrideSelection =
+        if (isMissedCall(category, tag, channel)) {
+            NotificationIconOverrideSelection.HandDrawn(NotificationIconOverrideGlyph.PHONE)
+        } else {
+            NotificationIconOverrideSelection.None
+        }
+
     /** 该包名是否在描摹数据表里（这类字形用 EVEN_ODD 挖空）。 */
     fun isTracedGlyph(pkg: String?): Boolean =
         pkg != null && pkg in NotificationIconOverrideGlyphData.TRACED_GLYPHS

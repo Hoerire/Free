@@ -38,8 +38,15 @@ internal object FluidCloudNotificationClone {
      *
      * 任一步失败都返回 null，由调用方跳过这一条（原通知保持原样）；不向宿主抛异常。
      * 胶囊文字整理失败不影响副本本身，只是这一条按原生方式显示。
+     *
+     * @param monochromeIcon 图标是否为模块生成的单色字形（透明底 + 单色字形）；随文字一起登记到
+     *   [FluidCloudCapsuleLayoutHook.publish]，供布局钩子决定图标要不要套状态栏前景色滤镜。
      */
-    fun withCapsuleIcon(sbn: StatusBarNotification, icon: Icon?): StatusBarNotification? =
+    fun withCapsuleIcon(
+        sbn: StatusBarNotification,
+        icon: Icon?,
+        monochromeIcon: Boolean = false,
+    ): StatusBarNotification? =
         runCatching {
             val parcel = Parcel.obtain()
             try {
@@ -52,7 +59,7 @@ internal object FluidCloudNotificationClone {
                     if (icon != null) {
                         extras.putParcelable(EXTRA_SMALL_ICON, icon)
                     }
-                    runCatching { writeCapsuleText(sbn.key, extras) }
+                    runCatching { writeCapsuleText(sbn.key, extras, monochromeIcon) }
                 }
                 copy
             } finally {
@@ -65,7 +72,7 @@ internal object FluidCloudNotificationClone {
      *
      * 发送者与正文总是合成一行。不截断、不加省略号，放不下的文字交给跑马灯滚动。
      */
-    private fun writeCapsuleText(key: String?, extras: Bundle) {
+    private fun writeCapsuleText(key: String?, extras: Bundle, monochromeIcon: Boolean) {
         if (key == null) return
         val text = capsuleTextOf(extras)
         val published =
@@ -75,7 +82,7 @@ internal object FluidCloudNotificationClone {
                 // 登记表只用来识别本模块发布的胶囊；不设发送者，布局钩子把图标与整行文字排成连续的一行。
                 FluidCloudCapsuleText.CapsuleText(sender = null, body = text.joined)
             }
-        FluidCloudCapsuleLayoutHook.publish(key, published)
+        FluidCloudCapsuleLayoutHook.publish(key, published, monochromeIcon)
         if (published != null) extras.putString(EXTRA_SHORT_CRITICAL_TEXT, published.body)
     }
 

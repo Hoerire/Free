@@ -81,6 +81,10 @@ internal object Changelog {
     val ENTRIES: List<Entry> =
         listOf(
             Entry(
+                "4.3.5",
+                flat("修复部分已知问题"),
+            ),
+            Entry(
                 "4.3.4",
                 listOf(
                     Group(
