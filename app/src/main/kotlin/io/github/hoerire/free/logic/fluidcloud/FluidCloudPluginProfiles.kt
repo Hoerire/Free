@@ -51,7 +51,7 @@ internal object FluidCloudPluginProfiles {
             mismatchPrefix = "",
         )
 
-    /** PME110 / ColorOS 17.0.1.200 等固件的 legacy 未混淆数据管线布局。 */
+    /** 部分 ColorOS 17 固件的 legacy 未混淆数据管线布局。 */
     val LEGACY_UNOBFUSCATED =
         FluidCloudPluginProfile(
             logName = "LEGACY_UNOBFUSCATED",
