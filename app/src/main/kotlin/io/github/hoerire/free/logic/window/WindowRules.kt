@@ -377,18 +377,99 @@ internal object AutoDockPolicy {
             "com.oplusos.securitypermission",
         )
 
+    /**
+     * 同一用户下，同一包的 Activity 可以落在不同 Task（例如微信主界面与视频号）。
+     * Task ID 不同不代表分身；只有用户不同才是独立应用实例。
+     * 用户号缺失时仍沿用旧版的任务号判据。
+     */
+    fun sameAppInstance(
+        previousPackage: String?,
+        previousTaskId: Int,
+        previousUserId: Int?,
+        foregroundPackage: String?,
+        foregroundTaskId: Int,
+        foregroundUserId: Int?,
+    ): Boolean {
+        if (previousPackage == null || previousPackage != foregroundPackage) return false
+        if (previousUserId != null && foregroundUserId != null) {
+            return previousUserId == foregroundUserId
+        }
+        return previousTaskId <= 0 || foregroundTaskId <= 0 || previousTaskId == foregroundTaskId
+    }
+
     /** 新前台是不是流程性临时界面（不算原应用回到后台）。 */
     fun isTransientForeground(packageName: String?): Boolean =
         packageName != null && packageName in TRANSIENT_FOREGROUND_PACKAGES
+
+    /**
+     * 选图界面所在的包：系统照片选择器与 ColorOS 图库。
+     *
+     * 只凭包名不能豁免——用户直接切去图库看照片时，名单应用是真的回到了后台，
+     * 应当照常贴边。因此这两个包只作为「同任务」判定的辅助信号，见 [isPickerForeground]，
+     * 不进 [TRANSIENT_FOREGROUND_PACKAGES] 一刀切名单。
+     */
+    val PICKER_PACKAGES =
+        setOf(
+            "com.android.photopicker",
+            "com.google.android.photopicker",
+            "com.coloros.gallery3d",
+        )
+
+    /**
+     * 「盖上去等一个结果」的选图 / 选文件 / 拍摄动作。
+     *
+     * 以这些动作启动的 Activity 只可能由调用方拉起等回传，用户无法从桌面
+     * 直接进入；它成为前台不代表调用方回到了后台。
+     */
+    val PICKER_ACTIONS =
+        setOf(
+            "android.provider.action.PICK_IMAGES",
+            "android.intent.action.GET_CONTENT",
+            "android.intent.action.PICK",
+            "android.intent.action.OPEN_DOCUMENT",
+            "android.intent.action.OPEN_DOCUMENT_TREE",
+            "android.intent.action.CREATE_DOCUMENT",
+            "android.media.action.IMAGE_CAPTURE",
+            "android.media.action.VIDEO_CAPTURE",
+        )
+
+    /**
+     * 新前台是不是原应用拉起的选图界面（不算原应用回到后台）。
+     *
+     * 真机日志（2026-12-26）：名单应用内拉起系统照片选择器
+     * （`com.android.photopicker`，动作 `PICK_IMAGES`，与调用方同一任务），
+     * 选择器到前台约 0.2 秒后整个任务被收成贴边浮标，选图被打断。
+     *
+     * 精准判定，不按包名一刀切，满足任一即豁免：
+     * - 启动动作是选图类动作（[PICKER_ACTIONS]）：无论选择器落在哪个任务，
+     *   它都是调用方拉起等回传的流程界面；
+     * - 新前台是选择器 / 图库包（[PICKER_PACKAGES]）且与原应用**同一任务**：
+     *   动作读不到或 OEM 用了自定义动作时靠这一条兜底。
+     *
+     * 直接切去图库看照片时启动动作是 MAIN、任务也不同，两条都不命中，
+     * 名单应用照常贴边。原应用与新前台同包时是应用内跳转，不走这里。
+     */
+    fun isPickerForeground(
+        previousPackage: String?,
+        previousTaskId: Int,
+        foregroundPackage: String?,
+        foregroundTaskId: Int,
+        foregroundAction: String?,
+    ): Boolean {
+        if (previousPackage == null || foregroundPackage == null) return false
+        if (previousPackage == foregroundPackage) return false
+        if (foregroundAction != null && foregroundAction in PICKER_ACTIONS) return true
+        val sameTask = previousTaskId > 0 && foregroundTaskId == previousTaskId
+        return sameTask && foregroundPackage in PICKER_PACKAGES
+    }
 
     /**
      * 一次前台切换是否构成「名单里的应用回到后台」。
      *
      * 已经在小窗/迷你/贴边的任务由调用方按任务状态排除；用户主动关窗也由调用方排除。
      *
-     * [sameInstance] 表示切换前后是**同一个任务实例**（包名与任务号都一致）。分身与
-     * 主应用共用包名，只看包名会把「主应用 ↔ 分身」当成「没切换」——两个微信互相
-     * 覆盖时自动贴边就失效了；调用方按任务号判断后把它传进来。
+     * [sameInstance] 表示切换前后是**同一个应用实例**（包名与用户号一致）。
+     * 同一实例可包含多个 Task；分身由不同用户号区分。
      */
     fun shouldDock(
         moduleEnabled: Boolean,
@@ -1159,6 +1240,14 @@ internal object FloatKeepAlivePolicy {
 
     /** 「应用在贴边浮标内自己起新页面」之后的拦截窗口是否仍然有效。 */
     fun isEjectSuppressed(nowMs: Long, suppressUntilMs: Long): Boolean = nowMs < suppressUntilMs
+
+    /** 用户明确从桌面恢复该任务时，应用内跳转的保活拦截必须让路。 */
+    fun shouldGuardDesktopReturn(
+        userReturn: Boolean,
+        lockedOrOff: Boolean,
+        selfStartOrUnlock: Boolean,
+    ): Boolean = lockedOrOff || (!userReturn && selfStartOrUnlock)
+
 
     /**
      * 是否为「贴边浮标里的应用自己起新页面」：来源任务在贴边浮标列表里，参数里出现了不止一个页面，
