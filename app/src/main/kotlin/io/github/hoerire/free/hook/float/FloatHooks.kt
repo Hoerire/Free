@@ -55,6 +55,12 @@ import kotlin.math.abs
 import io.github.hoerire.free.runtime.ModuleEnvironmentState
 import io.github.hoerire.free.logic.window.AutoDockPolicy
 import io.github.hoerire.free.platform.coloros.autodock.ColorOsAutoDock
+import io.github.hoerire.free.platform.coloros.autodock.AutoDockDesktopReturn
+import io.github.hoerire.free.config.KnownPackages
+import io.github.hoerire.free.platform.coloros.core.OplusZoomWindow
+import android.content.Intent
+import android.app.KeyguardManager
+import android.os.PowerManager
 
 // 合并自：FloatKeepAliveHook、FloatKeepAliveReflection、FloatKeepAliveState、FloatKeepAliveExemption、FloatKeepAliveGameDetector
 
@@ -150,6 +156,9 @@ internal class FloatKeepAliveHook(
      * 正常全屏应用不受影响。
      */
     fun onForeground(record: Any?, packageName: String?) {
+        // 前台记录无条件先记（与 bg 线一致）：应用内跳转豁免靠它区分「同任务旧页面」与
+        // 「分身/本体不同任务」，不能被下面的放行窗 early return 挡掉。
+        state.noteForeground(record, packageName)
         if (!ColorOsPlatform.isDockingSupported) return
         if (record == null || packageName == null) return
         if (!configuration.snapshot.floatKeepAliveEffective) return
@@ -246,6 +255,39 @@ internal class FloatKeepAliveState(private val configuration: ProcessConfigurati
     val effective: Boolean
         get() = configuration.snapshot.floatKeepAliveEffective
 
+    /** 当前前台包名（前台观察钩子维护）：已回前台的应用不再按贴边挂机接管其旧页面。 */
+    @Volatile
+    private var foregroundPackage: String? = null
+
+    /** 当前前台 ActivityRecord：同任务内非前台的旧页面（搜索页下的主界面）不接管。 */
+    @Volatile
+    private var foregroundRecord: WeakReference<Any>? = null
+
+    /** 记录当前前台（无条件，见 FloatKeepAliveHook.onForeground）。 */
+    fun noteForeground(record: Any?, packageName: String?) {
+        if (packageName != null) {
+            foregroundPackage = packageName
+            foregroundRecord = record?.let { WeakReference(it) }
+        }
+    }
+
+    /** 任务栈顶已是另一个同包 Activity 时，是应用内跳转而非离开应用（抖音进搜索页即此类）。 */
+    fun isInternalNavigation(record: Any): Boolean {
+        val task = OemReflection.readField(record, "task")
+            ?: OemReflection.readField(record, "mTask") ?: return false
+        val top = listOf(
+            "getTopNonFinishingActivity",
+            "topRunningActivity",
+            "getTopActivity",
+            "topRunningActivityLocked",
+        ).firstNotNullOfOrNull { name ->
+            runCatching {
+                OemReflection.findMethod(task.javaClass, name)?.invoke(task)
+            }.getOrNull()
+        } ?: return false
+        return top !== record && packageOfRecord(top) == packageOfRecord(record)
+    }
+
     /** 解析贴边浮标控制器的两个入口：取实例、判断任务是否在贴边浮标列表里。 */
     fun resolveController(classLoader: ClassLoader) {
         runCatching {
@@ -280,7 +322,8 @@ internal class FloatKeepAliveState(private val configuration: ProcessConfigurati
     }
 
     /** 这个任务是否处于可见性放行窗内。 */
-    fun isUnfloating(taskId: Int): Boolean = permits.isUnfloating(taskId, SystemClock.uptimeMillis())
+    fun isUnfloating(taskId: Int): Boolean =
+        AutoDockDesktopReturn.isPermitted(taskId) || permits.isUnfloating(taskId, SystemClock.uptimeMillis())
 
     /** 解锁过渡开始：其后 [UNLOCK_SETTLE_MS] 内不把贴边浮标任务放回全屏。 */
     fun markUnlocked() {
@@ -309,7 +352,7 @@ internal class FloatKeepAliveState(private val configuration: ProcessConfigurati
      * 这个 ActivityRecord 现在是否按贴边挂机接管。接管的同时登记任务并加入省电豁免。
      * 判定规则见 [FloatKeepAlivePolicy]。
      */
-    fun shouldKeep(record: Any?, userLeaving: Boolean = false): Boolean {
+    fun shouldKeep(record: Any?, userLeaving: Boolean = false, foregroundExempt: Boolean = false): Boolean {
         if (record == null) return false
         if (!effective) {
             // 暂停时开关未生效，可能是设置广播没同步到 system_server 的快照（界面上已开、这里还是旧值）。
@@ -331,6 +374,23 @@ internal class FloatKeepAliveState(private val configuration: ProcessConfigurati
         // 用户主动关窗时保活必须让路：贴边浮标展开的任务通常仍在贴边浮标列表里，
         // 不让路时关闭只会把应用暂停、窗口不消失。
         if (TaskCloseGuard.active(taskId)) return false
+        if (AutoDockDesktopReturn.isPermitted(taskId)) return false
+        // 已回前台的应用仍可能留在贴边浮标列表里（点图标/任务栏切回不摘浮标）。
+        // 这时再按保活接管，会拦掉应用内跳转的暂停、拒绝新页面抬可见性，
+        // 表现为抖音进搜索页后主界面还在播。用户离开（userLeaving）的那次暂停除外：
+        // 那一刻前台记录还没更新，仍要接管保活。
+        // 分身与本体同包名不同任务：前台是分身时，本体贴边任务仍要保活，
+        // 不能按包名豁免。只豁免与前台同一任务内的旧页面。
+        val recordPackage = packageOfRecord(record)
+        val foreground = foregroundRecord?.get()
+        val sameTaskAsForeground = foreground != null &&
+            taskId > 0 &&
+            taskId == taskIdOfRecord(foreground)
+        if (recordPackage != null && recordPackage == foregroundPackage && sameTaskAsForeground &&
+            ((foregroundExempt && !userLeaving) || record !== foreground)
+        ) {
+            return false
+        }
         if (!isFloating(taskId)) {
             // 自动贴边：贴边浮标要等切换转场结束才建立，而应用在这次转场里就已经被暂停或停止。
             // 命中「即将收窗」的标记时先按保活处理，否则贴边挂机对自动贴边的应用不生效
@@ -338,7 +398,7 @@ internal class FloatKeepAliveState(private val configuration: ProcessConfigurati
             val pkg = packageOfRecord(record)
             val basis =
                 FloatKeepAlivePolicy.dockBasis(
-                    pendingMarked = PendingAutoDock.matches(pkg),
+                    pendingMarked = PendingAutoDock.matches(pkg, taskId),
                     dockingSupported = ColorOsPlatform.isDockingSupported,
                     autoDockPackages = configuration.snapshot.autoDockPackages,
                     packageName = pkg,
@@ -349,7 +409,7 @@ internal class FloatKeepAliveState(private val configuration: ProcessConfigurati
                 // 应用间切换时暂停比「新应用已恢复」的收窗判定更早，挂起标记还没挂上
                 // （回桌面顺序不同，所以只有应用间切换不挂机）。在暂停这一刻按
                 // 「名单应用 + 用户离开」直接接管，并补挂标记以拦截随后的停止与可见性收尾。
-                PendingAutoDock.arm(pkg!!)
+                PendingAutoDock.arm(pkg!!, taskId)
                 ModuleLog.info("FLOAT_KEEP_ALIVE_AUTO_DOCK_PAUSE_task" + taskId + "_" + pkg)
             }
             if (pendingDockLogged.add(taskId)) {
@@ -367,9 +427,9 @@ internal class FloatKeepAliveState(private val configuration: ProcessConfigurati
      * 可见性守卫是否生效：接管的任务保持可见，宿主做整屏重排（横竖屏切换、解锁过渡）期间放行。
      * 锁屏与息屏期间同样保持可见，否则应用会自行停止播放。
      */
-    fun shouldKeepVisible(record: Any?): Boolean =
+    fun shouldKeepVisible(record: Any?, foregroundExempt: Boolean = false): Boolean =
         FloatKeepAlivePolicy.shouldKeepVisible(
-            kept = shouldKeep(record),
+            kept = shouldKeep(record, foregroundExempt = foregroundExempt),
             relayouting = rotationGuard.get() || unlockGuard.get(),
         )
 
@@ -1186,8 +1246,7 @@ internal class FloatKeepAliveEjectGuard(
     private val resetSkippedLogged = ConcurrentHashMap<Int, Boolean>()
 
     /** 贴边浮标内起新页面后的拦截窗口终点（uptimeMillis）：只对非游戏应用生效。 */
-    @Volatile
-    private var suppressFloatEjectAt = 0L
+    private val suppressFloatEjectUntil = ConcurrentHashMap<Int, Long>()
 
     /**
      * 识别「贴边浮标里的非游戏应用自己起了新页面」：只识别、不改宿主的判定结果，
@@ -1239,7 +1298,9 @@ internal class FloatKeepAliveEjectGuard(
         }
         if (!FloatKeepAlivePolicy.isFloatSelfStart(sourceTaskId, sourcePackage, packageCount, lastPackage)) return
         if (gameDetector.isGamePackage(sourcePackage)) return
-        suppressFloatEjectAt = SystemClock.uptimeMillis() + FLOAT_EJECT_WINDOW_MS
+        val now = SystemClock.uptimeMillis()
+        suppressFloatEjectUntil.entries.removeIf { it.value < now }
+        suppressFloatEjectUntil[sourceTaskId] = now + FLOAT_EJECT_WINDOW_MS
         if (floatSelfStartLogged.putIfAbsent(sourceTaskId.toString() + "/" + sourcePackage, true) == null) {
             ModuleLog.info("FLOAT_KEEP_ALIVE_FLOAT_SELF_START_task" + sourceTaskId + "_pkg" + sourcePackage)
         }
@@ -1264,13 +1325,14 @@ internal class FloatKeepAliveEjectGuard(
                 .intercept { hookCall ->
                     val taskId = FloatKeepAliveReflection.taskIdFromArgs(hookCall.args)
                     val block =
-                        FloatKeepAlivePolicy.shouldBlockEject(
+                        state.effective && !AutoDockDesktopReturn.isPermitted(taskId) &&
+                            FloatKeepAlivePolicy.shouldBlockEject(
                             taskId = taskId,
                             floating = { state.isFloating(taskId) },
                             suppressActive = {
                                 FloatKeepAlivePolicy.isEjectSuppressed(
                                     SystemClock.uptimeMillis(),
-                                    suppressFloatEjectAt,
+                                    suppressFloatEjectUntil[taskId] ?: 0L,
                                 )
                             },
                         )
@@ -1318,9 +1380,12 @@ internal class FloatKeepAliveEjectGuard(
                         guarded = {
                             // 放回全屏也可能来自应用自己起新页面（短剧连播、换集），
                             // 此时任务仍是保活的贴边浮标，不能被放成全屏。
-                            isLockedOrOff(hookCall.thisObject) ||
-                                FloatKeepAlivePolicy.isAppStartOnStack(Throwable().stackTrace) ||
-                                state.isUnlockSettling()
+                            FloatKeepAlivePolicy.shouldGuardDesktopReturn(
+                                userReturn = AutoDockDesktopReturn.isPermitted(taskId),
+                                lockedOrOff = isLockedOrOff(hookCall.thisObject),
+                                selfStartOrUnlock = FloatKeepAlivePolicy.isAppStartOnStack(Throwable().stackTrace) ||
+                                    state.isUnlockSettling(),
+                            )
                         },
                     )
                 if (skip) {
@@ -1964,7 +2029,7 @@ internal class FloatKeepAliveVisibilityGuard(
                 val record = hookCall.thisObject
                 val action =
                     FloatKeepAlivePolicy.makeInvisible(
-                        keepVisible = { state.shouldKeepVisible(record) },
+                        keepVisible = { state.shouldKeepVisible(record, foregroundExempt = true) },
                         game = { gameDetector.isGameRecord(record) },
                     )
                 if (action == FloatKeepAlivePolicy.VisibilityAction.KEEP_VISIBLE) {
@@ -1988,7 +2053,7 @@ internal class FloatKeepAliveVisibilityGuard(
             .setId("free.float_keep_alive.visible_requested")
             .intercept { hookCall ->
                 val record = hookCall.thisObject
-                val keep = state.shouldKeep(record)
+                val keep = state.shouldKeep(record, foregroundExempt = true)
                 val action =
                     FloatKeepAlivePolicy.visibleRequested(
                         visible = hookCall.getArg(0) as? Boolean,
@@ -2056,7 +2121,7 @@ internal class FloatKeepAliveVisibilityGuard(
                     val action =
                         FloatKeepAlivePolicy.visibilitySet(
                             visible = hookCall.getArg(0) as? Boolean,
-                            keep = state.shouldKeep(record),
+                            keep = state.shouldKeep(record, foregroundExempt = true),
                             game = { gameDetector.isGameRecord(record) },
                             unfloating = { state.isUnfloating(state.taskIdOfRecord(record)) },
                         )
@@ -2182,7 +2247,21 @@ internal class FloatKeepAliveVisibilityGuard(
                 .setId("free.float_keep_alive.schedule_pause_" + index)
                 .intercept { hookCall ->
                     val record = hookCall.args.firstOrNull { recordClass.isInstance(it) }
-                    if (record != null && state.shouldKeep(record, FloatKeepAlivePolicy.userLeavingOf(hookCall.args)) &&
+                    // schedulePauseActivity 的第一个 boolean 参数即 userLeaving：
+                    // true = 用户离开这个应用（切走/回桌面），false 多是应用内跳转。
+                    // 真机日志（bg 线）：抖音内打开个人页/搜索页时 userLeaving 也为 true，
+                    // 不能靠它区分应用内跳转。任务栈顶已是同包新页面时按内部跳转处理。
+                    val userLeaving = FloatKeepAlivePolicy.userLeavingOf(hookCall.args)
+                    val internal = record != null && state.isInternalNavigation(record)
+                    ModuleLog.info(
+                        "FLOAT_KEEP_ALIVE_PAUSE_ARGS_" +
+                            hookCall.args.filterIsInstance<Boolean>().joinToString(",") +
+                            "_internal" + internal,
+                    )
+                    if (record != null &&
+                        // 豁免只给应用内跳转：小窗最小化回浮标时栈顶还是自己，
+                        // 必须继续接管暂停，否则声音就停了（bg9 回归，bg11 修复）。
+                        state.shouldKeep(record, userLeaving && !internal, foregroundExempt = internal) &&
                         scheduleFakePause(record)
                     ) {
                         logPausePath(method)
@@ -3933,21 +4012,21 @@ internal class AutoDockHook(
     @Volatile private var executor: ColorOsAutoDock? = null
 
     /** 最近一次前台（包名 + 任务号，含临时界面）：收窗前确认目标确实已不在前台。 */
-    private data class CurrentForeground(val packageName: String, val taskId: Int)
+    private data class CurrentForeground(val packageName: String, val taskId: Int, val userId: Int?)
 
     /**
-     * 分身与主应用共用包名，仅任务号可区分「主应用 ↔ 分身」切换；
-     * 收窗前判断「目标是否又回到前台」同样依赖它，否则会误取消 pending。
+     * 分身与主应用共用包名，需用用户号区分；同一用户下可以存在多个 Task。
+     * 收窗前判断「目标是否又回到前台」同样依赖用户号，否则会误取消 pending。
      * 前台观察（binder 线程）写、收窗判定（主线程）读，与 lastReal 同口径
      * 合并为单一 volatile 不可变引用，避免读到错配的组合。
      */
     @Volatile private var currentForeground: CurrentForeground? = null
 
     /** 上一个真实前台（包名 + 任务号）：临时界面不覆盖它，判定「谁回到后台」以它为准。 */
-    private data class RealForeground(val packageName: String, val taskId: Int)
+    private data class RealForeground(val packageName: String, val taskId: Int, val userId: Int?)
 
     /**
-     * 主应用与分身共用包名，仅任务号可区分实例、精确命中收窗目标。
+     * 主应用与分身共用包名，用户号区分实例，任务号精确命中收窗目标。
      * 前台观察（binder 线程）与转场补判（主线程）并发读写，包名与任务号
      * 分开存会读到错配的组合，合并为单一 volatile 不可变引用。
      */
@@ -3962,7 +4041,7 @@ internal class AutoDockHook(
     @Volatile private var flexibleForegroundSeen = false
 
     /** 一条待执行的收窗：挂起时刻 + 代次（防旧触发在新触发后仍然收窗）+ 目标任务号。 */
-    private data class Pending(val at: Long, val generation: Long, val taskId: Int)
+    private data class Pending(val at: Long, val generation: Long, val taskId: Int, val userId: Int?)
 
     private val pendingLock = Any()
 
@@ -3994,6 +4073,7 @@ internal class AutoDockHook(
             ModuleLog.info("AUTO_DOCK_SKIPPED_UNSUPPORTED_ROM")
             return
         }
+        installDesktopReturnObserver(classLoader)
         val type =
             runCatching { classLoader.loadClass(WINDOW_ORGANIZER_CONTROLLER) }.getOrNull()
         if (type == null) {
@@ -4025,6 +4105,81 @@ internal class AutoDockHook(
     }
 
     /**
+     * 微信桌面图标启动：在原厂启动前只放行确知的旧 Task，等到原厂启动成功后才检查
+     * 是否有必要回到视频号所在的旧 Task。限定微信、自动贴边名单、同一用户和桌面 MAIN。
+     */
+    private fun installDesktopReturnObserver(classLoader: ClassLoader) {
+        val type = runCatching { classLoader.loadClass("com.android.server.wm.ActivityStarter") }.getOrNull() ?: return
+        val method = OemReflection.findMethod(type, "execute") ?: return
+        if (method.returnType != Int::class.javaPrimitiveType) return
+        runCatching {
+            module.hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId("free.system.auto_dock.desktop_return")
+                .intercept { call ->
+                    val snapshot = configuration.snapshot
+                    val target = if (snapshot.enabled && AutoDockDesktopReturn.WECHAT in snapshot.autoDockPackages) {
+                        runCatching { desktopReturnTarget(call.thisObject) }
+                            .onFailure { ModuleLog.warn("AUTO_DOCK_DESKTOP_RETURN_PROBE_FAILED", it) }
+                            .getOrNull()
+                    } else null
+                    if (target == null) return@intercept call.proceed()
+
+                    val permit = AutoDockDesktopReturn.permit(target.taskId)
+                    PendingAutoDock.clear(AutoDockDesktopReturn.WECHAT, target.taskId)
+                    ModuleLog.info("AUTO_DOCK_DESKTOP_RETURN_BEGIN_task" + target.taskId + "_u" + target.userId)
+                    var succeeded = false
+                    try {
+                        val result = call.proceed()
+                        // START_SUCCESS、START_TASK_TO_FRONT、START_DELIVERED_TO_TOP 是有效启动结果；
+                        // 不在启动失败、系统拦截/推迟、应用锁等场景主动恢复旧 Task。
+                        succeeded = result == 0 || result == 2 || result == 3
+                        if (succeeded) {
+                            handler.postDelayed({
+                                if (!AutoDockDesktopReturn.isCurrent(target.taskId, permit)) return@postDelayed
+                                val now = configuration.snapshot
+                                if (!now.enabled || AutoDockDesktopReturn.WECHAT !in now.autoDockPackages) return@postDelayed
+                                val foreground = currentForeground ?: return@postDelayed
+                                if (foreground.packageName != AutoDockDesktopReturn.WECHAT ||
+                                    foreground.userId != target.userId
+                                ) return@postDelayed
+                                runCatching { executor?.restoreDesktopTarget(target) }
+                                    .onFailure { ModuleLog.warn("AUTO_DOCK_DESKTOP_RETURN_FAILED", it) }
+                            }, 1_200L)
+                        }
+                        result
+                    } finally {
+                        if (!succeeded) AutoDockDesktopReturn.clear(target.taskId, permit)
+                    }
+                }
+            ModuleLog.install("AUTO_DOCK_DESKTOP_RETURN_INSTALLED")
+        }.onFailure { ModuleLog.warn("AUTO_DOCK_DESKTOP_RETURN_INSTALL_FAILED", it) }
+    }
+
+    private fun desktopReturnTarget(starter: Any?): ColorOsAutoDock.DesktopTarget? {
+        val request = OemReflection.readField(starter, "mRequest") ?: return null
+        val intent = OemReflection.readField(request, "intent") as? Intent ?: return null
+        val caller = OemReflection.readField(request, "callingPackage") as? String ?: return null
+        // 只识别明确桌面应用图标，不拦通知、网页链接、应用内跳转或 PendingIntent。
+        if (caller !in KnownPackages.LAUNCHERS_OHOME && caller !in KnownPackages.LAUNCHERS_COLOROS3) return null
+        if (intent.action != Intent.ACTION_MAIN || !intent.hasCategory(Intent.CATEGORY_LAUNCHER)) return null
+        if (intent.component?.packageName != AutoDockDesktopReturn.WECHAT || intent.data != null) return null
+        if (OemReflection.readField(request, "originatingPendingIntent") != null) return null
+        val userId = (OemReflection.readField(request, "userId") as? Int)?.takeIf { it >= 0 } ?: return null
+        // ColorOS 的分身启动可能在 Intent 中另带用户号；信息冲突时让系统原样处理。
+        val cachedUser = intent.getIntExtra(OplusZoomWindow.EXTRA_CACHED_USER_ID, -1)
+        if (cachedUser >= 0 && cachedUser != userId) return null
+        val context = OemReflection.systemContext() ?: return null
+        val callingUid = (OemReflection.readField(request, "realCallingUid") as? Int)
+            ?.takeIf { it > 0 } ?: Binder.getCallingUid()
+        if (context.packageManager.getPackagesForUid(callingUid)?.contains(caller) != true) return null
+        val keyguard = context.getSystemService(KeyguardManager::class.java) ?: return null
+        val power = context.getSystemService(PowerManager::class.java) ?: return null
+        if (keyguard.isKeyguardLocked || !power.isInteractive) return null
+        return executor?.desktopTarget(userId)
+    }
+
+    /**
      * 前台切换：名单里的应用被另一个真实界面盖住（回到后台）时，先挂起，
      * 等切换转场结束再收。临时界面不判定、也不覆盖上一个真实前台。
      */
@@ -4034,8 +4189,36 @@ internal class AutoDockHook(
         // 转场期间偶发 null 包名：不要用它覆盖前台判断，否则会误判/误取消 pending。
         val newForeground = packageName ?: return
         val newTaskId = taskIdOf(record)
-        currentForeground = CurrentForeground(newForeground, newTaskId)
+        val newUserId = userIdOf(record)
+        currentForeground = CurrentForeground(newForeground, newTaskId, newUserId)
         if (AutoDockPolicy.isTransientForeground(newForeground)) return
+        // 选图界面（系统照片选择器 / 图库选图）是原应用拉起等回传的流程界面，
+        // 不算回到后台：不判定、也不覆盖上一个真实前台，选完回到原应用则什么都不发生；
+        // 若从选择器直接回桌面或切走，则在那一刻按「回到后台」判定原应用。
+        // 精准判定见 AutoDockPolicy.isPickerForeground：直接切去图库看照片不豁免。
+        val pickerPrevious = lastReal
+        if (pickerPrevious != null) {
+            val foregroundAction = intentActionOf(record)
+            if (AutoDockPolicy.isPickerForeground(
+                    pickerPrevious.packageName,
+                    pickerPrevious.taskId,
+                    newForeground,
+                    newTaskId,
+                    foregroundAction,
+                )
+            ) {
+                // 暂停守卫可能已按「名单应用用户离开」补挂待收标记；这次不收窗，撤掉它，
+                // 免得保活守卫在选图期间把原应用当待收任务接管。
+                PendingAutoDock.clear(pickerPrevious.packageName, pickerPrevious.taskId)
+                ModuleLog.info(
+                    "AUTO_DOCK_SKIP_PICKER_" + pickerPrevious.packageName +
+                        "_to_" + newForeground +
+                        "_task" + newTaskId +
+                        "_action" + (foregroundAction ?: "none"),
+                )
+                return
+            }
+        }
         // 小窗 / 分屏 / 画中画覆盖不算真实前台：其下的全屏应用仍可见，
         // 未回到后台。这类前台不覆盖 lastReal，待其被拉成全屏时补判。
         if (isAutoDockActive() && isFlexibleForeground(record)) {
@@ -4043,16 +4226,27 @@ internal class AutoDockHook(
             return
         }
         flexibleForegroundSeen = false
+        if (newForeground == AutoDockDesktopReturn.WECHAT) {
+            executor?.forgetRestoredDesktopTarget(newUserId, newTaskId)
+        }
 
         // 目标在收窗前又回到前台：它已经不在后台了，这次不收。
-        cancelPending(newForeground, newTaskId, "returned_foreground")
+        cancelPending(newForeground, newTaskId, newUserId, "returned_foreground")
 
         val previousEntry = lastReal
         val previous = previousEntry?.packageName
         val previousTaskId = previousEntry?.taskId ?: 0
-        // 分身与主应用共用包名：包名相同但任务号不同，依然是一次真实切换。
-        val sameInstance = isSameInstance(previous, previousTaskId, newForeground, newTaskId)
-        lastReal = RealForeground(newForeground, newTaskId)
+        // 同一包中，只有不同用户（分身）才是一次真实应用切换；用户号缺失时退回旧任务号规则。
+        val sameInstance = AutoDockPolicy.sameAppInstance(
+            previous, previousTaskId, previousEntry?.userId,
+            newForeground, newTaskId, newUserId,
+        )
+        lastReal = RealForeground(newForeground, newTaskId, newUserId)
+        if (sameInstance && previousTaskId != newTaskId && newForeground in configuration.snapshot.autoDockPackages) {
+            // 同一用户的应用内跨 Task 跳转，不要把上一个页面变成后台挂机浮标。
+            PendingAutoDock.clear(newForeground, previousTaskId)
+            ModuleLog.info("AUTO_DOCK_SAME_APP_TASK_SWITCH_" + newForeground + "#" + previousTaskId + "->" + newTaskId)
+        }
         if (previous == null || sameInstance) return
         // 分身场景包名相同，日志带上任务号才看得出是哪一次切换。
         val switchLabel =
@@ -4085,10 +4279,10 @@ internal class AutoDockHook(
             .onFailure { ModuleLog.warn("AUTO_DOCK_ORIENT_RECORD_FAILED", it) }
 
         synchronized(pendingLock) {
-            pending[previous] = Pending(SystemClock.uptimeMillis(), ++generationCounter, previousTaskId)
+            pending[previous] = Pending(SystemClock.uptimeMillis(), ++generationCounter, previousTaskId, previousEntry?.userId)
         }
         // 转场中目标应用会先被暂停/停止；贴边浮标须等转场结束才创建，先挂标记交由保活守卫拦截。
-        PendingAutoDock.arm(previous)
+        PendingAutoDock.arm(previous, previousTaskId)
         scheduleTimeout()
         ModuleLog.info("AUTO_DOCK_WAIT_TRANSITION_" + switchLabel)
     }
@@ -4099,7 +4293,7 @@ internal class AutoDockHook(
         val ready =
             synchronized(pendingLock) {
                 pending.entries
-                    .filter { (target, entry) -> !isForegroundInstance(target, entry.taskId) }
+                    .filter { (target, entry) -> !isForegroundInstance(target, entry.taskId, entry.userId) }
                     .associate { (target, entry) -> target to entry }
             }
         if (ready.isEmpty()) return
@@ -4127,16 +4321,21 @@ internal class AutoDockHook(
         val focused = executor?.fullscreenFocusedTask() ?: return
         val previousEntry = lastReal ?: return
         val previous = previousEntry.packageName
-        val (packageName, taskId) = focused
-        // 分身与主应用包名相同：任务号一样才算「焦点仍是同一个应用」。
-        if (isSameInstance(previous, previousEntry.taskId, packageName, taskId)) {
+        val (packageName, taskId, userId) = focused
+        if (AutoDockPolicy.sameAppInstance(
+                previous, previousEntry.taskId, previousEntry.userId, packageName, taskId, userId,
+            )
+        ) {
+            lastReal = RealForeground(packageName, taskId, userId)
+            cancelPending(packageName, taskId, userId, "returned_foreground")
+            PendingAutoDock.clear(previous, previousEntry.taskId)
             flexibleForegroundSeen = false
             return
         }
         val snapshot = configuration.snapshot
         if (!snapshot.enabled || snapshot.autoDockPackages.isEmpty()) return
         val previousTaskId = previousEntry.taskId
-        lastReal = RealForeground(packageName, taskId)
+        lastReal = RealForeground(packageName, taskId, userId)
         flexibleForegroundSeen = false
         if (!AutoDockPolicy.shouldDock(
                 snapshot.enabled,
@@ -4156,9 +4355,9 @@ internal class AutoDockHook(
         }
         synchronized(pendingLock) {
             pending[previous] =
-                Pending(SystemClock.uptimeMillis(), ++generationCounter, previousTaskId)
+                Pending(SystemClock.uptimeMillis(), ++generationCounter, previousTaskId, previousEntry.userId)
         }
-        PendingAutoDock.arm(previous)
+        PendingAutoDock.arm(previous, previousTaskId)
         scheduleTimeout()
         ModuleLog.info(
             "AUTO_DOCK_FLEXIBLE_FULLSCREEN_" + previous + "#" + previousTaskId +
@@ -4166,34 +4365,17 @@ internal class AutoDockHook(
         )
     }
 
-    /**
-     * 前后台是不是**同一个任务实例**。
-     *
-     * 分身与主应用共用包名，仅按包名判断会将「主应用 ↔ 分身」视为未切换，
-     * 两个微信互相覆盖时自动贴边即失效。任务号取不到时退回按包名比较。
-     */
-    private fun isSameInstance(
-        previousPackage: String?,
-        previousTaskId: Int,
-        newPackage: String,
-        newTaskId: Int,
-    ): Boolean {
-        if (previousPackage != newPackage) return false
-        return isSameTask(previousTaskId, newTaskId)
-    }
-
-    /** 两次记录的任务号是否指同一实例；任一侧取不到（<=0）时按同一实例处理。 */
-    private fun isSameTask(expected: Int, actual: Int): Boolean =
-        expected <= 0 || actual <= 0 || expected == actual
-
-    /** 这个包名 + 任务号是不是此刻的前台（分身按任务号区分）。 */
-    private fun isForegroundInstance(packageName: String, taskId: Int): Boolean {
+    /** 同一用户下，同包的任一全屏任务回到前台，都代表该应用已回前台。 */
+    private fun isForegroundInstance(packageName: String, taskId: Int, userId: Int?): Boolean {
         val current = currentForeground
-        if (current != null && current.packageName == packageName && isSameTask(current.taskId, taskId)) {
-            return true
-        }
+        if (current != null && AutoDockPolicy.sameAppInstance(
+                packageName, taskId, userId, current.packageName, current.taskId, current.userId,
+            )
+        ) return true
         val real = lastReal
-        return real != null && real.packageName == packageName && isSameTask(real.taskId, taskId)
+        return real != null && AutoDockPolicy.sameAppInstance(
+            packageName, taskId, userId, real.packageName, real.taskId, real.userId,
+        )
     }
 
     /** 自动贴边是否在生效（关闭时不额外做任何任务扫描）。 */
@@ -4246,8 +4428,8 @@ internal class AutoDockHook(
         scheduleTimeout()
         // 认领后、执行前目标又回到前台的，直接放弃（它已经不在后台）。
         return claimed.filter { (target, entry) ->
-            val stillBackground = !isForegroundInstance(target, entry.taskId)
-            if (!stillBackground) PendingAutoDock.clear(target)
+            val stillBackground = !isForegroundInstance(target, entry.taskId, entry.userId)
+            if (!stillBackground) PendingAutoDock.clear(target, entry.taskId)
             stillBackground
         }
     }
@@ -4255,21 +4437,21 @@ internal class AutoDockHook(
     private fun executeDockAndClear(packageName: String, entry: Pending) {
         var docked = false
         try {
-            docked = executeDock(packageName, entry.taskId)
+            docked = executeDock(packageName, entry.taskId, entry.userId)
         } finally {
             if (docked && configuration.snapshot.floatKeepAliveEffective) {
                 // 收窗后贴边浮标列表可能尚未更新，保活守卫先依靠标记多拦截一段时间；
                 // 贴边浮标确认后转为按贴边浮标列表判定，标记过期自然失效。
-                PendingAutoDock.arm(packageName, POST_DOCK_KEEP_MS)
+                PendingAutoDock.arm(packageName, entry.taskId, POST_DOCK_KEEP_MS)
             } else {
                 // 被跳过或执行失败时未真正收窗，不得续期，否则保活会误拦未收窗的后台应用。
-                PendingAutoDock.clear(packageName)
+                PendingAutoDock.clear(packageName, entry.taskId)
             }
         }
     }
 
     /** 执行收窗，返回是否真正发起（版本不支持 / 开关或名单变化 / 执行器未就绪均为 false）。 */
-    private fun executeDock(packageName: String, taskId: Int): Boolean {
+    private fun executeDock(packageName: String, taskId: Int, userId: Int?): Boolean {
         if (!ColorOsPlatform.isAutoDockSupported) return false
         val snapshot = configuration.snapshot
         if (!snapshot.enabled || packageName !in snapshot.autoDockPackages) return false
@@ -4278,26 +4460,30 @@ internal class AutoDockHook(
             if (notReady.compareAndSet(false, true)) ModuleLog.warn("AUTO_DOCK_NOT_READY", null)
             return false
         }
-        return runCatching { ready.dockInBackground(packageName, taskId) }
+        return runCatching { ready.dockInBackground(packageName, taskId, userId) }
             .onFailure { ModuleLog.warn("AUTO_DOCK_THROWN", it as? RuntimeException) }
-            .isSuccess
+            .getOrDefault(false)
     }
 
-    private fun cancelPending(packageName: String, taskId: Int, reason: String) {
+    private fun cancelPending(packageName: String, taskId: Int, userId: Int?, reason: String) {
         // 回到前台即清除保活标记：收窗后延长的标记若不清除，保活守卫会把已回到前台的
         // 应用仍视为贴边浮标，拒绝提升可见性，返回即为黑屏。
-        PendingAutoDock.clear(packageName)
+        PendingAutoDock.clear(packageName, taskId)
         val cancelled =
             synchronized(pendingLock) {
                 val entry = pending[packageName]
-                // 分身与主应用共用一个包名：只有任务号对得上，才是「它自己回到了前台」。
-                if (entry == null || !isSameTask(entry.taskId, taskId)) {
+                // 分身使用不同用户；同用户打开同包其它页面也必须取消尚未执行的收窗。
+                if (entry == null || !AutoDockPolicy.sameAppInstance(
+                        packageName, entry.taskId, entry.userId, packageName, taskId, userId,
+                    )
+                ) {
                     null
                 } else {
                     pending.remove(packageName)
                 }
             }
         if (cancelled == null) return
+        PendingAutoDock.clear(packageName, cancelled.taskId)
         scheduleTimeout()
         ModuleLog.info("AUTO_DOCK_CANCEL_" + reason + "_" + packageName)
     }
@@ -4313,6 +4499,16 @@ internal class AutoDockHook(
         handler.postDelayed(pendingTimeout, delay)
     }
 
+    /** ActivityRecord 的启动动作：选图判定用，取不到返回 null（判定退回同任务 + 包名）。 */
+    private fun intentActionOf(record: Any?): String? {
+        if (record == null) return null
+        val intent =
+            OemReflection.readField(record, "intent") as? Intent
+                ?: OemReflection.readField(record, "mIntent") as? Intent
+                ?: return null
+        return intent.action
+    }
+
     /** ActivityRecord 所在任务号：取不到时返回 0，退回到按包名匹配。 */
     private fun taskIdOf(record: Any?): Int {
         if (record == null) return 0
@@ -4323,6 +4519,16 @@ internal class AutoDockHook(
         return (OemReflection.readField(task, "mTaskId") as? Int)
             ?: (OemReflection.readField(task, "taskId") as? Int)
             ?: 0
+    }
+
+    /** 取不到用户号不假定为主用户，避免分身被错误合并。 */
+    private fun userIdOf(record: Any?): Int? {
+        val task = OemReflection.readField(record, "task") ?: OemReflection.readField(record, "mTask")
+        return (OemReflection.readField(record, "mUserId") as? Int
+            ?: OemReflection.readField(task, "mUserId") as? Int
+            ?: OemReflection.readField(task, "userId") as? Int
+            ?: (OemReflection.callNoArg(record, "getUid") as? Int)?.takeIf { it >= 0 }?.div(100_000))
+            ?.takeIf { it >= 0 }
     }
 
     private fun logDeferred(code: String, error: Throwable? = null) {
@@ -4355,33 +4561,38 @@ internal class AutoDockHook(
  * [FloatKeepAliveHook] 的「按贴边浮标列表保活」尚无法识别该应用，而它已经停止——
  * 这是「自动贴边收走的应用不挂机、手动拖到边缘才挂机」的根因。
  *
- * 判定收窗时预先挂上包名，保活守卫据此拦下本次转场的暂停/停止；
+ * 判定收窗时预先挂上精确任务号与包名，保活守卫据此拦下本次转场的暂停/停止；
  * 收窗结束后清除，之后的任务状态与手动贴边一致。
  *
- * 连续切换时多个名单应用可先后回到后台并同时待收，因此标记按包名各记一份。
+ * 连续切换时多个名单应用可先后回到后台并同时待收，因此标记按任务各记一份。
  */
 internal object PendingAutoDock {
 
     /** 覆盖切换转场（日志显示回桌面约 900ms）、收尾延迟与创建贴边浮标的余量。 */
     private const val WINDOW_MS = 4_000L
 
-    private val untilByPackage = ConcurrentHashMap<String, Long>()
+    private data class Key(val pkg: String, val taskId: Int)
 
-    /** 标记「该包名即将被自动收窗」。 */
-    fun arm(pkg: String, windowMs: Long = WINDOW_MS) {
-        untilByPackage[pkg] = SystemClock.uptimeMillis() + windowMs
+    private val untilByTask = ConcurrentHashMap<Key, Long>()
+
+    /** 标记精确任务，而不是同一包内仍未退到后台的其它页面。 */
+    fun arm(pkg: String, taskId: Int, windowMs: Long = WINDOW_MS) {
+        if (taskId <= 0) return
+        val now = SystemClock.uptimeMillis()
+        untilByTask.entries.removeIf { it.value < now }
+        untilByTask[Key(pkg, taskId)] = now + windowMs
     }
 
-    /** 在收窗结束或本次触发取消时清除。 */
-    fun clear(pkg: String) {
-        untilByPackage.remove(pkg)
+    fun clear(pkg: String, taskId: Int) {
+        untilByTask.remove(Key(pkg, taskId))
     }
 
-    fun matches(pkg: String?): Boolean {
-        if (pkg == null) return false
-        val until = untilByPackage[pkg] ?: return false
+    fun matches(pkg: String?, taskId: Int): Boolean {
+        if (pkg == null || taskId <= 0) return false
+        val key = Key(pkg, taskId)
+        val until = untilByTask[key] ?: return false
         if (SystemClock.uptimeMillis() <= until) return true
-        untilByPackage.remove(pkg, until)
+        untilByTask.remove(key, until)
         return false
     }
 }
