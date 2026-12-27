@@ -3983,7 +3983,7 @@ private const val FAILURE_LOG_INTERVAL_MS = 10_000L
  * 名单内的应用不再是前台、且新前台为另一个真实界面（桌面、最近任务、其它应用均计入）
  * 时接管，不要求终点必须是桌面。
  *
- * 流程性的临时界面（权限弹窗、分享面板、文件选择、应用锁、锁屏）不算回到后台，
+ * 流程性的临时界面（权限弹窗、分享面板、文件选择、系统截屏编辑、应用锁、锁屏）不算回到后台，
  * 见 [AutoDockPolicy]。因此此处自行记录「上一个真实前台」：临时界面不覆盖它；
  * 临时界面结束后回到原应用则不发生动作，若切换到别处则在那一刻判定。
  *
@@ -4220,14 +4220,38 @@ internal class AutoDockHook(
         val newUserId = userIdOf(record)
         currentForeground = CurrentForeground(newForeground, newTaskId, newUserId)
         if (AutoDockPolicy.isTransientForeground(newForeground)) return
-        // 选图界面是原应用拉起等回传的流程界面，不算回到后台：不判定、也不覆盖上一个真实前台。
-        // 精准判定见 AutoDockPolicy.isPickerForeground：直接切去图库看照片不豁免。
-        val pickerPrevious = lastReal
-        if (pickerPrevious != null) {
+        // 选图界面与系统截屏编辑页是原应用拉起等回传的流程界面，不算回到后台：
+        // 不判定、也不覆盖上一个真实前台。精准判定见 AutoDockPolicy.isPickerForeground /
+        // isScreenshotEditorForeground：直接切去图库看照片、或打开截屏设置不豁免。
+        val flowPrevious = lastReal
+        if (flowPrevious != null) {
             val foregroundAction = intentActionOf(record)
+            val foregroundClass =
+                if (newForeground == AutoDockPolicy.SCREENSHOT_EDITOR_PACKAGE) {
+                    componentClassOf(record)
+                } else {
+                    null
+                }
+            if (AutoDockPolicy.isScreenshotEditorForeground(
+                    newForeground,
+                    foregroundAction,
+                    foregroundClass,
+                )
+            ) {
+                // 暂停守卫可能已按「名单应用用户离开」补挂待收标记；这次不收窗，撤掉它，
+                // 免得保活守卫在截屏编辑期间把原应用当待收任务接管。
+                PendingAutoDock.clear(flowPrevious.packageName, flowPrevious.taskId)
+                ModuleLog.info(
+                    "AUTO_DOCK_SKIP_SCREENSHOT_" + flowPrevious.packageName +
+                        "_to_" + newForeground +
+                        "_task" + newTaskId +
+                        "_action" + (foregroundAction ?: "none"),
+                )
+                return
+            }
             if (AutoDockPolicy.isPickerForeground(
-                    pickerPrevious.packageName,
-                    pickerPrevious.taskId,
+                    flowPrevious.packageName,
+                    flowPrevious.taskId,
                     newForeground,
                     newTaskId,
                     foregroundAction,
@@ -4235,9 +4259,9 @@ internal class AutoDockHook(
             ) {
                 // 暂停守卫可能已按「名单应用用户离开」补挂待收标记；这次不收窗，撤掉它，
                 // 免得保活守卫在选图期间把原应用当待收任务接管。
-                PendingAutoDock.clear(pickerPrevious.packageName, pickerPrevious.taskId)
+                PendingAutoDock.clear(flowPrevious.packageName, flowPrevious.taskId)
                 ModuleLog.info(
-                    "AUTO_DOCK_SKIP_PICKER_" + pickerPrevious.packageName +
+                    "AUTO_DOCK_SKIP_PICKER_" + flowPrevious.packageName +
                         "_to_" + newForeground +
                         "_task" + newTaskId +
                         "_action" + (foregroundAction ?: "none"),
@@ -4528,7 +4552,7 @@ internal class AutoDockHook(
         handler.postDelayed(pendingTimeout, delay)
     }
 
-    /** ActivityRecord 的启动动作：选图判定用，取不到返回 null（判定退回同任务 + 包名）。 */
+    /** ActivityRecord 的启动动作：选图 / 截屏编辑判定用，取不到返回 null（判定退回同任务 + 包名）。 */
     private fun intentActionOf(record: Any?): String? {
         if (record == null) return null
         val intent =
@@ -4536,6 +4560,15 @@ internal class AutoDockHook(
                 ?: OemReflection.readField(record, "mIntent") as? Intent
                 ?: return null
         return intent.action
+    }
+
+    /** ActivityRecord 的目标 Activity 类名：截屏编辑页兜底判定用，取不到返回 null。 */
+    private fun componentClassOf(record: Any?): String? {
+        if (record == null) return null
+        val component =
+            OemReflection.readField(record, "mActivityComponent") as? android.content.ComponentName
+                ?: (OemReflection.readField(record, "intent") as? Intent)?.component
+        return component?.className
     }
 
     /** ActivityRecord 所在任务号：取不到时返回 0，退回到按包名匹配。 */

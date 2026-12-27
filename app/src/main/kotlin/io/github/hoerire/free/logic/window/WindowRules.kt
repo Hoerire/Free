@@ -346,8 +346,8 @@ internal object AutoDockActionOutcome {
  * 「回到后台」按一次真实的前台切换判定：名单里的应用不再是前台，且新前台是另一个
  * 真实界面——桌面、最近任务、别的应用都算，不要求终点必须是桌面。
  *
- * 唯一的例外是流程性的临时界面（权限弹窗、分享面板、文件选择、应用锁、锁屏所在的
- * SystemUI 等）：它们只是盖在原应用上面等一个结果，原应用并没有真正退到后台，
+ * 唯一的例外是流程性的临时界面（权限弹窗、分享面板、文件选择、系统截屏编辑、应用锁、
+ * 锁屏所在的 SystemUI 等）：它们只是盖在原应用上面等一个结果，原应用并没有真正退到后台，
  * 这时收成贴边浮标会打断回传。临时界面结束后的去向由调用方继续观察：回到原应用则什么
  * 都不发生，去了桌面或别的应用则在那一刻按「回到后台」处理。
  */
@@ -437,6 +437,47 @@ internal object AutoDockPolicy {
         if (foregroundAction != null && foregroundAction in PICKER_ACTIONS) return true
         val sameTask = previousTaskId > 0 && foregroundTaskId == previousTaskId
         return sameTask && foregroundPackage in PICKER_PACKAGES
+    }
+
+    /**
+     * 系统截屏编辑界面（ColorOS 17：`com.oplus.screenshot/.editor.activity.EditorActivity`）的启动动作。
+     *
+     * 系统截屏后直接进入编辑页时以这两个动作拉起一个独立任务（不同任务号），编辑页盖在原应用
+     * 上面等保存/取消，原应用仍在栈里没有回到后台；与选图动作一样属于流程性界面。
+     * 截屏设置等其它页面使用 MAIN/VIEW 等动作，不会命中。
+     */
+    val SCREENSHOT_EDIT_ACTIONS =
+        setOf(
+            "com.oplus.screenshot.editor.ACTION_SHOT_EDIT",
+            "com.oplus.screenshot.editor.ACTION_AREA_SHOT_EDIT",
+        )
+
+    /** 系统截屏编辑界面所在的包：动作读不到时按包名 + Activity 类名兜底。 */
+    const val SCREENSHOT_EDITOR_PACKAGE = "com.oplus.screenshot"
+
+    /** 系统截屏编辑界面（ColorOS 17 实测）：与包名一起作为动作缺失时的兜底。 */
+    const val SCREENSHOT_EDITOR_ACTIVITY = "com.oplus.screenshot.editor.activity.EditorActivity"
+
+    /**
+     * 新前台是不是系统截屏编辑界面（不算原应用回到后台）。
+     *
+     * 满足任一即豁免：
+     * - 启动动作是截屏编辑动作（[SCREENSHOT_EDIT_ACTIONS]）：编辑页由截屏流程拉起等结果，
+     *   落在独立任务，不能按同任务兜底；
+     * - 新前台是截屏包（[SCREENSHOT_EDITOR_PACKAGE]）且 Activity 是编辑页
+     *   （[SCREENSHOT_EDITOR_ACTIVITY]）：动作读不到时兜底。
+     *
+     * 直接打开截屏设置或其它截屏页面不命中，名单应用照常贴边。
+     */
+    fun isScreenshotEditorForeground(
+        foregroundPackage: String?,
+        foregroundAction: String?,
+        foregroundActivityClass: String? = null,
+    ): Boolean {
+        if (foregroundPackage == null) return false
+        if (foregroundAction != null && foregroundAction in SCREENSHOT_EDIT_ACTIONS) return true
+        return foregroundPackage == SCREENSHOT_EDITOR_PACKAGE &&
+            foregroundActivityClass == SCREENSHOT_EDITOR_ACTIVITY
     }
 
     /**
