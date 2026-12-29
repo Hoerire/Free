@@ -721,14 +721,15 @@ internal object FreeMotion {
 /**
  * 毛玻璃材质配色：玻璃表面、磨砂补偿、内描边渐变与顶部/底部柔光。
  *
- * 数值来自 [SystemStyleRules.Glass]，与挂机管理的玻璃 Drawable（FloatPanelMaterialRules /
- * FloatPanelColors）同源；浅/深色各自成组，由 [FreeGlass.colors] 按系统深浅色提供。
+ * 数值来自 [SystemStyleRules.Glass] 的底部弹层近不透明磨砂参数，与挂机管理无模糊兜底表面
+ * 同源（浅 0.93/#F5F6F8、深 0.92/#1E1E20 + 10% 磨砂补偿，等效约 0.94/0.93）；
+ * 浅/深色各自成组，由 [FreeGlass.colors] 按系统深浅色提供。
  */
 @Immutable
 internal data class FreeGlassColors(
-    /** 玻璃表面（含 60%/56% alpha）。 */
+    /** 近不透明磨砂表面（含 93%/92% alpha）。 */
     val surface: Color,
-    /** 无真实背景模糊时的低透明度磨砂补偿叠加。 */
+    /** 无真实背景模糊时的低透明度磨砂补偿叠加（10%）。 */
     val frost: Color,
     /** 内描边顶部高光。 */
     val strokeTop: Color,
@@ -745,8 +746,8 @@ internal data class FreeGlassColors(
 /** 浅色毛玻璃配色。 */
 internal val LightFreeGlassColors =
     FreeGlassColors(
-        surface = Color(SystemStyleRules.Glass.surfaceArgb(false)),
-        frost = Color(SystemStyleRules.Glass.frostArgb(false)),
+        surface = Color(SystemStyleRules.Glass.sheetSurfaceArgb(false)),
+        frost = Color(SystemStyleRules.Glass.sheetFrostArgb(false)),
         strokeTop = Color(SystemStyleRules.Glass.STROKE_TOP_LIGHT),
         strokeBottom = Color(SystemStyleRules.Glass.STROKE_BOTTOM_LIGHT),
         sheenTop = Color(SystemStyleRules.Glass.SHEEN_TOP_LIGHT),
@@ -757,8 +758,8 @@ internal val LightFreeGlassColors =
 /** 深色毛玻璃配色。 */
 internal val DarkFreeGlassColors =
     FreeGlassColors(
-        surface = Color(SystemStyleRules.Glass.surfaceArgb(true)),
-        frost = Color(SystemStyleRules.Glass.frostArgb(true)),
+        surface = Color(SystemStyleRules.Glass.sheetSurfaceArgb(true)),
+        frost = Color(SystemStyleRules.Glass.sheetFrostArgb(true)),
         strokeTop = Color(SystemStyleRules.Glass.STROKE_TOP_DARK),
         strokeBottom = Color(SystemStyleRules.Glass.STROKE_BOTTOM_DARK),
         sheenTop = Color(SystemStyleRules.Glass.SHEEN_TOP_DARK),

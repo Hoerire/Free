@@ -191,6 +191,16 @@ internal object SystemStyleRules {
         const val NOISE_SEED = 0x46C0FFEE
         /** 底部弹层玻璃的噪点强度系数：只保留极轻颗粒，不盖过内容。 */
         const val SHEET_NOISE_SCALE = 0.35f
+        /**
+         * 底部弹层近不透明磨砂玻璃参数：对齐挂机管理无模糊兜底表面
+         * （浅 0.93/#F5F6F8、深 0.92/#1E1E20），再叠加一层 10% 磨砂补偿，
+         * 等效不透明度约 0.938 / 0.928，避免透出下层页面文字/导航栏造成重影。
+         */
+        const val SHEET_ALPHA_LIGHT = 0.93f
+        const val SHEET_ALPHA_DARK = 0.92f
+        const val SHEET_FROST_ALPHA = 0.10f
+        private const val SHEET_SURFACE_RGB_LIGHT = 0xF5F6F8
+        private const val SHEET_SURFACE_RGB_DARK = 0x1E1E20
 
         /** 玻璃底色 RGB（不含 alpha）：浅 #F3F4F6 / 深 #1C1C1E。 */
         fun surfaceRgb(dark: Boolean): Int = if (dark) SURFACE_RGB_DARK else SURFACE_RGB_LIGHT
@@ -210,13 +220,33 @@ internal object SystemStyleRules {
             return 1f - (1f - base) * (1f - FROST_OVERLAY_ALPHA)
         }
 
+        /** 底部弹层近不透明磨砂底色 RGB：浅 #F5F6F8 / 深 #1E1E20。 */
+        fun sheetSurfaceRgb(dark: Boolean): Int =
+            if (dark) SHEET_SURFACE_RGB_DARK else SHEET_SURFACE_RGB_LIGHT
+
+        /** 底部弹层磨砂表面 ARGB：与挂机管理无模糊兜底 surfaceArgb(dark, false) 一致。 */
+        fun sheetSurfaceArgb(dark: Boolean): Int {
+            val alpha = if (dark) SHEET_ALPHA_DARK else SHEET_ALPHA_LIGHT
+            return (alphaByte(alpha) shl 24) or sheetSurfaceRgb(dark)
+        }
+
+        /** 底部弹层磨砂补偿叠加 ARGB（同底色、10% 透明度）。 */
+        fun sheetFrostArgb(dark: Boolean): Int =
+            (alphaByte(SHEET_FROST_ALPHA) shl 24) or sheetSurfaceRgb(dark)
+
+        /** 底部弹层磨砂玻璃 + 补偿叠加后的等效不透明度（约 0.938 / 0.928）。 */
+        fun sheetEffectiveAlpha(dark: Boolean): Float {
+            val base = if (dark) SHEET_ALPHA_DARK else SHEET_ALPHA_LIGHT
+            return 1f - (1f - base) * (1f - SHEET_FROST_ALPHA)
+        }
+
         private fun alphaByte(alpha: Float): Int =
             (alpha.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
     }
 
-    /** 弹层遮罩透明度：下调以让玻璃更自然地透出下层页面层次，同时保持弹层可读。 */
+    /** 弹层遮罩透明度：提高至 0.45，背景明显压暗，同时突出近不透明磨砂弹层层次。 */
     object Scrim {
-        const val SHEET_SCRIM_ALPHA = 0.32f
+        const val SHEET_SCRIM_ALPHA = 0.45f
     }
 
     /** 动画时长（毫秒）。 */

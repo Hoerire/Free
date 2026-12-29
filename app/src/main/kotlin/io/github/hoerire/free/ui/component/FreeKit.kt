@@ -1597,8 +1597,9 @@ private fun DialogButton(
 }
 
 /**
- * 底部弹层毛玻璃表面：浅/深 60%/56% 中性玻璃底 + 磨砂补偿 + 顶部柔光/底部微暗 +
- * 极轻细噪点 + 0.75dp 渐变内描边，顶部 24dp 圆角，材质与挂机管理/悬浮底栏同源。
+ * 底部弹层近不透明磨砂玻璃表面：浅/深 93%/92% 中性表面（对齐挂机管理无模糊兜底参数）+
+ * 10% 磨砂补偿（等效约 0.938/0.928）+ 顶部柔光/底部微暗 + 极轻细噪点 + 0.75dp 渐变内描边，
+ * 顶部 24dp 圆角，既保留磨砂玻璃层次，又不透出下层页面文字/导航栏造成重影。
  *
  * 外层已按顶部圆角裁剪；使用 [Path] 画出仅顶部圆角的玻璃轮廓，底部贴屏幕边缘不额外描边。
  */
@@ -1884,6 +1885,8 @@ internal fun FreeBottomSheet(
                             clip = false,
                         )
                         .clip(sheetShape)
+                        // 玻璃绘制节点位于 navigationBarsPadding 外层：弹层表面完整覆盖到底部导航栏安全区，
+                        // 内容再在 padding 内缩，避免导航栏区域露出下层内容。
                         .sheetGlassSurface(glass, sheetNoise)
                         .navigationBarsPadding(),
             ) {
