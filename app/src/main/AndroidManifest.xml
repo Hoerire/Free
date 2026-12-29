@@ -106,6 +106,7 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="io.github.hoerire.free.action.LOG_BATCH" />
+                <action android:name="io.github.hoerire.free.action.LOG_WAKE" />
             </intent-filter>
         </receiver>
 

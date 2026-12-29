@@ -27,10 +27,8 @@ import io.github.hoerire.free.apps.automap.PanelAutoMapResult
 import io.github.hoerire.free.apps.automap.PanelField
 import io.github.hoerire.free.logic.sidebar.AllAppsClickPolicy
 import io.github.hoerire.free.logic.sidebar.AllAppsEntryLaunchPolicy
-import io.github.hoerire.free.logic.sidebar.AllAppsLabelKey
 import java.lang.reflect.Field
 import java.lang.reflect.Method
-import io.github.hoerire.free.platform.coloros.sidebar.PanelFocusState
 import android.os.Handler
 import android.view.Gravity
 import io.github.hoerire.free.logic.sidebar.AllAppsGroupTitles
@@ -186,7 +184,7 @@ internal class ColorOsAllAppsContent(
             legacyEntryLayout,
         )
     private val clicks =
-        ColorOsAllAppsContentClicks(access, entries, searchAccess, close, state, context, nativeUnit, entryLauncher)
+        ColorOsAllAppsContentClicks(access, entries, searchAccess, close, state, nativeUnit, entryLauncher)
     private val adapter =
         ColorOsAllAppsContentAdapter(access, entries, searchAccess, state, context, view, handler, dataSource)
     private val card =
@@ -1149,10 +1147,10 @@ internal fun Method.invokeUnwrappingError(target: Any?, vararg callArgs: Any?): 
     }
 
 /**
- * 适配器点击回调的代理：解析被点的条目，并决定交给工具通道、宿主点击实现还是切换为普通小窗。
+ * 适配器点击回调的代理：解析被点的条目，并决定交给工具通道还是宿主点击实现。
  *
  * 宿主把点击回调保存在适配器的字段里；这里用动态代理替换该字段，点击先经过代理再决定去向。
- * 条目是否与宿主列表对齐、是否点中当前前台应用的判断在 logic/AllAppsClickPolicy；
+ * 条目是否与宿主列表对齐的判断在 logic/AllAppsClickPolicy；
  * 本类只读取宿主状态并执行动作，启动条目交给 ColorOsAllAppsContentEntryLauncher。
  */
 internal class ColorOsAllAppsContentClicks(
@@ -1161,7 +1159,6 @@ internal class ColorOsAllAppsContentClicks(
     private val search: ColorOsAllAppsContentSearch,
     private val close: ColorOsAllAppsContentClose,
     private val state: ColorOsAllAppsContentState,
-    private val context: Context,
     private val nativeUnit: Any,
     private val entryLauncher: ColorOsAllAppsContentEntryLauncher,
 ) {
@@ -1293,7 +1290,7 @@ internal class ColorOsAllAppsContentClicks(
 
     /**
      * 行与宿主列表对齐时的点击。
-     * 点中当前前台应用时改为切换为普通小窗；否则在执行前按标签键到宿主列表里重新定位条目再启动。
+     * 在执行前按标签键到宿主列表里重新定位条目再启动。
      */
     private fun launchAligned(
         item: Any?,
@@ -1307,49 +1304,6 @@ internal class ColorOsAllAppsContentClicks(
         val type = (entries.entryField(entry, "type") as? Number)?.toInt()
         val tool = type == AllAppsClickPolicy.TOOL_TYPE
         panelLog("PANEL_LAUNCH_ALIGNED " + key + " tool=" + tool)
-        // 点中当前前台应用（包名与用户都相同）时改为切换为普通小窗；判断见 logic/AllAppsClickPolicy。
-        val entryKey = AllAppsLabelKey.parse(key)
-        val focus = PanelFocusState
-        val switchesToZoom =
-            AllAppsClickPolicy.isFocusedApp(
-                isTool = tool,
-                entry = entryKey,
-                focusedPackage = { focus.focusedPackage },
-                focusedUserId = { focus.focusedUserId },
-            )
-        if (switchesToZoom) {
-            val panelPackage = entryKey.packageName
-            val panelUser = entryKey.userId
-            panelLog("PANEL_SWITCH_ZOOM " + panelPackage + "#" + panelUser)
-            // 切换为普通小窗由广播的接收方执行：侧边栏进程没有 GET_TASKS，查不到任务，
-            // 这里只把目标包名与用户广播出去。
-            onClick(false) {
-                runCatching {
-                    val options =
-                        android.app.BroadcastOptions.makeBasic()
-                            .setShareIdentityEnabled(true)
-                            .toBundle()
-                    context.sendBroadcast(
-                        android.content.Intent(
-                            io.github.hoerire.free.config.ModulePreferences
-                                .ACTION_PANEL_SWITCH_ZOOM,
-                        ).putExtra(
-                            io.github.hoerire.free.config.ModulePreferences
-                                .EXTRA_PANEL_SWITCH_ZOOM_PACKAGE,
-                            panelPackage,
-                        ).putExtra(
-                            io.github.hoerire.free.config.ModulePreferences
-                                .EXTRA_PANEL_SWITCH_ZOOM_USER,
-                            panelUser,
-                        ),
-                        null,
-                        options,
-                    )
-                }
-                close.closeAction?.invoke()
-            }
-            return
-        }
         onClick(tool) { launchRelocated(entry, key, tool, type, clickType, systemClick, invokeClick) }
     }
 

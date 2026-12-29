@@ -308,7 +308,7 @@ internal class NotificationPreviewPainter(context: Context, overlayAlphaPercent:
         glassEdgePaint.style = Paint.Style.STROKE
         glassEdgePaint.strokeWidth = dp(GLASS_EDGE_WIDTH_DP).toFloat()
         glassEdgePaint.color = if (darkMode) {
-            Color.argb(86, 205, 231, 242)
+            Color.argb(86, 255, 255, 255)
         } else {
             Color.argb(108, 255, 255, 255)
         }
@@ -364,20 +364,21 @@ internal class NotificationPreviewPainter(context: Context, overlayAlphaPercent:
     private fun panelBackground(): GradientDrawable {
         val background = GradientDrawable()
         background.orientation = GradientDrawable.Orientation.TOP_BOTTOM
+        // 中性系统表面：仅保留轻微明暗层次，不使用高饱和蓝色渐变，与挂机管理/系统设置观感一致。
         if (darkMode) {
             background.setColors(
                 intArrayOf(
-                    Color.rgb(57, 72, 84),
-                    Color.rgb(38, 52, 64),
-                    Color.rgb(27, 39, 49),
+                    Color.rgb(43, 43, 46),
+                    Color.rgb(34, 34, 37),
+                    Color.rgb(28, 28, 30),
                 ),
             )
         } else {
             background.setColors(
                 intArrayOf(
                     Color.rgb(255, 255, 255),
-                    Color.rgb(235, 247, 252),
-                    Color.rgb(196, 222, 240),
+                    Color.rgb(248, 249, 251),
+                    Color.rgb(243, 244, 246),
                 ),
             )
         }
@@ -385,9 +386,9 @@ internal class NotificationPreviewPainter(context: Context, overlayAlphaPercent:
         background.setStroke(
             dp(BORDER_WIDTH_DP),
             if (darkMode) {
-                Color.argb(200, 104, 133, 151)
+                Color.argb(51, 255, 255, 255)
             } else {
-                Color.argb(210, 205, 225, 235)
+                Color.argb(36, 0, 0, 0)
             },
         )
         return background
@@ -604,11 +605,11 @@ internal object MaterialPalette {
     private fun systemColor(context: Context, id: Int): Int =
         runCatching { context.getColor(id) }.getOrDefault(0)
 
-    /** 浅色：system_neutral2_100 的静态回退值。 */
-    private const val LIGHT_SURFACE_CONTAINER_HIGH = 0xFFE1E7E6.toInt()
+    /** 浅色：中性浅灰表面回退值，与模块浅色 surfaceInset 对齐。 */
+    private const val LIGHT_SURFACE_CONTAINER_HIGH = 0xFFEEEFF2.toInt()
 
-    /** 深色：system_neutral2_700 的静态回退值。 */
-    private const val DARK_SURFACE_CONTAINER_HIGH = 0xFF202625.toInt()
+    /** 深色：中性深灰表面回退值，与模块深色 surfaceInset 对齐。 */
+    private const val DARK_SURFACE_CONTAINER_HIGH = 0xFF2B2B2E.toInt()
 }
 
 /** 绑定实际内容卡实例，避免旧卡片的延迟关闭解除新卡片的屏蔽。 */

@@ -382,6 +382,9 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
         )
     }
 
+    /** 挂机管理（浮标收纳）：点按贴边浮标时弹出收纳卡片面板；仅支持 ColorOS 17+（低版本界面置灰，快照侧不生效）。 */
+    fun setFloatPanelEnabled(enabled: Boolean) = revise { copy(floatPanelEnabled = enabled) }
+
     /**
      * 某一组菜单的固定项。
      *

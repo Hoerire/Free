@@ -57,7 +57,11 @@ class ModuleMain : XposedModule() {
                 getRemotePreferences(
                     io.github.hoerire.free.config.ModulePreferences.GROUP,
                 )
-            processConfiguration.start(preferences, ColorOsPlatform.isFluidCloudSupported)
+            processConfiguration.start(
+                preferences,
+                fluidCloudSupported = ColorOsPlatform.isFluidCloudSupported,
+                colorOs17FeaturesSupported = ColorOsPlatform.isColorOs17OrNewer,
+            )
             configuration = processConfiguration
         } catch (caught: RuntimeException) {
             val code = when (caught) {
@@ -91,8 +95,10 @@ class ModuleMain : XposedModule() {
                     "_scnClip" + settings.zoomLaunchClipboard +
                     "_scnAc" + settings.autoCloseWindow +
                     "_scnSu" + settings.handleSwipeUpToMiniEnabled +
-                    // 横条沉浸：小窗横条与三点、手势指示条，排查时先看这一位是否随设置变化。
+                    // 沉浸：手势横条与小窗横条，排查时先看这一位是否随设置变化。
                     "_exth" + settings.externalHandleEnabled +
+                    // 手势横条·轻击：生效动作（0 跟随系统 / 1 自由浮窗 / 2 贴边浮标 / 3 迷你小窗）。
+                    "_gbarTap" + settings.gestureBarTapEffective.storedValue +
                     // 网速刷新：接管状态栏网速的数值来源与刷新频率（SystemUI 侧每秒 ticker）。
                     "_netSpeed" + settings.netSpeedRefreshEffective +
                     // 通知图标单色：跟随系统通知图标颜色，压掉应用彩色小图标（仅 ColorOS 17+ 生效）。
@@ -151,19 +157,18 @@ class ModuleMain : XposedModule() {
                     "_ssf" + settings.statusScrollExcluded.size +
                     // 流体云通知是否生效（归一值，与滚动通知互斥；仅 ColorOS 17+）：排查胶囊不出现先看这一位。
                     "_fc" + (settings.fluidCloudActive && ColorOsPlatform.isFluidCloudSupported) +
-                    // 自动贴边：开关（名单非空即开；ColorOS 15 贴边不可用时不生效）与名单条数。
-                    "_ad" + (settings.autoDockActive && ColorOsPlatform.isDockingSupported) +
-                    "_adN" + settings.autoDockPackages.size +
                     // 贴边白条：只换贴边浮标收起态的外观，排查时先看这一位是否随设置变化（仅 17+）。
                     "_fwb" + (settings.floatHandleWhiteBarActive && ColorOsPlatform.isColorOs17OrNewer) +
                     // 白条透明程度（0–100，100 完全透明）：与上面一位配合看。
                     "_fwbA" + settings.floatHandleWhiteBarAlphaEffective +
+                    // 挂机管理（浮标收纳）：仅 ColorOS 17+ 生效（快照在低版本已归零）。
+                    "_fpanel" + settings.floatPanelActive +
                     // 横屏小窗位置：0 跟随系统 / 1 靠左 / 2 靠右。
                     "_zside" + settings.zoomLandscapeSide.storedValue +
-                    // ColorOS 识别结果：非 ColorOS 首页提示系统不支持；仅返回手势/贴边白条要求 17+。
+                    // ColorOS 识别结果：非 ColorOS 首页提示系统不支持；挂机管理与手势相关功能、贴边白条要求 17+。
                     "_colorOs" + ColorOsPlatform.isColorOs +
                     "_colorOs17" + ColorOsPlatform.isColorOs17OrNewer +
-                    // 贴边能力（贴边浮标整组/自动贴边/气泡贴边）仅在 ColorOS 16+ 生效。
+                    // 贴边能力（贴边浮标整组/气泡贴边等非手势功能）仅在 ColorOS 16+ 生效。
                     "_dock" + ColorOsPlatform.isDockingSupported
             }
         }

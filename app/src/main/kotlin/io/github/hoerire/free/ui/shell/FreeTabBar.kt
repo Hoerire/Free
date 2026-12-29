@@ -19,6 +19,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,6 +43,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import io.github.hoerire.free.theme.FreeMotion
+import io.github.hoerire.free.theme.FreeShapes
 import io.github.hoerire.free.theme.FreeTokens
 import io.github.hoerire.free.theme.FreeUI
 import kotlin.math.abs
@@ -73,7 +76,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -127,8 +129,6 @@ private fun routeOfKey(key: String): AppRoute? =
         AppRoute.StatusIcons.key -> AppRoute.StatusIcons
         AppRoute.HiddenIcons.key -> AppRoute.HiddenIcons
         AppRoute.LockScreen.key -> AppRoute.LockScreen
-        AppRoute.AutoDock.key -> AppRoute.AutoDock
-        AppRoute.AutoDockPicker.key -> AppRoute.AutoDockPicker
         AppRoute.DragUnlock.key -> AppRoute.DragUnlock
         AppRoute.DragUnlockPicker.key -> AppRoute.DragUnlockPicker
         AppRoute.ZoomExcluded.key -> AppRoute.ZoomExcluded
@@ -200,10 +200,8 @@ internal fun FreeTabContent(
     }
 }
 
-/** 悬浮底栏：圆角、离屏幕边缘的留白、以及抬起的高度。 */
-private val TabBarCorner = 28.dp
+/** 悬浮底栏离屏幕边缘的留白；圆角、高度与阴影取 [FreeShapes]/[FreeTokens]。 */
 private val TabBarFloatMargin = 8.dp
-private val TabBarElevation = 8.dp
 
 /**
  * 把指针在底栏内容坐标里的 x 映射到标签序号。
@@ -295,19 +293,21 @@ private fun tabProgressAtX(x: Float, bounds: Array<Rect>, contentWidth: Float): 
 }
 
 /**
- * 底部标签栏：四项，图标 + 文字。
+ * 底部标签栏：四项，图标 + 文字，系统风格实体悬浮底栏（28dp 圆角、中性 surface、0.5dp 描边、4dp 阴影）。
  *
  * 选中态由选中标签的主色（图标 + 文字变蓝）表示；未选中为次级色。
+ *
+ * 底栏表面使用不透明的 [FreeUI.colors.backgroundElevated] 实体中性底 + 0.5dp 轻描边，
+ * 不叠加半透明玻璃/噪点/高光，保证标签与图标在任意页面内容之上清晰可读。
  *
  * 在底栏上横向拖动时采用「绝对区域映射」：手指落在哪个标签的区域就立刻切到哪个标签，
  * 往回滑到前一个区域会立刻切回去；松手后停在手指最后的区域。拖动过程中高亮块连续跟随
  * 手指 x，并通过 [onScrubProgress] 上报连续的页面进度（0..last 的小数），外层据此连续
  * 驱动翻页器。单击子项的 [onSelect] 不受影响。
  *
- * 高亮块是绘制出来的全圆角蓝色胶囊（渐变填充 + 顶部高光 + 细描边），**只在底栏拖动期间
- * 出现**：拖动时按手指离当前标签中心的距离横向拉伸、轻微压扁并泛出柔和外发光；松手或
- * 取消后淡出并缩小消失，静止、点击、返回以及内容区滑页时都不绘制，界面只靠选中标签的
- * 蓝色图标/文字表达选中态。
+ * 高亮块是绘制出来的全圆角蓝色胶囊（低透明度系统蓝填充 + 单层细描边），**只在底栏拖动期间
+ * 出现**：拖动时按手指离当前标签中心的距离横向拉伸、轻微压扁；松手或取消后淡出并缩小消失，
+ * 静止、点击、返回以及内容区滑页时都不绘制，界面只靠选中标签的蓝色图标/文字表达选中态。
  *
  * 高亮块的摆放与绘制见 [FreeTabBarIndicator]；单个标签项的绘制与点击见 [FreeTabBarItem]；
  * 拖动手势、动画状态及三段动画的启动键留在本函数。
@@ -406,6 +406,7 @@ internal fun FreeTabBar(
         }
     }
 
+    val tabBarShape = RoundedCornerShape(FreeShapes.tabBar)
     Box(
         modifier =
             modifier
@@ -413,12 +414,13 @@ internal fun FreeTabBar(
                 .padding(horizontal = FreeTokens.pageHorizontal, vertical = TabBarFloatMargin)
                 .fillMaxWidth()
                 .shadow(
-                    elevation = TabBarElevation,
-                    shape = RoundedCornerShape(TabBarCorner),
+                    elevation = FreeTokens.tabBarElevation,
+                    shape = tabBarShape,
                     clip = false,
                 )
-                .clip(RoundedCornerShape(TabBarCorner))
+                .clip(tabBarShape)
                 .background(FreeUI.colors.backgroundElevated)
+                .border(FreeTokens.cardStroke, FreeUI.colors.stroke, tabBarShape)
                 .height(FreeTokens.tabBarHeight)
                 .onGloballyPositioned { coordinates ->
                     val width = coordinates.size.width.toFloat()
@@ -507,11 +509,7 @@ internal fun FreeTabBar(
     }
 }
 
-/** 底栏图标边长：图形尺寸，不是页面间距，所以不进 FreeTokens。 */
-private val TabIconSize = 22.dp
-
-/** 图标与文字之间的间距。 */
-private val TabIconTextGap = 2.dp
+/** 图标与文字之间的间距由 [FreeTokens.tabIconGap] 统一提供。 */
 
 /**
  * 底部标签栏的单个标签项：图标在上、文字在下，整项按「标签」角色响应点击。
@@ -536,22 +534,18 @@ internal fun RowScope.FreeTabBarItem(
     onSelect: (FreeTab) -> Unit,
 ) {
     val active = tab == selected
-    // 未选中使用黑色而非灰色：灰色在悬浮底栏上显得浑浊；选中时变为蓝色。
+    // 选中态使用系统蓝，未选中态使用次级文字色，与系统底部导航保持一致。
     val tint =
         if (active) {
             FreeUI.colors.primary
         } else {
-            FreeUI.colors.labelPrimary
+            FreeUI.colors.labelSecondary
         }
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val pressColor by animateColorAsState(
-        targetValue =
-            if (pressed) {
-                FreeUI.colors.primary.copy(alpha = 0.08f)
-            } else {
-                Color.Transparent
-            },
+        targetValue = if (pressed) FreeUI.colors.pressed else Color.Transparent,
+        animationSpec = tween(FreeMotion.pressMs),
         label = "tab-press",
     )
     Column(
@@ -567,7 +561,7 @@ internal fun RowScope.FreeTabBarItem(
                         onTabBoundsChanged(tabBounds.copyOf())
                     }
                 }
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(FreeShapes.tabItem))
                 .background(pressColor)
                 .selectable(
                     selected = active,
@@ -586,13 +580,13 @@ internal fun RowScope.FreeTabBarItem(
         FreeIcon(
             spec = tab.icon,
             contentDescription = null,
-            modifier = Modifier.size(TabIconSize),
+            modifier = Modifier.size(FreeTokens.tabIconSize),
             tint = tint,
         )
-        Spacer(Modifier.height(TabIconTextGap))
+        Spacer(Modifier.height(FreeTokens.tabIconGap))
         FreeText(
             text = stringResource(tab.labelRes),
-            style = FreeUI.textStyles.bodyS,
+            style = FreeUI.textStyles.tabLabel,
             color = tint,
         )
     }
@@ -649,10 +643,10 @@ internal val LocalFreeTabBarVisibility =
     staticCompositionLocalOf<FreeTabBarVisibility?> { null }
 
 /** 跟手高亮块的上/下留白；外形在绘制阶段按高度取全圆角胶囊。 */
-private val TabIndicatorVerticalInset = 4.dp
+private val TabIndicatorVerticalInset = FreeTokens.tabIndicatorVerticalInset
 
 /** 跟手高亮块的左/右留白：底栏用「标签槽宽减去左右留白」得到高亮块的静止宽度。 */
-internal val TabIndicatorHorizontalInset = 4.dp
+internal val TabIndicatorHorizontalInset = FreeTokens.tabIndicatorHorizontalInset
 
 /** 拖动时胶囊最大横向拉伸量；超过后不再变长，避免遮住相邻标签。 */
 private val TabIndicatorMaxStretch = 12.dp
@@ -716,88 +710,21 @@ private fun DrawScope.drawTabIndicator(
     val top = (size.height - height) / 2f
     val corner = height / 2f
 
-    // 1. 拖动能量越高，外发光越明显；双层叠加模拟柔和的羽化边缘。
-    if (energy > 0.01f) {
-        val glowSpread = (2.5.dp.toPx() + maxStretch * 0.18f) * energy
-        val glowAlpha = (if (isDark) 0.22f else 0.14f) * energy
-        drawRoundRect(
-            color = primary.copy(alpha = glowAlpha * 0.55f),
-            topLeft = Offset(left - glowSpread, top - glowSpread),
-            size = Size(width + glowSpread * 2f, height + glowSpread * 2f),
-            cornerRadius = CornerRadius(corner + glowSpread),
-        )
-        val innerSpread = glowSpread * 0.5f
-        drawRoundRect(
-            color = primary.copy(alpha = glowAlpha),
-            topLeft = Offset(left - innerSpread, top - innerSpread),
-            size = Size(width + innerSpread * 2f, height + innerSpread * 2f),
-            cornerRadius = CornerRadius(corner + innerSpread),
-        )
-    }
-
-    // 2. 主体：上亮下柔的主色渐变，拖动时随能量略微加深。
-    val fillTopAlpha =
-        (if (isDark) 0.30f else 0.20f) + 0.05f * energy
-    val fillBottomAlpha =
-        (if (isDark) 0.14f else 0.09f) + 0.03f * energy
+    // 系统风格胶囊：低透明度系统蓝填充 + 单层细描边，不使用外发光与多层渐变。
+    val fillAlpha = (if (isDark) 0.26f else 0.16f) + 0.04f * energy
     drawRoundRect(
-        brush =
-            Brush.verticalGradient(
-                colors =
-                    listOf(
-                        primary.copy(alpha = fillTopAlpha.coerceAtMost(0.70f)),
-                        primary.copy(alpha = fillBottomAlpha.coerceAtMost(0.70f)),
-                    ),
-                startY = top,
-                endY = top + height,
-            ),
+        color = primary.copy(alpha = fillAlpha.coerceAtMost(0.40f)),
         topLeft = Offset(left, top),
         size = Size(width, height),
         cornerRadius = CornerRadius(corner),
     )
-
-    // 3. 顶部玻璃高光：只覆盖上半部分并渐隐到全透明，浅色下略强、深色下减弱。
-    val sheenInset = 1.dp.toPx()
-    val innerWidth = width - sheenInset * 2f
-    val innerHeight = height - sheenInset * 2f
-    if (innerWidth > 0f && innerHeight > 0f) {
-        val sheenHeight = innerHeight * 0.48f
-        val sheenCorner = minOf(corner - sheenInset, sheenHeight / 2f).coerceAtLeast(0f)
-        val sheenAlpha = if (isDark) 0.16f else 0.40f
-        drawRoundRect(
-            brush =
-                Brush.verticalGradient(
-                    colors =
-                        listOf(
-                            Color.White.copy(alpha = sheenAlpha),
-                            Color.White.copy(alpha = 0f),
-                        ),
-                    startY = top + sheenInset,
-                    endY = top + sheenInset + sheenHeight,
-                ),
-            topLeft = Offset(left + sheenInset, top + sheenInset),
-            size = Size(innerWidth, sheenHeight),
-            cornerRadius = CornerRadius(sheenCorner),
-        )
-    }
-
-    // 4. 细描边：顶部偏亮、底部几乎隐没，让胶囊边缘在浅色底栏上也清晰。
-    val strokeInset = 0.5.dp.toPx()
     val strokeWidth = 1.dp.toPx()
-    val borderWidth = width - strokeInset * 2f
-    val borderHeight = height - strokeInset * 2f
+    val strokeInset = strokeWidth / 2f
+    val borderWidth = width - strokeWidth
+    val borderHeight = height - strokeWidth
     if (borderWidth > 0f && borderHeight > 0f) {
         drawRoundRect(
-            brush =
-                Brush.verticalGradient(
-                    colors =
-                        listOf(
-                            primary.copy(alpha = if (isDark) 0.55f else 0.42f),
-                            primary.copy(alpha = 0.08f),
-                        ),
-                    startY = top,
-                    endY = top + height,
-                ),
+            color = primary.copy(alpha = if (isDark) 0.50f else 0.36f),
             topLeft = Offset(left + strokeInset, top + strokeInset),
             size = Size(borderWidth, borderHeight),
             cornerRadius = CornerRadius((corner - strokeInset).coerceAtLeast(0f)),

@@ -3205,7 +3205,7 @@ internal object BubbleGeometry {
     /**
      * 按气泡中心横坐标选择最近的物理边缘：-1 左，1 右。
      *
-     * 自动贴边（到点收起/变暗留置）与手动拖动松手吸附都走这一个方向判定。
+     * 到点贴边（收起/变暗留置）与手动拖动松手吸附都走这一个方向判定。
      */
     fun nearestDockEdge(centerX: Float, screenWidthPx: Int): Int =
         if (centerX < screenWidthPx / 2f) -1 else 1
@@ -3226,7 +3226,7 @@ internal object BubbleGeometry {
      * 贴边后气泡核心露在屏幕内的宽度占整个核心直径的比例。
      *
      * 窗口中心落在屏幕边缘时该值恒为 0.5（与气泡缩放无关）；用于单测校验
-     * 自动贴边与手动贴边最终都只隐藏一半。
+     * 到点贴边与手动贴边最终都只隐藏一半。
      */
     fun dockVisibleFraction(
         edge: Int,

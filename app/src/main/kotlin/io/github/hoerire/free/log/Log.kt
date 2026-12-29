@@ -5,8 +5,12 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import io.github.hoerire.free.config.KnownPackages
 import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.ContentProviderClient
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.ProviderInfo
 import android.net.Uri
 import android.os.Bundle
 import android.os.Process
@@ -25,7 +29,9 @@ import java.io.FileOutputStream
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Hook 安装汇总。
@@ -134,6 +140,9 @@ internal object InstallReport {
  */
 internal object LogExportProtocol {
     const val ACTION_LOG_BATCH = "io.github.hoerire.free.action.LOG_BATCH"
+
+    /** 仅用于显式唤醒模块应用进程（不带日志载荷）：provider 不可用时由系统侧进程发出。 */
+    const val ACTION_LOG_WAKE = "io.github.hoerire.free.action.LOG_WAKE"
     const val RECEIVER_PACKAGE = KnownPackages.MODULE
     const val RECEIVER_CLASS = "io.github.hoerire.free.log.LogIngestReceiver"
 
@@ -450,7 +459,10 @@ internal object LogHeaderRules {
  */
 class LogIngestReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        if (intent?.action != LogExportProtocol.ACTION_LOG_BATCH) return
+        val action = intent?.action
+        // 仅唤醒进程的显式广播：无日志载荷，直接返回（进程已被系统拉起，后续广播/探测可送达）。
+        if (action == LogExportProtocol.ACTION_LOG_WAKE) return
+        if (action != LogExportProtocol.ACTION_LOG_BATCH) return
         if (!LogPolicy.shouldStore(VerboseLog.enabled)) return
         // 以 UID 为准校验（共享身份由系统背书），避免伪造包名绕过。
         val senderUid = runCatching { sentFromUid }.getOrNull() ?: -1
@@ -605,46 +617,201 @@ internal class LogMirrorQueue(private val capacity: Int = DEFAULT_CAPACITY) {
 /**
  * 日志镜像发送路径的纯逻辑判定（可单测）。
  *
- * 优先走 ContentProvider：模块应用进程未就绪时首次调用会失败，但稍后重试通常就能把应用拉起并送达；
- * 只有在 provider 连续失败 [BROADCAST_FALLBACK_AFTER] 次后才降级广播兜底（对应没有 provider 的旧版应用），
- * 避免在应用进程尚未启动时把广播「已调用」当成「已送达」而把这一批丢掉。
+ * 优先走 ContentProvider（应用进程存活时是直接 binder 调用，不受后台广播延迟影响）；
+ * 但 provider 解析失败（未声明/禁用）或所属应用被 force-stop/pm clear（[ApplicationInfo.FLAG_STOPPED]）时
+ * 绝不调用 provider，避免 AMS 返回 null 让 ActivityThread 反复打印
+ * `Failed to find provider info`。provider 调用失败后按指数退避探测，连续失败
+ * [BROADCAST_FALLBACK_AFTER] 次后立即切换显式广播兜底（带 FLAG_INCLUDE_STOPPED_PACKAGES，
+ * 可唤醒被停止/未启动的应用进程），后续批次继续走广播，直到下一次探测成功再回到 provider。
  */
 internal object LogMirrorDeliveryRules {
-    /** 未确认应用声明了 provider（旧版应用）时，连续失败多少次后才降级广播兜底（1.5 秒一次约 60 秒）。 */
-    const val BROADCAST_FALLBACK_AFTER = 40
+    /** provider 连续不可用多少次后启用广播兜底（尽快兜底，不再每 1.5 秒重试刷屏）。 */
+    const val BROADCAST_FALLBACK_AFTER = 2
+
+    /** provider 不可用（进程未启动/AMS 返回 null/调用异常）的指数退避：2 秒起，封顶 5 分钟。 */
+    const val PROVIDER_RETRY_BASE_MS = 2_000L
+    const val PROVIDER_RETRY_MAX_MS = 300_000L
+
+    /** provider 可达但应用侧尚未就绪（accepted=false）的指数退避：1 秒起，封顶 30 秒。 */
+    const val NOT_READY_RETRY_BASE_MS = 1_000L
+    const val NOT_READY_RETRY_MAX_MS = 30_000L
+
+    /** 广播发送失败（显式接收器不可用/抛异常）的指数退避：2 秒起，封顶 60 秒。 */
+    const val BROADCAST_RETRY_BASE_MS = 2_000L
+    const val BROADCAST_RETRY_MAX_MS = 60_000L
+
+    /** 是否降级广播兜底：未声明 provider 时立即广播；已声明确认失败达到阈值即切换。 */
+    fun shouldFallbackToBroadcast(providerFailures: Int, providerDeclared: Boolean): Boolean =
+        !providerDeclared || providerFailures >= BROADCAST_FALLBACK_AFTER
 
     /**
-     * 是否降级广播兜底：已确认模块应用声明了日志接收 provider（4.3.3+ 均有）时永不降级——
-     * provider 失败只是应用进程尚未就绪（锁屏重启/首次启动），保持队列重试直到送达；
-     * 未确认时才按 [BROADCAST_FALLBACK_AFTER] 阈值兜底（覆盖锁屏解锁窗口）。
+     * provider 当前是否可尝试：声明且启用、所属应用启用且不处于 stopped。
+     * stopped 状态（force-stop/pm clear 后）AMS 不会启动 provider，直接调用只会让
+     * ActivityThread 打 `Failed to find provider info`，应直接走显式广播唤醒与兜底。
      */
-    fun shouldFallbackToBroadcast(providerFailures: Int, providerDeclared: Boolean): Boolean =
-        !providerDeclared && providerFailures >= BROADCAST_FALLBACK_AFTER
+    fun canUseProvider(
+        providerDeclared: Boolean,
+        providerEnabled: Boolean,
+        applicationEnabled: Boolean,
+        applicationStopped: Boolean,
+    ): Boolean =
+        providerDeclared && providerEnabled && applicationEnabled && !applicationStopped
+
+    /** 失败退避中的 provider 是否已到下一次探测时间；未失败过（failures<=0）立即探测。 */
+    fun providerRetryDue(failures: Int, nowMs: Long, nextAttemptAtMs: Long): Boolean =
+        failures <= 0 || nextAttemptAtMs <= 0L || nowMs >= nextAttemptAtMs
+
+    fun providerRetryDelayMs(failures: Int): Long =
+        exponentialBackoff(failures, PROVIDER_RETRY_BASE_MS, PROVIDER_RETRY_MAX_MS)
+
+    fun notReadyRetryDelayMs(failures: Int): Long =
+        exponentialBackoff(failures, NOT_READY_RETRY_BASE_MS, NOT_READY_RETRY_MAX_MS)
+
+    fun broadcastRetryDelayMs(failures: Int): Long =
+        exponentialBackoff(failures, BROADCAST_RETRY_BASE_MS, BROADCAST_RETRY_MAX_MS)
+
+    private fun exponentialBackoff(failures: Int, baseMs: Long, maxMs: Long): Long {
+        if (failures <= 0) return 0L
+        var value = baseMs
+        repeat(minOf(failures - 1, 20)) {
+            if (value >= maxMs) return maxMs
+            value = if (value > maxMs / 2) maxMs else value * 2
+        }
+        return value.coerceAtMost(maxMs)
+    }
+}
+
+/**
+ * 日志镜像发送端的采样/聚合（纯逻辑，可单测）。
+ *
+ * 高频非关键日志在窗口内按前缀聚合：同一前缀每个窗口只镜像第一条，后续重复丢弃并计数，
+ * 下一窗口首条带 `_x<次数>` 标注被合并次数；同时限制每窗口非关键条数上限，防止突发刷屏。
+ * WARN+ 与关键前缀（[LogKeyEvents.isKey]）始终放行，保证关键日志完整可用。
+ */
+internal class LogMirrorSampler(
+    private val windowMs: Long = DEFAULT_WINDOW_MS,
+    private val maxNonKeyPerWindow: Int = DEFAULT_MAX_NON_KEY_PER_WINDOW,
+    private val maxPrefixes: Int = DEFAULT_MAX_PREFIXES,
+) {
+    class Decision(val keep: Boolean, val annotation: String? = null)
+
+    private class PrefixState(var windowStart: Long, var suppressed: Int)
+
+    private val prefixes = HashMap<String, PrefixState>()
+    private var windowStart = Long.MIN_VALUE
+    private var windowCount = 0
+    private var pendingSuppressed = 0L
+
+    /** 累计被采样丢弃的非关键行数。 */
+    var suppressedTotal: Long = 0L
+        private set
+
+    /** 尚未汇总上报的被采样行数；由发送端按限频消费。 */
+    val pendingSuppressedCount: Long
+        get() = synchronized(this) { pendingSuppressed }
+
+    fun accept(nowMs: Long, priority: Int, text: String): Decision {
+        if (LogKeyEvents.isKey(priority, text)) return Decision(true)
+        synchronized(this) {
+            if (windowStart == Long.MIN_VALUE || nowMs - windowStart >= windowMs) {
+                windowStart = nowMs
+                windowCount = 0
+            }
+            val key = prefixKey(text)
+            val state = prefixes[key]
+            if (state != null && nowMs - state.windowStart < windowMs) {
+                state.suppressed++
+                pendingSuppressed++
+                suppressedTotal++
+                return Decision(false)
+            }
+            if (windowCount >= maxNonKeyPerWindow) {
+                val st =
+                    state
+                        ?: PrefixState(nowMs, 0).also {
+                            if (prefixes.size >= maxPrefixes) prefixes.clear()
+                            prefixes[key] = it
+                        }
+                st.suppressed++
+                pendingSuppressed++
+                suppressedTotal++
+                return Decision(false)
+            }
+            windowCount++
+            val annotation =
+                if (state != null && state.suppressed > 0) "_x" + (state.suppressed + 1) else null
+            if (state == null) {
+                if (prefixes.size >= maxPrefixes) prefixes.clear()
+                prefixes[key] = PrefixState(nowMs, 0)
+            } else {
+                state.windowStart = nowMs
+                state.suppressed = 0
+            }
+            return Decision(true, annotation)
+        }
+    }
+
+    fun consumePendingSuppressed(): Long =
+        synchronized(this) {
+            val value = pendingSuppressed
+            pendingSuppressed = 0L
+            value
+        }
+
+    fun reset() =
+        synchronized(this) {
+            prefixes.clear()
+            windowStart = Long.MIN_VALUE
+            windowCount = 0
+            pendingSuppressed = 0L
+            suppressedTotal = 0L
+        }
+
+    private fun prefixKey(text: String): String {
+        val end = text.indexOfFirst { it.isDigit() }
+        val prefix = if (end > 0) text.substring(0, end) else text
+        return prefix.take(64)
+    }
+
+    companion object {
+        const val DEFAULT_WINDOW_MS = 1_000L
+        const val DEFAULT_MAX_NON_KEY_PER_WINDOW = 24
+        const val DEFAULT_MAX_PREFIXES = 256
+    }
 }
 
 /**
  * 无 root 日志镜像发送端（运行在各 Hook 进程内）。
  *
- * Hook 进程不能直接写应用私有目录，但可以把 [ModuleLog] 已经产出的日志批量经显式广播
+ * Hook 进程不能直接写应用私有目录，但可以把 [ModuleLog] 已经产出的日志批量经 provider / 显式广播
  * 发给模块应用，由应用写入自己的私有目录。
- * - 只有 [ModuleLog] 真正 emit 的行才会进来，且仅在诊断模式（[VerboseLog.enabled]）开启时镜像：
- *   关闭时这里直接返回，不做格式化/脱敏/入队/广播；诊断模式动态关闭时清空待发送队列并取消已排队的 flush；
- * - 诊断模式开启时不限速、不去重，所有日志按产生顺序入队；队列有容量上限（[LogMirrorQueue.DEFAULT_CAPACITY]），
+ * - 只有 [ModuleLog] 真正 emit 的行才会进来，且仅在诊断模式（[VerboseLog.enabled]）开启时镜像；
+ *   关闭时这里直接返回，不做格式化/脱敏/入队/采样；动态关闭时清空待发送队列、复位退避状态；
+ * - 诊断模式开启时按 [LogMirrorSampler] 采样聚合：高频非关键日志按前缀限窗合并、每窗口有条数上限，
+ *   放行行带 _x<次数>；WARN+ 与关键前缀始终保留；队列容量 [LogMirrorQueue.DEFAULT_CAPACITY]，
  *   仅在应用进程长期不可用时丢弃最旧行并限频记 LOG_MIRROR_DROP_*；
- * - 优先经 ContentProvider 发送（应用进程未就绪时会把它拉起，首次可能失败）：provider 未接收时整批放回队首
- *   延迟重试，直到送达；应用声明了 provider（4.3.3+）时永不降级广播，只有未确认存在 provider
- *   （旧版应用）时才在连续失败 [LogMirrorDeliveryRules.BROADCAST_FALLBACK_AFTER] 次后降级广播兜底
- *   （约 60 秒，覆盖锁屏解锁窗口）；降级成功视为已送达、不再重放，避免重复；
- * - 单批受 Binder 载荷上限约束而分批发送；每轮 flush 限发送批次数，剩余队列立即续发；
+ * - 发送全部在独立后台线程完成（[senderExecutor]），system_server / SystemUI 主线程只做调度，
+ *   不做 ContentResolver/Broadcast/PackageManager 同步调用；
+ * - 优先经 ContentProvider（按解析出的显式 ComponentName 校验，应用 stopped/禁用时不调用，避免
+ *   AMS 返回 null 导致 ActivityThread 反复打印 Failed to find provider info）；
+ * - provider 不可用时先发显式唤醒广播，再按指数退避探测；连续失败到阈值后立即切换显式 ComponentName
+ *   广播兜底（FLAG_INCLUDE_STOPPED_PACKAGES + FLAG_RECEIVER_FOREGROUND）；应用进程未就绪
+ *   （accepted=false）则按单独指数退避重试并保留队列；恢复后自动回到 provider 路径；
+ * - 单批受 Binder 载荷上限约束而分批发送；每轮 flush 限发送批次数，剩余队列稍后续发；
  * - 发送失败/上下文未就绪时不丢行、不抛异常、不写 ModuleLog（避免递归）。
  */
 internal object LogMirror {
-    private const val FLUSH_DELAY_MS = 800L
-    private const val RETRY_DELAY_MS = 1_500L
+    private const val FLUSH_DELAY_MS = 1_000L
+    private const val RETRY_DELAY_MS = 2_000L
     private const val CONTEXT_RESOLVE_INTERVAL_MS = 1_000L
-    /** 每轮 flush 最多发送的批次数：不丢行，剩余批次立即续发，避免独占主线程。 */
-    private const val MAX_BATCHES_PER_FLUSH = 16
-    private const val BATCH_TRIGGER_LINES = 12
+    /** 每轮 flush 最多发送的批次数：不丢行，剩余批次稍后续发，避免长时间占用工作线程。 */
+    private const val MAX_BATCHES_PER_FLUSH = 8
+    private const val BATCH_TRIGGER_LINES = 24
+    /** 队列未空时下一轮 flush 的最小间隔，避免突发日志把 CPU 占满。 */
+    private const val MIN_FLUSH_INTERVAL_MS = 250L
+    private const val SEND_FAIL_REPORT_INTERVAL_MS = 30_000L
+    private const val DROP_REPORT_INTERVAL_MS = 30_000L
+    private const val SAMPLE_REPORT_INTERVAL_MS = 30_000L
 
     @Volatile
     private var enabled = false
@@ -662,17 +829,37 @@ internal object LogMirror {
     private var highWaterIndex = 0
     private var sendFailCount = 0
 
-    /** 连续 provider 失败次数：仅未确认存在 provider 时达到阈值才允许广播兜底。 */
+    /** 连续 provider 失败次数（未就绪 + 不可用）：用于日志标记。 */
     private var providerFailCount = 0
+
+    /** 连续 provider 不可用次数（进程未启动/AMS 返回 null/调用异常）：达到阈值后广播兜底。 */
+    private var providerUnavailableCount = 0
+
+    /** 连续 provider 未就绪次数（应用进程已起但诊断模式尚未生效，accepted=false）。 */
+    private var providerNotReadyCount = 0
+
+    /** 连续广播发送失败次数。 */
+    private var broadcastFailCount = 0
+
+    /** 下次允许探测 provider 的单调节点（elapsedRealtime）。 */
+    private var nextProviderAttemptAt = 0L
+
+    /** 下次允许重发广播的单调节点（elapsedRealtime）。 */
+    private var nextBroadcastAttemptAt = 0L
 
     /** 模块应用是否声明了日志接收 provider（4.3.3+ 均有）；首次发送时解析并缓存。 */
     @Volatile
     private var providerDeclared: Boolean? = null
+
+    /** 显式解析出的 provider 组件（用于校验与诊断；provider 调用按 authority 走 binder）。 */
+    private var providerComponent: ComponentName? = null
+    private var providerPackageName: String = LogExportProtocol.RECEIVER_PACKAGE
+    private var receiverResolved: Boolean? = null
     private var lastSendFailReportAt = 0L
     private var lastDropReportAt = 0L
-    private const val SEND_FAIL_REPORT_INTERVAL_MS = 10_000L
-    private const val DROP_REPORT_INTERVAL_MS = 10_000L
+    private var lastSampleReportAt = 0L
 
+    private val sampler = LogMirrorSampler()
     private val lock = Any()
     private val queue = LogMirrorQueue()
     private var scheduled = false
@@ -684,7 +871,24 @@ internal object LogMirror {
     private val handler: Handler? by lazy {
         runCatching { Handler(Looper.getMainLooper()) }.getOrNull()
     }
-    private val flushRunnable = Runnable { flush() }
+
+    /**
+     * 实际发送在独立后台线程完成：system_server / SystemUI 主线程只负责调度，
+     * 避免在关键路径上同步等待 ContentResolver/Broadcast/PackageManager。
+     */
+    private val senderExecutor: ExecutorService by lazy {
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "Free-LogMirror").apply { isDaemon = true }
+        }
+    }
+    private val flushWorkQueued = AtomicBoolean(false)
+    private val flushRunnable = Runnable { dispatchFlush() }
+
+    private enum class ProviderOutcome {
+        ACCEPTED,
+        NOT_READY,
+        UNAVAILABLE,
+    }
 
     /** 由 ModuleMain 在每个作用域进程加载时调用一次。 */
     fun enable(name: String?) {
@@ -706,8 +910,8 @@ internal object LogMirror {
     /**
      * 诊断模式切换回调（与 [VerboseLog.update] 同步触发）。
      *
-     * 关闭时清空待发送队列并取消已排队的 flush，避免旧日志继续广播；
-     * 重新打开后由下一次 [record] 自然开始入队，无需重启进程。
+     * 关闭时清空待发送队列、复位退避状态并取消已排队的 flush，避免旧日志继续广播；
+     * 重新打开后由下一次 [record] 自然开始入队与探测，无需重启进程。
      */
     fun onDiagnosticModeChanged(enabledNow: Boolean) {
         if (enabledNow) return
@@ -715,7 +919,21 @@ internal object LogMirror {
             queue.clear()
             sendFailCount = 0
             providerFailCount = 0
+            providerUnavailableCount = 0
+            providerNotReadyCount = 0
+            broadcastFailCount = 0
+            nextProviderAttemptAt = 0L
+            nextBroadcastAttemptAt = 0L
+            providerDeclared = null
+            providerComponent = null
+            providerPackageName = LogExportProtocol.RECEIVER_PACKAGE
+            receiverResolved = null
+            lastSendFailReportAt = 0L
+            lastDropReportAt = 0L
+            lastSampleReportAt = 0L
+            sampler.reset()
         }
+        ModuleLogStore.clearPendingLocal()
         if (enabled) {
             runCatching { handler?.removeCallbacks(flushRunnable) }
             synchronized(lock) { scheduled = false }
@@ -724,11 +942,22 @@ internal object LogMirror {
 
     /** 记录一行已经通过 ModuleLog 出口的日志。任何异常均在内部捕获并丢弃。 */
     fun record(priority: Int, code: String, throwable: Throwable?) {
-        // 诊断模式关闭时不镜像：连格式化脱敏与队列操作都不做。
+        // 诊断模式关闭时不镜像：连格式化脱敏、采样与队列操作都不做。
         if (!enabled || !LogPolicy.shouldStore(VerboseLog.enabled)) return
         val now = System.currentTimeMillis()
-        val text = formatLine(code, throwable)
+        val decision = sampler.accept(now, priority, code)
+        if (!decision.keep) {
+            synchronized(lock) {
+                if (!LogPolicy.shouldStore(VerboseLog.enabled)) return
+                reportSampleDropLocked(now)
+            }
+            return
+        }
+        var text = formatLine(code, throwable)
         if (text.isEmpty()) return
+        if (decision.annotation != null) {
+            text = LogLineCap.cap(text + decision.annotation)
+        }
         synchronized(lock) {
             if (!LogPolicy.shouldStore(VerboseLog.enabled)) return
             val drops = queue.add(LogMirrorQueue.Entry(now, priority, text))
@@ -738,6 +967,24 @@ internal object LogMirror {
             }
             scheduleFlushLocked(if (queue.size >= BATCH_TRIGGER_LINES) 0L else FLUSH_DELAY_MS)
         }
+    }
+
+    /** 采样丢弃限频汇总：LOG_MIRROR_SAMPLE_DROP_n<累计>_w<本次窗口丢弃数>。 */
+    private fun reportSampleDropLocked(now: Long) {
+        val pending = sampler.pendingSuppressedCount
+        if (pending <= 0L) return
+        if (lastSampleReportAt != 0L && now - lastSampleReportAt < SAMPLE_REPORT_INTERVAL_MS) return
+        val consumed = sampler.consumePendingSuppressed()
+        if (consumed <= 0L) return
+        lastSampleReportAt = now
+        val text =
+            formatLine(
+                "LOG_MIRROR_SAMPLE_DROP_n" + sampler.suppressedTotal + "_w" + consumed,
+                null,
+            )
+        if (text.isEmpty()) return
+        queue.add(LogMirrorQueue.Entry(now, Log.INFO, text))
+        scheduleFlushLocked(FLUSH_DELAY_MS)
     }
 
     /** 队列越过下一个阈值：补一行 LOG_MIRROR_QUEUE_HIGH_<当前行数>（直接入队，避免递归进 record）。 */
@@ -761,6 +1008,33 @@ internal object LogMirror {
                     "_cap" + LogMirrorQueue.DEFAULT_CAPACITY,
                 null,
             )
+        if (text.isNotEmpty()) {
+            queue.add(LogMirrorQueue.Entry(now, Log.INFO, text))
+        }
+    }
+
+    /** 发送失败汇总：首条立即上报，其后按 [SEND_FAIL_REPORT_INTERVAL_MS] 限频。 */
+    private fun reportSendFailLocked(now: Long) {
+        if (sendFailCount != 1 &&
+            lastSendFailReportAt != 0L &&
+            now - lastSendFailReportAt < SEND_FAIL_REPORT_INTERVAL_MS
+        ) {
+            return
+        }
+        lastSendFailReportAt = now
+        val text =
+            formatLine(
+                "LOG_MIRROR_SEND_FAIL_n" + sendFailCount + "_p" + providerFailCount,
+                null,
+            )
+        if (text.isNotEmpty()) {
+            queue.add(LogMirrorQueue.Entry(now, Log.INFO, text))
+        }
+    }
+
+    /** 直接补一行镜像管线状态（不经采样/递归进 record），用于兜底切换与恢复留痕。 */
+    private fun enqueueInternalLocked(now: Long, code: String) {
+        val text = formatLine(code, null)
         if (text.isNotEmpty()) {
             queue.add(LogMirrorQueue.Entry(now, Log.INFO, text))
         }
@@ -795,31 +1069,119 @@ internal object LogMirror {
         if (!posted) scheduled = false
     }
 
-    private fun flush() {
-        synchronized(lock) {
-            scheduled = false
-            if (!LogPolicy.shouldStore(VerboseLog.enabled)) {
-                queue.clear()
-                return
-            }
-            if (!enabled || queue.isEmpty()) return
+    /** 主线程只负责触发；真正的解析/发送在后台线程执行，避免阻塞 system_server/SystemUI 关键路径。 */
+    private fun dispatchFlush() {
+        synchronized(lock) { scheduled = false }
+        if (!flushWorkQueued.compareAndSet(false, true)) return
+        val executor =
+            runCatching { senderExecutor }.getOrNull()
+                ?: run {
+                    flushWorkQueued.set(false)
+                    return
+                }
+        val submitted =
+            runCatching {
+                    executor.execute {
+                        try {
+                            runCatching {
+                                Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+                            }
+                            flush()
+                        } finally {
+                            flushWorkQueued.set(false)
+                            synchronized(lock) {
+                                if (
+                                    enabled &&
+                                        LogPolicy.shouldStore(VerboseLog.enabled) &&
+                                        !queue.isEmpty() &&
+                                        !scheduled
+                                ) {
+                                    scheduleFlushLocked(MIN_FLUSH_INTERVAL_MS)
+                                }
+                            }
+                        }
+                    }
+                }
+                .isSuccess
+        if (!submitted) {
+            flushWorkQueued.set(false)
+            synchronized(lock) { scheduleFlushLocked(RETRY_DELAY_MS) }
         }
-        var batches = 0
-        while (batches < MAX_BATCHES_PER_FLUSH) {
-            var context: Context? = null
-            var batch: List<LogMirrorQueue.Entry> = emptyList()
+    }
+
+    private fun flush() {
+        val context = hostContext ?: resolveContextForFlush()
+        if (context == null) {
             synchronized(lock) {
                 if (!LogPolicy.shouldStore(VerboseLog.enabled)) {
                     queue.clear()
                     return
                 }
-                if (queue.isEmpty()) return
-                val resolved = resolveContextLocked()
-                if (resolved == null) {
-                    scheduleFlushLocked(RETRY_DELAY_MS)
+                scheduleFlushLocked(RETRY_DELAY_MS)
+            }
+            return
+        }
+
+        // 显式解析 provider/接收器与所属应用状态；每轮 flush 只查询一次（后台线程执行），
+        // 避免按批反复走 PackageManager binder。
+        val providerDeclared = resolveProviderDeclared(context)
+        val appEnabled =
+            if (providerDeclared) isApplicationEnabled(context, providerPackageName) else false
+        val appStopped =
+            if (providerDeclared) isApplicationStopped(context, providerPackageName) else false
+        val receiverOk = resolveReceiverEnabled(context)
+
+        var batches = 0
+        while (batches < MAX_BATCHES_PER_FLUSH) {
+            val nowElapsed = SystemClock.elapsedRealtime()
+
+            var batch: List<LogMirrorQueue.Entry> = emptyList()
+            var attemptProvider = false
+            synchronized(lock) {
+                if (!LogPolicy.shouldStore(VerboseLog.enabled)) {
+                    queue.clear()
                     return
                 }
-                context = resolved
+                if (!enabled || queue.isEmpty()) return
+                val providerUsable =
+                    LogMirrorDeliveryRules.canUseProvider(
+                        providerDeclared,
+                        providerDeclared,
+                        appEnabled,
+                        appStopped,
+                    )
+                val fallbackActive =
+                    !providerUsable ||
+                        LogMirrorDeliveryRules.shouldFallbackToBroadcast(
+                            providerUnavailableCount,
+                            providerDeclared,
+                        )
+                val providerDue =
+                    providerUsable &&
+                        LogMirrorDeliveryRules.providerRetryDue(
+                            providerFailCount,
+                            nowElapsed,
+                            nextProviderAttemptAt,
+                        )
+                if (providerDue) {
+                    attemptProvider = true
+                } else if (fallbackActive) {
+                    if (nextBroadcastAttemptAt > 0L && nowElapsed < nextBroadcastAttemptAt) {
+                        scheduleFlushLocked(
+                            (nextBroadcastAttemptAt - nowElapsed).coerceAtLeast(1L)
+                        )
+                        return
+                    }
+                } else {
+                    val wait =
+                        if (nextProviderAttemptAt > 0L) {
+                            (nextProviderAttemptAt - nowElapsed).coerceAtLeast(1_000L)
+                        } else {
+                            RETRY_DELAY_MS
+                        }
+                    scheduleFlushLocked(wait)
+                    return
+                }
                 batch =
                     queue.takeBatch(
                         LogExportProtocol.MAX_BATCH_LINES,
@@ -828,36 +1190,167 @@ internal object LogMirror {
             }
             if (batch.isEmpty()) return
             batches++
-            val target = context ?: return
-            if (!sendBatch(target, batch)) {
-                synchronized(lock) {
-                    if (!LogPolicy.shouldStore(VerboseLog.enabled)) {
-                        queue.clear()
+
+            if (attemptProvider) {
+                when (sendViaProvider(context, batch)) {
+                    ProviderOutcome.ACCEPTED -> {
+                        val nowWall = System.currentTimeMillis()
+                        synchronized(lock) {
+                            val recovered = providerFailCount
+                            providerFailCount = 0
+                            providerUnavailableCount = 0
+                            providerNotReadyCount = 0
+                            nextProviderAttemptAt = 0L
+                            sendFailCount = 0
+                            broadcastFailCount = 0
+                            nextBroadcastAttemptAt = 0L
+                            if (recovered > 0) {
+                                enqueueInternalLocked(
+                                    nowWall,
+                                    "LOG_MIRROR_PROVIDER_RECOVERED_p" + recovered,
+                                )
+                            }
+                        }
+                        continue
+                    }
+
+                    ProviderOutcome.NOT_READY -> {
+                        val nowWall = System.currentTimeMillis()
+                        synchronized(lock) {
+                            sendFailCount++
+                            providerFailCount++
+                            providerNotReadyCount++
+                            providerUnavailableCount = 0
+                            val delay =
+                                LogMirrorDeliveryRules.notReadyRetryDelayMs(providerNotReadyCount)
+                            nextProviderAttemptAt = nowElapsed + delay
+                            reportSendFailLocked(nowWall)
+                            val drops = queue.requeueFront(batch)
+                            if (drops > 0) reportDropLocked(nowWall)
+                            scheduleFlushLocked(delay)
+                        }
                         return
                     }
-                    sendFailCount++
-                    providerFailCount++
-                    val now = System.currentTimeMillis()
-                    if (sendFailCount == 1 || now - lastSendFailReportAt >= SEND_FAIL_REPORT_INTERVAL_MS) {
-                        lastSendFailReportAt = now
-                        val text =
-                            formatLine(
-                                "LOG_MIRROR_SEND_FAIL_n" + sendFailCount + "_p" + providerFailCount,
-                                null,
-                            )
-                        if (text.isNotEmpty()) {
-                            queue.add(LogMirrorQueue.Entry(now, Log.INFO, text))
+
+                    ProviderOutcome.UNAVAILABLE -> {
+                        val nowWall = System.currentTimeMillis()
+                        var fallbackNow = false
+                        var transition = false
+                        synchronized(lock) {
+                            sendFailCount++
+                            providerFailCount++
+                            providerUnavailableCount++
+                            providerNotReadyCount = 0
+                            val delay =
+                                LogMirrorDeliveryRules.providerRetryDelayMs(
+                                    providerUnavailableCount
+                                )
+                            nextProviderAttemptAt = nowElapsed + delay
+                            fallbackNow =
+                                LogMirrorDeliveryRules.shouldFallbackToBroadcast(
+                                    providerUnavailableCount,
+                                    providerDeclared = true,
+                                )
+                            transition =
+                                fallbackNow &&
+                                    providerUnavailableCount ==
+                                        LogMirrorDeliveryRules.BROADCAST_FALLBACK_AFTER
+                            reportSendFailLocked(nowWall)
+                            if (transition) {
+                                enqueueInternalLocked(
+                                    nowWall,
+                                    "LOG_MIRROR_FALLBACK_BROADCAST_p" +
+                                        providerFailCount +
+                                        "_next" + delay,
+                                )
+                            }
+                            if (!fallbackNow) {
+                                val drops = queue.requeueFront(batch)
+                                if (drops > 0) reportDropLocked(nowWall)
+                                scheduleFlushLocked(delay)
+                            }
                         }
+                        if (!fallbackNow) {
+                            // 首次失败立即用显式 ComponentName 发唤醒广播，尝试拉起应用进程。
+                            sendWakeBroadcast(context)
+                            return
+                        }
+                        if (!receiverOk) {
+                            synchronized(lock) {
+                                broadcastFailCount++
+                                nextBroadcastAttemptAt =
+                                    nowElapsed +
+                                        LogMirrorDeliveryRules.broadcastRetryDelayMs(
+                                            broadcastFailCount
+                                        )
+                                val drops = queue.requeueFront(batch)
+                                if (drops > 0) reportDropLocked(nowWall)
+                                scheduleFlushLocked(MIN_FLUSH_INTERVAL_MS)
+                            }
+                            return
+                        }
+                        val sent = sendViaBroadcast(context, batch)
+                        if (sent) {
+                            synchronized(lock) {
+                                sendFailCount = 0
+                                broadcastFailCount = 0
+                                nextBroadcastAttemptAt = 0L
+                            }
+                            continue
+                        }
+                        synchronized(lock) {
+                            sendFailCount++
+                            broadcastFailCount++
+                            val delay =
+                                LogMirrorDeliveryRules.broadcastRetryDelayMs(broadcastFailCount)
+                            nextBroadcastAttemptAt = nowElapsed + delay
+                            reportSendFailLocked(nowWall)
+                            val drops = queue.requeueFront(batch)
+                            if (drops > 0) reportDropLocked(nowWall)
+                            scheduleFlushLocked(delay)
+                        }
+                        return
                     }
-                    val drops = queue.requeueFront(batch)
-                    if (drops > 0) reportDropLocked(now)
-                    scheduleFlushLocked(RETRY_DELAY_MS)
                 }
-                return
-            }
-            synchronized(lock) {
-                sendFailCount = 0
-                providerFailCount = 0
+            } else {
+                // 广播兜底：provider 未声明/被停止/退避期，或旧版应用。
+                if (!receiverOk) {
+                    val nowWall = System.currentTimeMillis()
+                    synchronized(lock) {
+                        sendFailCount++
+                        broadcastFailCount++
+                        val delay =
+                            LogMirrorDeliveryRules.broadcastRetryDelayMs(broadcastFailCount)
+                        nextBroadcastAttemptAt = nowElapsed + delay
+                        reportSendFailLocked(nowWall)
+                        val drops = queue.requeueFront(batch)
+                        if (drops > 0) reportDropLocked(nowWall)
+                        scheduleFlushLocked(delay)
+                    }
+                    return
+                }
+                val sent = sendViaBroadcast(context, batch)
+                if (sent) {
+                    synchronized(lock) {
+                        sendFailCount = 0
+                        broadcastFailCount = 0
+                        nextBroadcastAttemptAt = 0L
+                    }
+                } else {
+                    val nowWall = System.currentTimeMillis()
+                    synchronized(lock) {
+                        sendFailCount++
+                        broadcastFailCount++
+                        val delay =
+                            LogMirrorDeliveryRules.broadcastRetryDelayMs(broadcastFailCount)
+                        nextBroadcastAttemptAt = nowElapsed + delay
+                        reportSendFailLocked(nowWall)
+                        val drops = queue.requeueFront(batch)
+                        if (drops > 0) reportDropLocked(nowWall)
+                        scheduleFlushLocked(delay)
+                    }
+                    return
+                }
             }
         }
         synchronized(lock) {
@@ -865,18 +1358,19 @@ internal object LogMirror {
                 queue.clear()
                 return
             }
-            if (!queue.isEmpty()) scheduleFlushLocked(0L)
+            if (!queue.isEmpty()) scheduleFlushLocked(MIN_FLUSH_INTERVAL_MS)
         }
     }
 
-    private fun resolveContextLocked(): Context? {
-        val cached = hostContext
-        if (cached != null) return cached
-        val mono = SystemClock.elapsedRealtime()
-        if (mono - lastResolveAt < CONTEXT_RESOLVE_INTERVAL_MS) return null
-        lastResolveAt = mono
-        val resolved = resolveContext()
-        if (resolved != null) hostContext = resolved
+    /** 后台线程解析 Context（反射兜底），失败时限频重试。 */
+    private fun resolveContextForFlush(): Context? {
+        val now = SystemClock.elapsedRealtime()
+        synchronized(lock) {
+            if (now - lastResolveAt < CONTEXT_RESOLVE_INTERVAL_MS) return null
+            lastResolveAt = now
+        }
+        val resolved = resolveContext() ?: return null
+        hostContext = resolved
         return resolved
     }
 
@@ -904,13 +1398,95 @@ internal object LogMirror {
             }.getOrNull()
         }.getOrNull()
 
-    /**
-     * 发送一批日志：优先 ContentProvider；provider 失败时默认返回 false（整批放回队列稍后重试，
-     * 应用进程被 provider 调用拉起后即可送达），仅在连续失败达到
-     * [LogMirrorDeliveryRules.BROADCAST_FALLBACK_AFTER] 次后才降级广播兜底，
-     * 避免启动期把广播「已调用」当成「已送达」而丢掉首批日志。
-     */
-    private fun sendBatch(context: Context, batch: List<LogMirrorQueue.Entry>): Boolean {
+    /** 显式解析 provider：返回是否声明且启用；解析出 ComponentName/包名缓存供状态检查。 */
+    private fun resolveProviderDeclared(context: Context): Boolean {
+        providerDeclared?.let { return it }
+        val info: ProviderInfo? =
+            runCatching {
+                    context.packageManager.resolveContentProvider(
+                        LogExportProtocol.LOG_AUTHORITY,
+                        0,
+                    )
+                }
+                .getOrNull()
+        val declared = info != null && info.enabled && info.exported
+        if (info != null) {
+            runCatching {
+                    providerComponent = ComponentName(info.packageName, info.name)
+                    providerPackageName =
+                        info.packageName?.takeIf { it.isNotBlank() }
+                            ?: LogExportProtocol.RECEIVER_PACKAGE
+                }
+                .onFailure {
+                    providerComponent = null
+                    providerPackageName = LogExportProtocol.RECEIVER_PACKAGE
+                }
+        }
+        providerDeclared = declared
+        return declared
+    }
+
+    private fun isApplicationEnabled(context: Context, packageName: String): Boolean =
+        runCatching {
+                context.packageManager
+                    .getApplicationInfo(packageName, 0)
+                    .enabled
+            }
+            .getOrDefault(true)
+
+    /** 应用是否被 force-stop/pm clear 置为 stopped：此时 provider 不可启动，直接走广播唤醒。 */
+    private fun isApplicationStopped(context: Context, packageName: String): Boolean =
+        runCatching {
+                val info = context.packageManager.getApplicationInfo(packageName, 0)
+                (info.flags and ApplicationInfo.FLAG_STOPPED) != 0
+            }
+            .getOrDefault(false)
+
+    /** 显式解析广播接收器 ComponentName；查询失败时仍按显式组件尝试发送（避免可见性误判）。 */
+    private fun resolveReceiverEnabled(context: Context): Boolean {
+        receiverResolved?.let { return it }
+        val component =
+            ComponentName(LogExportProtocol.RECEIVER_PACKAGE, LogExportProtocol.RECEIVER_CLASS)
+        val enabled =
+            runCatching {
+                    context.packageManager.getReceiverInfo(component, 0).enabled
+                }
+                .getOrDefault(true)
+        receiverResolved = enabled
+        return enabled
+    }
+
+    /** 发送一批日志：后台线程调用 provider，区分未就绪/不可用，供退避与广播兜底决策。 */
+    private fun sendViaProvider(
+        context: Context,
+        batch: List<LogMirrorQueue.Entry>,
+    ): ProviderOutcome {
+        val extras = buildExtras(batch)
+        val uri = Uri.parse("content://" + LogExportProtocol.LOG_AUTHORITY)
+        val client: ContentProviderClient? =
+            try {
+                context.contentResolver.acquireUnstableContentProviderClient(uri)
+            } catch (_: Throwable) {
+                null
+            }
+        if (client == null) return ProviderOutcome.UNAVAILABLE
+        return try {
+            val result = client.call(LogExportProtocol.METHOD_LOG_BATCH, null, extras)
+            if (result == null) {
+                ProviderOutcome.NOT_READY
+            } else if (result.getBoolean(LogExportProtocol.KEY_ACCEPTED)) {
+                ProviderOutcome.ACCEPTED
+            } else {
+                ProviderOutcome.NOT_READY
+            }
+        } catch (_: Throwable) {
+            ProviderOutcome.UNAVAILABLE
+        } finally {
+            runCatching { client.close() }
+        }
+    }
+
+    private fun buildExtras(batch: List<LogMirrorQueue.Entry>): Bundle {
         val texts = ArrayList<String>(batch.size)
         val timestamps = LongArray(batch.size)
         val priorities = IntArray(batch.size)
@@ -919,66 +1495,27 @@ internal object LogMirror {
             timestamps[index] = entry.timestamp
             priorities[index] = entry.priority
         }
-        // 优先 ContentProvider：应用退到后台后系统会延迟投递广播，binder 调用不受此限制。
-        // 返回 false 表示应用侧当前未接收（进程未起/诊断未就绪），整批放回队首延迟重试。
-        if (sendViaProvider(context, texts, timestamps, priorities)) return true
-        val fallback =
-            synchronized(lock) {
-                LogMirrorDeliveryRules.shouldFallbackToBroadcast(
-                    providerFailCount,
-                    providerDeclared(context),
-                )
-            }
-        if (!fallback) return false
-        return sendViaBroadcast(context, texts, timestamps, priorities)
+        return Bundle().apply {
+            putStringArrayList(LogExportProtocol.EXTRA_TEXTS, texts)
+            putLongArray(LogExportProtocol.EXTRA_TIMESTAMPS, timestamps)
+            putIntArray(LogExportProtocol.EXTRA_PRIORITIES, priorities)
+            putString(LogExportProtocol.EXTRA_PROCESS, processLabel)
+            putInt(LogExportProtocol.EXTRA_PID, pid)
+        }
     }
+
+    private fun shareIdentityOptions(): Bundle =
+        BroadcastOptions.makeBasic()
+            .setShareIdentityEnabled(true)
+            .toBundle()
 
     /**
-     * 模块应用是否声明了日志接收 ContentProvider（4.3.3+ 均有）；结果按进程缓存。
-     *
-     * 受包可见性限制查询不到时按「未确认」处理，仍走 [LogMirrorDeliveryRules.BROADCAST_FALLBACK_AFTER]
-     * 的 40 次重试阈值（约 60 秒）兜底，不会在锁屏重启的数秒内提前降级广播。
+     * 显式 ComponentName 广播兜底：FLAG_INCLUDE_STOPPED_PACKAGES 允许唤醒 force-stop/pm clear 后的
+     * 应用进程；FLAG_RECEIVER_FOREGROUND 降低后台广播被延迟投递的概率。
      */
-    private fun providerDeclared(context: Context): Boolean {
-        providerDeclared?.let { return it }
-        val declared =
-            runCatching {
-                context.packageManager.resolveContentProvider(LogExportProtocol.LOG_AUTHORITY, 0) != null
-            }.getOrDefault(false)
-        providerDeclared = declared
-        return declared
-    }
-
-    private fun sendViaProvider(
-        context: Context,
-        texts: ArrayList<String>,
-        timestamps: LongArray,
-        priorities: IntArray,
-    ): Boolean =
-        try {
-            val extras = Bundle()
-            extras.putStringArrayList(LogExportProtocol.EXTRA_TEXTS, texts)
-            extras.putLongArray(LogExportProtocol.EXTRA_TIMESTAMPS, timestamps)
-            extras.putIntArray(LogExportProtocol.EXTRA_PRIORITIES, priorities)
-            extras.putString(LogExportProtocol.EXTRA_PROCESS, processLabel)
-            extras.putInt(LogExportProtocol.EXTRA_PID, pid)
-            val result =
-                context.contentResolver.call(
-                    Uri.parse("content://" + LogExportProtocol.LOG_AUTHORITY),
-                    LogExportProtocol.METHOD_LOG_BATCH,
-                    null,
-                    extras,
-                )
-            result?.getBoolean(LogExportProtocol.KEY_ACCEPTED) == true
-        } catch (_: Throwable) {
-            false
-        }
-
     private fun sendViaBroadcast(
         context: Context,
-        texts: ArrayList<String>,
-        timestamps: LongArray,
-        priorities: IntArray,
+        batch: List<LogMirrorQueue.Entry>,
     ): Boolean =
         try {
             val intent =
@@ -988,23 +1525,37 @@ internal object LogMirror {
                         LogExportProtocol.RECEIVER_PACKAGE,
                         LogExportProtocol.RECEIVER_CLASS,
                     )
-                    .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
-                    .putExtra(LogExportProtocol.EXTRA_PROCESS, processLabel)
-                    .putExtra(LogExportProtocol.EXTRA_PID, pid)
-                    .putExtra(LogExportProtocol.EXTRA_TIMESTAMPS, timestamps)
-                    .putExtra(LogExportProtocol.EXTRA_PRIORITIES, priorities)
-                    .putStringArrayListExtra(LogExportProtocol.EXTRA_TEXTS, texts)
-            val options =
-                BroadcastOptions.makeBasic()
-                    .setShareIdentityEnabled(true)
-                    .toBundle()
-            context.sendBroadcast(intent, null, options)
+                    .addFlags(
+                        Intent.FLAG_RECEIVER_FOREGROUND or
+                            Intent.FLAG_INCLUDE_STOPPED_PACKAGES
+                    )
+            intent.putExtras(buildExtras(batch))
+            context.sendBroadcast(intent, null, shareIdentityOptions())
             true
         } catch (_: Throwable) {
             false
         }
-}
 
+    /** 显式唤醒广播：不带日志，只用于 provider 不可用时拉起应用进程，不产生业务副作用。 */
+    private fun sendWakeBroadcast(context: Context) {
+        try {
+            val intent =
+                Intent(LogExportProtocol.ACTION_LOG_WAKE)
+                    .setPackage(LogExportProtocol.RECEIVER_PACKAGE)
+                    .setClassName(
+                        LogExportProtocol.RECEIVER_PACKAGE,
+                        LogExportProtocol.RECEIVER_CLASS,
+                    )
+                    .addFlags(
+                        Intent.FLAG_RECEIVER_FOREGROUND or
+                            Intent.FLAG_INCLUDE_STOPPED_PACKAGES
+                    )
+            context.sendBroadcast(intent, null, shareIdentityOptions())
+        } catch (_: Throwable) {
+            // 唤醒失败不影响队列退避与后续广播兜底。
+        }
+    }
+}
 /**
  * 本地日志采集的纯逻辑闸门（不依赖 Android，便于单测）。
  *
@@ -1308,6 +1859,13 @@ internal object ModuleLogStore {
     }
     private val lock = Any()
 
+    /** 应用进程本地日志的待落盘队列：同批合并写入，减少高频逐行打开文件/投递任务。 */
+    private const val LOCAL_PENDING_CAPACITY = 4_096
+    private const val LOCAL_BATCH_MAX = 64
+    private val localLock = Any()
+    private val localPending = ArrayDeque<Entry>()
+    private var localDrainQueued = false
+
     /**
      * 最近一次导出后清空日志的时间戳（毫秒）。
      *
@@ -1323,8 +1881,11 @@ internal object ModuleLogStore {
         DateTimeFormatter.ofPattern(FILE_TIME_PATTERN).withZone(ZoneId.systemDefault())
 
     /**
-     * 应用进程自己的日志：仅诊断模式开启时格式化、脱敏后异步落盘；
+     * 应用进程自己的日志：仅诊断模式开启时格式化、脱敏后批量异步落盘；
      * 关闭时在入口直接返回，不做格式化/脱敏，也不向执行器投递任务。
+     *
+     * 高频日志先进入 [localPending]，执行器一次任务按批（最多 [LOCAL_BATCH_MAX] 行）落盘，
+     * 避免每行一次任务/一次文件打开；队列有上限，极端突发时丢最旧行防止内存膨胀。
      */
     fun submitLocal(context: Context, priority: Int, code: String, throwable: Throwable?) {
         if (!LogPolicy.shouldStore(VerboseLog.enabled)) return
@@ -1332,13 +1893,64 @@ internal object ModuleLogStore {
         if (text.isEmpty()) return
         val appContext = context.applicationContext ?: context
         val entry = Entry(System.currentTimeMillis(), priority, "app", Process.myPid(), text)
+        synchronized(localLock) {
+            while (localPending.size >= LOCAL_PENDING_CAPACITY) localPending.removeFirst()
+            localPending.addLast(entry)
+        }
+        scheduleLocalDrain(appContext)
+    }
+
+    /** 仅排空 [localPending]，不引入新日志；已有任务在跑时不重复投递。 */
+    private fun scheduleLocalDrain(appContext: Context) {
+        synchronized(localLock) {
+            if (localDrainQueued || localPending.isEmpty()) return
+            localDrainQueued = true
+        }
         try {
             executor.execute {
-                if (!LogPolicy.shouldStore(VerboseLog.enabled)) return@execute
-                runCatching { appendBatchLocked(appContext, listOf(entry)) }
+                try {
+                    while (true) {
+                        val batch: List<Entry>? =
+                            synchronized(localLock) {
+                                if (localPending.isEmpty()) {
+                                    localDrainQueued = false
+                                    null
+                                } else {
+                                    val out =
+                                        ArrayList<Entry>(
+                                            minOf(localPending.size, LOCAL_BATCH_MAX)
+                                        )
+                                    while (out.size < LOCAL_BATCH_MAX && localPending.isNotEmpty()) {
+                                        out += localPending.removeFirst()
+                                    }
+                                    if (localPending.isEmpty()) localDrainQueued = false
+                                    out
+                                }
+                            }
+                        if (batch == null) return@execute
+                        if (!LogPolicy.shouldStore(VerboseLog.enabled)) {
+                            synchronized(localLock) { localPending.clear() }
+                            continue
+                        }
+                        runCatching { appendBatchLocked(appContext, batch) }
+                    }
+                } finally {
+                    val more: Boolean
+                    synchronized(localLock) {
+                        localDrainQueued = false
+                        more = localPending.isNotEmpty()
+                    }
+                    if (more) scheduleLocalDrain(appContext)
+                }
             }
         } catch (_: Throwable) {
+            synchronized(localLock) { localDrainQueued = false }
         }
+    }
+
+    /** 诊断模式关闭/清空时丢弃尚未落盘的本地待写日志。 */
+    internal fun clearPendingLocal() {
+        synchronized(localLock) { localPending.clear() }
     }
 
     /** 接收 Hook 进程广播的日志批次；仅诊断模式开启时落盘，关闭时丢弃并回调 [onComplete]。 */
@@ -1389,6 +2001,7 @@ internal object ModuleLogStore {
     fun clearLogs(context: Context) {
         val appContext = context.applicationContext ?: context
         val cutoff = System.currentTimeMillis()
+        clearPendingLocal()
         synchronized(lock) {
             if (cutoff > clearedThroughMs) clearedThroughMs = cutoff
             for (file in logFiles(appContext) + keyFiles(appContext)) {

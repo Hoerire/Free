@@ -1032,6 +1032,11 @@ internal class UahInputSuppressor(
     }
 
     fun install(loader: ClassLoader) {
+        // 底角手势输入抑制属于手势相关功能，仅支持 ColorOS 17+（ColorOS 16 未验证）。
+        if (!ColorOsPlatform.isGestureFeaturesSupported) {
+            ModuleLog.info("UAH_INPUT_SUPPRESSOR_SKIPPED_UNSUPPORTED_ROM")
+            return
+        }
         val type = runCatching { loader.loadClass(RECEIVER_CLASS) }.getOrNull()
         if (type == null) {
             ModuleLog.warn("UAH_RECEIVER_UNAVAILABLE")

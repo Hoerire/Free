@@ -665,7 +665,7 @@ internal object OutsideTapCloseTaskAccess {
     /** 退出策略里的任务号；取不到为 -1。 */
     fun taskIdOfStrategy(strategy: Any?): Int = taskIdOf(taskOfStrategy(strategy))
 
-    /** 退出策略里的任务包名，用于关窗后挡住自动贴边的误判。 */
+    /** 退出策略里的任务包名，用于气泡退场判定与关窗记录。 */
     fun packageOfStrategy(strategy: Any?): String? {
         val task = taskOfStrategy(strategy) ?: return null
         val intent =
@@ -1704,7 +1704,6 @@ internal class OutsideTapCloseExitHook(
                             // 替换成 to-back 这条同样要挂标记：否则贴边保活会挡住隐藏，
                             // 表现为关不掉、窗口一直压在最上层。
                             if (closeId > 0) TaskCloseGuard.begin(closeId)
-                            TaskCloseGuard.markClosingPackage(OutsideTapCloseTaskAccess.packageOfTask(replacement.task))
                             if (VerboseLog.enabled) {
                                 ModuleLog.debug { "ZOOM_REPLACE_TO_CLOSE_task" + closeId }
                             }
@@ -1741,11 +1740,10 @@ internal class OutsideTapCloseExitHook(
         return OutsideTapCloseReplacement(task, replacement)
     }
 
-    /** 用户明确关窗：先挂「正在关窗」，再按包名挡住自动贴边的误判。 */
+    /** 用户明确关窗：先挂「正在关窗」，避免贴边挂机挡下本次退出。 */
     private fun markUserClosing(strategy: Any) {
         val closingId = OutsideTapCloseTaskAccess.taskIdOfStrategy(strategy)
         if (closingId > 0) TaskCloseGuard.begin(closingId)
-        TaskCloseGuard.markClosingPackage(OutsideTapCloseTaskAccess.packageOfStrategy(strategy))
     }
 }
 

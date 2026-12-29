@@ -37,11 +37,9 @@ import io.github.hoerire.free.theme.AppEntryIconShape
 import io.github.hoerire.free.ui.component.AppEntryRemoveButton
 import io.github.hoerire.free.ui.component.BasicComponent
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import io.github.hoerire.free.theme.FreeIcon
+import androidx.compose.foundation.lazy.itemsIndexed
 import io.github.hoerire.free.ui.component.AppEntryRow
 import io.github.hoerire.free.ui.component.FreeBottomSheet
 import io.github.hoerire.free.ui.component.FreeTextField
@@ -482,13 +480,16 @@ internal fun BubbleAddedRow(
             )
         },
         enabled = enabled,
+        titleStyle = FreeUI.textStyles.menuItem,
+        summaryStyle = FreeUI.textStyles.secondary,
+        verticalPadding = FreeTokens.appRowVertical,
     )
 }
 
 /** 应用图标：取不到图标时显示占位符；序号大于 0 时在右下角叠加分身序号角标。 */
 @Composable
 internal fun BubbleAppIcon(icon: android.graphics.Bitmap?, cloneNumber: Int) {
-    Box(modifier = Modifier.size(44.dp)) {
+    Box(modifier = Modifier.size(FreeTokens.appIconSize)) {
         if (icon != null) {
             Image(
                 bitmap = icon.asImageBitmap(),
@@ -501,13 +502,13 @@ internal fun BubbleAppIcon(icon: android.graphics.Bitmap?, cloneNumber: Int) {
                     Modifier
                         .matchParentSize()
                         .clip(AppEntryIconShape)
-                        .background(FreeUI.colors.backgroundElevated),
+                        .background(FreeUI.colors.placeholder),
                 contentAlignment = Alignment.Center,
             ) {
                 FreeText(
                     text = "?",
                     color = FreeUI.colors.labelSecondary,
-                    style = FreeUI.textStyles.bodyM,
+                    style = FreeUI.textStyles.bodyS,
                 )
             }
         }
@@ -516,15 +517,16 @@ internal fun BubbleAppIcon(icon: android.graphics.Bitmap?, cloneNumber: Int) {
                 modifier =
                     Modifier
                         .align(Alignment.BottomEnd)
-                        .size(18.dp)
-                        .clip(RoundedCornerShape(9.dp))
+                        .size(FreeTokens.appIconBadge)
+                        .clip(RoundedCornerShape(percent = 50))
                         .background(FreeUI.colors.primary),
                 contentAlignment = Alignment.Center,
             ) {
                 FreeText(
                     text = cloneNumber.toString(),
                     color = FreeUI.colors.onPrimary,
-                    style = FreeUI.textStyles.bodyS,
+                    style = FreeUI.textStyles.badge,
+                    maxLines = 1,
                 )
             }
         }
@@ -537,24 +539,17 @@ private fun BubblePickerSearchRow(
     query: String,
     onQueryChange: (String) -> Unit,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(top = 4.dp, end = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        FreeIcon(
-            spec = FreeIcons.Search,
-            contentDescription = null,
-            modifier = Modifier.padding(start = 16.dp, end = 4.dp).size(20.dp),
-            tint = FreeUI.colors.labelSecondary,
-        )
-        FreeTextField(
-            value = query,
-            onValueChange = onQueryChange,
-            modifier = Modifier.weight(1f),
-            label = stringResource(R.string.search_apps_only_placeholder),
-            singleLine = true,
-        )
-    }
+    FreeTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp),
+        label = stringResource(R.string.search_apps_only_placeholder),
+        singleLine = true,
+        leadingIcon = FreeIcons.Search,
+    )
 }
 
 /** 「添加应用」弹层：点按应用或分身即加入或移出应用名单。 */
@@ -606,8 +601,8 @@ internal fun BubblePickerSheet(
                         userId = CloneApp::userId,
                     )
                 }
-            LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 12.dp)) {
-                items(mainCandidates, key = { "pick:" + it.pkg }) { entry ->
+            LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 6.dp)) {
+                itemsIndexed(mainCandidates, key = { _, entry -> "pick:" + entry.pkg }) { _, entry ->
                     AppEntryRow(
                         title = entry.title,
                         packageName = entry.pkg,
@@ -621,13 +616,13 @@ internal fun BubblePickerSheet(
                         FreeText(
                             text = stringResource(R.string.bubble_clones_section),
                             modifier =
-                                Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp)
+                                Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 2.dp)
                                     .semantics { heading() },
                             color = FreeUI.colors.labelSecondary,
-                            style = FreeUI.textStyles.bodyS,
+                            style = FreeUI.textStyles.sectionTitle,
                         )
                     }
-                    items(cloneCandidates, key = { "clone-pick:" + it.key }) { clone ->
+                    itemsIndexed(cloneCandidates, key = { _, clone -> "clone-pick:" + clone.key }) { _, clone ->
                         AppEntryRow(
                             title =
                                 stringResource(
@@ -1662,10 +1657,11 @@ internal fun StatusScrollFilterPickerScreen(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 label = stringResource(R.string.search_apps_only_placeholder),
                 singleLine = true,
+                leadingIcon = FreeIcons.Search,
             )
         }
         item(key = "list") {
-            SettingsGroup(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+            SettingsGroup(modifier = Modifier.fillMaxWidth().padding(top = 4.dp), showDividers = false) {
                 when {
                     appsLoading ->
                         // 首次扫描需为数百个应用重建图标；先给出占位行，避免列表表现为无响应。

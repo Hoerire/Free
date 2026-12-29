@@ -49,12 +49,16 @@ import io.github.hoerire.free.config.KnownPackages
 import io.github.hoerire.free.config.ModulePreferences
 import java.io.File
 import io.github.hoerire.free.runtime.FileUriLaunch
-import io.github.hoerire.free.hook.float.AutoDockHook
+import io.github.hoerire.free.hook.float.GestureBarDockHook
 import io.github.hoerire.free.hook.float.EdgeDragFullScreenHook
 import io.github.hoerire.free.hook.float.ExternalHandleHookInstaller
 import io.github.hoerire.free.hook.float.HandleSwipeUpHookInstaller
 import io.github.hoerire.free.hook.float.FloatHandleWhiteBarHook
 import io.github.hoerire.free.hook.float.FloatKeepAliveHook
+import io.github.hoerire.free.hook.float.FloatPanelHook
+import io.github.hoerire.free.hook.float.PendingDock
+import io.github.hoerire.free.platform.coloros.floatpanel.FloatPanelCoordinator
+import io.github.hoerire.free.platform.coloros.floatpanel.FloatPanelRuntime
 import io.github.hoerire.free.hook.input.UahInputSuppressor
 import io.github.hoerire.free.hook.input.DragUnlockHookInstaller
 import io.github.hoerire.free.hook.notification.NotificationCloneCaptureHook
@@ -210,7 +214,7 @@ internal class SystemUiHookInstaller(
                         installScopeRestart(host)
                         // 任一通道未装好即按 60 × 500ms 重试，避免一次性失败锁死到进程重启。
                         if (!isChannelReady()) startRetry(host)
-                        // 全面屏手势指示条：与「横条沉浸」共用一个开关，空闲时不绘制、触摸时出现。
+                        // 全面屏手势指示条：与「沉浸」共用一个开关，空闲时不绘制、触摸时出现。
                         // 只跳过绘制，不改可见性、不改布局参数。
                         runCatching {
                             NavigationHandleImmersiveHook(module, configuration)
@@ -720,7 +724,7 @@ internal class SystemServerHookInstaller(
     private val environment = ModuleEnvironmentState(configuration) { code, exception ->
         ModuleLog.warn(code, exception)
     }
-    private val autoDock = AutoDockHook(module, configuration)
+    private val gestureBarDock = GestureBarDockHook(module, configuration)
     private val floatKeepAlive = FloatKeepAliveHook(module, configuration)
 
     fun install(classLoader: ClassLoader) {
@@ -761,9 +765,9 @@ internal class SystemServerHookInstaller(
         installStep("SYSTEM_NOTIFICATION_CLONE_CAPTURE_INSTALL_FAILED") {
             NotificationCloneCaptureHook(module, configuration).install(classLoader)
         }
-        // 自动贴边：等切换转场真正结束后再收窗（finishTransition 钩子）。
-        installStep("SYSTEM_AUTO_DOCK_INSTALL_FAILED") {
-            autoDock.install(classLoader)
+        // 手势横条轻击贴边：等回桌面转场真正结束后再收窗（finishTransition 钩子）。
+        installStep("SYSTEM_GESTURE_BAR_DOCK_INSTALL_FAILED") {
+            gestureBarDock.install(classLoader)
         }
         installStep("SYSTEM_FOREGROUND_OBSERVER_INSTALL_FAILED") {
             installForegroundObserver(classLoader)
@@ -791,6 +795,11 @@ internal class SystemServerHookInstaller(
         installStep("SYSTEM_FLOAT_KEEP_ALIVE_INSTALL_FAILED") {
             floatKeepAlive.install(classLoader)
         }
+        // 浮标收纳：点按贴边浮标改为弹出模块自有收纳面板（卡片/窗口在 FloatPanelCoordinator）。
+        installStep("SYSTEM_FLOAT_PANEL_INSTALL_FAILED") {
+            FloatPanelHook(module, configuration, environment).install(classLoader)
+        }
+        // 桌面图标启动不再为实时画面强制全屏 reset：实时路线已改为只读预览，不残留屏幕外任务。
         // 小窗位置：横屏时只改系统算出来的落点，不动尺寸与动画。
         installStep("SYSTEM_LANDSCAPE_ZOOM_SIDE_INSTALL_FAILED") {
             LandscapeZoomSideHook(module, configuration).install(classLoader)
@@ -798,7 +807,7 @@ internal class SystemServerHookInstaller(
         installStep("SYSTEM_HANDLE_SWIPE_UP_INSTALL_FAILED") {
             HandleSwipeUpHookInstaller(module, configuration, environment).install(classLoader)
         }
-        // 横条沉浸（灵动小窗 → 横条沉浸）：只调系统自身的显隐入口，不建视图、不改布局参数。
+        // 沉浸（手势横条 → 沉浸）：只调系统自身的显隐入口，不建视图、不改布局参数。
         installStep("SYSTEM_EXTERNAL_HANDLE_INSTALL_FAILED") {
             ExternalHandleHookInstaller(module, configuration).install(classLoader)
         }
@@ -855,7 +864,7 @@ internal class SystemServerHookInstaller(
     }
 
     /**
-     * 就绪闸门：宿主执行完 `FlexibleTaskController.systemReady` 之后，回填自动贴边的控制器、启动小窗协调器
+     * 就绪闸门：宿主执行完 `FlexibleTaskController.systemReady` 之后，回填贴边收窗执行器的控制器、启动小窗协调器
      * 并安装 [ToolLaunchSystemServerHook]。
      *
      * 回调里的前两项各自经 [installStep] 隔离：回调运行在 PROTECTIVE 模式下，异常被框架静默处理，
@@ -875,8 +884,8 @@ internal class SystemServerHookInstaller(
                     val proceeded = hookCall.proceed()
                     val controller = hookCall.thisObject
                     if (controller != null && bound.compareAndSet(false, true)) {
-                        installStep("SYSTEM_AUTO_DOCK_ATTACH_FAILED") {
-                            autoDock.attach(controller)
+                        installStep("SYSTEM_GESTURE_BAR_DOCK_ATTACH_FAILED") {
+                            gestureBarDock.attach(controller)
                         }
                         installStep("SYSTEM_GESTURE_COORDINATOR_START_FAILED") {
                             ColorOsFreeformCoordinator(
@@ -887,7 +896,35 @@ internal class SystemServerHookInstaller(
                                 logger = { priority, code, throwable ->
                                     ModuleLog.forward(priority, code, throwable)
                                 },
+                                // 手势横条轻击选「贴边浮标」：先回桌面，转场结束后再收成贴边浮标。
+                                startHomeThenDock = { packageName, taskId, userId ->
+                                    gestureBarDock.startHomeThenDock(packageName, taskId, userId)
+                                },
                             ).start()
+                        }
+                        // 灵动窗口（浮标收纳）仅支持 ColorOS 17+：控制器就绪后也只在该版本线启动协调器。
+                        if (ColorOsPlatform.isFloatPanelSupported) {
+                            installStep("SYSTEM_FLOAT_PANEL_COORDINATOR_START_FAILED") {
+                                FloatPanelCoordinator(
+                                    windowController = controller,
+                                    loader = classLoader,
+                                    configuration = configuration,
+                                    environment = environment,
+                                    logger = { priority, code, throwable ->
+                                        ModuleLog.forward(priority, code, throwable)
+                                    },
+                                    keptFloatRecords = { floatKeepAlive.floatingKeptRecords() },
+                                    markUnfloating = { taskId -> floatKeepAlive.markUnfloating(taskId) },
+                                    clearPendingDock = { packageName, taskId ->
+                                        PendingDock.clear(packageName, taskId)
+                                    },
+                                    releaseKeepAlive = { taskId, packageName ->
+                                        floatKeepAlive.releaseKeepAlive(taskId, packageName)
+                                    },
+                                ).also { FloatPanelRuntime.attach(it) }.start()
+                            }
+                        } else {
+                            ModuleLog.info("FLOAT_PANEL_COORDINATOR_SKIPPED_UNSUPPORTED_ROM")
                         }
                         // 统一抓取 system_server 内工具 handle() 发出的启动调用。
                         runCatching {
@@ -975,11 +1012,10 @@ internal class SystemServerHookInstaller(
                         val foregroundPackage =
                             (OemReflection.readField(record, "packageName") as? String) ?: component?.packageName
                         environment.updateForeground(foregroundPackage, component?.className)
-                        // 自动贴边：名单里的应用回到后台（被桌面/最近任务/别的应用盖住）就收；
-                        // 临时界面与上一个真实前台都不在此处判定：前者见 [AutoDockPolicy]，后者由 AutoDockHook 自行记录。
-                        autoDock.onForeground(record, foregroundPackage)
-                        // 名单应用不经贴边浮标回前台时，给保活守卫打开可见性放行窗，避免黑屏。
+                        // 贴边应用不经贴边浮标回前台时，给保活守卫打开可见性放行窗，避免黑屏。
                         floatKeepAlive.onForeground(record, foregroundPackage)
+                        // 浮标收纳：排除列表应用回到前台时收起面板。
+                        FloatPanelRuntime.onForegroundChanged(foregroundPackage)
                     }
                     hookCall.proceed()
                 }
@@ -1806,28 +1842,6 @@ internal object TaskCloseGuard {
         return false
     }
 
-    /**
-     * 「该包刚被用户关闭」的包名级短标记。
-     *
-     * 关闭由贴边浮标打开的小窗后，应用退回后台、桌面成为前台；自动贴边会把这次切换
-     * 误判为「上滑返回桌面」，0.6 秒后重新挂一个贴边浮标，桌面上因此多出残留的贴边浮标。
-     * 标记有效期内自动贴边直接跳过。
-     */
-    private val closingPackages = ConcurrentHashMap<String, Long>()
-    private const val PACKAGE_WINDOW_MS = 2_500L
-
-    fun markClosingPackage(packageName: String?) {
-        if (packageName.isNullOrEmpty()) return
-        closingPackages[packageName] = SystemClock.uptimeMillis() + PACKAGE_WINDOW_MS
-    }
-
-    fun closingPackage(packageName: String?): Boolean {
-        if (packageName.isNullOrEmpty()) return false
-        val until = closingPackages[packageName] ?: return false
-        if (SystemClock.uptimeMillis() <= until) return true
-        closingPackages.remove(packageName)
-        return false
-    }
 }
 
 /**
@@ -1854,6 +1868,11 @@ internal class SystemGestureSuppressor(
     private var touchSlopPx = -1f
 
     fun install(loader: ClassLoader) {
+        // 底角手势属于手势相关功能，仅支持 ColorOS 17+（ColorOS 16 未验证），不装钩子。
+        if (!ColorOsPlatform.isGestureFeaturesSupported) {
+            ModuleLog.info("SYSTEM_GESTURE_SUPPRESS_SKIPPED_UNSUPPORTED_ROM")
+            return
+        }
         // 与 UahInputSuppressor 共用 system_server 内的同一份环境状态（含前台包名观察）。
         val resolvedEnvironment = environment ?: CornerGestureGate.sharedEnvironment()
         if (resolvedEnvironment == null) {
@@ -2005,14 +2024,16 @@ internal class CornerGestureGate(
     private val configuration: ProcessConfiguration,
     private val environment: ModuleEnvironmentState,
     private val foregroundPackage: () -> String? = { environment.foregroundPackageName() },
-    private val keyboardVisible: () -> Boolean = { ImeWindowVisibility.isVisible() },
+    private val keyboardVisible: () -> Boolean = { ImeWindowVisibility.isActive() },
     private val extraBlockReason: (ModuleSettingsSnapshot) -> String? = { null },
 ) {
     /** 返回拦截原因；null 表示环境允许（不含底角开关本身）。 */
     fun blockReason(settings: ModuleSettingsSnapshot = configuration.snapshot): String? {
         if (environment.isSystemPanelForeground()) return "SYSTEM_PANEL_FOREGROUND"
         extraBlockReason(settings)?.let { return it }
-        if (settings.pauseInKeyboard && keyboardVisible()) return "KEYBOARD_SHOWN"
+        // 输入法可见/激活时底角手势与系统手势抑制一律避让键盘区域，避免键盘底部角落被抢。
+        // （「拉起键盘」设置项保留用于界面显示；输入法区域的硬门禁不再允许关闭。）
+        if (keyboardVisible()) return "KEYBOARD_SHOWN"
         if (settings.blacklistPackages.isNotEmpty()) {
             val foreground = foregroundPackage()
             if (settings.isBlacklisted(foreground)) return "BLACKLISTED_" + (foreground ?: "unknown")
@@ -2052,14 +2073,55 @@ internal class CornerGestureGate(
 internal object ImeWindowVisibility {
     @Volatile private var cachedHost: Context? = null
     @Volatile private var cachedManager: android.view.inputmethod.InputMethodManager? = null
+    @Volatile private var imsResolved = false
+    @Volatile private var cachedIms: Any? = null
 
+    /** 输入法窗口可见：可见高度 > 0，或 IMMS 的 mImeWindowVis 报 IME_VISIBLE。 */
     fun isVisible(context: Context? = null): Boolean {
         val host = context ?: OemReflection.systemContext() ?: return false
-        val manager = managerFor(host) ?: return false
-        val method = OemReflection.findMethod(manager.javaClass, METHOD_NAME) ?: return false
-        val height =
-            runCatching { method.invoke(manager) as? Int }.getOrNull() ?: return false
-        return height > 0
+        managerFor(host)?.let { manager ->
+            val method = OemReflection.findMethod(manager.javaClass, METHOD_NAME)
+            val height =
+                method?.let { runCatching { it.invoke(manager) as? Int }.getOrNull() }
+            if (height != null && height > 0) return true
+        }
+        // SystemUI/桌面进程取不到 WMS 内部状态时，用 IMMS 的可见标志兜底（system_server 可用）。
+        return (OemReflection.readField(inputMethodService(), "mImeWindowVis") as? Int)
+            ?.let { (it and IME_VISIBLE_BIT) != 0 } == true
+    }
+
+    /**
+     * 输入法可见或激活（输入法正在接受文本/窗口已请求显示/动画中）。
+     *
+     * 只要可见或处于输入状态就返回 true：用于手势横条轻击、底角手势与贴边收窗的硬门禁，
+     * 避免键盘底部角落被抢流、打字时被贴边收窗或轻击打断。
+     */
+    fun isActive(context: Context? = null): Boolean {
+        if (isVisible(context)) return true
+        val host = context ?: OemReflection.systemContext() ?: return false
+        managerFor(host)?.let { manager ->
+            for (name in MANAGER_ACTIVE_METHODS) {
+                if ((OemReflection.callNoArg(manager, name) as? Boolean) == true) return true
+            }
+        }
+        val service = inputMethodService() ?: return false
+        (OemReflection.readField(service, "mImeWindowVis") as? Int)?.let {
+            if ((it and (IME_VISIBLE_BIT or IME_ACTIVE_BIT)) != 0) return true
+        }
+        if ((OemReflection.readField(service, "mInputShown") as? Boolean) == true) return true
+        return (OemReflection.callNoArg(service, "isInputMethodShown") as? Boolean) == true
+    }
+
+    private fun inputMethodService(): Any? {
+        if (imsResolved) return cachedIms
+        imsResolved = true
+        cachedIms =
+            runCatching {
+                val type = Class.forName(IMS_CLASS)
+                val localServices = Class.forName(LOCAL_SERVICES_CLASS)
+                localServices.getMethod("getService", Class::class.java).invoke(null, type)
+            }.getOrNull()
+        return cachedIms
     }
 
     private fun managerFor(host: Context): android.view.inputmethod.InputMethodManager? {
@@ -2074,6 +2136,11 @@ internal object ImeWindowVisibility {
     }
 
     private const val METHOD_NAME = "getInputMethodWindowVisibleHeight"
+    private const val IMS_CLASS = "com.android.server.inputmethod.InputMethodManagerService"
+    private const val LOCAL_SERVICES_CLASS = "com.android.server.LocalServices"
+    private const val IME_VISIBLE_BIT = 1
+    private const val IME_ACTIVE_BIT = 2
+    private val MANAGER_ACTIVE_METHODS = listOf("isInputMethodShown", "isAcceptingText")
 }
 
 /**
@@ -3269,33 +3336,39 @@ internal class LauncherHookInstaller(
                 ModuleLog.warn("LAUNCHER_DEX_RESOLUTION_TIMEOUT")
             }
         }
-        mainHandler.postDelayed(deadline, RESOLUTION_TIMEOUT_MS)
+        // 底角手势与桌面支持属于手势相关功能，仅支持 ColorOS 17+；低版本不解析底角输入入口。
+        val gestureSupported = ColorOsPlatform.isGestureFeaturesSupported
+        if (gestureSupported) mainHandler.postDelayed(deadline, RESOLUTION_TIMEOUT_MS)
         // 解析前的事件完整交给桌面；发布 Hook 后也只从下一次 DOWN 开始接管。
         executor.execute {
-            try {
-                val resolved = ColorOsLauncherInputTarget.resolve(classLoader, apk, cache) { code, exception ->
-                    ModuleLog.forward(if (exception == null) Log.INFO else Log.WARN, code, exception)
-                }
-                mainHandler.post {
-                    if (settled.compareAndSet(false, true)) {
-                        mainHandler.removeCallbacks(deadline)
-                        installResolved(resolved)
+            if (gestureSupported) {
+                try {
+                    val resolved = ColorOsLauncherInputTarget.resolve(classLoader, apk, cache) { code, exception ->
+                        ModuleLog.forward(if (exception == null) Log.INFO else Log.WARN, code, exception)
+                    }
+                    mainHandler.post {
+                        if (settled.compareAndSet(false, true)) {
+                            mainHandler.removeCallbacks(deadline)
+                            installResolved(resolved)
+                        }
+                    }
+                } catch (caught: ReflectiveOperationException) {
+                    ModuleLog.warn("LAUNCHER_CORNER_INPUT_TARGET_UNAVAILABLE", caught)
+                } catch (caught: IOException) {
+                    ModuleLog.warn("LAUNCHER_DEX_IO_FAILED", caught)
+                } catch (caught: RuntimeException) {
+                    ModuleLog.warn("LAUNCHER_DEX_RESOLUTION_FAILED", caught)
+                } catch (caught: LinkageError) {
+                    ModuleLog.warn("LAUNCHER_CORNER_INPUT_TARGET_LINKAGE_FAILED", caught)
+                } finally {
+                    mainHandler.post {
+                        if (settled.compareAndSet(false, true)) mainHandler.removeCallbacks(deadline)
                     }
                 }
-            } catch (caught: ReflectiveOperationException) {
-                ModuleLog.warn("LAUNCHER_CORNER_INPUT_TARGET_UNAVAILABLE", caught)
-            } catch (caught: IOException) {
-                ModuleLog.warn("LAUNCHER_DEX_IO_FAILED", caught)
-            } catch (caught: RuntimeException) {
-                ModuleLog.warn("LAUNCHER_DEX_RESOLUTION_FAILED", caught)
-            } catch (caught: LinkageError) {
-                ModuleLog.warn("LAUNCHER_CORNER_INPUT_TARGET_LINKAGE_FAILED", caught)
-            } finally {
-                mainHandler.post {
-                    if (settled.compareAndSet(false, true)) mainHandler.removeCallbacks(deadline)
-                }
+            } else {
+                ModuleLog.info("LAUNCHER_CORNER_INPUT_SKIPPED_UNSUPPORTED_ROM")
             }
-            // 最近任务卡片过滤：与底角手势互不依赖，失败只影响这个开关。
+            // 最近任务卡片过滤：与底角手势互不依赖，失败只影响这个开关（非手势功能，不受 17+ 门禁）。
             runCatching { installRecentsCardFilter(apk, classLoader) }
                 .onFailure { ModuleLog.warn("LAUNCHER_RECENTS_FILTER_FAILED", it as? RuntimeException) }
         }
@@ -3303,8 +3376,12 @@ internal class LauncherHookInstaller(
         executor.shutdown()
         // 桌面支持：允许系统侧滑手势在桌面生效，从而显示系统原生的侧滑预览。
         // 只去掉桌面根视图的全屏手势排除，不改动任何触摸事件与返回键路径。
-        runCatching { installDesktopBackGestureBridge(classLoader) }
-            .onFailure { ModuleLog.warn("LAUNCHER_BACK_EXCLUSION_HOOK_FAILED", it as? RuntimeException) }
+        if (gestureSupported) {
+            runCatching { installDesktopBackGestureBridge(classLoader) }
+                .onFailure { ModuleLog.warn("LAUNCHER_BACK_EXCLUSION_HOOK_FAILED", it as? RuntimeException) }
+        } else {
+            ModuleLog.info("LAUNCHER_BACK_EXCLUSION_SKIPPED_UNSUPPORTED_ROM")
+        }
     }
 
     /**
@@ -3317,6 +3394,11 @@ internal class LauncherHookInstaller(
      * 输入监视器判定与执行，SystemUI 侧仅负责预览与方向提示，不重复触发动作。
      */
     private fun installDesktopBackGestureBridge(classLoader: ClassLoader) {
+        // 桌面支持属于手势相关功能，仅支持 ColorOS 17+。
+        if (!ColorOsPlatform.isGestureFeaturesSupported) {
+            ModuleLog.info("LAUNCHER_BACK_EXCLUSION_SKIPPED_UNSUPPORTED_ROM")
+            return
+        }
         val oplusRootClass =
             runCatching { classLoader.loadClass("com.android.launcher3.OplusLauncherRootView") }.getOrNull()
         val rootClass =
@@ -3630,6 +3712,8 @@ internal class LauncherHookInstaller(
         // 无条件挂载设置通道：若仅在「模块未启用」时注册广播接收器，桌面进程
         // 开启模块时将收不到后续设置推送；关闭「启用交互」后
         // 仍持有启动时的旧快照继续抢占底角输入。方法内部具备幂等保护，重复调用无额外代价。
+        // 底角手势属于手势相关功能，仅支持 ColorOS 17+。
+        if (!ColorOsPlatform.isGestureFeaturesSupported) return null
         installSettingsSync(owner)
         val settings = configuration.snapshot
         if (!settings.enabled) return null
@@ -3784,8 +3868,6 @@ internal class LauncherHookInstaller(
 /** 仅注入侧栏 UI 进程：服务方法照常执行一次，应用与工具仍由原厂路由拉起。 */
 internal class SidebarHookInstaller(private val module: XposedModule, private val configuration: ProcessConfiguration) {
     private var endpoint: ColorOsAllAppsEndpoint? = null
-    /** 面板焦点广播只在注册成功后置位；一次失败还能重试。 */
-    private val panelFocusInstalled = AtomicBoolean(false)
 
     @Volatile
     private var visualTarget: ColorOsSidebarVisualTarget? = null
@@ -4238,50 +4320,6 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
      */
     private fun installSettingsSync(context: android.content.Context) {
         rememberContext(context)
-        // 面板焦点广播是侧边栏自有语义，单独一条过滤器；置位放在注册成功之后，
-        // 一次注册抛异常不会让这个进程永久失去该通道。
-        if (panelFocusInstalled.compareAndSet(false, true)) {
-            val receiver =
-                object : android.content.BroadcastReceiver() {
-                    override fun onReceive(receiverContext: android.content.Context?, intent: android.content.Intent?) {
-                        if (intent?.action !=
-                            io.github.hoerire.free.config.ModulePreferences.ACTION_PANEL_FOCUS
-                        ) {
-                            return
-                        }
-                        // 合法发送方仅 system_server（ColorOsFreeformMorePanel.announcePanelFocus）；
-                        // 发送端开 shareIdentity 后据此校验，伪造的面板焦点广播直接丢弃。
-                        val senderUid = runCatching { sentFromUid }.getOrNull() ?: -1
-                        if (senderUid != Process.SYSTEM_UID) {
-                            log(Log.WARN, "SIDEBAR_PANEL_FOCUS_FOREIGN_SENDER_" + senderUid, null)
-                            return
-                        }
-                        io.github.hoerire.free.platform.coloros.sidebar.PanelFocusState.update(
-                            intent.getStringExtra(
-                                io.github.hoerire.free.config.ModulePreferences.EXTRA_PANEL_FOCUS_PACKAGE,
-                            ),
-                            intent.getIntExtra(
-                                io.github.hoerire.free.config.ModulePreferences.EXTRA_PANEL_FOCUS_USER,
-                                0,
-                            ),
-                        )
-                    }
-                }
-            val ok =
-                runCatching {
-                    context.registerReceiver(
-                        receiver,
-                        android.content.IntentFilter(
-                            io.github.hoerire.free.config.ModulePreferences.ACTION_PANEL_FOCUS,
-                        ),
-                        android.content.Context.RECEIVER_EXPORTED,
-                    )
-                }.isSuccess
-            if (!ok) {
-                panelFocusInstalled.set(false)
-                log(Log.WARN, "SIDEBAR_PANEL_FOCUS_REGISTER_FAILED", null)
-            }
-        }
         // 设置通道交给统一入口：它自己幂等、校验发送方 UID、并在注册成功后补读一次磁盘。
         SettingsPushRegistrar.install(context, configuration, "SIDEBAR")
     }
@@ -4782,8 +4820,11 @@ internal class MediaProviderFileWatcherInstaller(
 }
 
 /**
- * 全面屏手势指示条的「沉浸式隐藏」（设置项：灵动小窗 → 横条沉浸）。
- * 与 [ExternalHandleHookInstaller] 共用同一个开关。
+ * 全面屏手势指示条的「沉浸式隐藏」（设置项：系统相关 → 手势横条 → 沉浸）。
+ * 与 [ExternalHandleHookInstaller] 共用同一个开关（externalHandleEnabled 仍统管手势横条与小窗横条）。
+ *
+ * 同一条 `handleValidTouchEvent` 钩子还把事件转发给 [GestureBarTapHook] 识别「轻击」动作
+ * （在原方法执行后转发，不改触摸链路；沉浸隐藏态下的轻击由本钩子恢复显示，同时该次轻击直接触发）。
  *
  * ## 它解决什么
  *
@@ -4821,20 +4862,33 @@ internal class NavigationHandleImmersiveHook(
 ) {
     private val installed = AtomicBoolean(false)
     private val handler = Handler(Looper.getMainLooper())
+    private val gestureBarTap = GestureBarTapHook(configuration)
 
     /** 当前是否处于「显示」状态：触摸期间与触摸后的短暂停留期内为 true。 */
     @Volatile private var revealed = false
+
+    /** 本次触摸是否按住中：按住期间不逐帧重排 handler 回调，抬手才安排收回。 */
+    private var touching = false
+
+    /** 触摸诊断日志限流时刻：只记非 MOVE 且 1 秒最多一行。 */
+    private var lastTouchLogAt = 0L
 
     /** 最近一次绘制/触摸的手柄；延时收回与设置关闭时用它重绘。弱引用，不拖住已被销毁的窗口。 */
     private var lastHandle: WeakReference<View>? = null
 
     private val hideAction =
         Runnable {
+            touching = false
             revealed = false
             lastHandle?.get()?.invalidate()
         }
 
     fun install(classLoader: ClassLoader) {
+        // 手势横条（沉浸与轻击）属于手势相关功能，仅支持 ColorOS 17+（ColorOS 16 未验证）。
+        if (!ColorOsPlatform.isGestureFeaturesSupported) {
+            ModuleLog.info("NAV_HANDLE_IMMERSIVE_SKIPPED_UNSUPPORTED_ROM")
+            return
+        }
         val handleClass = OemReflection.loadOrNull(classLoader, HANDLE_CLASS)
         if (handleClass == null) {
             ModuleLog.info("NAV_HANDLE_IMMERSIVE_CLASS_MISSING")
@@ -4857,12 +4911,16 @@ internal class NavigationHandleImmersiveHook(
             return
         }
         if (draw != null) hookDraw(draw)
-        if (touch != null) hookTouch(touch)
+        if (touch != null) {
+            hookTouch(touch)
+            ModuleLog.info("GESTURE_BAR_TAP_HOOK_INSTALLED")
+        }
         // 绘制闸门只影响后续 onDraw：开关变化后须主动请求重绘，
         // 否则横条停留在上一帧的状态（关闭后仍隐藏、开启后仍显示）。
         configuration.observe { snapshot ->
             handler.post {
                 if (!snapshot.externalHandleEffective) {
+                    touching = false
                     revealed = false
                     handler.removeCallbacks(hideAction)
                 }
@@ -4897,7 +4955,11 @@ internal class NavigationHandleImmersiveHook(
             }
     }
 
-    /** 手指碰到底部手势区就显示，并重新计时收回。 */
+    /**
+     * 手指碰到底部手势区就显示并重新计时收回；同一次触摸转发给轻击识别（原方法执行后）。
+     *
+     * 沉浸隐藏态下仍照常 reveal 显示横条，但不再吞掉该次轻击：轻击识别直接按选项触发动作。
+     */
     private fun hookTouch(touch: java.lang.reflect.Method) {
         module
             .hook(touch)
@@ -4905,33 +4967,69 @@ internal class NavigationHandleImmersiveHook(
             .setId("free.systemui.nav_handle_immersive_touch")
             .intercept { hookCall ->
                 val handle = hookCall.thisObject as? View
-                if (handle != null && configuration.snapshot.externalHandleEffective) {
-                    reveal(handle)
+                val motion = hookCall.getArg(0) as? MotionEvent
+                if (handle != null && motion != null && configuration.snapshot.externalHandleEffective) {
+                    onHandleTouchEvent(handle, motion.actionMasked)
                 }
-                // 触摸诊断：ColorOS 将底部手势区的触摸送入此处，可据此确认
-                // 「首次点按是否进入底部手势链路、走的是哪一条」。
-                if (io.github.hoerire.free.log.VerboseLog.enabled) {
-                    val motion = hookCall.getArg(0) as? MotionEvent
-                    if (motion != null) {
-                        io.github.hoerire.free.log.ModuleLog.debug(io.github.hoerire.free.log.ModuleLog.TAG) {
-                            "NAV_HANDLE_TOUCH_a" + motion.actionMasked +
-                                "_x" + motion.rawX.toInt() + "_y" + motion.rawY.toInt() +
-                                "_v" + (if (revealed) 1 else 0)
+                // 触摸诊断：ColorOS 将底部手势区的触摸送入此处。MOVE 每 ~8ms 一次，
+                // 若逐帧反射+落盘会拖慢 SystemUI 显示线程；这里只记非 MOVE 且限流 1 秒。
+                if (io.github.hoerire.free.log.VerboseLog.enabled && motion != null) {
+                    val action = motion.actionMasked
+                    if (action != MotionEvent.ACTION_MOVE) {
+                        val now = android.os.SystemClock.uptimeMillis()
+                        if (now - lastTouchLogAt >= NAV_HANDLE_TOUCH_LOG_INTERVAL_MS) {
+                            lastTouchLogAt = now
+                            io.github.hoerire.free.log.ModuleLog.debug(
+                                io.github.hoerire.free.log.ModuleLog.TAG,
+                            ) {
+                                "NAV_HANDLE_TOUCH_a" + action +
+                                    "_x" + motion.rawX.toInt() + "_y" + motion.rawY.toInt() +
+                                    "_v" + (if (revealed) 1 else 0)
+                            }
                         }
                     }
                 }
-                hookCall.proceed()
+                val result = hookCall.proceed()
+                if (handle != null && motion != null) {
+                    runCatching { gestureBarTap.onHandleTouch(handle, motion) }
+                        .onFailure { ModuleLog.warn("GESTURE_BAR_TAP_HANDLE_FAILED", it) }
+                }
+                result
             }
     }
 
-    private fun reveal(handle: View) {
+    /** 触摸期间保持显示；MOVE 不重复 remove/post，抬手统一安排延时收回。 */
+    private fun onHandleTouchEvent(handle: View, action: Int) {
+        when (action) {
+            MotionEvent.ACTION_DOWN -> {
+                touching = true
+                handler.removeCallbacks(hideAction)
+                // 兜底：异常丢失 UP/CANCEL 时也能收回，避免横条常亮。
+                handler.postDelayed(hideAction, MAX_TOUCH_HOLD_MS)
+                showHandle(handle)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!touching) {
+                    touching = true
+                    handler.removeCallbacks(hideAction)
+                    handler.postDelayed(hideAction, MAX_TOUCH_HOLD_MS)
+                }
+                if (!revealed) showHandle(handle)
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                touching = false
+                handler.removeCallbacks(hideAction)
+                if (revealed) handler.postDelayed(hideAction, HIDE_DELAY_MS)
+            }
+        }
+    }
+
+    private fun showHandle(handle: View) {
         lastHandle = WeakReference(handle)
         if (!revealed) {
             revealed = true
             handle.invalidate()
         }
-        handler.removeCallbacks(hideAction)
-        handler.postDelayed(hideAction, HIDE_DELAY_MS)
     }
 
     private companion object {
@@ -4946,5 +5044,11 @@ internal class NavigationHandleImmersiveHook(
          * 1.2 秒与系统自身操作提示节奏相当。
          */
         const val HIDE_DELAY_MS = 1200L
+
+        /** 异常丢失 UP/CANCEL 时按住态的最长兜底显示时间（毫秒）。 */
+        const val MAX_TOUCH_HOLD_MS = 5_000L
+
+        /** NAV_HANDLE_TOUCH 诊断日志最短间隔（毫秒）：避免每个触摸帧写盘。 */
+        const val NAV_HANDLE_TOUCH_LOG_INTERVAL_MS = 1_000L
     }
 }

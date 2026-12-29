@@ -97,6 +97,7 @@ import java.util.Locale
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicLong
 import io.github.hoerire.free.platform.coloros.launcher.ColorOsRadialIconRenderer
+import io.github.hoerire.free.platform.coloros.core.ColorOsPlatform
 import io.github.hoerire.free.platform.coloros.core.OplusZoomWindow
 import android.app.BroadcastOptions
 import android.os.Looper
@@ -186,31 +187,6 @@ internal class NativeSidebarPanel(
         const val DESCRIPTOR = "com.oplus.smartsidebar.aidl.IUiProcessHandler"
         val TRANSACT_CODES = intArrayOf(0x0c, 0x0b, 0x0d)
         const val TIMEOUT_MS = 1200L
-    }
-}
-
-/**
- * 「更多」面板打开那一刻的前台应用包名。
- *
- * 侧边栏进程没有 GET_TASKS，查不到当前前台应用；由 system_server 在面板打开时
- * 判定一次并广播过来，面板点击时直接比对——点当前应用才改走「原地变小窗」。
- */
-internal object PanelFocusState {
-    @Volatile
-    var focusedPackage: String? = null
-
-    /**
-     * 焦点任务所在用户。
-     *
-     * 分身与主应用共用包名，只比包名会把「点分身」当成「点当前应用」——
-     * 「更多」面板因此会把主应用原地切成小窗，而不是打开分身。0 表示主用户。
-     */
-    @Volatile
-    var focusedUserId: Int = 0
-
-    fun update(packageName: String?, userId: Int = 0) {
-        focusedPackage = packageName?.takeIf { it.isNotBlank() }
-        focusedUserId = userId.coerceAtLeast(0)
     }
 }
 
@@ -547,43 +523,14 @@ internal class ColorOsFreeformMorePanel(
         }
     }
 
-    /**
-     * 把「面板打开这一刻的前台应用」广播给侧边栏进程。
-     *
-     * 侧边栏进程没有 GET_TASKS，自己查不到当前前台是谁；面板点击时用它判断
-     * 「点的是不是当前应用」，是就改成原地变小窗。
-     */
-    internal fun announcePanelFocus() {
-        val focused =
-            runCatching {
-                val tasks = taskReader.tasksOfFocusedDisplay()
-                tasks?.firstOrNull { taskReader.isTaskFocused(it) && taskReader.isTaskVisible(it) }
-            }.getOrNull()
-        val packageName = focused?.let { taskReader.packageOfTask(it) }
-        // 分身与主应用包名相同：把用户一起报过去，面板才分得清点的是哪一个。
-        val userId = focused?.let { taskReader.userIdOf(it) } ?: 0
-        runCatching {
-            // 必须开启 setShareIdentityEnabled：接收侧（侧边栏进程）按 sentFromUid 校验发送方，
-            // 不开身份时 sentFromUid=-1，广播会被当成陌生来源丢弃。
-            val options =
-                android.app.BroadcastOptions.makeBasic()
-                    .setShareIdentityEnabled(true)
-                    .toBundle()
-            context.sendBroadcast(
-                Intent(ModulePreferences.ACTION_PANEL_FOCUS)
-                    .putExtra(ModulePreferences.EXTRA_PANEL_FOCUS_PACKAGE, packageName ?: "")
-                    .putExtra(ModulePreferences.EXTRA_PANEL_FOCUS_USER, userId),
-                null,
-                options,
-            )
-        }
-        debug("SYSTEM_PANEL_FOCUS_" + (packageName ?: "none") + "#" + userId)
-    }
-
     internal fun openMorePanelRequested() {
+        // 更多面板只由手势入口打开，属于手势相关功能：仅支持 ColorOS 17+。
+        if (!ColorOsPlatform.isColorOs17OrNewer || !lastSettings.morePanelBridgeActive) {
+            debug("SYSTEM_MORE_PANEL_SKIPPED_UNSUPPORTED_ROM")
+            return
+        }
         debug("SYSTEM_MORE_PANEL_REQUESTED")
         debug("SYSTEM_MORE_PANEL_DATASOURCE_" + lastSettings.panelDataSource.name)
-        announcePanelFocus()
         // 「更多」面板按最新的最近任务重排（菜单本身不使用最近任务）。
         refreshPanelRecents()
         if (!gate.isGestureEnvironmentAllowed()) {
@@ -739,6 +686,10 @@ internal class ColorOsFreeformMorePanel(
         y: Float,
         requireNoOverlay: Boolean = false,
     ) {
+        if (!ColorOsPlatform.isColorOs17OrNewer) {
+            debug("SYSTEM_PREDICTIVE_BACK_PANEL_BLOCKED_UNSUPPORTED_ROM")
+            return
+        }
         val block =
             FreeformPanelGate.openBlock(
                 moduleEnabled = lastSettings.enabled,

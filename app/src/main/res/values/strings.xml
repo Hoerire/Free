@@ -3,7 +3,7 @@
     <!-- API 102 规范：模块名称取 android:label，模块描述取 android:description。 -->
     <string name="module_description">ColorOS 增强模块：小窗、手势、通知与状态栏的系统级增强。</string>
 
-    <!-- 系统/版本门禁：非 ColorOS 首页提示且全部选项禁用；贴边功能要求 ColorOS 16+，返回手势与贴边白条要求 17。 -->
+    <!-- 系统/版本门禁：非 ColorOS 首页提示且全部选项禁用；贴边非手势功能（贴边挂机/贴边数量等）要求 ColorOS 16+，挂机管理、全部手势相关功能（底角手势/手势横条/返回手势/桌面手势/桌面支持/更多面板）与贴边白条要求 17+。 -->
     <string name="system_unsupported_title">系统不支持</string>
     <string name="system_unsupported_summary">Free 仅支持 ColorOS 系统</string>
     <string name="version_unsupported_title">版本不支持</string>
@@ -129,7 +129,7 @@
     <string name="gesture_enhance_summary_desktop_back">返回手势 %1$s（桌面支持）</string>
     <string name="gesture_enhance_entry_summary">%1$s · 桌面手势 %2$s</string>
     <string name="float_group_title">贴边浮标</string>
-    <string name="float_entry_summary">自动贴边 · 贴边挂机 · 贴边白条 · 贴边数量</string>
+    <string name="float_entry_summary">挂机管理 · 贴边挂机 · 贴边白条 · 贴边数量</string>
     <string name="entry_off">关</string>
     <string name="blacklist_title">排除列表</string>
     <string name="blacklist_summary">排除列表内的应用在前台时停用模块全部功能，离开后自动恢复</string>
@@ -206,14 +206,13 @@
     <string name="radial_shimmer_scale_summary">选中时图标放大的比例（百分比），默认 0 不放大</string>
     <string name="radial_selected_push_title">选中外顶</string>
     <string name="radial_selected_push_summary">选中格沿半径向外顶出的比例（图标直径的百分比），0 为不顶</string>
-    <string name="zoom_limit_removed_title">灵动小窗</string>
+    <string name="zoom_limit_removed_title">自由浮窗</string>
     <string name="zoom_interaction_title">轻量打开</string>
     <string name="zoom_interaction_master_title">启用交互</string>
     <string name="zoom_interaction_master_summary">关闭后不再改写小窗行为</string>
     <string name="zoom_launch_scenes_hint">在以下场景使用自由浮窗打开</string>
     <string name="zoom_launch_entry_on">已开启 %1$d 项场景</string>
     <string name="zoom_launch_entry_off">已关闭</string>
-    <string name="zoom_group_window_title">窗口行为</string>
     <string name="zoom_group_gesture_title">小窗手势</string>
     <string name="zoom_gesture_entry_summary">快速上滑 · 长按静音 · 关闭方式</string>
     <string name="zoom_max_windows_title">小窗数量</string>
@@ -262,12 +261,6 @@
     <string name="zoom_landscape_side_follow">跟随系统</string>
     <string name="zoom_landscape_side_left">靠左</string>
     <string name="zoom_landscape_side_right">靠右</string>
-    <string name="auto_dock_title">自动贴边</string>
-    <string name="auto_dock_screen_title">自动贴边</string>
-    <string name="auto_dock_add_action">添加应用</string>
-    <string name="auto_dock_add_summary">选中的应用回到后台时自动收成贴边浮标</string>
-    <string name="auto_dock_empty_title">未选择应用</string>
-    <string name="auto_dock_empty_summary">添加后，这些应用回到后台时自动贴边；小窗状态不触发</string>
     <string name="float_keep_alive_title">贴边挂机</string>
     <string name="float_keep_alive_summary">收成贴边浮标后保持应用继续运行</string>
     <string name="float_handle_white_bar_title">贴边白条</string>
@@ -276,10 +269,20 @@
     <string name="float_handle_white_bar_alpha_summary">越高越透明，100 为完全透明</string>
     <string name="float_handle_max_title">贴边数量</string>
     <string name="float_handle_max_summary">同时保留的浮标个数，最多 12 个</string>
+    <!-- 系统相关 → 贴边浮标 → 挂机管理：页内总开关，点按贴边浮标弹出收纳卡片面板（仅支持 ColorOS 17 及以上）。 -->
+    <string name="float_panel_enabled_title">挂机管理</string>
+    <string name="float_panel_enabled_summary">点按贴边浮标时弹出，显示已收纳与后台运行的应用卡片</string>
     <string name="handle_swipe_up_to_mini_title">快速上滑</string>
     <string name="handle_swipe_up_to_mini_summary">小窗底部快速上滑，切回迷你窗</string>
-    <string name="external_handle_title">横条沉浸</string>
-    <string name="external_handle_summary">沉浸式隐藏全面屏手势和小窗指示条，触摸恢复显示</string>
+    <string name="external_handle_title">沉浸</string>
+    <string name="external_handle_summary">隐藏全面屏手势横条与小窗横条，触摸时恢复显示</string>
+    <string name="gesture_bar_title">手势横条</string>
+    <string name="gesture_bar_entry_summary">沉浸：%1$s · 轻击：%2$s</string>
+    <string name="gesture_bar_tap_title">轻击</string>
+    <string name="gesture_bar_tap_follow_system">跟随系统</string>
+    <string name="gesture_bar_tap_freeform">自由浮窗</string>
+    <string name="gesture_bar_tap_dock">贴边浮标</string>
+    <string name="gesture_bar_tap_summary">底部横条轻击时的窗口动作</string>
     <string name="net_speed_refresh_title">网速刷新</string>
     <string name="net_speed_refresh_summary">按真实速率刷新状态栏网速；需先在系统设置里打开网速显示</string>
     <string name="mono_notification_icons_title">图标样式</string>
@@ -337,6 +340,7 @@
     <string name="available_apps_loading">正在读取应用</string>
     <string name="available_apps_loading_summary">应用列表将在后台准备完成后显示</string>
     <string name="search_apps_placeholder">搜索工具、快捷入口或应用</string>
+    <string name="search_clear_action">清除搜索内容</string>
     <!-- 只列应用的列表（应用范围、黑名单、分身）：不含工具与快捷入口，文案要对应。 -->
     <string name="search_apps_only_placeholder">搜索应用</string>
     <string name="no_matching_apps">未找到匹配项</string>
@@ -406,7 +410,7 @@
     <string name="bubble_timeout_title">停留时长</string>
     <string name="bubble_timeout_summary">3–60 秒；贴边气泡不计时</string>
     <string name="bubble_dim_title">变暗留置</string>
-    <string name="bubble_dim_summary">开启：到点先自动贴边再变暗留置；关闭：到点贴边收起（半隐藏）</string>
+    <string name="bubble_dim_summary">开启：到点先贴边再变暗留置；关闭：到点贴边收起（半隐藏）</string>
     <string name="bubble_dismiss_on_timeout_title">自动消失</string>
     <string name="bubble_dismiss_on_timeout_summary">开启后到点直接把气泡收掉，不贴边、不变暗（与「到点变暗留置」二选一）</string>
     <string name="bubble_notice_only_title">通知模式</string>

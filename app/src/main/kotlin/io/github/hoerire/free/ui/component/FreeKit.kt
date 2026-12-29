@@ -1,6 +1,7 @@
 package io.github.hoerire.free.ui.component
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -29,16 +31,20 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.hoerire.free.R
 import io.github.hoerire.free.ui.shell.LocalFreeTabBarVisibility
+import io.github.hoerire.free.logic.theme.SystemStyleRules
+import io.github.hoerire.free.theme.FreeGlass
+import io.github.hoerire.free.theme.FreeGlassColors
+import io.github.hoerire.free.theme.FreeMotion
+import io.github.hoerire.free.theme.FreeShapes
 import io.github.hoerire.free.theme.FreeTokens
 import io.github.hoerire.free.theme.FreeUI
 import io.github.hoerire.free.theme.FreeText
@@ -50,7 +56,16 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.remember
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipPath
 import io.github.hoerire.free.apps.repository.SelectableEntry
 import io.github.hoerire.free.theme.AppEntryIconShape
 import androidx.compose.animation.animateColorAsState
@@ -70,16 +85,26 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measured
+import androidx.compose.ui.layout.ParentDataModifier
+import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.layout.VerticalAlignmentLine
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import kotlin.math.roundToInt
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -101,6 +126,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.window.DialogWindowProvider
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.Shader
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
@@ -110,16 +138,9 @@ import kotlinx.coroutines.launch
  * 页面骨架、分组、行与控件在这里一次性定义，各页面只组合这些部件；
  * 换外观或调间距时不必逐页修改。
  *
- * **列表一律不画分割线**（产品要求）：分组用 [FreeCard] + 普通 `Column`，
- * 不使用会自动绘制行间分隔线的列表组件，
- * 各行之间的界面区隔靠卡片底色与行内边距表达。
+ * 设置分组采用 ColorOS 系统设置风格：分组用 [FreeCard] 圆角卡片承载，
+ * 行间细分隔线由卡片统一绘制；页面底色、卡片表面、字号、圆角与按压反馈全部取自主题令牌。
  */
-
-/** 顶栏高度：小标题栏。 */
-private val SmallTopBarHeight = 56.dp
-
-/** 首页大标题栏高度。 */
-private val LargeTopBarHeight = 68.dp
 
 /**
  * 页面顶栏：不透明、不参与模糊。
@@ -136,7 +157,7 @@ private fun PageTopBar(
     titleClickLabel: String?,
     large: Boolean,
 ) {
-    val height = if (large) LargeTopBarHeight else SmallTopBarHeight
+    val height = if (large) FreeTokens.topBarLarge else FreeTokens.topBarSmall
     // 标题点击（仅首页大标题传入）：无按压态，保留无障碍动作标签与按钮角色。
     val titleClickModifier =
         if (onTitleClick != null) {
@@ -178,7 +199,7 @@ private fun PageTopBar(
                 FreeText(
                     text = subtitle,
                     modifier = Modifier.fillMaxWidth(),
-                    style = TextStyle(fontSize = 12.sp),
+                    style = FreeUI.textStyles.secondary,
                     color = FreeUI.colors.labelSecondary,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
@@ -205,7 +226,7 @@ private fun PageScaffold(
     overlay: @Composable () -> Unit,
     content: LazyListScope.() -> Unit,
 ) {
-    val barHeight = if (large) LargeTopBarHeight else SmallTopBarHeight
+    val barHeight = if (large) FreeTokens.topBarLarge else FreeTokens.topBarSmall
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     // 列表滚动位置用显式保存键：不随页面骨架的源码位置变化，后续拆分页面文件也能恢复。
@@ -356,14 +377,18 @@ internal fun SettingsGroup(
     modifier: Modifier = Modifier,
     /** 是否绘制卡片底色；嵌在弹窗等已有表面的容器里时关掉，避免多出一层色块。 */
     framed: Boolean = true,
+    /** 是否绘制行间细分隔线；添加应用等纯选择列表关闭后保持干净无横线。 */
+    showDividers: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (framed) {
-        FreeCard(modifier = modifier.fillMaxWidth().padding(horizontal = FreeTokens.pageHorizontal)) {
-            Column { content() }
-        }
+        FreeCard(
+            modifier = modifier.fillMaxWidth().padding(horizontal = FreeTokens.pageHorizontal),
+            showDividers = showDividers,
+            content = content,
+        )
     } else {
-        Column(modifier = modifier.fillMaxWidth()) { content() }
+        Column(modifier = modifier.fillMaxWidth(), content = content)
     }
 }
 
@@ -427,7 +452,7 @@ internal fun SwitchPreference(
     summary: String? = null,
     enabled: Boolean = true,
     startAction: (@Composable () -> Unit)? = null,
-    /** 保留参数：自研列表不画行间分割线，值被忽略。 */
+    /** 保留参数：行间分隔线由分组卡片统一绘制，值被忽略。 */
     @Suppress("UNUSED_PARAMETER") showTopSeparator: Boolean = false,
 ) {
     FreeRow(
@@ -453,7 +478,7 @@ internal fun ArrowPreference(
     onClick: () -> Unit,
     enabled: Boolean = true,
     startAction: (@Composable () -> Unit)? = null,
-    /** 保留参数：自研列表不画行间分割线，值被忽略。 */
+    /** 保留参数：行间分隔线由分组卡片统一绘制，值被忽略。 */
     @Suppress("UNUSED_PARAMETER") showTopSeparator: Boolean = false,
 ) {
     FreeRow(
@@ -475,8 +500,11 @@ internal fun BasicComponent(
     endActions: (@Composable androidx.compose.foundation.layout.RowScope.() -> Unit)? = null,
     onClick: (() -> Unit)? = null,
     enabled: Boolean = true,
-    /** 保留参数：自研列表不画行间分割线，值被忽略。 */
+    /** 保留参数：行间分隔线由分组卡片统一绘制，值被忽略。 */
     @Suppress("UNUSED_PARAMETER") showTopSeparator: Boolean = false,
+    titleStyle: TextStyle? = null,
+    summaryStyle: TextStyle? = null,
+    verticalPadding: Dp = FreeTokens.rowVertical,
 ) {
     FreeRow(
         title = title,
@@ -485,6 +513,9 @@ internal fun BasicComponent(
         endActions = { endActions?.invoke(this) },
         onClick = onClick,
         enabled = enabled,
+        titleStyle = titleStyle,
+        summaryStyle = summaryStyle,
+        verticalPadding = verticalPadding,
     )
 }
 
@@ -500,7 +531,7 @@ internal fun SliderRow(
     valueText: String,
     icon: (@Composable () -> Unit)? = null,
     enabled: Boolean = true,
-    /** 保留参数：自研列表不画行间分割线，值被忽略。 */
+    /** 保留参数：行间分隔线由分组卡片统一绘制，值被忽略。 */
     @Suppress("UNUSED_PARAMETER") showTopSeparator: Boolean = false,
 ) {
     // 数值交给组件的 valueText：自研滑条行按固定宽度排版行尾数值，
@@ -546,7 +577,7 @@ internal fun <T> ListChoicePreference(
      * 用于「该行作用需要展开解释」的场景，例如手势类选项。
      */
     description: String? = null,
-    /** 保留参数：自研列表不画行间分割线，值被忽略。 */
+    /** 保留参数：行间分隔线由分组卡片统一绘制，值被忽略。 */
     @Suppress("UNUSED_PARAMETER") showTopSeparator: Boolean = false,
 ) {
     val labels = values.map { valueText(it) }
@@ -565,7 +596,7 @@ internal fun <T> ListChoicePreference(
 /**
  * 应用行的统一外观：图标 + 名称 + 包名，尾部由调用方决定（已添加勾 / 移除横杠）。
  *
- * 「排除列表」「禁用浮窗」「自动贴边」「状态滚动过滤」「气泡通知」「小窗场景排除」
+ * 「排除列表」「禁用浮窗」「状态滚动过滤」「气泡通知」「小窗场景排除」
  * 这些页面的应用列表都走这一套，避免每处各画一种图标尺寸或标记样式。
  */
 @Composable
@@ -597,29 +628,32 @@ internal fun AppEntryRow(
             },
         onClick = onClick,
         enabled = enabled,
+        titleStyle = FreeUI.textStyles.menuItem,
+        summaryStyle = FreeUI.textStyles.secondary,
+        verticalPadding = FreeTokens.appRowVertical,
     )
 }
 
 
-/** 应用图标：列表里统一 32dp，右侧留 6dp 与文字隔开。 */
+/** 应用图标：列表里统一 [FreeTokens.appIconSize]，图标与文字间距由行组件统一提供。 */
 @Composable
 internal fun AppEntryIcon(entry: SelectableEntry?) {
     if (entry == null) return
     Image(
         bitmap = entry.glyph.asImageBitmap(),
         contentDescription = null,
-        modifier = Modifier.padding(end = 6.dp).size(32.dp).clip(AppEntryIconShape),
+        modifier = Modifier.size(FreeTokens.appIconSize).clip(AppEntryIconShape),
     )
 }
 
-/** 位图图标（分身等场景）：与 [AppEntryIcon] 同一尺寸、留白与圆角。 */
+/** 位图图标（分身等场景）：与 [AppEntryIcon] 同一尺寸与圆角。 */
 @Composable
 internal fun AppEntryBitmapIcon(bitmap: android.graphics.Bitmap?) {
     if (bitmap == null) return
     Image(
         bitmap = bitmap.asImageBitmap(),
         contentDescription = null,
-        modifier = Modifier.padding(end = 6.dp).size(32.dp).clip(AppEntryIconShape),
+        modifier = Modifier.size(FreeTokens.appIconSize).clip(AppEntryIconShape),
     )
 }
 
@@ -629,7 +663,7 @@ internal fun AppEntryAddedMark() {
     FreeIcon(
         spec = FreeIcons.Check,
         contentDescription = null,
-        modifier = Modifier.size(20.dp),
+        modifier = Modifier.size(FreeTokens.checkIconSize),
         tint = FreeUI.colors.primary,
     )
 }
@@ -645,12 +679,21 @@ internal fun AppEntryRemoveButton(
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressedColor by animateColorAsState(
+        targetValue = if (pressed && enabled) FreeUI.colors.pressed else Color.Transparent,
+        animationSpec = tween(FreeMotion.pressMs),
+        label = "free-remove-press",
+    )
     Box(
         modifier =
             Modifier
                 .size(32.dp)
+                .clip(CircleShape)
+                .background(pressedColor)
                 .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
+                    interactionSource = interaction,
                     indication = null,
                     enabled = enabled,
                     onClick = onClick,
@@ -661,7 +704,7 @@ internal fun AppEntryRemoveButton(
             spec = FreeIcons.Remove,
             contentDescription = contentDescription,
             modifier = Modifier.size(20.dp),
-            tint = FreeUI.colors.labelSecondary,
+            tint = if (enabled) FreeUI.colors.labelSecondary else FreeUI.colors.disabledNeutral,
         )
     }
 }
@@ -677,16 +720,19 @@ internal fun SupportNoticeRow(
     modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = FreeTokens.rowHorizontal, vertical = FreeTokens.rowVertical),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         FreeIcon(
             spec = FreeIcons.Info,
             contentDescription = null,
-            modifier = Modifier.size(22.dp),
+            modifier = Modifier.size(FreeTokens.iconSize),
             tint = FreeUI.colors.error,
         )
-        Spacer(Modifier.width(14.dp))
+        Spacer(Modifier.width(FreeTokens.rowIconGap))
         Column(modifier = Modifier.weight(1f)) {
             FreeText(text = title, style = FreeUI.textStyles.rowTitle, color = FreeUI.colors.error)
             Spacer(Modifier.height(2.dp))
@@ -700,36 +746,154 @@ internal fun SupportNoticeRow(
 }
 
 /**
- * 自研界面组件集中的行与分组：分组容器、分组小标题、通用设置行、圆形图标按钮。
+ * 自研界面组件集中的行与分组：分组卡片、分组小标题、通用设置行、圆形图标按钮。
  *
  * 组件集不依赖任何第三方 UI 库，按类别分放在同包的 `FreeKit.kt` 与 `FreeIcons.kt` 中：
  * 开关、滑条、选项行、输入框、底部选择面板、提示对话框各自成文件。
- * 颜色与字号全部取自 [FreeUI]，组件自身只负责布局与交互。
- * 行与行之间不画分隔线（产品约定）；分组容器不画卡片底色，分组只靠间距与行距区分。
+ * 颜色、字号、圆角与间距全部取自 [FreeUI]/[FreeShapes]/[FreeTokens]，组件自身只负责布局与交互。
+ * 设置分组采用系统设置风格：浅灰/纯黑页面上的 12dp 圆角卡片表面，行与行之间用低透明度细线分隔。
  */
 
 /**
- * 分组容器：只负责纵向排列，不画卡片底色。
+ * 分组卡片：圆角表面 + 行间细分隔线，子项按纵向堆叠。
  *
- * 卡片底色在浅色主题下与页面同色、在深色主题下明显分层，两套主题的观感不一致；
- * 分组只靠间距与行距区分，页面左右留白由调用方提供。
+ * 卡片表面使用 [FreeUI.colors.backgroundElevated]（浅色纯白、深色深灰），与页面底色形成层级；
+ * 分隔线画在相邻子项之间并左右内缩，不依赖第三方列表组件。子项仍可使用 [ColumnScope] 的
+ * `weight`/`align`，页面左右留白由调用方通过 [modifier] 提供。
  */
 @Composable
-internal fun FreeCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier = modifier.fillMaxWidth(), content = content)
+internal fun FreeCard(
+    modifier: Modifier = Modifier,
+    showDividers: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = FreeUI.colors
+    val shape = RoundedCornerShape(FreeShapes.card)
+    val dividerPositions = remember { mutableStateOf(emptyList<Float>()) }
+    val dividerColor = colors.separator
+    Layout(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(colors.backgroundElevated)
+                .border(FreeTokens.cardStroke, colors.stroke, shape)
+                .then(
+                    if (showDividers) {
+                        Modifier.drawBehind {
+                            val inset = FreeTokens.dividerInset.toPx()
+                            val strokeWidth = FreeTokens.dividerHeight.toPx().coerceAtLeast(1f)
+                            dividerPositions.value.forEach { y ->
+                                drawLine(
+                                    color = dividerColor,
+                                    start = Offset(inset, y),
+                                    end = Offset(size.width - inset, y),
+                                    strokeWidth = strokeWidth,
+                                )
+                            }
+                        }
+                    } else {
+                        Modifier
+                    },
+                ),
+        content = { FreeCardColumnScope.content() },
+    ) { measurables, constraints ->
+        val width = constraints.maxWidth
+        val childConstraints = constraints.copy(minWidth = 0, minHeight = 0)
+        val parentData = measurables.map { it.parentData }
+        val weighted =
+            parentData.mapIndexedNotNull { index, data ->
+                (data as? FreeColumnWeightData)?.let { index to it }
+            }
+        val totalWeight = weighted.sumOf { it.second.weight.toDouble() }.toFloat()
+        val placeables = arrayOfNulls<Placeable>(measurables.size)
+        if (constraints.maxHeight != Constraints.Infinity && totalWeight > 0f) {
+            var fixedTotal = 0
+            measurables.forEachIndexed { index, measurable ->
+                if (parentData[index] is FreeColumnWeightData) return@forEachIndexed
+                val placeable = measurable.measure(childConstraints)
+                placeables[index] = placeable
+                fixedTotal += placeable.height
+            }
+            val remaining = (constraints.maxHeight - fixedTotal).coerceAtLeast(0)
+            weighted.forEach { (index, data) ->
+                val share = if (data.fill) (remaining * data.weight / totalWeight).roundToInt() else 0
+                placeables[index] =
+                    measurables[index].measure(
+                        childConstraints.copy(
+                            minHeight = share,
+                            maxHeight = if (data.fill) share else constraints.maxHeight,
+                        ),
+                    )
+            }
+        } else {
+            measurables.forEachIndexed { index, measurable ->
+                placeables[index] = measurable.measure(childConstraints)
+            }
+        }
+        val resolved = placeables.map { it ?: error("FreeCard child not measured") }
+        val naturalHeight = resolved.sumOf { it.height }
+        val height = naturalHeight.coerceIn(constraints.minHeight, constraints.maxHeight)
+        val positions = ArrayList<Float>(resolved.size)
+        var cursor = 0
+        resolved.forEachIndexed { index, placeable ->
+            cursor += placeable.height
+            if (index < resolved.lastIndex && placeable.height > 0) positions.add(cursor.toFloat())
+        }
+        if (dividerPositions.value != positions) dividerPositions.value = positions
+        layout(width, height) {
+            var top = 0
+            resolved.forEachIndexed { index, placeable ->
+                val alignment = (parentData[index] as? FreeColumnAlignData)?.alignment
+                val x =
+                    when (alignment) {
+                        Alignment.CenterHorizontally -> ((width - placeable.width) / 2).coerceAtLeast(0)
+                        Alignment.End -> (width - placeable.width).coerceAtLeast(0)
+                        else -> 0
+                    }
+                placeable.placeRelative(x, top)
+                top += placeable.height
+            }
+        }
+    }
 }
 
-/** 分组小标题：贴在卡片上方的一行说明。 */
+/** FreeCard 的子项父数据：weight 与 align，语义与 ColumnScope 一致。 */
+private class FreeColumnWeightData(val weight: Float, val fill: Boolean) : ParentDataModifier {
+    override fun Density.modifyParentData(parentData: Any?): Any = this
+}
+
+private class FreeColumnAlignData(val alignment: Alignment.Horizontal) : ParentDataModifier {
+    override fun Density.modifyParentData(parentData: Any?): Any = this
+}
+
+private object FreeCardColumnScope : ColumnScope {
+    override fun Modifier.weight(weight: Float, fill: Boolean): Modifier =
+        this.then(FreeColumnWeightData(weight, fill))
+
+    override fun Modifier.align(alignment: Alignment.Horizontal): Modifier =
+        this.then(FreeColumnAlignData(alignment))
+
+    override fun Modifier.alignBy(alignmentLine: VerticalAlignmentLine): Modifier = this
+
+    override fun Modifier.alignBy(alignmentLineBlock: (Measured) -> Int): Modifier = this
+}
+
+/** 分组小标题：贴在卡片上方的一行说明，左边界与卡片内行文字对齐。 */
 @Composable
 internal fun FreeCategoryTitle(text: String) {
     FreeText(
         text = text,
-        style = FreeUI.textStyles.bodyS,
+        style = FreeUI.textStyles.sectionTitle,
         color = FreeUI.colors.labelSecondary,
         modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(start = 32.dp, top = 16.dp, bottom = 8.dp),
+                .padding(
+                    start = FreeTokens.sectionTitleStart,
+                    top = FreeTokens.sectionTitleTop,
+                    bottom = FreeTokens.sectionTitleBottom,
+                ),
     )
 }
 
@@ -737,6 +901,7 @@ internal fun FreeCategoryTitle(text: String) {
  * 通用设置行：左侧图标、标题与说明，右侧自定义内容或箭头。
  *
  * [onClick] 为空时整行不可点（只读信息行）；[showChevron] 只在可点行上画箭头。
+ * 行高按系统菜单尺度收口（最小 48dp、上下 10dp 内边距）；按压反馈为低透明度中性叠加。
  */
 @Composable
 internal fun FreeRow(
@@ -747,26 +912,28 @@ internal fun FreeRow(
     onClick: (() -> Unit)? = null,
     enabled: Boolean = true,
     showChevron: Boolean = false,
+    titleStyle: TextStyle? = null,
+    summaryStyle: TextStyle? = null,
+    modifier: Modifier = Modifier,
+    minHeight: Dp = FreeTokens.rowMinHeight,
+    verticalPadding: Dp = FreeTokens.rowVertical,
 ) {
     val colors = FreeUI.colors
     val titleColor = if (enabled) colors.labelPrimary else colors.disabledNeutral
     val summaryColor = if (enabled) colors.labelSecondary else colors.disabledNeutral
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    // 自绘按下态：一层很淡的主色，长按时不会整块变暗。
+    // 自绘按下态：低透明度中性叠加，配合 120ms 过渡，长按不会整块变暗。
     val pressedColor by animateColorAsState(
-        targetValue =
-            if (pressed && enabled && onClick != null) {
-                colors.primary.copy(alpha = 0.06f)
-            } else {
-                Color.Transparent
-            },
+        targetValue = if (pressed && enabled && onClick != null) colors.pressed else Color.Transparent,
+        animationSpec = tween(FreeMotion.pressMs),
         label = "free-row-press",
     )
     Row(
         modifier =
-            Modifier
+            modifier
                 .fillMaxWidth()
+                .heightIn(min = minHeight)
                 .background(pressedColor)
                 .then(
                     if (onClick != null && enabled) {
@@ -778,24 +945,34 @@ internal fun FreeRow(
                         Modifier
                     },
                 )
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = FreeTokens.rowHorizontal, vertical = verticalPadding),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (startAction != null) {
-            // 图标盒宽度等于图形本身：左侧可见留白才和右侧控件边缘一致。
             Box(
-                modifier = Modifier.size(width = 22.dp, height = 38.dp),
+                modifier =
+                    Modifier
+                        .height(FreeTokens.rowIconBoxHeight)
+                        .graphicsLayer { alpha = if (enabled) 1f else 0.45f },
                 contentAlignment = Alignment.Center,
             ) {
                 startAction()
             }
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(FreeTokens.rowIconGap))
         }
         Column(modifier = Modifier.weight(1f)) {
-            FreeText(text = title, style = FreeUI.textStyles.rowTitle, color = titleColor)
+            FreeText(
+                text = title,
+                style = titleStyle ?: FreeUI.textStyles.rowTitle,
+                color = titleColor,
+            )
             if (!summary.isNullOrEmpty()) {
                 Spacer(Modifier.height(2.dp))
-                FreeText(text = summary, style = FreeUI.textStyles.bodyS, color = summaryColor)
+                FreeText(
+                    text = summary,
+                    style = summaryStyle ?: FreeUI.textStyles.bodyS,
+                    color = summaryColor,
+                )
             }
         }
         if (endActions != null) {
@@ -810,20 +987,34 @@ internal fun FreeRow(
             FreeIcon(
                 spec = FreeIcons.ChevronRight,
                 contentDescription = null,
-                modifier = Modifier.padding(start = 4.dp).size(20.dp),
+                modifier = Modifier.padding(start = 4.dp).size(18.dp),
                 tint = colors.labelTertiary,
             )
         }
     }
 }
 
-/** 圆形图标按钮：返回箭头等。 */
+/** 列表行间细分隔线：0.5dp、左右内缩 16dp，卡片与底部弹层共用。 */
+@Composable
+internal fun FreeListDivider(modifier: Modifier = Modifier) {
+    Box(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = FreeTokens.rowHorizontal)
+                .height(FreeTokens.dividerHeight)
+                .background(FreeUI.colors.separator),
+    )
+}
+
+/** 圆形图标按钮：返回箭头等；48dp 触控热区 + 中性按压反馈，无额外底板/阴影。 */
 @Composable
 internal fun FreeIconButton(onClick: () -> Unit, content: @Composable BoxScope.() -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val pressedColor by animateColorAsState(
-        targetValue = if (pressed) FreeUI.colors.labelPrimary.copy(alpha = 0.06f) else Color.Transparent,
+        targetValue = if (pressed) FreeUI.colors.pressed else Color.Transparent,
+        animationSpec = tween(FreeMotion.pressMs),
         label = "free-icon-press",
     )
     Box(
@@ -832,7 +1023,12 @@ internal fun FreeIconButton(onClick: () -> Unit, content: @Composable BoxScope.(
                 .size(48.dp)
                 .clip(CircleShape)
                 .background(pressedColor)
-                .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onClick,
+                ),
         contentAlignment = Alignment.Center,
         content = content,
     )
@@ -904,11 +1100,13 @@ internal fun FreeListChoiceRow(
                             FreeIcon(
                                 spec = FreeIcons.Check,
                                 contentDescription = null,
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(FreeTokens.checkIconSize),
                                 tint = colors.primary,
                             )
                         }
                     },
+                    titleStyle = FreeUI.textStyles.menuItem,
+                    minHeight = FreeTokens.menuItemHeight,
                 )
             }
         }
@@ -921,7 +1119,7 @@ internal fun FreeListChoiceRow(
  * 轨道与圆钮由 [FreeSwitch] 直接绘制，触感反馈在开关内部触发，调用方只接收开关回调。
  */
 
-/** 开关：52dp 胶囊 + 白色圆钮。 */
+/** 开关：44×24dp 系统胶囊 + 20dp 白色圆钮，44×36dp 触控区。 */
 @Composable
 internal fun FreeSwitch(
     checked: Boolean,
@@ -930,6 +1128,7 @@ internal fun FreeSwitch(
 ) {
     val colors = FreeUI.colors
     val haptics = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
     // 禁用但处于开启态时保留少量主色，以标识「原本处于开启态」。
     val trackColor =
         when {
@@ -937,33 +1136,47 @@ internal fun FreeSwitch(
             checked -> colors.primary.copy(alpha = 0.35f)
             else -> colors.switchOff
         }
-    val knobOffset by animateDpAsState(targetValue = if (checked) 20.dp else 0.dp, label = "free-switch")
+    val knobTravel = FreeTokens.switchWidth - FreeTokens.switchHeight
+    val knobOffset by
+        animateDpAsState(
+            targetValue = if (checked) knobTravel else 0.dp,
+            animationSpec = tween(FreeMotion.pressMs),
+            label = "free-switch",
+        )
     Box(
         modifier =
             Modifier
-                .size(width = 52.dp, height = 32.dp)
+                .size(width = FreeTokens.switchTouch, height = FreeTokens.switchTouchHeight)
                 .clip(CircleShape)
-                .background(trackColor)
-                .then(
-                    if (enabled) {
-                        Modifier.clickable {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onCheckedChange(!checked)
-                        }
-                    } else {
-                        Modifier
-                    },
-                )
-                .padding(2.dp),
+                .toggleable(
+                    value = checked,
+                    enabled = enabled,
+                    role = Role.Switch,
+                    interactionSource = interaction,
+                    indication = null,
+                ) { next ->
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onCheckedChange(next)
+                },
+        contentAlignment = Alignment.Center,
     ) {
         Box(
             modifier =
                 Modifier
-                    .offset(x = knobOffset)
-                    .size(28.dp)
+                    .size(width = FreeTokens.switchWidth, height = FreeTokens.switchHeight)
                     .clip(CircleShape)
-                    .background(Color.White),
-        )
+                    .background(trackColor)
+                    .padding(2.dp),
+        ) {
+            Box(
+                modifier =
+                    Modifier
+                        .offset(x = knobOffset)
+                        .size(FreeTokens.switchKnob)
+                        .clip(CircleShape)
+                        .background(Color.White),
+            )
+        }
     }
 }
 
@@ -973,7 +1186,18 @@ internal fun FreeSwitch(
  * 基于 BasicTextField 绘制圆角浅底与占位文字，颜色与字号取自 [FreeUI]。
  */
 
-/** 搜索 / 文本输入框：圆角浅底，空值时显示占位文字。 */
+/** 搜索框清除按钮的 × 图标。 */
+private val SearchClearIconSpec = FreeIconSpec {
+    line(6f, 6f, 18f, 18f)
+    line(18f, 6f, 6f, 18f)
+}
+
+/**
+ * 搜索 / 文本输入框：44dp 高、12dp 圆角、中性填充底。
+ *
+ * [leadingIcon] 非空时在框内左侧显示 18dp 线条图标；已有输入时右侧显示 36dp 触控区的
+ * 清除按钮（点击回传空字符串），占位与输入文字统一 14sp。
+ */
 @Composable
 internal fun FreeTextField(
     value: String,
@@ -981,38 +1205,88 @@ internal fun FreeTextField(
     label: String,
     modifier: Modifier = Modifier,
     singleLine: Boolean = true,
+    leadingIcon: FreeIconSpec? = null,
 ) {
     val colors = FreeUI.colors
+    val interaction = remember { MutableInteractionSource() }
+    val clearPressed by interaction.collectIsPressedAsState()
+    val clearPressedColor by animateColorAsState(
+        targetValue = if (clearPressed) colors.pressed else Color.Transparent,
+        animationSpec = tween(FreeMotion.pressMs),
+        label = "free-search-clear",
+    )
     Box(
         modifier =
             modifier
                 .fillMaxWidth()
-                .height(44.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(colors.separator),
+                .height(FreeTokens.fieldHeight)
+                .clip(RoundedCornerShape(FreeShapes.field))
+                .background(colors.surfaceInset),
         contentAlignment = Alignment.CenterStart,
     ) {
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            singleLine = singleLine,
-            textStyle = FreeUI.textStyles.bodyM.copy(color = colors.labelPrimary),
-            cursorBrush = SolidColor(colors.primary),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-            decorationBox = { innerTextField ->
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    innerTextField()
-                    if (value.isEmpty()) {
-                        FreeText(
-                            text = label,
-                            style = FreeUI.textStyles.bodyM,
-                            color = colors.labelSecondary,
-                            maxLines = 1,
-                        )
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        start = 12.dp,
+                        end = if (value.isNotEmpty()) 4.dp else 12.dp,
+                    ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (leadingIcon != null) {
+                FreeIcon(
+                    spec = leadingIcon,
+                    contentDescription = null,
+                    modifier = Modifier.size(FreeTokens.searchIconSize),
+                    tint = colors.labelSecondary,
+                )
+                Spacer(Modifier.width(FreeTokens.searchIconGap))
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = singleLine,
+                textStyle = FreeUI.textStyles.bodyM.copy(color = colors.labelPrimary),
+                cursorBrush = SolidColor(colors.primary),
+                modifier = Modifier.weight(1f),
+                decorationBox = { innerTextField ->
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        innerTextField()
+                        if (value.isEmpty()) {
+                            FreeText(
+                                text = label,
+                                style = FreeUI.textStyles.bodyM,
+                                color = colors.labelSecondary,
+                                maxLines = 1,
+                            )
+                        }
                     }
+                },
+            )
+            if (value.isNotEmpty()) {
+                Box(
+                    modifier =
+                        Modifier
+                            .size(FreeTokens.searchClearTouch)
+                            .clip(CircleShape)
+                            .background(clearPressedColor)
+                            .clickable(
+                                interactionSource = interaction,
+                                indication = null,
+                                onClick = { onValueChange("") },
+                            ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    FreeIcon(
+                        spec = SearchClearIconSpec,
+                        contentDescription = stringResource(R.string.search_clear_action),
+                        modifier = Modifier.size(FreeTokens.searchClearIcon),
+                        tint = colors.labelSecondary,
+                    )
                 }
-            },
-        )
+            }
+        }
     }
 }
 
@@ -1025,8 +1299,8 @@ internal fun FreeTextField(
 /**
  * 数值滑条行：标题与说明在上，滑条在下，右侧固定宽度显示当前值。
  *
- * 数值区固定 72dp：值的字符串长度会变（「9 dp」与「200 dp」），交给标题列自适应会让
- * 说明文字来回折行、整页高度跳动。
+ * 数值区固定宽度（[FreeTokens.sliderValueWidth]）：值的字符串长度会变（「9 dp」与「200 dp」），
+ * 交给标题列自适应会让说明文字来回折行、整页高度跳动。
  */
 @Composable
 internal fun FreeSliderRow(
@@ -1043,16 +1317,21 @@ internal fun FreeSliderRow(
     val colors = FreeUI.colors
     val titleColor = if (enabled) colors.labelPrimary else colors.disabledNeutral
     val summaryColor = if (enabled) colors.labelSecondary else colors.disabledNeutral
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = FreeTokens.rowHorizontal, vertical = FreeTokens.sliderVertical),
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (startAction != null) {
                 Box(
-                    modifier = Modifier.size(width = 22.dp, height = 38.dp),
+                    modifier = Modifier.height(FreeTokens.rowIconBoxHeight),
                     contentAlignment = Alignment.Center,
                 ) {
                     startAction()
                 }
-                Spacer(Modifier.width(14.dp))
+                Spacer(Modifier.width(FreeTokens.rowIconGap))
             }
             Column(modifier = Modifier.weight(1f)) {
                 FreeText(text = title, style = FreeUI.textStyles.rowTitle, color = titleColor)
@@ -1061,7 +1340,7 @@ internal fun FreeSliderRow(
                     FreeText(text = summary, style = FreeUI.textStyles.bodyS, color = summaryColor)
                 }
             }
-            Box(modifier = Modifier.width(72.dp), contentAlignment = Alignment.CenterEnd) {
+            Box(modifier = Modifier.width(FreeTokens.sliderValueWidth), contentAlignment = Alignment.CenterEnd) {
                 FreeText(
                     text = valueText,
                     style = FreeUI.textStyles.bodyS,
@@ -1082,10 +1361,10 @@ internal fun FreeSliderRow(
 }
 
 /**
- * 自绘滑条：纯轨道进度条，不单独画把手，填充长度代表当前值。
+ * 自绘滑条：8dp 细轨道 + 16dp 白色圆钮，填充长度代表当前值。
  *
- * 不直接用 Material3 的 Slider：新版把把手画成竖条、轨道中间留缝，和设置页的观感对不上。
- * 轨道高 18dp，点按与拖动都能改值，禁用态整条转灰且不响应触摸。
+ * 不直接用 Material3 的 Slider：自研轨道与圆钮能严格套用系统蓝/中性色令牌。
+ * 触控区高 [FreeTokens.sliderTouch]，点按与拖动都能改值，禁用态整条转灰且不响应触摸。
  */
 @Composable
 private fun FreeSliderBar(
@@ -1102,6 +1381,8 @@ private fun FreeSliderBar(
     val max = valueRange.endInclusive
     var widthPx by remember { mutableFloatStateOf(1f) }
     val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val thumbRadiusPx = with(density) { FreeTokens.sliderThumb.toPx() / 2f }
     // 拖动滑条时临时收起悬浮底栏：底部两条滑杆贴着导航栏，不收起会被遮挡。
     val tabBar = LocalFreeTabBarVisibility.current
     var tabBarWasHidden by remember { mutableStateOf(false) }
@@ -1109,8 +1390,12 @@ private fun FreeSliderBar(
     // 按「第几档 / 总档数」计算比例：最小值也占一格，最大值正好铺满，不会留下未填充的余量。
     val fraction = if (max > min) ((value - min + 1f) / (max - min + 1f)).coerceIn(0f, 1f) else 0f
 
-    fun valueAt(x: Float): Float =
-        if (max > min) (min + (max - min) * (x / widthPx).coerceIn(0f, 1f)) else min
+    fun valueAt(x: Float): Float {
+        if (max <= min) return min
+        val trackWidth = (widthPx - thumbRadiusPx * 2f).coerceAtLeast(1f)
+        val fractionX = ((x - thumbRadiusPx) / trackWidth).coerceIn(0f, 1f)
+        return min + (max - min) * fractionX
+    }
 
     // 每跨过一个整数刻度触发一次轻触反馈：连续拖动时按格给出反馈。
     fun emit(raw: Float) {
@@ -1126,13 +1411,13 @@ private fun FreeSliderBar(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .height(40.dp)
+                .height(FreeTokens.sliderTouch)
                 .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
-                .pointerInput(enabled, min, max) {
+                .pointerInput(enabled, min, max, thumbRadiusPx) {
                     if (!enabled) return@pointerInput
                     detectTapGestures { offset -> emit(valueAt(offset.x)) }
                 }
-                .pointerInput(enabled, min, max) {
+                .pointerInput(enabled, min, max, thumbRadiusPx) {
                     if (!enabled) return@pointerInput
                     detectDragGestures(
                         onDragStart = { offset ->
@@ -1156,24 +1441,44 @@ private fun FreeSliderBar(
                 },
     ) {
         val centerY = size.height / 2f
-        // 纯轨道进度条：没有浮钮，填充就代表当前值，手指可以直接拖整条。
-        val trackHeight = 18.dp.toPx()
-        val trackRadius = trackHeight / 2f
-        // 整条轨道不拆分；填充长度按「第几档 / 总档数」计算，满量程填满，取最小值时仍占一格。
+        val trackHeight = FreeTokens.sliderTrack.toPx()
+        val radius = FreeTokens.sliderThumb.toPx() / 2f
+        val trackStart = radius
+        val trackWidth = (size.width - radius * 2f).coerceAtLeast(1f)
         drawRoundRect(
             color = inactiveColor,
-            topLeft = Offset(0f, centerY - trackHeight / 2f),
-            size = Size(size.width, trackHeight),
-            cornerRadius = CornerRadius(trackRadius),
+            topLeft = Offset(trackStart, centerY - trackHeight / 2f),
+            size = Size(trackWidth, trackHeight),
+            cornerRadius = CornerRadius(trackHeight / 2f),
         )
         if (fraction > 0f) {
             drawRoundRect(
                 color = activeColor,
-                topLeft = Offset(0f, centerY - trackHeight / 2f),
-                size = Size(size.width * fraction, trackHeight),
-                cornerRadius = CornerRadius(trackRadius),
+                topLeft = Offset(trackStart, centerY - trackHeight / 2f),
+                size = Size(trackWidth * fraction, trackHeight),
+                cornerRadius = CornerRadius(trackHeight / 2f),
             )
         }
+        val thumbX = trackStart + trackWidth * fraction
+        val shadowOffset = 1.dp.toPx() * 0.5f
+        drawCircle(
+            color = Color.Black.copy(alpha = 0.18f),
+            radius = radius + 1.dp.toPx() * 0.5f,
+            center = Offset(thumbX, centerY + shadowOffset),
+        )
+        drawCircle(
+            color = Color.White,
+            radius = radius,
+            center = Offset(thumbX, centerY),
+        )
+        // 细描边让白色圆钮在浅色卡片上也有清晰轮廓（与系统滑条一致）。
+        val ringWidth = 0.75.dp.toPx()
+        drawCircle(
+            color = colors.stroke,
+            radius = (radius - ringWidth / 2f).coerceAtLeast(0f),
+            center = Offset(thumbX, centerY),
+            style = Stroke(width = ringWidth),
+        )
     }
 }
 
@@ -1186,7 +1491,7 @@ private fun FreeSliderBar(
 /**
  * 提示对话框：标题 + 内容 + 按钮条。
  *
- * 内容槽不带水平内边距（与调用方约定一致），标题自带左右 24dp。
+ * 内容槽不带水平内边距（与调用方约定一致），标题自带左右 16dp；圆角 20dp、内边距 18dp。
  */
 @Composable
 internal fun FreeAlertDialog(
@@ -1201,29 +1506,31 @@ internal fun FreeAlertDialog(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        val shape = RoundedCornerShape(FreeShapes.dialog)
         Column(
             modifier =
                 Modifier
                     .fillMaxWidth(0.9f)
-                    .clip(RoundedCornerShape(24.dp))
+                    .clip(shape)
                     .background(colors.backgroundElevated)
-                    .padding(vertical = 24.dp),
+                    .border(FreeTokens.cardStroke, colors.stroke, shape)
+                    .padding(vertical = FreeTokens.dialogVerticalPadding),
         ) {
             if (!title.isNullOrEmpty()) {
                 FreeText(
                     text = title,
                     style = FreeUI.textStyles.dialogTitle,
                     color = colors.labelPrimary,
-                    modifier = Modifier.padding(horizontal = 24.dp),
+                    modifier = Modifier.padding(horizontal = FreeTokens.pageHorizontal),
                 )
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(10.dp))
             }
             content()
         }
     }
 }
 
-/** 对话框底部按钮条：左负右正，等宽。 */
+/** 对话框底部按钮条：顶部分隔线 + 左负右正等宽按钮，按钮高 44dp。 */
 @Composable
 internal fun FreeDialogButtonBar(
     negativeText: String,
@@ -1231,22 +1538,28 @@ internal fun FreeDialogButtonBar(
     positiveText: String,
     onPositive: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        DialogButton(
-            text = negativeText,
-            color = FreeUI.colors.labelSecondary,
-            onClick = onNegative,
-            modifier = Modifier.weight(1f),
-        )
-        DialogButton(
-            text = positiveText,
-            color = FreeUI.colors.primary,
-            onClick = onPositive,
-            modifier = Modifier.weight(1f),
-        )
+    Column(modifier = Modifier.fillMaxWidth().padding(top = FreeTokens.dialogButtonBarTop)) {
+        FreeListDivider()
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            DialogButton(
+                text = negativeText,
+                color = FreeUI.colors.labelSecondary,
+                onClick = onNegative,
+                modifier = Modifier.weight(1f),
+            )
+            DialogButton(
+                text = positiveText,
+                color = FreeUI.colors.primary,
+                onClick = onPositive,
+                modifier = Modifier.weight(1f),
+            )
+        }
     }
 }
 
@@ -1262,20 +1575,124 @@ private fun DialogButton(
     val pressed by interaction.collectIsPressedAsState()
     val pressedColor by animateColorAsState(
         targetValue = if (pressed) color.copy(alpha = 0.08f) else Color.Transparent,
+        animationSpec = tween(FreeMotion.pressMs),
         label = "free-dialog-btn-press",
     )
     Box(
         modifier =
             modifier
-                .height(44.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .height(FreeTokens.dialogButtonHeight)
+                .clip(RoundedCornerShape(FreeShapes.button))
                 .background(pressedColor)
                 .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        FreeText(text = text, style = FreeUI.textStyles.bodyM, color = color)
+        FreeText(
+            text = text,
+            style = FreeUI.textStyles.bodyM,
+            color = color,
+            fontWeight = FontWeight.Medium,
+        )
     }
 }
+
+/**
+ * 底部弹层毛玻璃表面：浅/深 60%/56% 中性玻璃底 + 磨砂补偿 + 顶部柔光/底部微暗 +
+ * 极轻细噪点 + 0.75dp 渐变内描边，顶部 24dp 圆角，材质与挂机管理/悬浮底栏同源。
+ *
+ * 外层已按顶部圆角裁剪；使用 [Path] 画出仅顶部圆角的玻璃轮廓，底部贴屏幕边缘不额外描边。
+ */
+private fun Modifier.sheetGlassSurface(glass: FreeGlassColors, noise: Brush?): Modifier =
+    drawWithCache {
+        val width = size.width
+        val height = size.height
+        val cornerPx = FreeShapes.sheet.toPx()
+        val strokePx = FreeGlass.strokeWidth.toPx().coerceAtLeast(1f)
+        val inset = strokePx / 2f
+        val shapePath =
+            Path().apply {
+                addRoundRect(
+                    RoundRect(
+                        rect = Rect(0f, 0f, width, height),
+                        topLeft = CornerRadius(cornerPx),
+                        topRight = CornerRadius(cornerPx),
+                        bottomRight = CornerRadius.Zero,
+                        bottomLeft = CornerRadius.Zero,
+                    ),
+                )
+            }
+        val innerCorner = (cornerPx - inset).coerceAtLeast(0f)
+        val borderPath =
+            Path().apply {
+                addRoundRect(
+                    RoundRect(
+                        rect =
+                            Rect(
+                                inset,
+                                inset,
+                                (width - inset).coerceAtLeast(inset),
+                                (height - inset).coerceAtLeast(inset),
+                            ),
+                        topLeft = CornerRadius(innerCorner),
+                        topRight = CornerRadius(innerCorner),
+                        bottomRight = CornerRadius.Zero,
+                        bottomLeft = CornerRadius.Zero,
+                    ),
+                )
+            }
+        val borderBrush =
+            Brush.verticalGradient(
+                colors = listOf(glass.strokeTop, glass.strokeBottom),
+                startY = 0f,
+                endY = height,
+            )
+        val topSheen =
+            Brush.verticalGradient(
+                colors = listOf(glass.sheenTop, glass.sheenTop.copy(alpha = 0f)),
+                startY = 0f,
+                endY = height * 0.50f,
+            )
+        val bottomSheen =
+            Brush.verticalGradient(
+                colors = listOf(glass.sheenBottom.copy(alpha = 0f), glass.sheenBottom),
+                startY = height * 0.70f,
+                endY = height,
+            )
+        val noiseAlpha = glass.noiseAlpha / 255f * SystemStyleRules.Glass.SHEET_NOISE_SCALE
+        onDrawBehind {
+            drawPath(shapePath, glass.surface)
+            if (glass.frost.alpha > 0f) drawPath(shapePath, glass.frost)
+            clipPath(shapePath) {
+                drawRect(brush = topSheen, size = Size(width, height))
+                drawRect(brush = bottomSheen, size = Size(width, height))
+                if (noise != null) {
+                    drawRect(brush = noise, size = Size(width, height), alpha = noiseAlpha)
+                }
+            }
+            drawPath(borderPath, borderBrush, style = Stroke(width = strokePx))
+        }
+    }
+
+/** 生成底部弹层用的低 alpha 明暗噪点画刷（96px tile，同挂机管理种子；失败时返回 null）。 */
+@Composable
+private fun rememberFrostNoiseBrush(): Brush? =
+    remember {
+        runCatching {
+            val tile = SystemStyleRules.Glass.NOISE_TILE_PX
+            val pixels = IntArray(tile * tile)
+            val random = java.util.Random(SystemStyleRules.Glass.NOISE_SEED.toLong())
+            for (index in pixels.indices) {
+                val alpha = random.nextInt(SystemStyleRules.Glass.NOISE_MAX_ALPHA)
+                if (alpha == 0) continue
+                val tone = if (random.nextBoolean()) 0xFFFFFF else 0x000000
+                pixels[index] = (alpha shl 24) or tone
+            }
+            val bitmap = Bitmap.createBitmap(tile, tile, Bitmap.Config.ARGB_8888)
+            bitmap.setPixels(pixels, 0, tile, 0, 0, tile, tile)
+            val shader = BitmapShader(bitmap, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+            ShaderBrush(shader)
+        }.getOrNull()
+    }
 
 /**
  * 自研界面组件集中的底部选择面板：可下滑收起的面板容器及其窗口设置。
@@ -1308,8 +1725,8 @@ internal fun FreeBottomSheet(
     val dragOffset = remember { Animatable(0f) }
     // 遮罩总透明度：打开时淡入，关闭时淡出。
     val scrimAlpha = remember { Animatable(0f) }
-    // 与平台 Dialog 默认压暗强度一致，关闭平台遮罩后由 Compose 自绘。
-    var baseScrimAlpha by remember { mutableFloatStateOf(0.5f) }
+    // 遮罩基准透明度：取克制值，若平台 Dialog 默认压暗更弱则沿用平台值。
+    var baseScrimAlpha by remember { mutableFloatStateOf(SystemStyleRules.Scrim.SHEET_SCRIM_ALPHA) }
     var sheetHeightPx by remember { mutableIntStateOf(0) }
     // show 变 false 后先保留 Dialog 播完退出动画，再移出组合。
     // 初始值跟随 show，首次打开不会晚一帧。
@@ -1347,6 +1764,8 @@ internal fun FreeBottomSheet(
 
     if (!show && !composed) return
 
+    val glass = FreeGlass.colors
+    val sheetNoise = rememberFrostNoiseBrush()
     val requestDismiss: () -> Unit = {
         if (showState.value && !dismissRequested) {
             dismissRequested = true
@@ -1386,7 +1805,10 @@ internal fun FreeBottomSheet(
             ),
     ) {
         SetupFreeDialogWindow { dim ->
-            if (dim > 0f && dim != baseScrimAlpha) baseScrimAlpha = dim
+            if (dim > 0f) {
+                val capped = minOf(dim, SystemStyleRules.Scrim.SHEET_SCRIM_ALPHA)
+                if (capped != baseScrimAlpha) baseScrimAlpha = capped
+            }
         }
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
             // 自绘遮罩：跟随下滑距离变淡，并随面板一起淡出。
@@ -1446,6 +1868,7 @@ internal fun FreeBottomSheet(
                         }
                     }
                 }
+            val sheetShape = RoundedCornerShape(topStart = FreeShapes.sheet, topEnd = FreeShapes.sheet)
             Column(
                 modifier =
                     Modifier
@@ -1455,8 +1878,13 @@ internal fun FreeBottomSheet(
                         .nestedScroll(nested)
                         // 拦截面板空白处的点击，避免穿透到下层遮罩触发关闭。
                         .pointerInput(Unit) { detectTapGestures { } }
-                        .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                        .background(colors.backgroundElevated)
+                        .shadow(
+                            elevation = FreeTokens.sheetElevation,
+                            shape = sheetShape,
+                            clip = false,
+                        )
+                        .clip(sheetShape)
+                        .sheetGlassSurface(glass, sheetNoise)
                         .navigationBarsPadding(),
             ) {
                 Column(
@@ -1472,25 +1900,33 @@ internal fun FreeBottomSheet(
                     Box(
                         modifier =
                             Modifier
-                                .padding(top = 8.dp)
+                                .padding(top = FreeTokens.sheetHandleTop)
                                 .align(Alignment.CenterHorizontally)
-                                .size(width = 40.dp, height = 4.dp)
+                                .size(
+                                    width = FreeTokens.sheetHandleWidth,
+                                    height = FreeTokens.sheetHandleHeight,
+                                )
                                 .clip(CircleShape)
-                                .background(colors.labelTertiary.copy(alpha = 0.4f)),
+                                .background(colors.labelTertiary.copy(alpha = 0.5f)),
                     )
                     FreeText(
                         text = title,
-                        style = FreeUI.textStyles.dialogTitle,
+                        style = FreeUI.textStyles.sheetTitle,
                         color = colors.labelPrimary,
                         // 与下方内容里的设置行同一条左边界（设置行的水平内边距是 16dp）。
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+                                .padding(
+                                    start = FreeTokens.pageHorizontal,
+                                    end = FreeTokens.pageHorizontal,
+                                    top = FreeTokens.sheetTitleTop,
+                                    bottom = FreeTokens.sheetTitleBottom,
+                                ),
                     )
                 }
                 content()
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(FreeTokens.sheetBottomSpacing))
             }
         }
     }

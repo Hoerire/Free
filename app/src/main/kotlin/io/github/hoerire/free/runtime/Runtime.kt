@@ -16,6 +16,7 @@ import android.provider.Settings
 import android.view.Display
 import io.github.hoerire.free.log.LogMirror
 import java.util.concurrent.CopyOnWriteArraySet
+import io.github.hoerire.free.config.ColorOs17FeatureGate
 import io.github.hoerire.free.config.FluidCloudSettingsRules
 import io.github.hoerire.free.config.KnownPackages
 import io.github.hoerire.free.config.ColorOsSystemSettings
@@ -754,6 +755,12 @@ internal class ProcessConfiguration {
     /** 灵动通知在当前系统是否生效：由进程入口按 ColorOS 17+ 传入，用于规整内容浮层。 */
     private var fluidCloudSupported: Boolean = true
 
+    /**
+     * 当前系统是否为 ColorOS 17+：由进程入口传入，用于把挂机管理与手势相关功能的
+     * 运行期快照派生值统一归零（ColorOS 16 未验证，不允许生效）。
+     */
+    private var colorOs17FeaturesSupported: Boolean = true
+
     /** 最近一次收到推送的时刻：只用于广播推送的迟到旧快照保护（见 [SettingsRevisionGuard.rejectsPush]）。 */
     @Volatile
     private var lastPushAt = 0L
@@ -767,9 +774,14 @@ internal class ProcessConfiguration {
      * 此处不注册跨进程 OnSharedPreferenceChangeListener：其在 hook 进程中不可靠；
      * 设置变更的实时同步改由模块应用广播 → 接收方 forceReload + override 完成。
      */
-    fun start(remotePreferences: SharedPreferences, fluidCloudSupported: Boolean = true) {
+    fun start(
+        remotePreferences: SharedPreferences,
+        fluidCloudSupported: Boolean = true,
+        colorOs17FeaturesSupported: Boolean = true,
+    ) {
         source = remotePreferences
         this.fluidCloudSupported = fluidCloudSupported
+        this.colorOs17FeaturesSupported = colorOs17FeaturesSupported
         reload(remotePreferences, initial = true)
     }
 
@@ -797,7 +809,10 @@ internal class ProcessConfiguration {
     /** 接收设置广播里推下来的快照（调用方已校验 UID），省得等目标进程自己重读。 */
     fun override(next: ModuleSettingsSnapshot) {
         val normalized =
-            FluidCloudSettingsRules.normalizeContentOverlay(next, fluidCloudSupported)
+            ColorOs17FeatureGate.apply(
+                FluidCloudSettingsRules.normalizeContentOverlay(next, fluidCloudSupported),
+                colorOs17FeaturesSupported,
+            )
         synchronized(stateLock) {
             isAvailable = true
             // 广播按设计只推最新快照，但多进程并发写入时旧广播可能后到；只过滤保护窗口内的迟到旧推送，
@@ -860,9 +875,12 @@ internal class ProcessConfiguration {
 
     private fun read(preferences: SharedPreferences): ModuleSettingsSnapshot =
         try {
-            FluidCloudSettingsRules.normalizeContentOverlay(
-                ModuleSettingsSnapshot.readFrom(preferences),
-                fluidCloudSupported,
+            ColorOs17FeatureGate.apply(
+                FluidCloudSettingsRules.normalizeContentOverlay(
+                    ModuleSettingsSnapshot.readFrom(preferences),
+                    fluidCloudSupported,
+                ),
+                colorOs17FeaturesSupported,
             ).also { isAvailable = true }
         } catch (failure: ClassCastException) {
             isAvailable = false

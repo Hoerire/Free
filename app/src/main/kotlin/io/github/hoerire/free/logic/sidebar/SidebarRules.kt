@@ -55,7 +55,7 @@ internal object AllAppsCallArguments {
 }
 
 /**
- * 「更多」面板条目点击的纯逻辑：判断被点的一行是否与宿主列表对齐，以及点中当前前台应用时是否改为切换为普通小窗。
+ * 「更多」面板条目点击的纯逻辑：判断被点的一行是否与宿主列表对齐，并在不对齐时按 alias 回查点击目标。
  *
  * 宿主的点击实现按索引读取 currentDataList。收藏与最近由模块侧重排后，适配器里的一行与宿主列表
  * 同一索引的条目未必是同一个对象，按索引分发会打开错误的条目，因此先判断是否对齐，不对齐时按 alias 回查。
@@ -88,49 +88,6 @@ internal object AllAppsClickPolicy {
             alias != null -> list?.firstOrNull { sameAlias(it, alias) }
             else -> null
         }
-
-    /**
-     * 被点的条目是否就是当前前台应用（包名与用户都相同）。
-     * 同包名的分身与主应用只差用户，不比较用户会把点分身当成点当前应用。
-     *
-     * @param focusedPackage 前台应用的包名；只在条目不是工具且有包名时读取。
-     * @param focusedUserId 前台应用所在的用户；只在包名相同之后读取。
-     */
-    fun isFocusedApp(
-        isTool: Boolean,
-        entry: AllAppsLabelKey,
-        focusedPackage: () -> String?,
-        focusedUserId: () -> Int,
-    ): Boolean =
-        !isTool && entry.packageName != null && entry.packageName == focusedPackage() && entry.userId == focusedUserId()
-}
-
-/**
- * 条目标签键（宿主 labels 的 key 字段）解析出的包名与用户。
- *
- * 分身与系统原生条目的键形如 `包名#activity#userId`，末段是用户编号；
- * 键不足三段或末段不是数字时按主用户处理。
- *
- * @param packageName 键的首段；首段为空或键没有内容时为 null。
- * @param userId 用户编号，主用户为 0。
- */
-internal data class AllAppsLabelKey(val packageName: String?, val userId: Int) {
-    companion object {
-        private const val SEGMENT_SEPARATOR = '#'
-        private const val MAIN_USER_ID = 0
-
-        /** 含用户编号的键的段数：不足三段的键没有用户段。 */
-        private const val SEGMENTS_WITH_USER = 3
-
-        /** 解析标签键；键为 null 时包名为 null、用户为主用户。 */
-        fun parse(key: Any?): AllAppsLabelKey {
-            val segments = key?.toString()?.split(SEGMENT_SEPARATOR).orEmpty()
-            return AllAppsLabelKey(
-                packageName = segments.firstOrNull()?.takeIf { it.isNotEmpty() },
-                userId = if (segments.size >= SEGMENTS_WITH_USER) segments.last().toIntOrNull() ?: MAIN_USER_ID else MAIN_USER_ID,
-            )
-        }
-    }
 }
 
 /**

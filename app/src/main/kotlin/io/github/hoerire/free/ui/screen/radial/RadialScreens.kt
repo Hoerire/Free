@@ -8,10 +8,12 @@ import androidx.compose.ui.res.stringResource
 import io.github.hoerire.free.R
 import io.github.hoerire.free.config.RadialShimmer
 import io.github.hoerire.free.framework.FrameworkConnectionState
+import io.github.hoerire.free.platform.coloros.core.ColorOsPlatform
 import io.github.hoerire.free.ui.component.ArrowPreference
 import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.component.PreferenceIcon
 import io.github.hoerire.free.ui.component.FreeIcons
+import io.github.hoerire.free.ui.component.SupportNoticeRow
 import android.app.BroadcastOptions
 import android.content.Context
 import android.content.Intent
@@ -59,6 +61,7 @@ import io.github.hoerire.free.config.PinnedTarget
 import io.github.hoerire.free.config.PinnedTargetCodec
 import io.github.hoerire.free.theme.AppEntryIconShape
 import io.github.hoerire.free.theme.FreeText
+import io.github.hoerire.free.theme.FreeTokens
 import io.github.hoerire.free.theme.FreeUI
 import io.github.hoerire.free.ui.component.AppEntryRemoveButton
 import io.github.hoerire.free.ui.component.BasicComponent
@@ -68,12 +71,11 @@ import androidx.core.graphics.drawable.toBitmap
 import io.github.hoerire.free.bubble.clone.CloneApp
 import io.github.hoerire.free.config.RadialGroup
 import io.github.hoerire.free.config.RadialGroupSide
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import io.github.hoerire.free.logic.radial.PinnedAppsGroup
-import io.github.hoerire.free.theme.FreeIcon
 import io.github.hoerire.free.ui.component.AppEntryRow
 import io.github.hoerire.free.ui.component.FreeBottomSheet
 import io.github.hoerire.free.ui.component.FreeTextField
@@ -84,6 +86,22 @@ import io.github.hoerire.free.logic.radial.PinnedAppsDragOrder
 import io.github.hoerire.free.logic.radial.PinnedAppsListRules
 import io.github.hoerire.free.ui.screen.system.ScreenHorizontalMargin
 import io.github.hoerire.free.ui.screen.system.ScreenContentMaxWidth
+
+/** 底角手势属于手势相关功能，仅支持 ColorOS 17+（ColorOS 16 未验证）。 */
+private fun colorOs17Supported(): Boolean = ColorOsPlatform.support.isColorOs17OrNewer
+
+/**
+ * 底角手势各页共用的版本提示：非 ColorOS 17+ 时置顶显示「仅支持 ColorOS 17 及以上系统」。
+ */
+@Composable
+private fun ColorOs17RequiredNotice(supported: Boolean) {
+    if (!supported) {
+        SupportNoticeRow(
+            title = stringResource(R.string.version_unsupported_title),
+            summary = stringResource(R.string.version_unsupported_summary),
+        )
+    }
+}
 
 /**
  * 选中特效页：选中放大滑杆、选中外顶滑杆，以及「流光特效」入口。
@@ -101,13 +119,15 @@ internal fun RadialEffectScreen(
     onNavigateToRadialShimmer: () -> Unit,
 ) {
     BackHandler(enabled = active, onBack = onBack)
-    val enabled = state.settingsEditable && state.settings.enabled
+    val colorOs17 = colorOs17Supported()
+    val enabled = colorOs17 && state.settingsEditable && state.settings.enabled
     SettingsPage(
         title = stringResource(R.string.radial_effect_group_title),
         onBack = onBack,
     ) {
         item(key = "effectGroup") {
             SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+                ColorOs17RequiredNotice(colorOs17)
                 // 选中放大：默认 0（关闭），需要时自行调整；只作用于选中的那一格。
                 RemoteDpSliderPreference(
                     icon = FreeIcons.ZoomIn,
@@ -197,7 +217,9 @@ internal fun RadialSettingsScreen(
     onNavigateToRadialSceneBlock: () -> Unit,
     onNavigateToRadialSize: () -> Unit,
 ) {
-    val enabled = state.settingsEditable && state.settings.enabled
+    val colorOs17 = colorOs17Supported()
+    // 底角手势仅支持 ColorOS 17+：非 17 整页置灰并在页首提示版本不支持。
+    val enabled = colorOs17 && state.settingsEditable && state.settings.enabled
     // 「启用交互」关闭时底角菜单相关项置灰（参数保留）；场景屏蔽走共享闸门，只跟 enabled。
     val rowEnabled = enabled && state.settings.radialInteractionEnabled
     val left = state.settings.leftCornerEnabled
@@ -229,6 +251,7 @@ internal fun RadialSettingsScreen(
         // 整页只有一个卡片：八项都是同一层级的开关或入口，再分四段会让页面被标题切成碎片。
         item(key = "radialSettings") {
             SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+                ColorOs17RequiredNotice(colorOs17)
                 // 总开关置于最上方：不需要菜单时直接关闭，下方配置全部保留。
                 SwitchPreference(
                     checked = state.settings.radialInteractionEnabled,
@@ -320,7 +343,8 @@ internal fun RadialRangeScreen(
     onCornerTriggerRangeChange: (Int) -> Unit,
     onRadialHitRangeChange: (Int) -> Unit,
 ) {
-    val enabled = state.settingsEditable && state.settings.enabled
+    val colorOs17 = colorOs17Supported()
+    val enabled = colorOs17 && state.settingsEditable && state.settings.enabled
     // 「启用交互」关闭时底角菜单相关项置灰（参数保留）。
     val rowEnabled = enabled && state.settings.radialInteractionEnabled
     var cornerRangePreviewDp by remember { mutableStateOf<Int?>(null) }
@@ -344,6 +368,7 @@ internal fun RadialRangeScreen(
         ) {
             item(key = "rangeGroup") {
                 SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+                    ColorOs17RequiredNotice(colorOs17)
                     RemoteDpSliderPreference(
                         icon = FreeIcons.Straighten,
                         confirmedValue = state.settings.cornerTriggerRangeDp,
@@ -410,7 +435,8 @@ internal fun RadialSceneBlockScreen(
     onPauseInGameModeChange: (Boolean) -> Unit,
     onPauseInKeyboardChange: (Boolean) -> Unit,
 ) {
-    val enabled = state.settingsEditable && state.settings.enabled
+    val colorOs17 = colorOs17Supported()
+    val enabled = colorOs17 && state.settingsEditable && state.settings.enabled
     BackHandler(enabled = active, onBack = onBack)
 
     SettingsPage(
@@ -419,6 +445,7 @@ internal fun RadialSceneBlockScreen(
     ) {
         item(key = "sceneBlockGroup") {
             SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+                ColorOs17RequiredNotice(colorOs17)
                 SwitchPreference(
                     checked = state.settings.pauseInLandscape,
                     onCheckedChange = onPauseInLandscapeChange,
@@ -514,7 +541,8 @@ internal fun RadialShimmerScreen(
     onRadialShimmerChange: (BubbleSettingsTransform) -> Unit,
 ) {
     BackHandler(enabled = active, onBack = onBack)
-    val enabled = state.settingsEditable && state.settings.enabled
+    val colorOs17 = colorOs17Supported()
+    val enabled = colorOs17 && state.settingsEditable && state.settings.enabled
     val shimmerEnabled = state.settings.radialShimmerEnabled
     val paramsEnabled = enabled && shimmerEnabled
     SettingsPage(
@@ -523,6 +551,7 @@ internal fun RadialShimmerScreen(
     ) {
         item(key = "shimmerParams") {
             SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+                ColorOs17RequiredNotice(colorOs17)
                 SwitchPreference(
                     checked = shimmerEnabled,
                     onCheckedChange = onRadialShimmerEnabledChange,
@@ -670,7 +699,8 @@ internal fun RadialSizeScreen(
     onNavigateToRadialEffect: () -> Unit,
 ) {
     BackHandler(enabled = active, onBack = onBack)
-    val enabled = state.settingsEditable && state.settings.enabled
+    val colorOs17 = colorOs17Supported()
+    val enabled = colorOs17 && state.settingsEditable && state.settings.enabled
 
     SettingsPage(
         title = stringResource(R.string.radial_size_page_title),
@@ -678,6 +708,7 @@ internal fun RadialSizeScreen(
     ) {
         item(key = "sizeGroup") {
             SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+                ColorOs17RequiredNotice(colorOs17)
                 RemoteDpSliderPreference(
                     icon = FreeIcons.Apps,
                     confirmedValue = state.settings.radialIconSizeDp,
@@ -771,10 +802,10 @@ internal fun PinnedAppsAddedHeading(count: Int) {
             ),
         modifier =
             Modifier
-                .padding(start = 16.dp, bottom = 8.dp)
+                .padding(start = FreeTokens.sectionTitleStart, top = FreeTokens.sectionTitleTop, bottom = FreeTokens.sectionTitleBottom)
                 .semantics { heading() },
         color = FreeUI.colors.labelSecondary,
-        style = FreeUI.textStyles.bodyS,
+        style = FreeUI.textStyles.sectionTitle,
     )
 }
 
@@ -901,15 +932,15 @@ private fun AddedAppRow(
                     Box(
                         modifier =
                             Modifier
-                                .size(44.dp)
+                                .size(FreeTokens.appIconSize)
                                 .clip(AppEntryIconShape)
-                                .background(FreeUI.colors.backgroundElevated),
+                                .background(FreeUI.colors.placeholder),
                         contentAlignment = Alignment.Center,
                     ) {
                         FreeText(
                             text = "?",
                             color = FreeUI.colors.labelSecondary,
-                            style = FreeUI.textStyles.bodyM,
+                            style = FreeUI.textStyles.bodyS,
                         )
                     }
                 }
@@ -926,6 +957,9 @@ private fun AddedAppRow(
                 )
             },
             enabled = enabled,
+            titleStyle = FreeUI.textStyles.menuItem,
+            summaryStyle = FreeUI.textStyles.secondary,
+            verticalPadding = FreeTokens.appRowVertical,
         )
     }
 }
@@ -944,7 +978,7 @@ private fun PinnedTarget.displayIdentity(): String = when (this) {
  */
 @Composable
 internal fun AppIcon(app: SelectableEntry) {
-    Box(modifier = Modifier.size(44.dp)) {
+    Box(modifier = Modifier.size(FreeTokens.appIconSize)) {
         Image(
             bitmap = app.glyph.asImageBitmap(),
             contentDescription = null,
@@ -1120,28 +1154,21 @@ internal fun PinnedAppsPickerSheet(
         title = title,
         onDismissRequest = onDismiss,
     ) {
-        androidx.compose.foundation.layout.Column(
+        Column(
             modifier = Modifier.fillMaxWidth().fillMaxHeight(0.85f),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp, end = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                FreeIcon(
-                    spec = FreeIcons.Search,
-                    contentDescription = null,
-                    modifier = Modifier.padding(start = 16.dp, end = 4.dp).size(20.dp),
-                    tint = FreeUI.colors.labelSecondary,
-                )
-                FreeTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
-                    modifier = Modifier.weight(1f),
-                    label = stringResource(R.string.search_apps_placeholder),
-                    singleLine = true,
-                )
-            }
-            LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 12.dp)) {
+            FreeTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 8.dp),
+                label = stringResource(R.string.search_apps_placeholder),
+                singleLine = true,
+                leadingIcon = FreeIcons.Search,
+            )
+            LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 6.dp)) {
                 if (sidebarCatalog.status != SidebarCatalogStatus.Ready) {
                     item(key = "sidebar_status") {
                         BasicComponent(
@@ -1176,12 +1203,15 @@ internal fun PinnedAppsPickerSheet(
                         item(key = "group_$groupTitle") {
                             FreeText(
                                 text = stringResource(groupTitle),
-                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp).semantics { heading() },
-                                style = FreeUI.textStyles.bodyS,
+                                modifier =
+                                    Modifier
+                                        .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 2.dp)
+                                        .semantics { heading() },
+                                style = FreeUI.textStyles.sectionTitle,
                                 color = FreeUI.colors.labelSecondary,
                             )
                         }
-                        items(entries, key = { PinnedTargetCodec.encode(it.pinned) }) { app ->
+                        itemsIndexed(entries, key = { _, app -> PinnedTargetCodec.encode(app.pinned) }) { _, app ->
                             val added = app.pinned in addedSet
                             // 同一个应用/工具只能属于一组：另一组已有的条目在此处直接拦截。
                             val conflict = !added && app.pinned in otherSet
@@ -1273,9 +1303,11 @@ internal fun PinnedAppsScreen(
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     var rowHeightPx by remember { mutableFloatStateOf(0f) }
     val title = stringResource(R.string.radial_apps_screen_title)
-    // 二级页门禁跟随父页「底角手势」：模块总闸或「启用交互」关闭时整页置灰。
+    // 二级页门禁跟随父页「底角手势」：仅 ColorOS 17+；模块总闸或「启用交互」关闭时整页置灰。
+    val colorOs17 = colorOs17Supported()
     val enabled =
-        state.settingsEditable && state.settings.enabled && state.settings.radialInteractionEnabled
+        colorOs17 &&
+            state.settingsEditable && state.settings.enabled && state.settings.radialInteractionEnabled
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val side = maxOf(ScreenHorizontalMargin, (maxWidth - ScreenContentMaxWidth) / 2)
         val pinned = state.settings.pinsFor(group)
@@ -1291,6 +1323,13 @@ internal fun PinnedAppsScreen(
             title = title,
             onBack = onBack,
         ) {
+            if (!colorOs17) {
+                item(key = "version_notice") {
+                    SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+                        ColorOs17RequiredNotice(colorOs17)
+                    }
+                }
+            }
             // 说明放在页面顶部而不是顶栏副标题：顶栏副标题只有单行，长文案会被截断。
             item(key = "intro") {
                 PinnedAppsIntro(group = group)

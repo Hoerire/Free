@@ -1,42 +1,72 @@
-package io.github.hoerire.free.platform.coloros.autodock
+package io.github.hoerire.free.platform.coloros.dock
 
-import android.app.ActivityOptions
-import android.app.KeyguardManager
 import android.graphics.Rect
-import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.PowerManager
 import android.os.SystemClock
-import io.github.hoerire.free.logic.window.AutoDockActionFallback
-import io.github.hoerire.free.logic.window.AutoDockActionGate
-import io.github.hoerire.free.logic.window.AutoDockDesktopReturnPolicy
-import io.github.hoerire.free.logic.window.AutoDockTakeoverWindow
-import io.github.hoerire.free.logic.window.AutoDockActionOutcome
+import io.github.hoerire.free.logic.window.DockActionFallback
+import io.github.hoerire.free.logic.window.DockActionGate
+import io.github.hoerire.free.logic.window.DockTakeoverWindow
+import io.github.hoerire.free.logic.window.DockActionOutcome
 import io.github.hoerire.free.runtime.OemClasses
 import io.github.hoerire.free.runtime.OemReflection
-import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentHashMap
-import io.github.hoerire.free.logic.window.AutoDockActionFallback.Entry
-import io.github.hoerire.free.logic.window.AutoDockActionFallback.Step
+import io.github.hoerire.free.logic.window.DockActionFallback.Entry
+import io.github.hoerire.free.logic.window.DockActionFallback.Step
 import io.github.hoerire.free.platform.coloros.freeform.ColorOsFlexibleWindowState
-import io.github.hoerire.free.logic.window.AutoDockActionOrientation
+import io.github.hoerire.free.logic.window.DockActionOrientation
+import io.github.hoerire.free.hook.system.ImeWindowVisibility
 
-// ColorOS 自动贴边执行：入口编排、直建贴边浮标与两步回退路径。
+// ColorOS 贴边收窗执行：入口编排、直建贴边浮标与两步回退路径。
+
+/**
+ * 贴边收窗的输入/重复门禁（纯规则 + 输入法状态查询）。
+ *
+ * 输入法可见/激活时（含键盘动画、收起瞬间与实体键盘编辑态）不收窗，避免打字时反复
+ * 把正在编辑的应用收成贴边浮标；同一应用短时间内只尝试一次，抑制反复 DOCK。
+ */
+internal object DockInputPolicy {
+    /** 同一应用两次贴边收窗尝试之间的最短间隔（毫秒）。 */
+    const val REPEAT_SUPPRESSION_MS = 15_000L
+
+    enum class Reject(val logSuffix: String) {
+        IME("IME"),
+        TARGET_FOCUSED("TARGET_FOCUSED"),
+        REPEAT("REPEAT"),
+    }
+
+    fun reject(
+        imeActive: Boolean,
+        targetFocused: Boolean,
+        lastAttemptAt: Long?,
+        nowMs: Long,
+        repeatWindowMs: Long = REPEAT_SUPPRESSION_MS,
+    ): Reject? =
+        when {
+            imeActive -> Reject.IME
+            targetFocused -> Reject.TARGET_FOCUSED
+            lastAttemptAt != null &&
+                nowMs >= lastAttemptAt &&
+                nowMs - lastAttemptAt < repeatWindowMs -> Reject.REPEAT
+            else -> null
+        }
+
+    fun isImeBlocking(): Boolean =
+        runCatching { ImeWindowVisibility.isActive() }.getOrDefault(false)
+}
 
 
 /**
- * 「自动贴边」的系统侧执行器：名单里的应用以全屏回到后台时，自动收成贴边浮标。
+ * 贴边收窗的系统侧执行器：轻击手势横条选「贴边浮标」时，先回桌面，转场结束后把目标任务收成贴边浮标。
  *
  * 本类只保留入口与编排，各部分的位置如下：
  * - 收窗条件（选定目标、排除没有真正回到后台的情形）：logic/window/WindowRules.kt；
- * - 任务表与任务属性的读取：[ColorOsAutoDockTaskReader]；
- * - 直建贴边浮标：[ColorOsAutoDockDirectDock]；直建失败后的回退「全屏 → 小窗 → 贴边浮标」：[ColorOsAutoDockTwoStepDock]；
- * - 收窗方向的记录与选定：[ColorOsAutoDockOrientation]。
+ * - 任务表与任务属性的读取：[ColorOsDockTaskReader]；
+ * - 直建贴边浮标：[ColorOsDockDirectDock]；直建失败后的回退「全屏 → 小窗 → 贴边浮标」：[ColorOsDockTwoStepDock]；
+ * - 收窗方向的记录与选定：[ColorOsDockOrientation]。
  *
- * 收窗入口是「名单应用被另一个真实界面盖住」这一次前台切换，由 AutoDockHook 判定，并在切换转场结束后
- * 投递到主线程调用 [dockInBackground]：回桌面、进最近任务、切到别的应用都算；
- * 权限 / 分享 / 文件选择 / 应用锁 / 锁屏这类流程性临时界面不算。这一刻应用任务还在任务树里、bounds 仍是全屏，
+ * 收窗入口是轻击横条「先回桌面再收窗」：由 GestureBarDockHook 在回桌面转场结束后
+ * 投递到主线程调用 [dockAfterHome]。这一刻应用任务还在任务树里、bounds 仍是全屏，
  * 可据此计算贴边浮标锚点，并为失败回退保留动画起点。
  *
  * 已经是普通小窗、迷你窗或贴边浮标的任务不接管；所有应用一视同仁，不区分游戏。
@@ -46,126 +76,35 @@ import io.github.hoerire.free.logic.window.AutoDockActionOrientation
  * @param controller 宿主的小窗控制器。
  * @param logger 日志出口。
  */
-internal class ColorOsAutoDock(
+internal class ColorOsDock(
     private val controller: Any,
     private val logger: (String, Throwable?) -> Unit,
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private val reported = HashSet<String>()
 
-    private val reader = ColorOsAutoDockTaskReader(controller, logger)
-    private val handles = ColorOsAutoDockFloatHandles(controller, logger) { logOnce(it) }
-    private val direct = ColorOsAutoDockDirectDock(controller, reader, handles, logger) { logOnce(it) }
-    private val twoStep = ColorOsAutoDockTwoStepDock(
-        controller, handler, reader, logger, { logOnce(it) }, ::rememberDesktopTarget,
+    private val reader = ColorOsDockTaskReader(controller, logger)
+    private val handles = ColorOsDockFloatHandles(controller, logger) { logOnce(it) }
+    private val direct = ColorOsDockDirectDock(controller, reader, handles, logger) { logOnce(it) }
+    private val twoStep = ColorOsDockTwoStepDock(
+        controller, handler, reader, logger, { logOnce(it) },
     )
-    private val orientation = ColorOsAutoDockOrientation(reader)
+    private val orientation = ColorOsDockOrientation(reader)
 
     /** 正在收的任务：同一任务短时间内只接管一次，连续切换不会收两遍。 */
-    private val takeover = AutoDockTakeoverWindow()
+    private val takeover = DockTakeoverWindow()
 
-    // 桌面恢复只针对微信：只记录本模块实际自动收窗的微信任务，按用户区分。
-    // 不根据包名任意挑一个后台 Task，避免误展开分身或用户手动贴边的窗口。
-    private val autoDockedWechat = ConcurrentHashMap<Int, DesktopTarget>()
-
-    internal data class DesktopTarget(
-        val userId: Int,
-        val taskId: Int,
-        val task: WeakReference<Any>,
-    )
-
-    private fun rememberDesktopTarget(task: Any, packageName: String) {
-        if (packageName != AutoDockDesktopReturn.WECHAT) return
-        val userId = reader.userIdOf(task) ?: return
-        val taskId = reader.taskIdOf(task).takeIf { it > 0 } ?: return
-        if (AutoDockDesktopReturn.isPermitted(taskId)) return
-        autoDockedWechat[userId] = DesktopTarget(userId, taskId, WeakReference(task))
-    }
-
-    /** 桌面入口发起恢复前，确认原任务仍确实在贴边列表中。 */
-    fun desktopTarget(userId: Int): DesktopTarget? {
-        val target = autoDockedWechat[userId] ?: return null
-        val task = target.task.get()
-        val handle = handles.instance()
-        if (task == null || handle == null ||
-            handles.isFloating(handle, target.taskId) != true ||
-            reader.userIdOf(task) != userId ||
-            reader.taskIdOf(task) != target.taskId ||
-            reader.packageOfTask(task) != AutoDockDesktopReturn.WECHAT
-        ) {
-            autoDockedWechat.remove(userId, target)
-            return null
-        }
-        return target
-    }
-
-    fun forgetRestoredDesktopTarget(userId: Int?, taskId: Int) {
-        val target = autoDockedWechat[userId ?: return] ?: return
-        if (target.taskId != taskId) return
-        val handle = handles.instance() ?: return
-        if (handles.isFloating(handle, taskId) == false) autoDockedWechat.remove(userId, target)
-    }
-
-    /**
-     * 须在桌面启动成功、转场收尾且微信仍获焦时执行。
-     * 先让系统正常处理桌面入口；只有旧任务依旧贴边，才经系统最近任务入口恢复精确 taskId。
-     * 不直接改 Task 字段、不强删贴边浮标、不自行猜测厂商 exit/reset 标志。
-     */
-    fun restoreDesktopTarget(target: DesktopTarget) {
-        if (!AutoDockDesktopReturn.isPermitted(target.taskId) || desktopTarget(target.userId) != target) return
-        val context = OemReflection.systemContext() ?: return
-        val keyguard = context.getSystemService(KeyguardManager::class.java) ?: return
-        val power = context.getSystemService(PowerManager::class.java) ?: return
-        if (keyguard.isKeyguardLocked || !power.isInteractive) return
-        val tasks = reader.tasksOfFocusedDisplay() ?: return
-        val task = target.task.get() ?: return
-        if (tasks.none { it === task }) return
-        val focused = tasks.firstOrNull { reader.isTaskFocused(it) } ?: return
-        if (reader.packageOfTask(focused) != AutoDockDesktopReturn.WECHAT ||
-            reader.userIdOf(focused) != target.userId ||
-            io.github.hoerire.free.hook.system.TaskCloseGuard.active(target.taskId) ||
-            io.github.hoerire.free.hook.system.TaskCloseGuard.active(reader.taskIdOf(focused))
-        ) {
-            return
-        }
-        // 用户已离开微信/切到另一用户时绝不抢前台；此时确定原任务还在贴边列表。
-        val atms = OemReflection.readField(controller, "mAtms") ?: return
-        val start = OemReflection.findMethod(
-            atms.javaClass, "startActivityFromRecents", Int::class.javaPrimitiveType!!, Bundle::class.java,
-        ) ?: run {
-            logger("AUTO_DOCK_DESKTOP_RETURN_NO_RECENTS_API", null)
-            return
-        }
-        val setMode = OemReflection.findMethod(
-            ActivityOptions::class.java, "setLaunchWindowingMode", Int::class.javaPrimitiveType!!,
-        ) ?: return
-        val options = ActivityOptions.makeBasic()
-        setMode.invoke(options, AutoDockDesktopReturnPolicy.WINDOWING_MODE_FULLSCREEN)
-        val restorePermit = AutoDockDesktopReturn.permit(target.taskId)
-        val result =
-            try {
-                start.invoke(atms, target.taskId, options.toBundle()) as? Int
-            } catch (error: Throwable) {
-                AutoDockDesktopReturn.clear(target.taskId, restorePermit)
-                throw error
-            }
-        if (AutoDockDesktopReturnPolicy.startAccepted(result)) {
-            autoDockedWechat.remove(target.userId, target)
-        } else {
-            AutoDockDesktopReturn.clear(target.taskId, restorePermit)
-        }
-        logger("AUTO_DOCK_DESKTOP_RETURN_RESULT_task" + target.taskId + "_r" + result, null)
-        // 不重复启动、不强行删除浮标。宿主不接受时保留原状，靠诊断记录继续定位。
-    }
+    /** 最近一次贴边收窗尝试时刻（key = 用户 + 包名）：抑制短时间反复收窗。 */
+    private val lastAttempts = ConcurrentHashMap<String, Long>()
 
     /**
      * 安装时记录直建贴边浮标所需的控制器、方法和信息类是否可用。
-     * system_server 启动后即可从诊断码定位缺失项，无需等待前台切换触发。
+     * system_server 启动后即可从诊断码定位缺失项，无需等待手动贴边触发。
      */
     fun logApiState() {
         val ready = handles.apiReadiness()
         logger(
-            "AUTO_DOCK_API_READY_h" + (if (ready.handle) 1 else 0) +
+            "DOCK_API_READY_h" + (if (ready.handle) 1 else 0) +
                 "_add" + (if (ready.add) 1 else 0) +
                 "_exit" + (if (ready.exit) 1 else 0) +
                 "_builder" + (if (ready.builder) 1 else 0) +
@@ -175,15 +114,25 @@ internal class ColorOsAutoDock(
     }
 
     /**
-     * 回到后台后调用（主线程）：找到该应用的全屏任务并收成贴边浮标。
+     * 轻击横条选「贴边浮标」：回桌面转场结束后调用（主线程），
+     * 找到该应用的全屏任务并收成贴边浮标（直建失败回退两步转换）。
      *
      * [taskId] 是前台记录里的任务号：主应用与分身包名相同，只按包名会选到另一个实例，
      * 有任务号时必须精确匹配；找不到时跳过，防止误收同包的其它任务。
      */
-    fun dockInBackground(packageName: String, taskId: Int = 0, userId: Int? = null): Boolean {
+    fun dockAfterHome(
+        packageName: String,
+        taskId: Int = 0,
+        userId: Int? = null,
+    ): Boolean {
+        // 输入法可见/激活时不收窗：打字中的应用不能被贴边收窗打断。
+        if (DockInputPolicy.isImeBlocking()) {
+            logger("DOCK_SKIP_IME_" + packageName, null)
+            return false
+        }
         val tasks = reader.tasksOfFocusedDisplay()
         if (tasks == null) {
-            logOnce("AUTO_DOCK_NO_TASKS")
+            logOnce("DOCK_NO_TASKS")
             return false
         }
         val mine =
@@ -191,11 +140,11 @@ internal class ColorOsAutoDock(
                 reader.packageOfTask(it) == packageName && (userId == null || reader.userIdOf(it) == userId)
             }
         if (mine.isEmpty()) {
-            logOnce("AUTO_DOCK_NO_TASK_" + packageName + "_" + reader.describe(tasks))
+            logOnce("DOCK_NO_TASK_" + packageName + "_" + reader.describe(tasks))
             return false
         }
         val selection =
-            AutoDockActionGate.selectTarget(
+            DockActionGate.selectTarget(
                 recordedTaskId = taskId,
                 samePackageTasks = mine,
                 taskIdOf = { reader.taskIdOf(it) },
@@ -203,24 +152,24 @@ internal class ColorOsAutoDock(
             )
         if (selection.recordedTaskIdMissed) {
             // 有明确的任务号却找不到时，不随意收同包的另一个页面或分身任务。
-            logger("AUTO_DOCK_TASK_ID_MISS_" + packageName + "_" + taskId, null)
+            logger("DOCK_TASK_ID_MISS_" + packageName + "_" + taskId, null)
             return false
         }
         val task = selection.task
         if (task == null) {
-            logger("AUTO_DOCK_SKIP_WINDOW_" + packageName, null)
+            logger("DOCK_SKIP_WINDOW_" + packageName, null)
             return false
         }
         // 目标自己不在全屏形态（分屏 / 画中画 / 自由窗）时不接管：它没有真正回到后台，
         // 收成贴边浮标会把用户正在看的那块窗口抽走。
         if (reader.isPartialWindow(task)) {
-            logger("AUTO_DOCK_SKIP_PARTIAL_SELF_" + packageName, null)
+            logger("DOCK_SKIP_PARTIAL_SELF_" + packageName, null)
             return false
         }
         // 新前台只是普通小窗 / 迷你窗 / 分屏 / 画中画盖在目标上面时，目标仍可见、没有回到后台，同样不收。
         // 判据不看目标自己的 isVisible：贴边挂机保活会把它的可见性留住，全屏切走时也会读到「仍可见」。
         val covering =
-            AutoDockActionGate.partialForegroundCovering(
+            DockActionGate.partialForegroundCovering(
                 focusedTask = { tasks.firstOrNull { reader.isTaskFocused(it) } },
                 targetTaskId = { reader.taskIdOf(task) },
                 taskIdOf = { reader.taskIdOf(it) },
@@ -229,95 +178,123 @@ internal class ColorOsAutoDock(
             )
         if (covering != null) {
             logger(
-                "AUTO_DOCK_SKIP_PARTIAL_FOREGROUND_" + packageName +
+                "DOCK_SKIP_PARTIAL_FOREGROUND_" + packageName +
                     "_fg_" + reader.packageOfTask(covering) + "#" + reader.taskIdOf(covering),
                 null,
             )
             return false
         }
         val taskId = reader.taskIdOf(task)
+        val now = SystemClock.uptimeMillis()
+        val attemptKey = (userId ?: -1).toString() + ":" + packageName
+        val inputReject =
+            DockInputPolicy.reject(
+                imeActive = DockInputPolicy.isImeBlocking(),
+                targetFocused = taskId > 0 && reader.isTaskFocused(task),
+                lastAttemptAt = lastAttempts[attemptKey],
+                nowMs = now,
+            )
+        if (inputReject != null) {
+            logger("DOCK_SKIP_" + inputReject.logSuffix + "_" + packageName + "_task" + taskId, null)
+            return false
+        }
         // 兜底：任务正在关闭（标题栏 × / 横条 / 点窗外）时不要再收一次。
         if (io.github.hoerire.free.hook.system.TaskCloseGuard.active(taskId)) {
-            logger("AUTO_DOCK_SKIP_CLOSING_" + packageName, null)
+            logger("DOCK_SKIP_CLOSING_" + packageName, null)
             return false
         }
-        if (takeover.isPending(taskId, nowMs = { SystemClock.uptimeMillis() })) {
-            logger("AUTO_DOCK_PENDING_" + packageName, null)
+        if (takeover.isPending(taskId, nowMs = { now })) {
+            logger("DOCK_PENDING_" + packageName, null)
             return false
         }
-        takeover.markPending(taskId, SystemClock.uptimeMillis())
+        takeover.markPending(taskId, now)
+        lastAttempts[attemptKey] = now
+        if (lastAttempts.size > 64) {
+            val cutoff = now - DockInputPolicy.REPEAT_SUPPRESSION_MS * 4
+            lastAttempts.entries.removeIf { it.value < cutoff }
+        }
         // 此刻窗口仍是全屏，bounds 就是收窗动画的起点。
         val startBounds = reader.boundsOf(task)
         val decided = orientation.resolveFor(task, startBounds, packageName)
         logger(
-            "AUTO_DOCK_ORIENT_" + packageName + "_v" + decided.orientation + "_src" + decided.source,
+            "DOCK_ORIENT_" + packageName + "_v" + decided.orientation + "_src" + decided.source,
             null,
         )
         return dock(task, packageName, startBounds, decided.orientation)
     }
 
+    /** 回桌面后收窗前探测到的任务状态。 */
+    data class HomeDockProbe(
+        val targetExists: Boolean,
+        val targetFocused: Boolean,
+        val foregroundPackage: String?,
+    )
+
+    /**
+     * 轻击横条选「贴边浮标」时：回桌面转场后探测目标任务与当前焦点任务。
+     *
+     * 只读任务树：目标任务按任务号+包名+用户精确匹配（分身不串），焦点按 isTaskFocused 读包名。
+     * 取不到任务树时返回 targetExists=false，由规则安全放弃。
+     */
+    fun probeHomeDock(packageName: String, taskId: Int, userId: Int?): HomeDockProbe {
+        val tasks = reader.tasksOfFocusedDisplay()
+            ?: return HomeDockProbe(false, false, null)
+        val focused = tasks.firstOrNull { reader.isTaskFocused(it) }
+        val target =
+            tasks.firstOrNull { task ->
+                reader.taskIdOf(task) == taskId &&
+                    reader.packageOfTask(task) == packageName &&
+                    (userId == null || reader.userIdOf(task) == userId)
+            }
+        return HomeDockProbe(
+            targetExists = target != null,
+            targetFocused = target != null && reader.isTaskFocused(target),
+            foregroundPackage = focused?.let(reader::packageOfTask),
+        )
+    }
+
     /** 收窗：按任务形态确认需要收，再直建贴边浮标；直建失败才回退两步转换。 */
-    private fun dock(task: Any, packageName: String, startBounds: Rect?, orientation: Int): Boolean {
-        val state = ColorOsFlexibleWindowState.zoomStateOf(task)
-        when (AutoDockActionFallback.route(state, inFlexibleScenario = { reader.isFlexibleScenario(task) })) {
-            AutoDockActionFallback.Route.AlreadyDocked -> {
-                logger("AUTO_DOCK_ALREADY_" + state + "_" + packageName, null)
-                return false
-            }
-            AutoDockActionFallback.Route.SkipFloatingTask -> {
-                logger("AUTO_DOCK_SKIP_WINDOW_" + packageName, null)
-                return false
-            }
-            AutoDockActionFallback.Route.DockFullscreen -> Unit
+    private fun dock(
+        task: Any,
+        packageName: String,
+        startBounds: Rect?,
+        orientation: Int,
+    ): Boolean {
+        // 二次确认：选择目标到真正收窗之间输入法可能刚弹出，此时保持系统原状。
+        if (DockInputPolicy.isImeBlocking()) {
+            logger("DOCK_SKIP_IME_" + packageName, null)
+            return false
         }
-        logger("AUTO_DOCK_DOCKING_" + packageName, null)
-        // 主路径：跳过普通小窗形态，直接建立贴边浮标；两步宿主调用的顺序见 ColorOsAutoDockDirectDock。
+        val state = ColorOsFlexibleWindowState.zoomStateOf(task)
+        when (DockActionFallback.route(state, inFlexibleScenario = { reader.isFlexibleScenario(task) })) {
+            DockActionFallback.Route.AlreadyDocked -> {
+                logger("DOCK_ALREADY_" + state + "_" + packageName, null)
+                return false
+            }
+            DockActionFallback.Route.SkipFloatingTask -> {
+                logger("DOCK_SKIP_WINDOW_" + packageName, null)
+                return false
+            }
+            DockActionFallback.Route.DockFullscreen -> Unit
+        }
+        logger("DOCK_DOCKING_" + packageName, null)
+        // 主路径：跳过普通小窗形态，直接建立贴边浮标；两步宿主调用的顺序见 ColorOsDockDirectDock。
         if (direct.directToFloat(task, packageName, startBounds, orientation)) {
-            // 只记录本次自动贴边，实际恢复还要重新查贴边列表。
-            rememberDesktopTarget(task, packageName)
-            logger("AUTO_DOCKED_" + packageName, null)
+            logger("DOCKED_" + packageName, null)
             return true
         }
         // 兜底：直建失败时退回「全屏 → 小窗 → 贴边浮标」两步转换。
-        logger("AUTO_DOCK_DIRECT_FAILED_" + packageName, null)
+        logger("DOCK_DIRECT_FAILED_" + packageName, null)
         twoStep.start(task, packageName, startBounds)
         return true
     }
 
     /**
-     * 在「目标应用刚回到后台」这一刻记下它的屏幕方向，收窗时优先采用。
-     * 记录时刻与依据见 [ColorOsAutoDockOrientation]。
+     * 在轻击横条发起回桌面之前（目标仍在前台）记下它的屏幕方向，收窗时优先采用。
+     * 记录时刻与依据见 [ColorOsDockOrientation]。
      */
     fun rememberOrientation(packageName: String) {
         orientation.remember(packageName)
-    }
-
-    /**
-     * 这个任务是不是普通小窗 / 迷你窗 / 贴边浮标、分屏或画中画等非全屏形态（按任务号）。
-     *
-     * AutoDockHook 用它判断「新前台只是盖在目标上面」：这类前台不算真实前台，
-     * 底下的全屏应用并没有回到后台。
-     */
-    fun isFlexibleTask(taskId: Int): Boolean {
-        if (taskId <= 0) return false
-        val task =
-            reader.tasksOfFocusedDisplay()
-                ?.firstOrNull { reader.taskIdOf(it) == taskId }
-                ?: return false
-        return reader.isFlexibleScenario(task) || reader.isPartialWindow(task)
-    }
-
-    /**
-     * 当前焦点任务如果是全屏形态，返回它的包名、任务号与用户号。
-     *
-     * 供小窗转全屏补判用：那一刻焦点一直在普通小窗上，没有前台切换事件可等。
-     */
-    fun fullscreenFocusedTask(): Triple<String, Int, Int?>? {
-        val tasks = reader.tasksOfFocusedDisplay() ?: return null
-        val focused = tasks.firstOrNull { reader.isTaskFocused(it) } ?: return null
-        if (reader.isFlexibleScenario(focused) || reader.isPartialWindow(focused)) return null
-        val packageName = reader.packageOfTask(focused) ?: return null
-        return Triple(packageName, reader.taskIdOf(focused), reader.userIdOf(focused))
     }
 
     /** 同一日志码在本执行器内只记录一次。 */
@@ -328,7 +305,7 @@ internal class ColorOsAutoDock(
 }
 
 /**
- * 自动贴边的主路径：跳过普通小窗形态，把全屏任务直接收成贴边浮标。
+ * 贴边收窗的主路径：跳过普通小窗形态，把全屏任务直接收成贴边浮标。
  *
  * 宿主把任务收成贴边浮标的链路（ExitFlexibleTaskToFloatStrategy）在收窗动画结束时还会调用
  * exitFlexibleTask(task, …, 16, sourceFrom)，把任务迁进贴边浮标态、隐藏窗口并移回后台。
@@ -347,10 +324,10 @@ internal class ColorOsAutoDock(
  * @param logger 日志出口。
  * @param logOnce 同一日志码只记录一次的出口。
  */
-internal class ColorOsAutoDockDirectDock(
+internal class ColorOsDockDirectDock(
     private val controller: Any,
-    private val reader: ColorOsAutoDockTaskReader,
-    private val handles: ColorOsAutoDockFloatHandles,
+    private val reader: ColorOsDockTaskReader,
+    private val handles: ColorOsDockFloatHandles,
     private val logger: (String, Throwable?) -> Unit,
     private val logOnce: (String) -> Unit,
 ) {
@@ -370,16 +347,16 @@ internal class ColorOsAutoDockDirectDock(
     ): Boolean {
         val handle =
             handles.instance() ?: run {
-                logOnce("AUTO_DOCK_DIRECT_NO_HANDLE")
+                logOnce("DOCK_DIRECT_NO_HANDLE")
                 return false
             }
         val taskId = reader.taskIdOf(task)
         if (taskId < 0) {
-            logOnce("AUTO_DOCK_DIRECT_NO_TASK_ID")
+            logOnce("DOCK_DIRECT_NO_TASK_ID")
             return false
         }
         if (handles.isFloating(handle, taskId) == true) {
-            logOnce("AUTO_DOCK_DIRECT_ALREADY_FLOATING")
+            logOnce("DOCK_DIRECT_ALREADY_FLOATING")
             return true
         }
         val bounds = startBounds ?: reader.boundsOf(task)
@@ -392,11 +369,11 @@ internal class ColorOsAutoDockDirectDock(
             handles.createInfo(handle, task, packageName, centerX, anchorY, orientation)
                 ?: return false
         if (!handles.add(handle, info)) {
-            logOnce("AUTO_DOCK_DIRECT_ADD_FAILED")
+            logOnce("DOCK_DIRECT_ADD_FAILED")
             return false
         }
         logger(
-            "AUTO_DOCK_DIRECT_ADDED_task" + taskId + "_" + packageName +
+            "DOCK_DIRECT_ADDED_task" + taskId + "_" + packageName +
                 "_side" + OemReflection.readField(info, "side") +
                 "_state" + OemReflection.call(info, "getFlexibleTaskState") +
                 "_orient" + OemReflection.readField(info, "appOrientation") +
@@ -406,19 +383,19 @@ internal class ColorOsAutoDockDirectDock(
         // 状态迁移：与 ExitFlexibleTaskToFloatStrategy#onMinimizeAnimationEndInner 同一次调用。
         val moved = migrateToFloat(task)
         if (!moved) {
-            when (AutoDockActionOutcome.afterMigrationFailed(taskVisible = { reader.isTaskVisible(task) })) {
-                AutoDockActionOutcome.FailedMigration.RemoveHandleAndFallBack -> {
+            when (DockActionOutcome.afterMigrationFailed(taskVisible = { reader.isTaskVisible(task) })) {
+                DockActionOutcome.FailedMigration.RemoveHandleAndFallBack -> {
                     handles.remove(handle, taskId, task)
-                    logOnce("AUTO_DOCK_DIRECT_EXIT_FAILED_VISIBLE")
+                    logOnce("DOCK_DIRECT_EXIT_FAILED_VISIBLE")
                     return false
                 }
-                AutoDockActionOutcome.FailedMigration.KeepHandle -> {
-                    logger("AUTO_DOCK_DIRECT_EXIT_FAILED_HIDDEN_task" + taskId, null)
+                DockActionOutcome.FailedMigration.KeepHandle -> {
+                    logger("DOCK_DIRECT_EXIT_FAILED_HIDDEN_task" + taskId, null)
                     return true
                 }
             }
         }
-        logger("AUTO_DOCK_DIRECT_EXIT_OK_task" + taskId, null)
+        logger("DOCK_DIRECT_EXIT_OK_task" + taskId, null)
         return true
     }
 
@@ -439,7 +416,7 @@ internal class ColorOsAutoDockDirectDock(
             exit.apply { isAccessible = true }
             exit.invoke(controller, task, true, FLOAT_EXIT_TO, FLOAT_SOURCE_FROM)
             true
-        }.onFailure { logger("AUTO_DOCK_DIRECT_EXIT_ERROR", it as? RuntimeException) }
+        }.onFailure { logger("DOCK_DIRECT_EXIT_ERROR", it as? RuntimeException) }
             .getOrDefault(false)
 
     private companion object {
@@ -455,7 +432,7 @@ internal class ColorOsAutoDockDirectDock(
 }
 
 /**
- * 自动贴边的回退路径：「全屏 → 小窗 → 贴边浮标」两步转换，只在直建贴边浮标失败后使用。
+ * 贴边收窗的回退路径：「全屏 → 小窗 → 贴边浮标」两步转换，只在直建贴边浮标失败后使用。
  *
  * 第一步把全屏任务转成普通小窗并轮询任务形态；转换完成后，第二步经宿主的退出门把任务收成贴边浮标。
  * 转换入口在 switchFocusedTaskToZoom 与 fullscreenToZoom 之间重试：前者要求任务仍聚焦，后者按任务处理。
@@ -473,13 +450,12 @@ internal class ColorOsAutoDockDirectDock(
  * @param logger 日志出口。
  * @param logOnce 同一日志码只记录一次的出口。
  */
-internal class ColorOsAutoDockTwoStepDock(
+internal class ColorOsDockTwoStepDock(
     private val controller: Any,
     private val handler: Handler,
-    private val reader: ColorOsAutoDockTaskReader,
+    private val reader: ColorOsDockTaskReader,
     private val logger: (String, Throwable?) -> Unit,
     private val logOnce: (String) -> Unit,
-    private val onDockSubmitted: (Any, String) -> Unit,
 ) {
 
     /** 开始两步转换：转成普通小窗并轮询形态，转换完成后收成贴边浮标。 */
@@ -488,8 +464,8 @@ internal class ColorOsAutoDockTwoStepDock(
     }
 
     /**
-     * 转成普通小窗并轮询形态：每 [AutoDockActionFallback.STEP_MS] 轮询一次，
-     * 转换入口按 [AutoDockActionFallback.INVOKE_AT] 的节奏重试，转换完成、超时或调用次数用尽时结束。
+     * 转成普通小窗并轮询形态：每 [DockActionFallback.STEP_MS] 轮询一次，
+     * 转换入口按 [DockActionFallback.INVOKE_AT] 的节奏重试，转换完成、超时或调用次数用尽时结束。
      *
      * @param startBounds 切走那一刻窗口的全屏 bounds，作为收窗动画的起点。
      */
@@ -502,17 +478,17 @@ internal class ColorOsAutoDockTwoStepDock(
     ) {
         val state = ColorOsFlexibleWindowState.zoomStateOf(task)
         val step =
-            AutoDockActionFallback.nextStep(state, waited, invoked) {
+            DockActionFallback.nextStep(state, waited, invoked) {
                 reader.isTaskFocused(task) && reader.isTaskVisible(task)
             }
         when (step) {
             Step.Zoomed -> {
-                logger("AUTO_DOCK_ZOOMED_" + packageName + "_w" + waited, null)
+                logger("DOCK_ZOOMED_" + packageName + "_w" + waited, null)
                 exitToFloat(task, packageName, startBounds)
             }
             Step.Timeout ->
                 logger(
-                    "AUTO_DOCK_ZOOM_TIMEOUT_" + packageName + "_z" + state + "_i" + invoked,
+                    "DOCK_ZOOM_TIMEOUT_" + packageName + "_z" + state + "_i" + invoked,
                     null,
                 )
             is Step.Invoke -> {
@@ -523,7 +499,7 @@ internal class ColorOsAutoDockTwoStepDock(
                         fullscreenToZoom(task)
                     }
                 logger(
-                    "AUTO_DOCK_CONVERT_" + step.entry.logLabel + "_" + (if (accepted) 1 else 0) +
+                    "DOCK_CONVERT_" + step.entry.logLabel + "_" + (if (accepted) 1 else 0) +
                         "_" + packageName + "_z" + state + "_w" + waited,
                     null,
                 )
@@ -533,11 +509,11 @@ internal class ColorOsAutoDockTwoStepDock(
                             task,
                             packageName,
                             startBounds,
-                            waited + AutoDockActionFallback.STEP_MS,
+                            waited + DockActionFallback.STEP_MS,
                             invoked + 1,
                         )
                     },
-                    AutoDockActionFallback.STEP_MS,
+                    DockActionFallback.STEP_MS,
                 )
             }
             Step.Wait ->
@@ -547,11 +523,11 @@ internal class ColorOsAutoDockTwoStepDock(
                             task,
                             packageName,
                             startBounds,
-                            waited + AutoDockActionFallback.STEP_MS,
+                            waited + DockActionFallback.STEP_MS,
                             invoked,
                         )
                     },
-                    AutoDockActionFallback.STEP_MS,
+                    DockActionFallback.STEP_MS,
                 )
         }
     }
@@ -568,7 +544,7 @@ internal class ColorOsAutoDockTwoStepDock(
                 method.invoke(service, task)
                 "ok"
             }
-        result.exceptionOrNull()?.let { logger("AUTO_DOCK_SWITCH_ERROR", it as? RuntimeException) }
+        result.exceptionOrNull()?.let { logger("DOCK_SWITCH_ERROR", it as? RuntimeException) }
         return result.getOrNull() == "ok"
     }
 
@@ -585,10 +561,10 @@ internal class ColorOsAutoDockTwoStepDock(
                 method.invoke(service, task)
                 "ok"
             }
-        result.exceptionOrNull()?.let { logger("AUTO_DOCK_ZOOM_ERROR", it as? RuntimeException) }
+        result.exceptionOrNull()?.let { logger("DOCK_ZOOM_ERROR", it as? RuntimeException) }
         val reason = result.getOrNull() as? String
         if (reason != "ok") {
-            logOnce("AUTO_DOCK_ZOOM_REJECT_" + (reason ?: "exception"))
+            logOnce("DOCK_ZOOM_REJECT_" + (reason ?: "exception"))
             return false
         }
         return true
@@ -605,13 +581,12 @@ internal class ColorOsAutoDockTwoStepDock(
             }
                 .getOrDefault(false) == false
         ) {
-            logger("AUTO_DOCK_NO_CAPTION_" + packageName, null)
+            logger("DOCK_NO_CAPTION_" + packageName, null)
         }
         val result = runCatching { submitFloatExit(task, startBounds) }
-        result.exceptionOrNull()?.let { logger("AUTO_DOCK_EXIT_ERROR", it as? RuntimeException) }
-        if (result.getOrDefault(false)) onDockSubmitted(task, packageName)
+        result.exceptionOrNull()?.let { logger("DOCK_EXIT_ERROR", it as? RuntimeException) }
         logger(
-            (if (result.getOrDefault(false)) "AUTO_DOCKED_" else "AUTO_DOCK_FAILED_") + packageName,
+            (if (result.getOrDefault(false)) "DOCKED_" else "DOCK_FAILED_") + packageName,
             null,
         )
     }
@@ -664,13 +639,13 @@ internal class ColorOsAutoDockTwoStepDock(
     }
 }
 
-// ColorOS 自动贴边支撑：贴边浮标控制器访问、任务读取与收窗方向。
+// ColorOS 贴边收窗支撑：贴边浮标控制器访问、任务读取与收窗方向。
 
 
 /**
  * 贴边浮标控制器的访问：取控制器实例，查询与增删贴边浮标，并构造贴边浮标信息。
  *
- * 只执行宿主读取与动作，不做判断。贴边浮标入列与任务迁移的先后在 ColorOsAutoDockDirectDock，
+ * 只执行宿主读取与动作，不做判断。贴边浮标入列与任务迁移的先后在 ColorOsDockDirectDock，
  * 迁移失败后的处置在 logic/window/WindowRules.kt。
  *
  * 类与方法的查找保留各自的写法，不换成 runtime/Runtime.kt 的统一查找，依据如下：
@@ -687,7 +662,7 @@ internal class ColorOsAutoDockTwoStepDock(
  * @param logger 日志出口。
  * @param logOnce 同一日志码只记录一次的出口。
  */
-internal class ColorOsAutoDockFloatHandles(
+internal class ColorOsDockFloatHandles(
     private val controller: Any,
     private val logger: (String, Throwable?) -> Unit,
     private val logOnce: (String) -> Unit,
@@ -772,7 +747,7 @@ internal class ColorOsAutoDockFloatHandles(
                 }
                 .onEach { runCatching { it.isAccessible = true } }
         if (create.isEmpty()) {
-            logOnce("AUTO_DOCK_DIRECT_NO_CREATE_INFO")
+            logOnce("DOCK_DIRECT_NO_CREATE_INFO")
             return null
         }
         for (method in create) {
@@ -844,7 +819,7 @@ internal class ColorOsAutoDockFloatHandles(
             builderClass.getMethod("setFlexibleState", Int::class.javaPrimitiveType)
                 .invoke(builder, ColorOsFlexibleWindowState.ORDINARY)
             builderClass.getMethod("setCornerRadius", Int::class.javaPrimitiveType).invoke(builder, -1)
-        }.onFailure { logger("AUTO_DOCK_DIRECT_INFO_BUILD_ERROR", it as? RuntimeException) }
+        }.onFailure { logger("DOCK_DIRECT_INFO_BUILD_ERROR", it as? RuntimeException) }
         return runCatching { builderClass.getMethod("build").invoke(builder) }.getOrNull()
     }
 
@@ -896,19 +871,19 @@ internal class ColorOsAutoDockFloatHandles(
 }
 
 /**
- * 自动贴边的任务读取：取焦点显示上的任务表，并读出单个任务的包名、任务号、焦点、可见性、窗口形态、bounds 与屏幕方向。
+ * 贴边收窗的任务读取：取焦点显示上的任务表，并读出单个任务的包名、任务号、焦点、可见性、窗口形态、bounds 与屏幕方向。
  *
  * 只读宿主状态，不做判断；收窗条件在 logic/window/WindowRules.kt。
  * 反射取不到值时返回 null、false 或 -1，由调用方决定降级方式。
  *
- * 不复用 ColorOsFreeformTaskReader：两者的读取语义不同，换用会改变自动贴边的行为。
+ * 不复用 ColorOsFreeformTaskReader：两者的读取语义不同，换用会改变贴边收窗的行为。
  * 任务树的下钻深度上限这里是 8、ColorOsFreeformTaskReader 是 12；
- * 任务表扫描失败时这里要记录日志码 AUTO_DOCK_TASK_SCAN_FAILED，ColorOsFreeformTaskReader 不记录。
+ * 任务表扫描失败时这里要记录日志码 DOCK_TASK_SCAN_FAILED，ColorOsFreeformTaskReader 不记录。
  *
  * @param controller 宿主的小窗控制器；任务表与浮动场景判据都从它取。
  * @param logger 任务表扫描失败时的日志出口。
  */
-internal class ColorOsAutoDockTaskReader(
+internal class ColorOsDockTaskReader(
     private val controller: Any,
     private val logger: (String, Throwable?) -> Unit,
 ) {
@@ -925,10 +900,10 @@ internal class ColorOsAutoDockTaskReader(
             collectTasks(display, collected, 0)
             collected
         } catch (caught: ReflectiveOperationException) {
-            logger("AUTO_DOCK_TASK_SCAN_FAILED", caught)
+            logger("DOCK_TASK_SCAN_FAILED", caught)
             null
         } catch (caught: RuntimeException) {
-            logger("AUTO_DOCK_TASK_SCAN_FAILED", caught)
+            logger("DOCK_TASK_SCAN_FAILED", caught)
             null
         }
 
@@ -986,7 +961,7 @@ internal class ColorOsAutoDockTaskReader(
                 OemReflection.requireMethod(task.javaClass, "getWindowingMode", 0)
                     .invoke(task) as? Int
             }.getOrNull()
-        return AutoDockActionGate.isPartialWindowingMode(windowingMode)
+        return DockActionGate.isPartialWindowingMode(windowingMode)
     }
 
     /** 主应用和分身按 Android 用户号区分，不能把不同的 Task ID 当成分身。 */
@@ -1021,13 +996,13 @@ internal class ColorOsAutoDockTaskReader(
             runCatching {
                 OemReflection.requireMethod(task.javaClass, "getTopNonFinishingActivity", 0)
                     .invoke(task)
-            }.getOrNull() ?: return AutoDockActionOrientation.UNSPECIFIED
+            }.getOrNull() ?: return DockActionOrientation.UNSPECIFIED
         val activityInfo =
             OemReflection.readField(activity, "info")
                 ?: OemReflection.readField(activity, "mActivityInfo")
-                ?: return AutoDockActionOrientation.UNSPECIFIED
+                ?: return DockActionOrientation.UNSPECIFIED
         return OemReflection.readField(activityInfo, "screenOrientation") as? Int
-            ?: AutoDockActionOrientation.UNSPECIFIED
+            ?: DockActionOrientation.UNSPECIFIED
     }
 
     /** 任务 configuration 的方向换算成的屏幕方向；读不到返回「未指定」。 */
@@ -1035,8 +1010,8 @@ internal class ColorOsAutoDockTaskReader(
         val config =
             runCatching {
                 OemReflection.requireMethod(task.javaClass, "getConfiguration", 0).invoke(task)
-            }.getOrNull() ?: return AutoDockActionOrientation.UNSPECIFIED
-        return AutoDockActionOrientation.ofConfiguration(
+            }.getOrNull() ?: return DockActionOrientation.UNSPECIFIED
+        return DockActionOrientation.ofConfiguration(
             OemReflection.readField(config, "orientation") as? Int,
         )
     }
@@ -1087,7 +1062,7 @@ internal class ColorOsAutoDockTaskReader(
 }
 
 /**
- * 自动贴边的收窗方向：前台切换时记下目标应用的屏幕方向，收窗时按来源优先级定下写进贴边浮标信息的方向。
+ * 贴边收窗的屏幕方向：轻击横条发起回桌面前记下目标应用的屏幕方向，收窗时按来源优先级定下写进贴边浮标信息的方向。
  *
  * 方向要在「目标应用刚回到后台」这一刻记录：切走时系统会先把显示转回新前台的方向。
  * 日志显示回桌面时 CF 的 ROTATION_90 → ROTATION_0 发生在收窗之前（相隔约 0.14 秒），
@@ -1096,16 +1071,16 @@ internal class ColorOsAutoDockTaskReader(
  * 记录与读取来自不同线程（前台观察在 binder 线程，收窗在主线程），记下的三项字段在同一把锁内读写。
  * 来源的选择在 logic/window/WindowRules.kt，本类只读取宿主状态。
  */
-internal class ColorOsAutoDockOrientation(private val reader: ColorOsAutoDockTaskReader) {
+internal class ColorOsDockOrientation(private val reader: ColorOsDockTaskReader) {
 
     private val lock = Any()
     private var rememberedPackage: String? = null
-    private var rememberedOrientation = AutoDockActionOrientation.UNSPECIFIED
+    private var rememberedOrientation = DockActionOrientation.UNSPECIFIED
     private var rememberedAt = 0L
 
     /**
      * 在「目标应用刚回到后台」这一刻记下它的实际方向。
-     * 读取失败时放弃记录：收窗时仍会按其余来源定方向，前台观察不因自动贴边抛出异常。
+     * 读取失败时放弃记录：收窗时仍会按其余来源定方向，方向记录不因异常中断。
      */
     fun remember(packageName: String) {
         runCatching {
@@ -1123,7 +1098,7 @@ internal class ColorOsAutoDockOrientation(private val reader: ColorOsAutoDockTas
 
     /**
      * 收窗时定方向：前台时刻记下的方向 → 声明值 → 任务配置 → bounds 横竖。
-     * 返回值的 source 同时是日志码 AUTO_DOCK_ORIENT_* 里 src 后的取值。
+     * 返回值的 source 同时是日志码 DOCK_ORIENT_* 里 src 后的取值。
      *
      * @param bounds 收窗动画起点所用的 bounds；为空时不按 bounds 定方向。
      */
@@ -1131,16 +1106,16 @@ internal class ColorOsAutoDockOrientation(private val reader: ColorOsAutoDockTas
         task: Any,
         bounds: Rect?,
         packageName: String,
-    ): AutoDockActionOrientation.Choice =
-        AutoDockActionOrientation.resolve(
+    ): DockActionOrientation.Choice =
+        DockActionOrientation.resolve(
             remembered = { rememberedOrientationOf(packageName) },
             declared = { reader.declaredOrientationOf(task) },
             fromConfiguration = { reader.configurationOrientationOf(task) },
             fromBounds = {
                 if (bounds == null) {
-                    AutoDockActionOrientation.UNSPECIFIED
+                    DockActionOrientation.UNSPECIFIED
                 } else {
-                    AutoDockActionOrientation.ofBounds(bounds.width(), bounds.height())
+                    DockActionOrientation.ofBounds(bounds.width(), bounds.height())
                 }
             },
         )
@@ -1151,11 +1126,11 @@ internal class ColorOsAutoDockOrientation(private val reader: ColorOsAutoDockTas
             if (
                 rememberedPackage == packageName &&
                     SystemClock.uptimeMillis() - rememberedAt <=
-                    AutoDockActionOrientation.REMEMBERED_TTL_MS
+                    DockActionOrientation.REMEMBERED_TTL_MS
             ) {
                 rememberedOrientation
             } else {
-                AutoDockActionOrientation.UNSPECIFIED
+                DockActionOrientation.UNSPECIFIED
             }
         }
 
@@ -1165,14 +1140,14 @@ internal class ColorOsAutoDockOrientation(private val reader: ColorOsAutoDockTas
      */
     private fun taskOrientationOf(task: Any): Int {
         val bounds = lazy(LazyThreadSafetyMode.NONE) { reader.boundsOf(task) }
-        return AutoDockActionOrientation.resolve(
-            remembered = { AutoDockActionOrientation.UNSPECIFIED },
+        return DockActionOrientation.resolve(
+            remembered = { DockActionOrientation.UNSPECIFIED },
             declared = { reader.declaredOrientationOf(task) },
             fromConfiguration = { reader.configurationOrientationOf(task) },
             fromBounds = {
                 bounds.value
-                    ?.let { AutoDockActionOrientation.ofBounds(it.width(), it.height()) }
-                    ?: AutoDockActionOrientation.UNSPECIFIED
+                    ?.let { DockActionOrientation.ofBounds(it.width(), it.height()) }
+                    ?: DockActionOrientation.UNSPECIFIED
             },
         ).orientation
     }

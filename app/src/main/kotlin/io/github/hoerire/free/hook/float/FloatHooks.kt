@@ -53,14 +53,10 @@ import java.lang.reflect.Field
 import java.lang.reflect.InvocationTargetException
 import kotlin.math.abs
 import io.github.hoerire.free.runtime.ModuleEnvironmentState
-import io.github.hoerire.free.logic.window.AutoDockPolicy
-import io.github.hoerire.free.logic.window.AutoDockDesktopReturnPolicy
-import io.github.hoerire.free.platform.coloros.autodock.AutoDockDesktopReturn
-import io.github.hoerire.free.platform.coloros.autodock.ColorOsAutoDock
-import io.github.hoerire.free.platform.coloros.core.OplusZoomWindow
-import android.content.Intent
-import android.app.KeyguardManager
-import android.os.PowerManager
+import io.github.hoerire.free.logic.window.GestureBarDockRules
+import io.github.hoerire.free.logic.window.GestureBarRules
+import io.github.hoerire.free.platform.coloros.dock.ColorOsDock
+import io.github.hoerire.free.platform.coloros.dock.ColorOsHomeStarter
 
 // 合并自：FloatKeepAliveHook、FloatKeepAliveReflection、FloatKeepAliveState、FloatKeepAliveExemption、FloatKeepAliveGameDetector
 
@@ -151,22 +147,39 @@ internal class FloatKeepAliveHook(
      * 保活的贴边浮标应用回到前台（点图标、任务栏、最近任务，不经贴边浮标）时打开可见性放行窗。
      *
      * 不打开的话，非游戏应用的可见性请求会被拒绝，应用已恢复到前台却只剩黑屏
-     * （日志显示：自动贴边后切到别的应用再切回来时窗口黑屏）。
-     * 只对仍在贴边浮标列表里的任务放行，不依赖自动贴边名单（非名单内手动贴边同样生效），
+     * （日志显示：贴边后切到别的应用再切回来时窗口黑屏）。
+     * 只对仍在贴边浮标列表里的任务放行，手动贴边同样生效，
      * 正常全屏应用不受影响。
      */
     fun onForeground(record: Any?, packageName: String?) {
         // 前台记录无条件先记（与后台保活线一致）：应用内跳转豁免靠它区分「同任务旧页面」与
         // 「分身/本体不同任务」，不能被下面的放行窗 early return 挡掉。
+        val taskId = state.taskIdOfRecord(record)
+        if (taskId > 0) state.clearReleased(taskId)
         state.noteForeground(record, packageName)
         if (!ColorOsPlatform.isDockingSupported) return
         if (record == null || packageName == null) return
-        if (!configuration.snapshot.floatKeepAliveEffective) return
-        val taskId = state.taskIdOfRecord(record)
+        if (!state.protectionActive) return
         if (taskId <= 0 || !state.isFloating(taskId)) return
         state.markForeground(taskId)
         ModuleLog.info("FLOAT_KEEP_ALIVE_FOREGROUND_ALLOW_task" + taskId + "_" + packageName)
     }
+
+    /** 浮标收纳读取仍在贴边浮标列表里的保活任务（任务号 + ActivityRecord）；只读。 */
+    fun floatingKeptRecords(): List<Pair<Int, Any>> = state.floatingKeptRecords()
+
+    /** 浮标收纳点卡片打开前打开可见性放行窗；与点开贴边浮标共用同一条放行逻辑。 */
+    fun markUnfloating(taskId: Int) {
+        if (taskId > 0) state.markUnfloating(taskId)
+    }
+
+    /**
+     * 灵动窗口「清除」/「关闭」：按任务号精确解除该任务的贴边挂机/保活关系
+     * （移除挂机记录、标记释放、清 pending dock/放行窗、按同包剩余任务撤销省电与 Hans 豁免）。
+     * 只清理模块侧状态，不移动/暂停/结束系统任务，不影响同包其它任务与其它挂机应用。
+     */
+    fun releaseKeepAlive(taskId: Int, packageName: String?): Boolean =
+        state.releaseKeepAlive(taskId, packageName)
 }
 
 
@@ -242,10 +255,17 @@ internal class FloatKeepAliveState(private val configuration: ProcessConfigurati
     /** 贴边浮标任务 → ActivityRecord：登记本轮接管过的任务，供各守卫按任务号取回记录。 */
     val keptRecords = ConcurrentHashMap<Int, WeakReference<Any>>()
 
+    /**
+     * 灵动窗口「清除/关闭」按任务号明确释放的任务：释放后不再参与贴边挂机接管与保护
+     * （isKeptFloat/shouldKeep 直接让路），直到任务回到前台或再次进入贴边浮标列表。
+     * 只按 taskId 记，不影响同包其它任务。
+     */
+    private val releasedTaskIds = ConcurrentHashMap.newKeySet<Int>()
+
     /** 主线程 Handler：过渡结束后的复查与延迟采样都在主线程执行。 */
     val handler = Handler(Looper.getMainLooper())
 
-    /** 可见性放行窗：用户点开贴边浮标、自动贴边名单应用回到前台之后的短时段。 */
+    /** 可见性放行窗：用户点开贴边浮标、贴边应用回到前台之后的短时段。 */
     val permits = FloatKeepAlivePermitWindows()
 
     /** 省电豁免与 Hans 白名单：任务被接管时加入，离开贴边浮标后撤销。 */
@@ -254,6 +274,17 @@ internal class FloatKeepAliveState(private val configuration: ProcessConfigurati
     /** 贴边挂机当前是否生效。开关随时可改，每次读取都按当前快照判断。 */
     val effective: Boolean
         get() = configuration.snapshot.floatKeepAliveEffective
+
+    /**
+     * 保活总闸：只由贴边挂机开关决定。面板实时画面已改为面板可见期的只读预览，
+     * 不再借用贴边保活守卫改写任务可见性/暂停/停止状态。
+     */
+    val protectionActive: Boolean
+        get() = effective
+
+    /** 受自保守卫覆盖的任务：贴边挂机开启时仍在贴边/本轮接管过的任务。 */
+    fun isProtectedTask(taskId: Int): Boolean =
+        taskId > 0 && effective && isKeptFloat(taskId)
 
     /** 当前前台包名（前台观察钩子维护）：已回前台的应用不再按贴边挂机接管其旧页面。 */
     @Volatile
@@ -310,19 +341,54 @@ internal class FloatKeepAliveState(private val configuration: ProcessConfigurati
         return runCatching { isInList.invoke(controller, taskId) == true }.getOrDefault(false)
     }
 
-    /** 记一次「用户点开或摘掉贴边浮标」。 */
+    /** 任务是否已由灵动窗口清除/关闭明确释放（释放后守卫不再接管，直到回前台/再贴边）。 */
+    fun isReleased(taskId: Int): Boolean = taskId > 0 && taskId in releasedTaskIds
+
+    /** 任务回到前台或再次进入贴边浮标列表：解除释放标记，恢复正常贴边挂机接管。 */
+    fun clearReleased(taskId: Int) {
+        if (taskId > 0) releasedTaskIds.remove(taskId)
+    }
+
+    /** 记一次「用户点开或摘掉贴边浮标」；已释放任务不再打开放行窗。 */
     fun markUnfloating(taskId: Int) {
+        if (isReleased(taskId)) return
         permits.markUnfloating(taskId, SystemClock.uptimeMillis())
     }
 
-    /** 记一次「自动贴边名单应用回到前台」。 */
+    /**
+     * 按任务号精确解除该任务的贴边挂机/保活关系（灵动窗口「清除」与三点菜单「关闭」共用）：
+     * 1. 移除 keptRecords[taskId]（只动该任务，同包其它任务保留）；
+     * 2. 记入 releasedTaskIds：isKeptFloat/shouldKeep 立即让路，守卫不再拦截该任务的
+     *    可见性/暂停/停止/冻结/HANS 代答，让系统按正常后台生命周期处理；
+     * 3. 清该任务的 PendingDock 与可见性放行窗记录；
+     * 4. 同包没有其它贴边/保活任务时，撤销该应用的省电白名单与 Hans 自定义白名单
+     *    （同包仍有其它贴边任务时保留，避免误伤）。
+     * 不移动/暂停/结束系统任务，也不杀进程。返回是否完成清理。
+     */
+    fun releaseKeepAlive(taskId: Int, packageName: String?): Boolean {
+        if (taskId <= 0) return false
+        val record = keptRecords.remove(taskId)?.get()
+        val pkg =
+            packageName?.takeIf { it.isNotBlank() }
+                ?: record?.let { packageOfRecord(it) }
+                ?: return false
+        releasedTaskIds.add(taskId)
+        pendingDockLogged.remove(taskId)
+        permits.clearTask(taskId)
+        PendingDock.clear(pkg, taskId)
+        exemption.releaseForTask(taskId, pkg)
+        ModuleLog.infoRepeatable("FLOAT_KEEP_ALIVE_RELEASE_task" + taskId + "_" + pkg)
+        return true
+    }
+
+    /** 记一次「贴边应用回到前台」。 */
     fun markForeground(taskId: Int) {
         permits.markForeground(taskId, SystemClock.uptimeMillis())
     }
 
-    /** 这个任务是否处于可见性放行窗内。 */
+    /** 这个任务是否处于可见性放行窗内（点开贴边浮标/贴边应用回到前台后的短时放行）。 */
     fun isUnfloating(taskId: Int): Boolean =
-        AutoDockDesktopReturn.isPermitted(taskId) || permits.isUnfloating(taskId, SystemClock.uptimeMillis())
+        permits.isUnfloating(taskId, SystemClock.uptimeMillis())
 
     /** 解锁过渡开始：其后 [UNLOCK_SETTLE_MS] 内不把贴边浮标任务放回全屏。 */
     fun markUnlocked() {
@@ -353,9 +419,11 @@ internal class FloatKeepAliveState(private val configuration: ProcessConfigurati
      */
     fun shouldKeep(record: Any?, userLeaving: Boolean = false, foregroundExempt: Boolean = false): Boolean {
         if (record == null) return false
+        val task = OemReflection.readField(record, "task") ?: OemReflection.readField(record, "mTask")
+        val taskId = (task?.let { OemReflection.readField(it, "mTaskId") } as? Int) ?: -1
         if (!effective) {
             // 暂停时开关未生效，可能是设置广播没同步到 system_server 的快照（界面上已开、这里还是旧值）。
-            // 任务仍在贴边浮标列表里时节流重读一次，不依赖自动贴边名单（名单为空或手动贴边同样需要兜底）。
+            // 任务仍在贴边浮标列表里时节流重读一次，手动贴边同样需要兜底。
             if (
                 FloatKeepAlivePolicy.shouldReloadSnapshot(
                     dockingSupported = ColorOsPlatform.isDockingSupported,
@@ -368,12 +436,12 @@ internal class FloatKeepAliveState(private val configuration: ProcessConfigurati
             if (!effective) return false
         }
         if (OemReflection.readField(record, "finishing") == true) return false
-        val task = OemReflection.readField(record, "task") ?: OemReflection.readField(record, "mTask") ?: return false
-        val taskId = (OemReflection.readField(task, "mTaskId") as? Int) ?: return false
+        if (task == null || taskId <= 0) return false
+        // 灵动窗口清除/关闭已按任务号释放：不再接管该任务的暂停/停止/可见性，交还系统正常后台生命周期。
+        if (isReleased(taskId)) return false
         // 用户主动关窗时保活必须让路：贴边浮标展开的任务通常仍在贴边浮标列表里，
         // 不让路时关闭只会把应用暂停、窗口不消失。
         if (TaskCloseGuard.active(taskId)) return false
-        if (AutoDockDesktopReturn.isPermitted(taskId)) return false
         val recordPackage = packageOfRecord(record)
         val foreground = foregroundRecord?.get()
         if (
@@ -388,28 +456,13 @@ internal class FloatKeepAliveState(private val configuration: ProcessConfigurati
             )
         ) return false
         if (!isFloating(taskId)) {
-            // 自动贴边：贴边浮标要等切换转场结束才建立，而应用在这次转场里就已经被暂停或停止。
-            // 命中「即将收窗」的标记时先按保活处理，否则贴边挂机对自动贴边的应用不生效
-            //（手动拖到边缘收窗时应用仍在运行，不受影响）。
+            // 轻击横条「先回桌面再收窗」：贴边浮标要等回桌面转场结束才建立，
+            // 应用在转场里就可能已被暂停或停止。命中待收标记时先按保活处理，
+            // 否则贴边挂机对手动轻击收窗的应用不生效（手动拖到边缘收窗时应用仍在运行，不受影响）。
             val pkg = recordPackage
-            val basis =
-                FloatKeepAlivePolicy.dockBasis(
-                    pendingMarked = PendingAutoDock.matches(pkg, taskId),
-                    dockingSupported = ColorOsPlatform.isDockingSupported,
-                    autoDockPackages = configuration.snapshot.autoDockPackages,
-                    packageName = pkg,
-                    userLeaving = userLeaving,
-                )
-            if (basis == FloatKeepAlivePolicy.DockBasis.NONE) return false
-            if (basis == FloatKeepAlivePolicy.DockBasis.PAUSE_OF_LISTED_APP) {
-                // 应用间切换时暂停比「新应用已恢复」的收窗判定更早，挂起标记还没挂上
-                // （回桌面顺序不同，所以只有应用间切换不挂机）。在暂停这一刻按
-                // 「名单应用 + 用户离开」直接接管，并补挂标记以拦截随后的停止与可见性收尾。
-                PendingAutoDock.arm(pkg!!, taskId)
-                ModuleLog.info("FLOAT_KEEP_ALIVE_AUTO_DOCK_PAUSE_task" + taskId + "_" + pkg)
-            }
+            if (!PendingDock.matches(pkg, taskId)) return false
             if (pendingDockLogged.add(taskId)) {
-                ModuleLog.info("FLOAT_KEEP_ALIVE_PENDING_DOCK_task" + taskId + "_" + pkg)
+                ModuleLog.infoRepeatable("FLOAT_KEEP_ALIVE_PENDING_DOCK_task" + taskId + "_" + pkg)
             }
         }
         if (keptRecords[taskId]?.get() !== record) {
@@ -436,6 +489,7 @@ internal class FloatKeepAliveState(private val configuration: ProcessConfigurati
             closing = TaskCloseGuard.active(taskId),
             floating = { isFloating(taskId) },
             tracked = keptRecords[taskId]?.get() != null,
+            released = isReleased(taskId),
         )
 
     /** 仍在贴边浮标列表里的保活任务及其 ActivityRecord；记录已被回收的任务不计入。 */
@@ -449,10 +503,21 @@ internal class FloatKeepAliveState(private val configuration: ProcessConfigurati
         return floating
     }
 
+    /** 受自保守卫覆盖的任务记录：贴边挂机开启时仍在贴边浮标列表里的保活任务。 */
+    fun protectedKeptRecords(): List<Pair<Int, Any>> {
+        val result = ArrayList<Pair<Int, Any>>(4)
+        keptRecords.forEach { (taskId, reference) ->
+            val record = reference.get() ?: return@forEach
+            if (!(effective && isFloating(taskId))) return@forEach
+            result.add(taskId to record)
+        }
+        return result
+    }
+
     /** 是否为调用方 uid 对应的保活任务号；调用方不属于任何保活应用时返回 -1。 */
     fun keptFloatTaskOfUid(uid: Int): Int {
         if (uid <= 0) return -1
-        floatingKeptRecords().forEach { (taskId, record) ->
+        protectedKeptRecords().forEach { (taskId, record) ->
             if ((OemReflection.callNoArg(record, "getUid") as? Int) == uid) return taskId
         }
         return -1
@@ -461,7 +526,7 @@ internal class FloatKeepAliveState(private val configuration: ProcessConfigurati
     /** 保活应用的 uid 与主进程 pid（宿主冻结调用的参数可能是任意一种）。 */
     fun keptFloatIdentities(): Set<Int> {
         val identities = HashSet<Int>(4)
-        floatingKeptRecords().forEach { (_, record) ->
+        protectedKeptRecords().forEach { (_, record) ->
             (OemReflection.callNoArg(record, "getUid") as? Int)?.let { identities.add(it) }
             val app = OemReflection.readField(record, "app")
             (OemReflection.readField(app, "pid") as? Int)?.let { identities.add(it) }
@@ -471,13 +536,13 @@ internal class FloatKeepAliveState(private val configuration: ProcessConfigurati
 
     /** 仍在贴边浮标列表里的保活应用包名，按首次出现的顺序去重。 */
     fun keptFloatPackages(): List<String> =
-        floatingKeptRecords().mapNotNull { (_, record) ->
+        protectedKeptRecords().mapNotNull { (_, record) ->
             OemReflection.readField(record, "packageName") as? String
         }.distinct()
 
     /** 同一应用的其它任务是否仍在贴边浮标列表里：白名单要等到该应用的最后一个任务离开才撤销。 */
     fun hasOtherFloatingTask(taskId: Int, packageName: String): Boolean =
-        floatingKeptRecords().any { (otherId, record) ->
+        protectedKeptRecords().any { (otherId, record) ->
             otherId != taskId && OemReflection.readField(record, "packageName") == packageName
         }
 
@@ -500,7 +565,7 @@ internal class FloatKeepAliveState(private val configuration: ProcessConfigurati
         val task = OemReflection.readField(target, "task") ?: OemReflection.readField(target, "mTask")
         val taskId = (task?.let { OemReflection.readField(it, "mTaskId") } as? Int) ?: -1
         if (loggedTasks.putIfAbsent(taskId, true) == null) {
-            ModuleLog.info("FLOAT_KEEP_ALIVE_KEEP_task" + taskId + "_" + reason)
+            ModuleLog.infoRepeatable("FLOAT_KEEP_ALIVE_KEEP_task" + taskId + "_" + reason)
         }
     }
 
@@ -681,7 +746,7 @@ internal class FloatKeepAliveExemption(private val state: FloatKeepAliveState) {
         }
     }
 
-    /** 贴边浮标被摘时撤销白名单；同包还有别的贴边浮标任务就保留。 */
+    /** 贴边浮标被摘时撤销白名单；同包还有别的贴边浮标就保留。 */
     fun onFloatHandleRemoved(taskId: Int) {
         val record = state.keptRecords[taskId]?.get() ?: return
         val pkg = OemReflection.readField(record, "packageName") as? String ?: return
@@ -691,23 +756,37 @@ internal class FloatKeepAliveExemption(private val state: FloatKeepAliveState) {
         exemptExecutor.execute { runCatching { deviceIdleCall("removePowerSaveWhitelistApp", pkg) } }
     }
 
-    private fun scheduleExemptSweep() {
+    /**
+     * 灵动窗口清除/关闭后按任务号撤销应用豁免：同包仍有其它贴边/保活任务时保留
+     * （避免误伤同包其它任务/微信等已挂机任务）。调用方已移除本任务 keptRecords，
+     * 因此包名由调用方传入，派生自该任务记录或卡片包名。
+     */
+    fun releaseForTask(taskId: Int, pkg: String) {
+        if (pkg.isBlank()) return
+        if (state.hasOtherFloatingTask(taskId, pkg)) return
+        hansCustomWhite(pkg, false)
+        exemptedPackages.remove(pkg)
+        exemptExecutor.execute { runCatching { deviceIdleCall("removePowerSaveWhitelistApp", pkg) } }
+        ModuleLog.infoRepeatable("FLOAT_KEEP_ALIVE_EXEMPT_RELEASE_task" + taskId + "_" + pkg)
+    }
+
+    private fun scheduleExemptSweep(delayMs: Long = EXEMPT_SWEEP_MS) {
         if (exemptSweepScheduled.compareAndSet(false, true)) {
             state.handler.postDelayed(
                 {
                     exemptSweepScheduled.set(false)
                     exemptExecutor.execute { sweepExemptions() }
                 },
-                EXEMPT_SWEEP_MS,
+                delayMs,
             )
         }
     }
 
-    /** 撤销已离开贴边浮标的应用的豁免；开关关闭时贴边浮标列表不再计入，全部撤销。 */
+    /** 撤销已离开贴边浮标/实时表的应用的豁免；保护全部关闭时全部撤销。 */
     private fun sweepExemptions() {
         val stillFloating = HashSet<String>()
-        if (state.effective) {
-            state.floatingKeptRecords().forEach { (_, record) ->
+        if (state.protectionActive) {
+            state.protectedKeptRecords().forEach { (_, record) ->
                 (OemReflection.readField(record, "packageName") as? String)?.let { stillFloating.add(it) }
             }
         }
@@ -956,7 +1035,7 @@ internal class FloatKeepAliveEnvironmentGuard(
             .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
             .setId("free.float_keep_alive.audio_focus")
             .intercept { hookCall ->
-                if (!state.effective) return@intercept hookCall.proceed()
+                if (!state.protectionActive) return@intercept hookCall.proceed()
                 val uid = hookCall.getArg(0) as? Int ?: -1
                 val taskId = state.keptFloatTaskOfUid(uid)
                 if (FloatKeepAliveBackgroundPolicy.isKeptCaller(taskId)) {
@@ -993,7 +1072,7 @@ internal class FloatKeepAliveEnvironmentGuard(
             .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
             .setId("free.float_keep_alive.awake_" + name)
             .intercept { hookCall ->
-                if (!state.effective) return@intercept hookCall.proceed()
+                if (!state.protectionActive) return@intercept hookCall.proceed()
                 val uid = Binder.getCallingUid()
                 val taskId = state.keptFloatTaskOfUid(uid)
                 if (FloatKeepAliveBackgroundPolicy.isKeptCaller(taskId)) {
@@ -1030,7 +1109,7 @@ internal class FloatKeepAliveEnvironmentGuard(
             .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
             .setId("free.float_keep_alive.screen_off")
             .intercept { hookCall ->
-                if (!state.effective) return@intercept hookCall.proceed()
+                if (!state.protectionActive) return@intercept hookCall.proceed()
                 val action = (hookCall.getArg(3) as? android.content.Intent)?.action
                 if (action != android.content.Intent.ACTION_SCREEN_OFF) {
                     hookCall.proceed()
@@ -1072,7 +1151,7 @@ internal class FloatKeepAliveEnvironmentGuard(
             .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
             .setId("free.float_keep_alive.client_visible_keep")
             .intercept { hookCall ->
-                if (!state.effective) return@intercept hookCall.proceed()
+                if (!state.protectionActive) return@intercept hookCall.proceed()
                 val visible = hookCall.getArg(0) as? Boolean
                 val target = hookCall.thisObject
                 if (visible == false && target != null) {
@@ -1135,7 +1214,7 @@ internal class FloatKeepAliveEnvironmentGuard(
             .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
             .setId("free.float_keep_alive.display_state")
             .intercept { hookCall ->
-                if (!state.effective) return@intercept hookCall.proceed()
+                if (!state.protectionActive) return@intercept hookCall.proceed()
                 val taskId = state.keptFloatTaskOfUid(Binder.getCallingUid())
                 if (!FloatKeepAliveBackgroundPolicy.isKeptCaller(taskId)) {
                     hookCall.proceed()
@@ -1192,7 +1271,7 @@ internal class FloatKeepAliveEnvironmentGuard(
             .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
             .setId("free.float_keep_alive.keyguard_locked")
             .intercept { hookCall ->
-                if (!state.effective) return@intercept hookCall.proceed()
+                if (!state.protectionActive) return@intercept hookCall.proceed()
                 val taskId = state.keptFloatTaskOfUid(Binder.getCallingUid())
                 if (FloatKeepAliveBackgroundPolicy.isKeptCaller(taskId)) {
                     logKeyguardFaked(taskId)
@@ -1272,7 +1351,7 @@ internal class FloatKeepAliveEjectGuard(
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                 .setId("free.float_keep_alive.adjust_options_" + index)
                 .intercept { hookCall ->
-                    if (state.effective) {
+                    if (state.protectionActive) {
                         runCatching { noteFloatSelfStart(hookCall.args) }
                     }
                     hookCall.proceed()
@@ -1328,8 +1407,9 @@ internal class FloatKeepAliveEjectGuard(
                 .setId("free.float_keep_alive.eject_" + index)
                 .intercept { hookCall ->
                     val taskId = FloatKeepAliveReflection.taskIdFromArgs(hookCall.args)
+                    val guardActive = state.effective
                     val block =
-                        state.effective && !AutoDockDesktopReturn.isPermitted(taskId) &&
+                        guardActive &&
                             FloatKeepAlivePolicy.shouldBlockEject(
                                 taskId = taskId,
                                 floating = { state.isFloating(taskId) },
@@ -1377,16 +1457,17 @@ internal class FloatKeepAliveEjectGuard(
             .setId("free.float_keep_alive.fullscreen_reset")
             .intercept { hookCall ->
                 val taskId = (OemReflection.readField(hookCall.getArg(0), "mTaskId") as? Int) ?: -1
+                val guardActive = state.effective
                 val skip =
                     FloatKeepAlivePolicy.shouldSkipFullScreenReset(
-                        effective = state.effective,
-                        keptFloat = { state.isKeptFloat(taskId) },
+                        effective = guardActive,
+                        keptFloat = { state.isProtectedTask(taskId) },
                         guarded = {
                             // 放回全屏也可能来自应用自己起新页面（短剧连播、换集），
                             // 此时任务仍是保活的贴边浮标，不能被放成全屏；用户明确从桌面
                             // 恢复该任务时让路，避免旧任务被按回贴边。
                             FloatKeepAlivePolicy.shouldGuardDesktopReturn(
-                                userReturn = AutoDockDesktopReturn.isPermitted(taskId),
+                                userReturn = state.isUnfloating(taskId),
                                 lockedOrOff = isLockedOrOff(hookCall.thisObject),
                                 selfStartOrUnlock = FloatKeepAlivePolicy.isAppStartOnStack(Throwable().stackTrace) ||
                                     state.isUnlockSettling(),
@@ -1435,7 +1516,7 @@ internal class FloatKeepAliveEjectGuard(
                     .intercept { hookCall ->
                         val taskId =
                             hookCall.args.firstOrNull()?.let { OemReflection.readField(it, "mTaskId") as? Int } ?: -1
-                        if (state.effective && state.isKeptFloat(taskId) && seen.add(method.name)) {
+                        if (state.isProtectedTask(taskId) && seen.add(method.name)) {
                             val frames = Throwable().stackTrace.take(6).joinToString("<-") { it.methodName }
                             ModuleLog.info(
                                 "FLOAT_KEEP_ALIVE_FULLSCREEN_CALL_" + method.name + "_task" + taskId + "_" + frames,
@@ -1501,7 +1582,7 @@ internal class FloatKeepAliveFreezeGuard(
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                 .setId("free.hans.freeze_" + index)
                 .intercept { hookCall ->
-                    if (!state.effective) {
+                    if (!state.protectionActive) {
                         return@intercept hookCall.proceed()
                     }
                     runCatching { logHansFreezeCall(method.name, hookCall.args) }
@@ -1539,7 +1620,7 @@ internal class FloatKeepAliveFreezeGuard(
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                 .setId("free.hans.exempt_" + method.name.hashCode())
                 .intercept { hookCall ->
-                    if (!state.effective) {
+                    if (!state.protectionActive) {
                         return@intercept hookCall.proceed()
                     }
                     val uid = hookCall.getArg(0) as? Int ?: -1
@@ -1567,7 +1648,7 @@ internal class FloatKeepAliveFreezeGuard(
                         .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                         .setId("free.low_freeze_" + className.hashCode() + "_" + method.name.hashCode())
                         .intercept { hookCall ->
-                            if (!state.effective) {
+                            if (!state.protectionActive) {
                                 return@intercept hookCall.proceed()
                             }
                             val kept = state.keptFloatIdentities()
@@ -1643,7 +1724,16 @@ internal class FloatKeepAliveFloatListSync(
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                 .setId("free.float_keep_alive.unfloat_" + index)
                 .intercept { hookCall ->
-                    if (state.effective) {
+                    // 点开浮标/灵动窗口卡片前，按目标 Activity 请求方向与回桌面前记录修正
+                    // FloatHandleInfo.appOrientation（横屏应用不再按竖屏重算小窗 bounds）。
+                    runCatching {
+                        FloatOpenOrientationRuntime.normalizeFloatInfo(
+                            hookCall.args.firstOrNull(),
+                            hookCall.thisObject,
+                            "OPEN",
+                        )
+                    }
+                    if (state.protectionActive) {
                         // 参数里不一定带任务号，拿不到时整段放行：
                         // 放行窗只覆盖「刚点开贴边浮标」这几秒，短剧换集不受影响。
                         val taskId = FloatKeepAliveReflection.taskIdFromArgs(hookCall.args)
@@ -1727,6 +1817,18 @@ internal class FloatKeepAliveFloatListSync(
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .setId("free.float_keep_alive.float_added_" + index)
                     .intercept { hookCall ->
+                        // 浮标入列时再校正一次方向：收窗/迷你窗转贴边在写入信息后、迁进浮标态前统一
+                        // 以目标任务请求方向与回桌面前记录为准（普通竖屏/未指定不变）。
+                        runCatching {
+                            FloatOpenOrientationRuntime.normalizeFloatInfo(
+                                hookCall.args.firstOrNull(),
+                                hookCall.thisObject,
+                                "ADD",
+                            )
+                        }
+                        // 任务再次进入贴边浮标列表：解除此前「清除/关闭」写入的释放标记，恢复正常挂机接管。
+                        val taskId = FloatKeepAliveReflection.taskIdFromArgs(hookCall.args)
+                        if (taskId > 0) state.clearReleased(taskId)
                         if (state.effective) {
                             runCatching { state.exemption.onFloatHandleAdded(hookCall.args) }
                         }
@@ -1820,7 +1922,7 @@ internal class FloatKeepAliveRelayoutGuard(
 
     /** 横竖屏切换开始：置位守卫，并把仍在贴边浮标列表里的保活任务的可见性收回去。 */
     private fun beginRotation() {
-        if (!state.effective) {
+        if (!state.protectionActive) {
             clearTrackedOnDisabled()
             return
         }
@@ -1834,7 +1936,7 @@ internal class FloatKeepAliveRelayoutGuard(
 
     /** 横竖屏切换结束：按 [FloatKeepAlivePolicy.ROTATION_CHECK_DELAYS_MS] 分几个时点复查。 */
     private fun scheduleRotationEnd() {
-        if (!state.effective) {
+        if (!state.protectionActive) {
             clearTrackedOnDisabled()
             return
         }
@@ -1842,7 +1944,7 @@ internal class FloatKeepAliveRelayoutGuard(
             val runnable = object : Runnable {
                 override fun run() {
                     rotationEndRunnables.remove(this)
-                    if (!state.effective) {
+                    if (!state.protectionActive) {
                         clearTrackedOnDisabled()
                         return
                     }
@@ -1856,7 +1958,7 @@ internal class FloatKeepAliveRelayoutGuard(
 
     /** 旋转过程中被重新提交成可见的保活任务再压回去一次；[dropGuard] 为 true 时随后收回守卫。 */
     private fun finishRotation(dropGuard: Boolean) {
-        if (!state.effective) {
+        if (!state.protectionActive) {
             clearTrackedOnDisabled()
             return
         }
@@ -1906,7 +2008,7 @@ internal class FloatKeepAliveRelayoutGuard(
 
     /** 解锁过渡开始：置位守卫，并把被按成可见的保活任务压回不可见。 */
     private fun beginUnlockGuard() {
-        if (!state.effective) {
+        if (!state.protectionActive) {
             clearTrackedOnDisabled()
             return
         }
@@ -1916,7 +2018,7 @@ internal class FloatKeepAliveRelayoutGuard(
 
     /** 解锁过渡结束：按 [FloatKeepAlivePolicy.UNLOCK_CHECK_DELAYS_MS] 分几个时点复查。 */
     private fun scheduleUnlockGuardEnd() {
-        if (!state.effective) {
+        if (!state.protectionActive) {
             clearTrackedOnDisabled()
             return
         }
@@ -1924,7 +2026,7 @@ internal class FloatKeepAliveRelayoutGuard(
             val runnable = object : Runnable {
                 override fun run() {
                     unlockEndRunnables.remove(this)
-                    if (!state.effective) {
+                    if (!state.protectionActive) {
                         clearTrackedOnDisabled()
                         return
                     }
@@ -1940,7 +2042,7 @@ internal class FloatKeepAliveRelayoutGuard(
 
     /** 仍是贴边浮标、却被按成可见的任务，重新压回不可见，让它回到贴边浮标状态。 */
     private fun rehideTracked(reason: String) {
-        if (!state.effective) {
+        if (!state.protectionActive) {
             clearTrackedOnDisabled()
             return
         }
@@ -2058,6 +2160,7 @@ internal class FloatKeepAliveVisibilityGuard(
             .setId("free.float_keep_alive.visible_requested")
             .intercept { hookCall ->
                 val record = hookCall.thisObject
+                val taskId = state.taskIdOfRecord(record)
                 val keep = state.shouldKeep(record, foregroundExempt = true)
                 val action =
                     FloatKeepAlivePolicy.visibleRequested(
@@ -2066,7 +2169,7 @@ internal class FloatKeepAliveVisibilityGuard(
                         game = keep && gameDetector.isGameRecord(record),
                         keepVisible = { state.shouldKeepVisible(record) },
                         stillKept = { state.shouldKeep(record) },
-                        unfloating = { state.isUnfloating(state.taskIdOfRecord(record)) },
+                        unfloating = { state.isUnfloating(taskId) },
                     )
                 when (action) {
                     FloatKeepAlivePolicy.VisibilityAction.PROCEED_UNFLOATING -> {
@@ -2123,24 +2226,33 @@ internal class FloatKeepAliveVisibilityGuard(
                 .setId("free.float_keep_alive.set_visibility_" + index)
                 .intercept { hookCall ->
                     val record = hookCall.thisObject
+                    val taskId = state.taskIdOfRecord(record)
                     val action =
                         FloatKeepAlivePolicy.visibilitySet(
                             visible = hookCall.getArg(0) as? Boolean,
                             keep = state.shouldKeep(record, foregroundExempt = true),
                             game = { gameDetector.isGameRecord(record) },
-                            unfloating = { state.isUnfloating(state.taskIdOfRecord(record)) },
+                            unfloating = { state.isUnfloating(taskId) },
                         )
                     when (action) {
                         FloatKeepAlivePolicy.VisibilityAction.PROCEED_UNFLOATING -> {
                             // 用户刚点开贴边浮标：这次可见性是展开窗口，放行。
                             ModuleLog.info(
-                                "FLOAT_KEEP_ALIVE_UNFLOAT_ALLOW_VIS_task" + state.taskIdOfRecord(record),
+                                "FLOAT_KEEP_ALIVE_UNFLOAT_ALLOW_VIS_task" + taskId,
                             )
                             hookCall.proceed()
                         }
                         FloatKeepAlivePolicy.VisibilityAction.DENY_RAISE -> {
                             logDenyVisibility(record)
                             hookCall.proceed(arrayOf<Any?>(false))
+                        }
+                        FloatKeepAlivePolicy.VisibilityAction.KEEP_VISIBLE -> {
+                            state.logSkip(record, "set_visibility")
+                            hookCall.proceed(arrayOf<Any?>(true))
+                        }
+                        FloatKeepAlivePolicy.VisibilityAction.PROCEED_RAISED -> {
+                            state.logRaised(record)
+                            hookCall.proceed()
                         }
                         else -> hookCall.proceed()
                     }
@@ -2381,6 +2493,11 @@ internal class FloatHandleWhiteBarHook(
         )
     private val appearance = FloatHandleWhiteBarAppearance(host = host, fade = fade, metrics = metrics)
 
+    /** 最近一次 animateToNewMode 请求的视图/目标/时刻，用于抑制同目标重复动画（避免 startReverse 来回闪）。 */
+    private var lastAnimateView: WeakReference<Any>? = null
+    private var lastAnimateToMode = -1
+    private var lastAnimateAt = 0L
+
     /** 贴边白条的生效条件：功能开关与 ColorOS 17 版本门禁，与设置界面的置灰条件一致。 */
     private fun whiteBarActive(): Boolean =
         FloatHandleWhiteBarRules.active(
@@ -2516,9 +2633,31 @@ internal class FloatHandleWhiteBarHook(
                 .intercept { hookCall ->
                     val toMode = hookCall.getArg(0) as? Int
                     val view = hookCall.thisObject
-                    if (view != null && toMode != null && whiteBarActive()) {
-                        views.remember(view)
-                        appearance.beforeAnimateToMode(view, toMode)
+                    val callback = hookCall.getArg(1)
+                    if (view != null && toMode != null) {
+                        val now = SystemClock.uptimeMillis()
+                        val skip =
+                            configuration.snapshot.enabled &&
+                                callback == null &&
+                                FloatHandleWhiteBarRules.shouldSkipDuplicateAnimate(
+                                    sameView = lastAnimateView?.get() === view,
+                                    lastToMode = lastAnimateToMode,
+                                    lastAtMs = lastAnimateAt,
+                                    toMode = toMode,
+                                    nowMs = now,
+                                )
+                        lastAnimateView = WeakReference(view)
+                        lastAnimateToMode = toMode
+                        lastAnimateAt = now
+                        if (skip) {
+                            // 同目标动画刚开始/进行中：忽略重复请求，避免 spring startReverse 反向播放。
+                            ModuleLog.infoRepeatable("FLOAT_HANDLE_ANIM_DEDUP_to" + toMode)
+                            return@intercept null
+                        }
+                        if (whiteBarActive()) {
+                            views.remember(view)
+                            appearance.beforeAnimateToMode(view, toMode)
+                        }
                     }
                     hookCall.proceed()
                 }
@@ -3485,7 +3624,7 @@ internal class EdgeDragFullScreenHook(
 
 
 /**
- * 小窗的底部横条与顶部三点（设置项：灵动小窗 → 横条沉浸）。
+ * 小窗的底部横条与顶部三点（设置项：手势横条 → 沉浸）。
  *
  * ## 行为
  *
@@ -3562,6 +3701,11 @@ internal class ExternalHandleHookInstaller(
         }
 
     fun install(classLoader: ClassLoader) {
+        // 手势横条（含沉浸）属于手势相关功能，仅支持 ColorOS 17+。
+        if (!ColorOsPlatform.isGestureFeaturesSupported) {
+            ModuleLog.info("EXTERNAL_HANDLE_SKIPPED_UNSUPPORTED_ROM")
+            return
+        }
         val captionClass = OemReflection.loadOrNull(classLoader, OemClasses.FLEXIBLE_CAPTION_VIEW)
         if (captionClass == null) {
             ModuleLog.warn("EXTERNAL_HANDLE_CAPTION_CLASS_MISSING", null)
@@ -3972,94 +4116,300 @@ private const val ORDINARY_FLEXIBLE_STATE = 1
 private const val UNKNOWN_STATE = -1
 private const val FAILURE_LOG_INTERVAL_MS = 10_000L
 
-// 合并自：AutoDockHook、PendingAutoDock
-
-
+// 手势横条轻击贴边（手动 Dock）与贴边待收标记
 
 /**
- * 「自动贴边」：名单里的应用**全屏**时只要**回到后台**，就自动收成贴边浮标继续运行。
+ * 手势横条轻击选「贴边浮标」的手动收窗执行器：先回桌面，转场结束后再把目标任务收成贴边浮标。
  *
- * 入口是前台观察钩子（`ActivityTaskManagerService#setLastResumedActivityUncheckLocked`）：
- * 名单内的应用不再是前台、且新前台为另一个真实界面（桌面、最近任务、其它应用均计入）
- * 时接管，不要求终点必须是桌面。
- *
- * 流程性的临时界面（权限弹窗、分享面板、文件选择、系统截屏编辑、应用锁、锁屏）不算回到后台，
- * 见 [AutoDockPolicy]。因此此处自行记录「上一个真实前台」：临时界面不覆盖它；
- * 临时界面结束后回到原应用则不发生动作，若切换到别处则在那一刻判定。
- *
- * 小窗 / 分屏 / 画中画覆盖上来属于同一类「不算真实前台」：目标应用仍全屏在其下，
- * 可见且未回到后台。这类前台同样不覆盖真实前台；待其被拉成全屏时
- * （转场结束、焦点任务已是全屏），由 [promoteFlexibleForeground] 补判一次。
- *
- * **收窗必须等待切换转场结束**：新前台 resume 发生在转场刚开始时（日志显示回桌面
- * 约 900ms）。若此刻即 addFloatHandle + exitFlexibleTask，应用会在转场动画
- * 播完前缩成贴边浮标，观感突兀。因此此处仅记录 pending，由
- * `WindowOrganizerController#finishTransition` 在转场实际结束后执行；
- * 转场钩子缺失或迟迟未触发时以超时兜底，保证功能不会整体失效。
- *
- * pending 按包名排队：连续切换时多个名单应用可先后回到后台，各自均需收窗；
- * 后一次触发不得覆盖前一次。目标在收窗前又回到前台则取消对应条目。
- *
- * 不用 `startHomeActivity` / `ActivityStarter` 的 HOME intent 入口：那一刻
- * 焦点任务表已是 `?|f0v0z0`，找不到需收窗的任务，日志为 `AUTO_DOCK_HOME_NO_FOCUS_*`。
+ * 入口是协调器调用 [startHomeThenDock]。先登记 pending（立即进入 busy 防重）并延迟
+ * [GestureBarDockRules.HOME_START_DELAY_MS] 再调用系统回桌面（轻击抬手后 transient recents
+ * 会还原应用任务，立刻回桌面会被覆盖）；由 `WindowOrganizerController#finishTransition`
+ * 在转场结束后触发 [finishGestureDock]，超时也未回调时以定时兜底。
+ * busy 期间的重复轻击只记 BUSY 并安全忽略，不覆盖/打断已有 pending。
  */
-internal class AutoDockHook(
+internal class GestureBarDockHook(
     private val module: XposedModule,
     private val configuration: ProcessConfiguration,
 ) {
     private val handler = Handler(Looper.getMainLooper())
 
-    @Volatile private var executor: ColorOsAutoDock? = null
+    @Volatile private var executor: ColorOsDock? = null
 
-    /** 最近一次前台（包名 + 任务号 + 用户号，含临时界面）：收窗前确认目标确实已不在前台。 */
-    private data class CurrentForeground(val packageName: String, val taskId: Int, val userId: Int?)
+    /** 一条「轻击横条 → 先回桌面再收贴边浮标」的待执行请求（主线程写、前台观察线程读）。 */
+    private data class GestureDockPending(
+        val packageName: String,
+        val taskId: Int,
+        val userId: Int?,
+        val startedAt: Long,
+        val generation: Long,
+        /** 最近一次实际调用系统回桌面的时刻；用于回桌面被过渡态吞掉时补发。 */
+        val lastHomeAt: Long,
+        /** 已补发回桌面的次数（上限见 GestureBarDockRules.HOME_MAX_RETRIES）。 */
+        val homeRetries: Int,
+    )
 
-    /**
-     * 分身与主应用共用包名，需用用户号区分；同一用户下也可以存在多个 Task。
-     * 收窗前判断「目标是否又回到前台」同样依赖用户号，否则会误取消 pending。
-     * 前台观察（binder 线程）写、收窗判定（主线程）读，与 lastReal 同口径
-     * 合并为单一 volatile 不可变引用，避免读到错配的组合。
-     */
-    @Volatile private var currentForeground: CurrentForeground? = null
-
-    /** 上一个真实前台（包名 + 任务号 + 用户号）：临时界面不覆盖它，判定「谁回到后台」以它为准。 */
-    private data class RealForeground(val packageName: String, val taskId: Int, val userId: Int?)
-
-    /**
-     * 主应用与分身共用包名，用户号区分实例，任务号精确命中收窗目标。
-     * 前台观察（binder 线程）与转场补判（主线程）并发读写，包名、任务号与用户号
-     * 分开存会读到错配的组合，合并为单一 volatile 不可变引用。
-     */
-    @Volatile private var lastReal: RealForeground? = null
-
-    /**
-     * 自从上一次真实前台以来，是否见过小窗 / 分屏 / 画中画前台。
-     *
-     * 这类前台不算真实前台（其下的全屏应用仍可见），但被拉成全屏时无前台切换
-     * 事件可等待，只能由 onTransitionFinished 补判，见 [promoteFlexibleForeground]。
-     */
-    @Volatile private var flexibleForegroundSeen = false
-
-    /** 一条待执行的收窗：挂起时刻 + 代次（防旧触发在新触发后仍然收窗）+ 目标任务号与用户号。 */
-    private data class Pending(val at: Long, val generation: Long, val taskId: Int, val userId: Int?)
-
-    private val pendingLock = Any()
-
-    /** 等待切换转场结束再收的任务，按包名排队；同一包只保留最新一条。 */
-    private val pending = LinkedHashMap<String, Pending>()
-
-    private var generationCounter = 0L
-
-    private val pendingTimeout = Runnable { onTransitionTimeout() }
+    private val gestureDockLock = Any()
+    private var gestureDockPending: GestureDockPending? = null
+    private var gestureDockGeneration = 0L
+    private val gestureDockStart = Runnable { startGestureDockHome() }
+    private val gestureDockTimeout = Runnable { finishGestureDock(fromTimeout = true) }
+    private val gestureDockCheck = Runnable { finishGestureDock(fromTimeout = false) }
 
     /** 控制器在 `systemReady` 之后才有实例，由 SystemServerHookInstaller 回填。 */
     fun attach(controller: Any) {
-        if (!ColorOsPlatform.isAutoDockSupported) return
+        // 手势横条轻击贴边属于手势横条功能，仅支持 ColorOS 17+。
+        if (!ColorOsPlatform.isGestureFeaturesSupported) return
         if (executor != null) return
-        val ready = ColorOsAutoDock(controller) { code, error -> logDeferred(code, error) }
+        val ready = ColorOsDock(controller) { code, error -> logDeferred(code, error) }
         executor = ready
         runCatching { ready.logApiState() }
-            .onFailure { ModuleLog.warn("AUTO_DOCK_API_CHECK_THROWN", it as? RuntimeException) }
+            .onFailure { ModuleLog.warn("GESTURE_BAR_TAP_DOCK_API_CHECK_THROWN", it as? RuntimeException) }
+    }
+
+    /**
+     * 轻击横条选「贴边浮标」：先回桌面（系统回桌面动画），转场结束/超时后再把目标任务收成贴边浮标。
+     *
+     * 由 system_server 主线程的协调器调用（广播接收器已 post 到主线程），不另起线程。
+     * 先登记 pending（立即进入 busy 防重）并延迟 [GestureBarDockRules.HOME_START_DELAY_MS]
+     * 再调用系统回桌面：轻击抬手后约 12ms 系统会把 transient 最近任务取消并还原应用任务，
+     * 立刻回桌面会被这次还原覆盖导致目标一直聚焦；延迟后回桌面稳定生效，若仍被吞，
+     * [finishGestureDock] 会按 [GestureBarDockRules.shouldRetryHome] 在超时前补发。
+     * busy 期间的重复轻击只记 BUSY 并安全忽略，返回 true（已有请求处理中），
+     * 不覆盖/打断已有 pending。返回 false 仅表示未能登记（未就绪/非法任务号/回桌面失败）。
+     */
+    fun startHomeThenDock(packageName: String, taskId: Int, userId: Int?): Boolean {
+        if (!ColorOsPlatform.isGestureFeaturesSupported) return false
+        if (executor == null) {
+            ModuleLog.warn("GESTURE_BAR_TAP_DOCK_NOT_READY", null)
+            return false
+        }
+        if (taskId <= 0) {
+            ModuleLog.warn("GESTURE_BAR_TAP_DOCK_NO_TASK_ID", null)
+            return false
+        }
+        val now = SystemClock.uptimeMillis()
+        var stale: GestureDockPending? = null
+        synchronized(gestureDockLock) {
+            val existing = gestureDockPending
+            if (GestureBarDockRules.isBusy(existing?.startedAt, now)) {
+                ModuleLog.infoRepeatable("GESTURE_BAR_TAP_DOCK_BUSY_" + (existing?.packageName ?: "?"))
+                return true
+            }
+            stale = existing
+            gestureDockPending =
+                GestureDockPending(
+                    packageName = packageName,
+                    taskId = taskId,
+                    userId = userId,
+                    startedAt = now,
+                    generation = ++gestureDockGeneration,
+                    lastHomeAt = now,
+                    homeRetries = 0,
+                )
+        }
+        stale?.let {
+            handler.removeCallbacks(gestureDockStart)
+            handler.removeCallbacks(gestureDockCheck)
+            handler.removeCallbacks(gestureDockTimeout)
+            PendingDock.clear(it.packageName, it.taskId)
+        }
+        handler.removeCallbacks(gestureDockStart)
+        handler.removeCallbacks(gestureDockTimeout)
+        handler.removeCallbacks(gestureDockCheck)
+        // 目标此刻仍在前台：先记下它的屏幕方向，收窗时写进贴边浮标信息，横屏应用点开才不会被算成竖屏。
+        runCatching { executor?.rememberOrientation(packageName) }
+            .onFailure { ModuleLog.warn("GESTURE_BAR_TAP_DOCK_ORIENT_RECORD_FAILED", it) }
+        // 转场中目标可能先被暂停/停止：先挂保活守卫的待收标记，收窗失败或放弃时清除。
+        PendingDock.arm(packageName, taskId)
+        ModuleLog.infoRepeatable(
+            "GESTURE_BAR_TAP_DOCK_KEEP_ARMED_" + packageName + "_task" + taskId,
+        )
+        ModuleLog.infoRepeatable("GESTURE_BAR_TAP_DOCK_HOME_FIRST_" + packageName + "_task" + taskId)
+        ModuleLog.infoRepeatable(
+            "GESTURE_BAR_TAP_DOCK_SCHEDULE_" + packageName + "_task" + taskId +
+                "_delay" + GestureBarDockRules.HOME_START_DELAY_MS,
+        )
+        handler.postDelayed(gestureDockStart, GestureBarDockRules.HOME_START_DELAY_MS)
+        handler.postDelayed(
+            gestureDockTimeout,
+            GestureBarDockRules.HOME_START_DELAY_MS + GestureBarDockRules.TRANSITION_TIMEOUT_MS,
+        )
+        return true
+    }
+
+    /** 延迟到系统 transient 过渡还原当前应用之后再真正请求回桌面。 */
+    private fun startGestureDockHome() {
+        val entry = synchronized(gestureDockLock) { gestureDockPending } ?: return
+        val started = runCatching { ColorOsHomeStarter.startHome(HOME_REASON) }.getOrDefault(false)
+        if (!started) {
+            clearGestureDock(entry.packageName, entry.taskId)
+            ModuleLog.warn("GESTURE_BAR_TAP_DOCK_HOME_FAILED_" + entry.packageName, null)
+            return
+        }
+        val now = SystemClock.uptimeMillis()
+        synchronized(gestureDockLock) {
+            val current = gestureDockPending
+            if (current != null && current.generation == entry.generation) {
+                gestureDockPending = current.copy(lastHomeAt = now)
+            }
+        }
+        ModuleLog.infoRepeatable("GESTURE_BAR_TAP_DOCK_WAIT_" + entry.packageName + "_task" + entry.taskId)
+    }
+
+    /** 当前是否有尚未结束的回桌面收窗请求（finishTransition 钩子据此决定是否排队检查）。 */
+    private fun hasGestureDockPending(): Boolean =
+        synchronized(gestureDockLock) { gestureDockPending != null }
+
+    /** 清理回桌面收窗请求（只清理匹配的当前任务，避免误伤后来替换的新请求）。 */
+    private fun clearGestureDock(packageName: String, taskId: Int) {
+        synchronized(gestureDockLock) {
+            val current = gestureDockPending
+            if (current != null && current.packageName == packageName && current.taskId == taskId) {
+                gestureDockPending = null
+            }
+        }
+        handler.removeCallbacks(gestureDockStart)
+        handler.removeCallbacks(gestureDockTimeout)
+        handler.removeCallbacks(gestureDockCheck)
+        PendingDock.clear(packageName, taskId)
+    }
+
+    /**
+     * 回桌面后目标仍聚焦时补发一次回桌面（首次被系统 transient 过渡覆盖时的自愈）。
+     *
+     * 间隔与次数由 [GestureBarDockRules.shouldRetryHome] 控制；无论成败都记账，避免每次检查
+     * 都重复发请求；返回是否本次尝试过补发。
+     */
+    private fun retryGestureDockHome(entry: GestureDockPending, now: Long): Boolean {
+        if (!GestureBarDockRules.shouldRetryHome(now - entry.lastHomeAt, entry.homeRetries)) {
+            return false
+        }
+        val started = runCatching { ColorOsHomeStarter.startHome(HOME_REASON) }.getOrDefault(false)
+        val attempt = entry.homeRetries + 1
+        synchronized(gestureDockLock) {
+            val current = gestureDockPending
+            if (current != null && current.generation == entry.generation) {
+                gestureDockPending = current.copy(lastHomeAt = now, homeRetries = attempt)
+            }
+        }
+        if (started) {
+            ModuleLog.infoRepeatable(
+                "GESTURE_BAR_TAP_DOCK_HOME_RETRY_" + entry.packageName +
+                    "_task" + entry.taskId + "_n" + attempt,
+            )
+        } else {
+            ModuleLog.warn("GESTURE_BAR_TAP_DOCK_HOME_RETRY_FAILED_" + entry.packageName, null)
+        }
+        return true
+    }
+
+    /**
+     * 回桌面转场结束或超时兜底：按 [GestureBarDockRules.decision] 决定等待、放弃或收窗。
+     *
+     * @param fromTimeout true 表示由 [GestureBarDockRules.TRANSITION_TIMEOUT_MS] 超时兜底触发。
+     */
+    private fun finishGestureDock(fromTimeout: Boolean) {
+        val entry =
+            synchronized(gestureDockLock) {
+                val current = gestureDockPending ?: return
+                if (!fromTimeout &&
+                    !GestureBarDockRules.shouldFinalizeOnFinish(
+                        SystemClock.uptimeMillis() - current.startedAt,
+                    )
+                ) {
+                    handler.removeCallbacks(gestureDockCheck)
+                    handler.postDelayed(gestureDockCheck, GestureBarDockRules.RECHECK_DELAY_MS)
+                    return
+                }
+                current
+            }
+        val ready = executor
+        val probe =
+            if (ready == null) {
+                null
+            } else {
+                runCatching { ready.probeHomeDock(entry.packageName, entry.taskId, entry.userId) }
+                    .onFailure {
+                        ModuleLog.warn("GESTURE_BAR_TAP_DOCK_PROBE_FAILED", it as? RuntimeException)
+                    }
+                    .getOrNull()
+            }
+        val decision =
+            GestureBarDockRules.decision(
+                targetExists = probe?.targetExists == true,
+                targetFocused = probe?.targetFocused == true,
+                foregroundPackage = probe?.foregroundPackage,
+                launcherPackages = HOME_PACKAGES,
+                timedOut = fromTimeout,
+            )
+        when (decision) {
+            is GestureBarDockRules.Decision.Wait -> {
+                if (probe?.targetFocused == true) {
+                    retryGestureDockHome(entry, SystemClock.uptimeMillis())
+                }
+                handler.removeCallbacks(gestureDockCheck)
+                handler.postDelayed(gestureDockCheck, decision.delayMs)
+            }
+            is GestureBarDockRules.Decision.Abort -> {
+                clearGestureDock(entry.packageName, entry.taskId)
+                ModuleLog.infoRepeatable(
+                    "GESTURE_BAR_TAP_DOCK_ABORT_" + decision.reason.codeSuffix +
+                        "_" + entry.packageName + "_task" + entry.taskId,
+                )
+            }
+            GestureBarDockRules.Decision.Dock -> {
+                val stillCurrent =
+                    synchronized(gestureDockLock) {
+                        if (gestureDockPending?.generation != entry.generation) {
+                            false
+                        } else {
+                            gestureDockPending = null
+                            true
+                        }
+                    }
+                if (!stillCurrent) return
+                handler.removeCallbacks(gestureDockTimeout)
+                handler.removeCallbacks(gestureDockCheck)
+                val docked =
+                    if (ready == null) {
+                        false
+                    } else {
+                        runCatching {
+                                ready.dockAfterHome(entry.packageName, entry.taskId, entry.userId)
+                            }
+                            .onFailure {
+                                ModuleLog.warn(
+                                    "GESTURE_BAR_TAP_DOCK_THROWN",
+                                    it as? RuntimeException,
+                                )
+                            }
+                            .getOrDefault(false)
+                    }
+                if (docked) {
+                    ModuleLog.infoRepeatable(
+                        "GESTURE_BAR_TAP_DOCK_OK_" + entry.packageName +
+                            "_task" + entry.taskId +
+                            (if (fromTimeout) "_fallback" else ""),
+                    )
+                    if (configuration.snapshot.floatKeepAliveEffective) {
+                        PendingDock.arm(entry.packageName, entry.taskId, POST_DOCK_KEEP_MS)
+                        ModuleLog.infoRepeatable(
+                            "GESTURE_BAR_TAP_DOCK_KEEP_EXTENDED_" + entry.packageName +
+                                "_task" + entry.taskId + "_ms" + POST_DOCK_KEEP_MS,
+                        )
+                    } else {
+                        PendingDock.clear(entry.packageName, entry.taskId)
+                    }
+                } else {
+                    PendingDock.clear(entry.packageName, entry.taskId)
+                    ModuleLog.warn(
+                        "GESTURE_BAR_TAP_DOCK_FAILED_" + entry.packageName +
+                            "_task" + entry.taskId,
+                        null,
+                    )
+                }
+            }
+        }
     }
 
     /**
@@ -4068,21 +4418,20 @@ internal class AutoDockHook(
      * 不跨进程，不涉及锁内逻辑。
      */
     fun install(classLoader: ClassLoader) {
-        // 自动贴边只在 ColorOS 16+ 可用：ColorOS 15 不可用（日志显示），旧名单配置也不接线。
-        if (!ColorOsPlatform.isAutoDockSupported) {
-            ModuleLog.info("AUTO_DOCK_SKIPPED_UNSUPPORTED_ROM")
+        // 手势横条轻击贴边属于手势横条功能，仅支持 ColorOS 17+（ColorOS 16 未验证），不接线。
+        if (!ColorOsPlatform.isGestureFeaturesSupported) {
+            ModuleLog.info("GESTURE_BAR_TAP_DOCK_SKIPPED_UNSUPPORTED_ROM")
             return
         }
-        installDesktopReturnObserver(classLoader)
         val type =
             runCatching { classLoader.loadClass(WINDOW_ORGANIZER_CONTROLLER) }.getOrNull()
         if (type == null) {
-            ModuleLog.warn("AUTO_DOCK_NO_TRANSITION_CLASS", null)
+            ModuleLog.warn("GESTURE_BAR_TAP_DOCK_NO_TRANSITION_CLASS", null)
             return
         }
         val method = OemReflection.findMethodByArity(type, "finishTransition", 2)
         if (method == null) {
-            ModuleLog.warn("AUTO_DOCK_NO_TRANSITION_FINISH", null)
+            ModuleLog.warn("GESTURE_BAR_TAP_DOCK_NO_TRANSITION_FINISH", null)
             return
         }
         runCatching {
@@ -4090,510 +4439,17 @@ internal class AutoDockHook(
             module
                 .hook(method)
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .setId("free.system.auto_dock.transition_finished")
+                .setId("free.system.gesture_bar_dock.transition_finished")
                 .intercept { hookCall ->
                     val proceeded = hookCall.proceed()
-                    // 有 pending（正常收窗）或见过小窗前台（转全屏补判）时排队；
-                    // proceed 已释放 WMS 锁。
-                    if (hasPending() || flexibleForegroundSeen) {
-                        handler.postDelayed({ onTransitionFinished() }, POST_FINISH_SETTLE_MS)
+                    // 轻击横条回桌面收窗待执行时排队检查；proceed 已释放 WMS 锁。
+                    if (hasGestureDockPending()) {
+                        handler.postDelayed({ finishGestureDock(fromTimeout = false) }, POST_FINISH_SETTLE_MS)
                     }
                     proceeded
                 }
-            ModuleLog.install("AUTO_DOCK_TRANSITION_HOOK_INSTALLED")
-        }.onFailure { ModuleLog.warn("AUTO_DOCK_TRANSITION_HOOK_FAILED", it) }
-    }
-
-    /**
-     * 微信桌面图标启动：在原厂启动前只放行确知的旧 Task，等到原厂启动成功后才检查
-     * 是否有必要回到视频号所在的旧 Task。限定微信、自动贴边名单、同一用户和桌面 MAIN。
-     */
-    private fun installDesktopReturnObserver(classLoader: ClassLoader) {
-        val type = runCatching { classLoader.loadClass(ACTIVITY_STARTER_CLASS) }.getOrNull()
-        if (type == null) {
-            ModuleLog.warn("AUTO_DOCK_DESKTOP_RETURN_NO_STARTER", null)
-            return
-        }
-        val method = OemReflection.findMethod(type, "execute")
-        if (method == null || method.returnType != Int::class.javaPrimitiveType) {
-            ModuleLog.warn("AUTO_DOCK_DESKTOP_RETURN_NO_EXECUTE", null)
-            return
-        }
-        runCatching {
-            module.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .setId("free.system.auto_dock.desktop_return")
-                .intercept { call ->
-                    val snapshot = configuration.snapshot
-                    val target =
-                        if (snapshot.enabled && AutoDockDesktopReturn.WECHAT in snapshot.autoDockPackages) {
-                            runCatching { desktopReturnTarget(call.thisObject) }
-                                .onFailure { ModuleLog.warn("AUTO_DOCK_DESKTOP_RETURN_PROBE_FAILED", it) }
-                                .getOrNull()
-                        } else {
-                            null
-                        }
-                    if (target == null) return@intercept call.proceed()
-
-                    val permit = AutoDockDesktopReturn.permit(target.taskId)
-                    PendingAutoDock.clear(AutoDockDesktopReturn.WECHAT, target.taskId)
-                    ModuleLog.info(
-                        "AUTO_DOCK_DESKTOP_RETURN_BEGIN_task" + target.taskId + "_u" + target.userId,
-                    )
-                    var succeeded = false
-                    try {
-                        val result = call.proceed()
-                        // START_SUCCESS、START_TASK_TO_FRONT、START_DELIVERED_TO_TOP 是有效启动结果；
-                        // 不在启动失败、系统拦截/推迟、应用锁等场景主动恢复旧 Task。
-                        succeeded = AutoDockDesktopReturnPolicy.startAccepted(result as? Int)
-                        if (succeeded) {
-                            handler.postDelayed(
-                                {
-                                    if (!AutoDockDesktopReturn.isCurrent(target.taskId, permit)) {
-                                        return@postDelayed
-                                    }
-                                    val now = configuration.snapshot
-                                    if (!now.enabled || AutoDockDesktopReturn.WECHAT !in now.autoDockPackages) {
-                                        return@postDelayed
-                                    }
-                                    val foreground = currentForeground ?: return@postDelayed
-                                    if (foreground.packageName != AutoDockDesktopReturn.WECHAT ||
-                                        foreground.userId != target.userId
-                                    ) {
-                                        return@postDelayed
-                                    }
-                                    runCatching { executor?.restoreDesktopTarget(target) }
-                                        .onFailure { ModuleLog.warn("AUTO_DOCK_DESKTOP_RETURN_FAILED", it) }
-                                },
-                                AutoDockDesktopReturnPolicy.RESTORE_DELAY_MS,
-                            )
-                        }
-                        result
-                    } finally {
-                        if (!succeeded) AutoDockDesktopReturn.clear(target.taskId, permit)
-                    }
-                }
-            ModuleLog.install("AUTO_DOCK_DESKTOP_RETURN_INSTALLED")
-        }.onFailure { ModuleLog.warn("AUTO_DOCK_DESKTOP_RETURN_INSTALL_FAILED", it) }
-    }
-
-    private fun desktopReturnTarget(starter: Any?): ColorOsAutoDock.DesktopTarget? {
-        val request = OemReflection.readField(starter, "mRequest") ?: return null
-        val intent = OemReflection.readField(request, "intent") as? Intent ?: return null
-        val caller = OemReflection.readField(request, "callingPackage") as? String ?: return null
-        val userId = (OemReflection.readField(request, "userId") as? Int) ?: return null
-        val cachedUser = intent.getIntExtra(OplusZoomWindow.EXTRA_CACHED_USER_ID, -1)
-        if (!AutoDockDesktopReturnPolicy.isLauncherMainLaunch(
-                callerPackage = caller,
-                action = intent.action,
-                hasLauncherCategory = intent.hasCategory(Intent.CATEGORY_LAUNCHER),
-                targetPackage = intent.component?.packageName,
-                expectedPackage = AutoDockDesktopReturn.WECHAT,
-                hasData = intent.data != null,
-                hasPendingIntent = OemReflection.readField(request, "originatingPendingIntent") != null,
-                requestUserId = userId,
-                cachedUserId = cachedUser,
-            )
-        ) return null
-        val context = OemReflection.systemContext() ?: return null
-        val callingUid =
-            (OemReflection.readField(request, "realCallingUid") as? Int)?.takeIf { it > 0 }
-                ?: (OemReflection.readField(request, "callingUid") as? Int)?.takeIf { it > 0 }
-                ?: Binder.getCallingUid()
-        if (context.packageManager.getPackagesForUid(callingUid)?.contains(caller) != true) return null
-        val keyguard = context.getSystemService(KeyguardManager::class.java) ?: return null
-        val power = context.getSystemService(PowerManager::class.java) ?: return null
-        if (keyguard.isKeyguardLocked || !power.isInteractive) return null
-        return executor?.desktopTarget(userId)
-    }
-
-    /**
-     * 前台切换：名单里的应用被另一个真实界面盖住（回到后台）时，先挂起，
-     * 等切换转场结束再收。临时界面不判定、也不覆盖上一个真实前台。
-     */
-    fun onForeground(record: Any?, packageName: String?) {
-        // 版本不支持时不记录、不挂起、不收窗，避免旧名单配置仍生效。
-        if (!ColorOsPlatform.isAutoDockSupported) return
-        // 转场期间偶发 null 包名：不要用它覆盖前台判断，否则会误判/误取消 pending。
-        val newForeground = packageName ?: return
-        val newTaskId = taskIdOf(record)
-        val newUserId = userIdOf(record)
-        currentForeground = CurrentForeground(newForeground, newTaskId, newUserId)
-        if (AutoDockPolicy.isTransientForeground(newForeground)) return
-        // 选图界面与系统截屏编辑页是原应用拉起等回传的流程界面，不算回到后台：
-        // 不判定、也不覆盖上一个真实前台。精准判定见 AutoDockPolicy.isPickerForeground /
-        // isScreenshotEditorForeground：直接切去图库看照片、或打开截屏设置不豁免。
-        val flowPrevious = lastReal
-        if (flowPrevious != null) {
-            val foregroundAction = intentActionOf(record)
-            val foregroundClass =
-                if (newForeground == AutoDockPolicy.SCREENSHOT_EDITOR_PACKAGE) {
-                    componentClassOf(record)
-                } else {
-                    null
-                }
-            if (AutoDockPolicy.isScreenshotEditorForeground(
-                    newForeground,
-                    foregroundAction,
-                    foregroundClass,
-                )
-            ) {
-                // 暂停守卫可能已按「名单应用用户离开」补挂待收标记；这次不收窗，撤掉它，
-                // 免得保活守卫在截屏编辑期间把原应用当待收任务接管。
-                PendingAutoDock.clear(flowPrevious.packageName, flowPrevious.taskId)
-                ModuleLog.info(
-                    "AUTO_DOCK_SKIP_SCREENSHOT_" + flowPrevious.packageName +
-                        "_to_" + newForeground +
-                        "_task" + newTaskId +
-                        "_action" + (foregroundAction ?: "none"),
-                )
-                return
-            }
-            if (AutoDockPolicy.isPickerForeground(
-                    flowPrevious.packageName,
-                    flowPrevious.taskId,
-                    newForeground,
-                    newTaskId,
-                    foregroundAction,
-                )
-            ) {
-                // 暂停守卫可能已按「名单应用用户离开」补挂待收标记；这次不收窗，撤掉它，
-                // 免得保活守卫在选图期间把原应用当待收任务接管。
-                PendingAutoDock.clear(flowPrevious.packageName, flowPrevious.taskId)
-                ModuleLog.info(
-                    "AUTO_DOCK_SKIP_PICKER_" + flowPrevious.packageName +
-                        "_to_" + newForeground +
-                        "_task" + newTaskId +
-                        "_action" + (foregroundAction ?: "none"),
-                )
-                return
-            }
-        }
-        // 小窗 / 分屏 / 画中画覆盖不算真实前台：其下的全屏应用仍可见，
-        // 未回到后台。这类前台不覆盖 lastReal，待其被拉成全屏时补判。
-        if (isAutoDockActive() && isFlexibleForeground(record)) {
-            flexibleForegroundSeen = true
-            return
-        }
-        flexibleForegroundSeen = false
-        if (newForeground == AutoDockDesktopReturn.WECHAT) {
-            runCatching { executor?.forgetRestoredDesktopTarget(newUserId, newTaskId) }
-        }
-
-        // 目标在收窗前又回到前台：它已经不在后台了，这次不收。
-        cancelPending(newForeground, newTaskId, newUserId, "returned_foreground")
-
-        val previousEntry = lastReal
-        val previous = previousEntry?.packageName
-        val previousTaskId = previousEntry?.taskId ?: 0
-        // 同一包中，只有不同用户（分身）才是一次真实应用切换；用户号缺失时退回旧任务号规则。
-        val sameInstance = AutoDockPolicy.sameAppInstance(
-            previous, previousTaskId, previousEntry?.userId,
-            newForeground, newTaskId, newUserId,
-        )
-        lastReal = RealForeground(newForeground, newTaskId, newUserId)
-        val snapshot = configuration.snapshot
-        if (sameInstance && previousTaskId != newTaskId && newForeground in snapshot.autoDockPackages) {
-            // 同一用户的应用内跨 Task 跳转，不要把上一个页面变成后台挂机浮标。
-            PendingAutoDock.clear(newForeground, previousTaskId)
-            ModuleLog.info(
-                "AUTO_DOCK_SAME_APP_TASK_SWITCH_" + newForeground + "#" + previousTaskId + "->" + newTaskId,
-            )
-        }
-        if (previous == null || sameInstance) return
-        // 分身场景包名相同，日志带上任务号才看得出是哪一次切换。
-        val switchLabel =
-            if (previous == newForeground) {
-                previous + "#" + previousTaskId + "->" + newForeground + "#" + newTaskId
-            } else {
-                previous + "_to_" + newForeground
-            }
-
-        if (!AutoDockPolicy.shouldDock(
-                snapshot.enabled,
-                snapshot.autoDockPackages,
-                previous,
-                newForeground,
-                sameInstance = sameInstance,
-            )
-        ) {
-            return
-        }
-        // 用户刚关闭的小窗同样会使其它应用/桌面成为前台；该情况属于关窗而非回到后台，
-        // 否则会在关窗后重新挂载贴边浮标（残留的贴边浮标）。
-        if (TaskCloseGuard.closingPackage(previous)) {
-            ModuleLog.info("AUTO_DOCK_SKIP_RECENT_CLOSE_" + previous)
-            return
-        }
-        // 切换发生的一刻目标任务仍为原方向；稍晚系统就可能将显示转回。
-        // 因此先记录方向，收窗时用其补 appOrientation（否则横屏游戏点开贴边浮标会变为竖屏小窗）。
-        runCatching { executor?.rememberOrientation(previous) }
-            .onFailure { ModuleLog.warn("AUTO_DOCK_ORIENT_RECORD_FAILED", it) }
-
-        synchronized(pendingLock) {
-            pending[previous] =
-                Pending(SystemClock.uptimeMillis(), ++generationCounter, previousTaskId, previousEntry.userId)
-        }
-        // 转场中目标应用会先被暂停/停止；贴边浮标须等转场结束才创建，先挂标记交由保活守卫拦截。
-        PendingAutoDock.arm(previous, previousTaskId)
-        scheduleTimeout()
-        ModuleLog.info("AUTO_DOCK_WAIT_TRANSITION_" + switchLabel)
-    }
-
-    /** 转场实际结束：先补判「小窗转全屏」，再处理已不在前台的 pending。 */
-    private fun onTransitionFinished() {
-        promoteFlexibleForeground()
-        val ready =
-            synchronized(pendingLock) {
-                pending.entries
-                    .filter { (target, entry) -> !isForegroundInstance(target, entry.taskId, entry.userId) }
-                    .associate { (target, entry) -> target to entry }
-            }
-        if (ready.isEmpty()) return
-        ModuleLog.info("AUTO_DOCK_TRANSITION_FINISHED_" + ready.keys.joinToString(","))
-        handler.postDelayed(
-            {
-                // 这一帧里目标可能又回到前台（或被重新挂起）：按代次对账后再收。
-                claimPending(ready).forEach { (target, entry) -> executeDockAndClear(target, entry) }
-            },
-            POST_FINISH_SETTLE_MS,
-        )
-    }
-
-    /**
-     * 小窗转全屏补判。
-     *
-     * 全屏应用 A 被小窗 B 覆盖时，B 成为前台但 A 并未回到后台（A 仍全屏在其下），
-     * 收窗入口因此跳过；此后用户将 B 拉成全屏时焦点始终在 B 上，无前台切换事件可等。
-     * 只能在此补一次判断：转场结束时焦点任务已是全屏且不是记录中的真实前台，
-     * 说明 A 此刻才真正被覆盖，对其执行一次收窗。
-     */
-    private fun promoteFlexibleForeground() {
-        if (!ColorOsPlatform.isAutoDockSupported) return
-        if (!flexibleForegroundSeen) return
-        val focused = executor?.fullscreenFocusedTask() ?: return
-        val previousEntry = lastReal ?: return
-        val previous = previousEntry.packageName
-        val (packageName, taskId, userId) = focused
-        if (AutoDockPolicy.sameAppInstance(
-                previous, previousEntry.taskId, previousEntry.userId, packageName, taskId, userId,
-            )
-        ) {
-            lastReal = RealForeground(packageName, taskId, userId)
-            cancelPending(packageName, taskId, userId, "returned_foreground")
-            PendingAutoDock.clear(previous, previousEntry.taskId)
-            flexibleForegroundSeen = false
-            return
-        }
-        val snapshot = configuration.snapshot
-        if (!snapshot.enabled || snapshot.autoDockPackages.isEmpty()) return
-        val previousTaskId = previousEntry.taskId
-        lastReal = RealForeground(packageName, taskId, userId)
-        flexibleForegroundSeen = false
-        if (!AutoDockPolicy.shouldDock(
-                snapshot.enabled,
-                snapshot.autoDockPackages,
-                previous,
-                packageName,
-                // 走到这里说明焦点已经是另一个应用实例（分身或不同应用）。
-                sameInstance = false,
-            )
-        ) {
-            return
-        }
-        // 用户刚关闭的小窗使焦点落回全屏应用：该情况属于关窗，而非回到后台。
-        if (TaskCloseGuard.closingPackage(previous)) {
-            ModuleLog.info("AUTO_DOCK_SKIP_RECENT_CLOSE_" + previous)
-            return
-        }
-        synchronized(pendingLock) {
-            pending[previous] =
-                Pending(SystemClock.uptimeMillis(), ++generationCounter, previousTaskId, previousEntry.userId)
-        }
-        PendingAutoDock.arm(previous, previousTaskId)
-        scheduleTimeout()
-        ModuleLog.info(
-            "AUTO_DOCK_FLEXIBLE_FULLSCREEN_" + previous + "#" + previousTaskId +
-                "->" + packageName + "#" + taskId,
-        )
-    }
-
-    /** 同一用户下，同包的任一全屏任务回到前台，都代表该应用已回前台。 */
-    private fun isForegroundInstance(packageName: String, taskId: Int, userId: Int?): Boolean {
-        val current = currentForeground
-        if (current != null && AutoDockPolicy.sameAppInstance(
-                packageName, taskId, userId, current.packageName, current.taskId, current.userId,
-            )
-        ) return true
-        val real = lastReal
-        return real != null && AutoDockPolicy.sameAppInstance(
-            packageName, taskId, userId, real.packageName, real.taskId, real.userId,
-        )
-    }
-
-    /** 自动贴边是否在生效（关闭时不额外做任何任务扫描）。 */
-    private fun isAutoDockActive(): Boolean {
-        if (!ColorOsPlatform.isAutoDockSupported) return false
-        val snapshot = configuration.snapshot
-        return snapshot.enabled && snapshot.autoDockPackages.isNotEmpty()
-    }
-
-    /** 新前台是不是小窗 / 分屏 / 画中画形态：这类前台不算真实前台。 */
-    private fun isFlexibleForeground(record: Any?): Boolean {
-        val taskId = taskIdOf(record)
-        if (taskId <= 0) return false
-        return runCatching { executor?.isFlexibleTask(taskId) == true }.getOrDefault(false)
-    }
-
-    /**
-     * 兜底：某些机型/场景下 finishTransition 无回调（或钩子未安装）。
-     * 等待足够久后目标仍在后台才收窗，避免将「转场尚未结束」误判为结束。
-     */
-    private fun onTransitionTimeout() {
-        val now = SystemClock.uptimeMillis()
-        val expired =
-            synchronized(pendingLock) {
-                pending.entries
-                    .filter { (_, entry) -> now - entry.at >= TRANSITION_TIMEOUT_MS }
-                    .associate { (target, entry) -> target to entry }
-            }
-        if (expired.isNotEmpty()) {
-            ModuleLog.info("AUTO_DOCK_TRANSITION_TIMEOUT_" + expired.keys.joinToString(","))
-            claimPending(expired).forEach { (target, entry) -> executeDockAndClear(target, entry) }
-        }
-        scheduleTimeout()
-    }
-
-    /** 按代次认领 pending：已被取消或被新触发覆盖的条目不再执行。 */
-    private fun claimPending(expected: Map<String, Pending>): List<Pair<String, Pending>> {
-        val claimed =
-            synchronized(pendingLock) {
-                expected.mapNotNull { (target, expectedEntry) ->
-                    val entry = pending[target]
-                    if (entry == null || entry.generation != expectedEntry.generation) {
-                        null
-                    } else {
-                        pending.remove(target)
-                        target to entry
-                    }
-                }
-            }
-        scheduleTimeout()
-        // 认领后、执行前目标又回到前台的，直接放弃（它已经不在后台）。
-        return claimed.filter { (target, entry) ->
-            val stillBackground = !isForegroundInstance(target, entry.taskId, entry.userId)
-            if (!stillBackground) PendingAutoDock.clear(target, entry.taskId)
-            stillBackground
-        }
-    }
-
-    private fun executeDockAndClear(packageName: String, entry: Pending) {
-        var docked = false
-        try {
-            docked = executeDock(packageName, entry.taskId, entry.userId)
-        } finally {
-            if (docked && configuration.snapshot.floatKeepAliveEffective) {
-                // 收窗后贴边浮标列表可能尚未更新，保活守卫先依靠标记多拦截一段时间；
-                // 贴边浮标确认后转为按贴边浮标列表判定，标记过期自然失效。
-                PendingAutoDock.arm(packageName, entry.taskId, POST_DOCK_KEEP_MS)
-            } else {
-                // 被跳过或执行失败时未真正收窗，不得续期，否则保活会误拦未收窗的后台应用。
-                PendingAutoDock.clear(packageName, entry.taskId)
-            }
-        }
-    }
-
-    /** 执行收窗，返回是否真正发起（版本不支持 / 开关或名单变化 / 执行器未就绪均为 false）。 */
-    private fun executeDock(packageName: String, taskId: Int, userId: Int?): Boolean {
-        if (!ColorOsPlatform.isAutoDockSupported) return false
-        val snapshot = configuration.snapshot
-        if (!snapshot.enabled || packageName !in snapshot.autoDockPackages) return false
-        val ready = executor
-        if (ready == null) {
-            if (notReady.compareAndSet(false, true)) ModuleLog.warn("AUTO_DOCK_NOT_READY", null)
-            return false
-        }
-        return runCatching { ready.dockInBackground(packageName, taskId, userId) }
-            .onFailure { ModuleLog.warn("AUTO_DOCK_THROWN", it as? RuntimeException) }
-            .getOrDefault(false)
-    }
-
-    private fun cancelPending(packageName: String, taskId: Int, userId: Int?, reason: String) {
-        // 回到前台即清除保活标记：收窗后延长的标记若不清除，保活守卫会把已回到前台的
-        // 应用仍视为贴边浮标，拒绝提升可见性，返回即为黑屏。
-        PendingAutoDock.clear(packageName, taskId)
-        val cancelled =
-            synchronized(pendingLock) {
-                val entry = pending[packageName]
-                // 分身使用不同用户；同用户打开同包其它页面也必须取消尚未执行的收窗。
-                if (entry == null || !AutoDockPolicy.sameAppInstance(
-                        packageName, entry.taskId, entry.userId, packageName, taskId, userId,
-                    )
-                ) {
-                    null
-                } else {
-                    pending.remove(packageName)
-                }
-            }
-        if (cancelled == null) return
-        PendingAutoDock.clear(packageName, cancelled.taskId)
-        scheduleTimeout()
-        ModuleLog.info("AUTO_DOCK_CANCEL_" + reason + "_" + packageName)
-    }
-
-    private fun hasPending(): Boolean = synchronized(pendingLock) { pending.isNotEmpty() }
-
-    /** 超时兜底按最早一条 pending 的到期时刻排；没有 pending 就撤掉。 */
-    private fun scheduleTimeout() {
-        handler.removeCallbacks(pendingTimeout)
-        val earliestAt = synchronized(pendingLock) { pending.values.minOfOrNull { it.at } } ?: return
-        val delay =
-            (earliestAt + TRANSITION_TIMEOUT_MS - SystemClock.uptimeMillis()).coerceAtLeast(0L)
-        handler.postDelayed(pendingTimeout, delay)
-    }
-
-    /** ActivityRecord 的启动动作：选图 / 截屏编辑判定用，取不到返回 null（判定退回同任务 + 包名）。 */
-    private fun intentActionOf(record: Any?): String? {
-        if (record == null) return null
-        val intent =
-            OemReflection.readField(record, "intent") as? Intent
-                ?: OemReflection.readField(record, "mIntent") as? Intent
-                ?: return null
-        return intent.action
-    }
-
-    /** ActivityRecord 的目标 Activity 类名：截屏编辑页兜底判定用，取不到返回 null。 */
-    private fun componentClassOf(record: Any?): String? {
-        if (record == null) return null
-        val component =
-            OemReflection.readField(record, "mActivityComponent") as? android.content.ComponentName
-                ?: (OemReflection.readField(record, "intent") as? Intent)?.component
-        return component?.className
-    }
-
-    /** ActivityRecord 所在任务号：取不到时返回 0，退回到按包名匹配。 */
-    private fun taskIdOf(record: Any?): Int {
-        if (record == null) return 0
-        val task =
-            OemReflection.readField(record, "task")
-                ?: OemReflection.readField(record, "mTask")
-                ?: return 0
-        return (OemReflection.readField(task, "mTaskId") as? Int)
-            ?: (OemReflection.readField(task, "taskId") as? Int)
-            ?: 0
-    }
-
-    /** 取不到用户号不假定为主用户，避免分身被错误合并。 */
-    private fun userIdOf(record: Any?): Int? {
-        val task = OemReflection.readField(record, "task") ?: OemReflection.readField(record, "mTask")
-        val raw =
-            OemReflection.readField(record, "mUserId") as? Int
-                ?: OemReflection.readField(task, "mUserId") as? Int
-                ?: OemReflection.readField(task, "userId") as? Int
-                ?: (OemReflection.callNoArg(record, "getUid") as? Int)
-                    ?.takeIf { it >= 0 }
-                    ?.div(PER_USER_RANGE)
-        return raw?.takeIf { it >= 0 }
+            ModuleLog.install("GESTURE_BAR_TAP_DOCK_TRANSITION_HOOK_INSTALLED")
+        }.onFailure { ModuleLog.warn("GESTURE_BAR_TAP_DOCK_TRANSITION_HOOK_FAILED", it) }
     }
 
     private fun logDeferred(code: String, error: Throwable? = null) {
@@ -4602,42 +4458,31 @@ internal class AutoDockHook(
 
     private companion object {
         const val WINDOW_ORGANIZER_CONTROLLER = "com.android.server.wm.WindowOrganizerController"
-        const val ACTIVITY_STARTER_CLASS = "com.android.server.wm.ActivityStarter"
+
+        /** 回桌面原因串：写入系统转场/日志，便于区分轻击横条触发的回桌面。 */
+        const val HOME_REASON = "FreeGestureBarTap"
+
+        /** 桌面包名：回桌面收窗只在焦点确实回到桌面时执行。 */
+        val HOME_PACKAGES: Set<String> = GestureBarRules.LAUNCHER_PACKAGES
 
         /** 转场 finish 回调后等这么久，让切换的收尾动画与 surface 清理先跑完。 */
         const val POST_FINISH_SETTLE_MS = 60L
 
-        /** finishTransition 迟迟不来时的兜底：足够覆盖常见转场时长，又不会拖太久。 */
-        const val TRANSITION_TIMEOUT_MS = 2000L
-
         /** 收窗后保活标记的延长窗口：覆盖贴边浮标列表跟上之前的停止/可见性收尾。 */
         const val POST_DOCK_KEEP_MS = 15_000L
-
-        /** Android 每个用户占用的 uid 区间（UserHandle.PER_USER_RANGE）。 */
-        const val PER_USER_RANGE = 100_000
-
-        /** 「还没就绪」只报一次，避免开机阶段刷屏。 */
-        val notReady = java.util.concurrent.atomic.AtomicBoolean(false)
     }
 }
 
-
 /**
- * 「自动贴边」收窗前后的短暂标记。
+ * 手势横条「先回桌面再收窗」等待期间的短暂标记。
  *
- * 背景：名单应用回到后台时，目标应用在**被收成贴边浮标之前**即已完成切换转场的
- * 可见性收尾（pause / stop / makeInvisible）。贴边浮标须等转场结束才创建，此时
- * [FloatKeepAliveHook] 的「按贴边浮标列表保活」尚无法识别该应用，而它已经停止——
- * 这是「自动贴边收走的应用不挂机、手动拖到边缘才挂机」的根因。
- *
- * 判定收窗时预先挂上精确任务号与包名，保活守卫据此拦下本次转场的暂停/停止；
- * 收窗结束后清除，之后的任务状态与手动贴边一致。
- *
- * 连续切换时多个名单应用可先后回到后台并同时待收，因此标记按任务各记一份。
+ * 目标应用在贴边浮标建立之前就可能完成转场里的可见性收尾（pause / stop / makeInvisible）。
+ * 挂边标记后，[FloatKeepAliveHook] 的保活守卫在贴边浮标列表尚未更新时也能识别该任务并拦下本次转场的暂停/停止；
+ * 收窗结束、失败或放弃后清除，之后的任务状态与手动拖到边缘收窗一致。
  */
-internal object PendingAutoDock {
+internal object PendingDock {
 
-    /** 覆盖切换转场（日志显示回桌面约 900ms）、收尾延迟与创建贴边浮标的余量。 */
+    /** 覆盖切换转场、收尾延迟与创建贴边浮标的余量。 */
     private const val WINDOW_MS = 4_000L
 
     private data class Key(val pkg: String, val taskId: Int)

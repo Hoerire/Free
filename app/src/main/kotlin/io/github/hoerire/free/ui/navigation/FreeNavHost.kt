@@ -64,8 +64,6 @@ import io.github.hoerire.free.ui.screen.system.BlacklistPickerScreen
 import io.github.hoerire.free.ui.screen.system.ZoomExcludedPickerScreen
 import io.github.hoerire.free.ui.screen.system.PanelHiddenScreen
 import io.github.hoerire.free.ui.screen.system.PanelHiddenPickerScreen
-import io.github.hoerire.free.ui.screen.system.AutoDockScreen
-import io.github.hoerire.free.ui.screen.system.AutoDockPickerScreen
 import io.github.hoerire.free.ui.screen.system.DragUnlockScreen
 import io.github.hoerire.free.ui.screen.system.DragUnlockPickerScreen
 import io.github.hoerire.free.ui.screen.system.GestureScreen
@@ -154,6 +152,8 @@ internal fun FreeNavHost(
     onFloatHandleWhiteBarChange: (Boolean) -> Unit,
     onFloatHandleWhiteBarAlphaChange: (Int) -> Unit,
     onFloatHandleMaxCountChange: (Int) -> Unit,
+    // 挂机管理（贴边浮标页）：总开关。
+    onFloatPanelEnabledChange: (Boolean) -> Unit,
     onNetSpeedRefreshChange: (Boolean) -> Unit,
     // 通知图标单色（系统相关 → 通知图标）。
     onNotificationIconStyleChange: (StatusTickerIconMode) -> Unit,
@@ -193,7 +193,6 @@ internal fun FreeNavHost(
     onStatusScrollExcludedChange: (BubbleSettingsTransform) -> Unit,
     // 流体云通知开关（系统相关 → 通知中心）：与滚动通知互斥，写入层只改自己的开关。
     onFluidCloudEnabledChange: (Boolean) -> Unit,
-    onAutoDockPackagesChange: (BubbleSettingsTransform) -> Unit,
     onZoomLandscapeSideChange: (io.github.hoerire.free.config.LandscapeZoomSide) -> Unit,
     updateFlow: kotlinx.coroutines.flow.StateFlow<UpdateState>,
     onCheckUpdate: () -> Unit,
@@ -517,6 +516,7 @@ internal fun FreeNavHost(
             onFloatHandleWhiteBarChange = onFloatHandleWhiteBarChange,
             onFloatHandleWhiteBarAlphaChange = onFloatHandleWhiteBarAlphaChange,
             onFloatHandleMaxCountChange = onFloatHandleMaxCountChange,
+            onFloatPanelEnabledChange = onFloatPanelEnabledChange,
             onNetSpeedRefreshChange = onNetSpeedRefreshChange,
             onNotificationIconStyleChange = onNotificationIconStyleChange,
             onAodIconStyleChange = onAodIconStyleChange,
@@ -549,7 +549,6 @@ internal fun FreeNavHost(
             onStatusScrollSpeedChange = onStatusScrollSpeedChange,
             onStatusScrollExcludedChange = onStatusScrollExcludedChange,
             onFluidCloudEnabledChange = onFluidCloudEnabledChange,
-            onAutoDockPackagesChange = onAutoDockPackagesChange,
             onZoomLandscapeSideChange = onZoomLandscapeSideChange,
             onCheckUpdate = onCheckUpdate,
             onDismissUpdate = onDismissUpdate,
@@ -843,10 +842,6 @@ internal sealed interface AppRoute {
     /** 「通知中心」的「息屏锁屏」：息屏通知、锁定标识与隐藏状态（返回回通知中心）。 */
     object LockScreen : AppRoute { override val key = "lock_screen" }
 
-    /** 「自动贴边」名单：名单内的应用回到后台时自动收成贴边浮标。 */
-    object AutoDock : AppRoute { override val key = "auto_dock" }
-    object AutoDockPicker : AppRoute { override val key = "auto_dock_picker" }
-
     /** 「内容拖拽」名单：名单里的应用补通用拖拽白名单。 */
     object DragUnlock : AppRoute { override val key = "drag_unlock" }
     object DragUnlockPicker : AppRoute { override val key = "drag_unlock_picker" }
@@ -875,7 +870,7 @@ internal sealed interface AppRoute {
     /** 「小窗手势」二级页：快速上滑 / 长按静音 / 关闭方式。 */
     object ZoomGesture : AppRoute { override val key = "zoom_gesture" }
 
-    /** 「系统相关」标签根页：横条沉浸 / 手势相关 / 内容拖拽 / 贴边浮标 / 更多面板 / 通知中心。 */
+    /** 「系统相关」标签根页：手势横条 / 手势相关 / 内容拖拽 / 贴边浮标 / 更多面板 / 通知中心。 */
     object SystemEnhance : AppRoute { override val key = "system_enhance" }
 
     /**
@@ -1064,8 +1059,9 @@ internal fun SystemEnhanceRoutePage(params: FreeNavRouteContentParams, entries: 
         onFloatHandleWhiteBarChange = params.onFloatHandleWhiteBarChange,
         onFloatHandleWhiteBarAlphaChange = params.onFloatHandleWhiteBarAlphaChange,
         onFloatHandleMaxCountChange = params.onFloatHandleMaxCountChange,
-        onNavigateToAutoDock = entries.navigateToAutoDock,
+        onFloatPanelEnabledChange = params.onFloatPanelEnabledChange,
         onNavigateToStatusScrollNotification = entries.navigateToStatusScrollNotification,
+        onBubbleSettingsChange = params.onBubbleSettingsChange,
     )
 }
 
@@ -1210,28 +1206,6 @@ internal fun StatusScrollFilterPickerRoutePage(
 }
 
 @Composable
-internal fun AutoDockRoutePage(params: FreeNavRouteContentParams, entries: FreeNavEntries) {
-    AutoDockScreen(
-        state = params.state,
-        apps = params.apps,
-        onBack = entries.popBackStack,
-        onAddApps = entries.navigateToAutoDockPicker,
-        onAutoDockPackagesChange = params.onAutoDockPackagesChange,
-    )
-}
-
-@Composable
-internal fun AutoDockPickerRoutePage(params: FreeNavRouteContentParams, entries: FreeNavEntries) {
-    AutoDockPickerScreen(
-        state = params.state,
-        apps = params.apps,
-        appsLoading = params.appsLoading,
-        onBack = entries.popBackStack,
-        onAutoDockPackagesChange = params.onAutoDockPackagesChange,
-    )
-}
-
-@Composable
 internal fun DragUnlockRoutePage(params: FreeNavRouteContentParams, entries: FreeNavEntries) {
     DragUnlockScreen(
         state = params.state,
@@ -1353,8 +1327,6 @@ internal class FreeNavEntries(
     val navigateToStatusIcons: () -> Unit,
     val navigateToLockScreen: () -> Unit,
     val navigateToHiddenIcons: () -> Unit,
-    val navigateToAutoDock: () -> Unit,
-    val navigateToAutoDockPicker: () -> Unit,
     val navigateToDragUnlock: () -> Unit,
     val navigateToDragUnlockPicker: () -> Unit,
     val navigateToZoomExcludedPicker: () -> Unit,
@@ -1423,9 +1395,6 @@ internal fun rememberFreeNavEntries(
         remember(pushRoute) { { pushRoute(AppRoute.LockScreen) } }
     val navigateToHiddenIcons: () -> Unit =
         remember(pushRoute) { { pushRoute(AppRoute.HiddenIcons) } }
-    val navigateToAutoDock: () -> Unit = remember(pushRoute) { { pushRoute(AppRoute.AutoDock) } }
-    val navigateToAutoDockPicker: () -> Unit =
-        remember(pushRoute) { { pushRoute(AppRoute.AutoDockPicker) } }
     val navigateToDragUnlock: () -> Unit =
         remember(pushRoute) { { pushRoute(AppRoute.DragUnlock) } }
     val navigateToDragUnlockPicker: () -> Unit =
@@ -1460,8 +1429,6 @@ internal fun rememberFreeNavEntries(
             navigateToStatusIcons = navigateToStatusIcons,
             navigateToLockScreen = navigateToLockScreen,
             navigateToHiddenIcons = navigateToHiddenIcons,
-            navigateToAutoDock = navigateToAutoDock,
-            navigateToAutoDockPicker = navigateToAutoDockPicker,
             navigateToDragUnlock = navigateToDragUnlock,
             navigateToDragUnlockPicker = navigateToDragUnlockPicker,
             navigateToZoomExcludedPicker = navigateToZoomExcludedPicker,
@@ -1522,6 +1489,7 @@ internal class FreeNavRouteContentParams(
     val onFloatHandleWhiteBarChange: (Boolean) -> Unit,
     val onFloatHandleWhiteBarAlphaChange: (Int) -> Unit,
     val onFloatHandleMaxCountChange: (Int) -> Unit,
+    val onFloatPanelEnabledChange: (Boolean) -> Unit,
     val onNetSpeedRefreshChange: (Boolean) -> Unit,
     val onNotificationIconStyleChange: (StatusTickerIconMode) -> Unit,
     val onAodIconStyleChange: (StatusTickerIconMode) -> Unit,
@@ -1554,7 +1522,6 @@ internal class FreeNavRouteContentParams(
     val onStatusScrollSpeedChange: (Int) -> Unit,
     val onStatusScrollExcludedChange: (BubbleSettingsTransform) -> Unit,
     val onFluidCloudEnabledChange: (Boolean) -> Unit,
-    val onAutoDockPackagesChange: (BubbleSettingsTransform) -> Unit,
     val onZoomLandscapeSideChange: (io.github.hoerire.free.config.LandscapeZoomSide) -> Unit,
     val onCheckUpdate: () -> Unit,
     val onDismissUpdate: (String) -> Unit,
@@ -1608,6 +1575,8 @@ internal fun rememberFreeNavRouteContentParams(
     onFloatHandleWhiteBarChange: (Boolean) -> Unit,
     onFloatHandleWhiteBarAlphaChange: (Int) -> Unit,
     onFloatHandleMaxCountChange: (Int) -> Unit,
+    // 挂机管理（贴边浮标页）：总开关。
+    onFloatPanelEnabledChange: (Boolean) -> Unit,
     onNetSpeedRefreshChange: (Boolean) -> Unit,
     onNotificationIconStyleChange: (StatusTickerIconMode) -> Unit,
     onAodIconStyleChange: (StatusTickerIconMode) -> Unit,
@@ -1640,7 +1609,6 @@ internal fun rememberFreeNavRouteContentParams(
     onStatusScrollSpeedChange: (Int) -> Unit,
     onStatusScrollExcludedChange: (BubbleSettingsTransform) -> Unit,
     onFluidCloudEnabledChange: (Boolean) -> Unit,
-    onAutoDockPackagesChange: (BubbleSettingsTransform) -> Unit,
     onZoomLandscapeSideChange: (io.github.hoerire.free.config.LandscapeZoomSide) -> Unit,
     onCheckUpdate: () -> Unit,
     onDismissUpdate: (String) -> Unit,
@@ -1688,6 +1656,7 @@ internal fun rememberFreeNavRouteContentParams(
         onFloatHandleWhiteBarChange,
         onFloatHandleWhiteBarAlphaChange,
         onFloatHandleMaxCountChange,
+        onFloatPanelEnabledChange,
         onNetSpeedRefreshChange,
         onNotificationIconStyleChange,
         onAodIconStyleChange,
@@ -1720,7 +1689,6 @@ internal fun rememberFreeNavRouteContentParams(
         onStatusScrollSpeedChange,
         onStatusScrollExcludedChange,
         onFluidCloudEnabledChange,
-        onAutoDockPackagesChange,
         onZoomLandscapeSideChange,
         onCheckUpdate,
         onDismissUpdate,
@@ -1768,6 +1736,7 @@ internal fun rememberFreeNavRouteContentParams(
             onFloatHandleWhiteBarChange = onFloatHandleWhiteBarChange,
             onFloatHandleWhiteBarAlphaChange = onFloatHandleWhiteBarAlphaChange,
             onFloatHandleMaxCountChange = onFloatHandleMaxCountChange,
+            onFloatPanelEnabledChange = onFloatPanelEnabledChange,
             onNetSpeedRefreshChange = onNetSpeedRefreshChange,
             onNotificationIconStyleChange = onNotificationIconStyleChange,
             onAodIconStyleChange = onAodIconStyleChange,
@@ -1800,7 +1769,6 @@ internal fun rememberFreeNavRouteContentParams(
             onStatusScrollSpeedChange = onStatusScrollSpeedChange,
             onStatusScrollExcludedChange = onStatusScrollExcludedChange,
             onFluidCloudEnabledChange = onFluidCloudEnabledChange,
-            onAutoDockPackagesChange = onAutoDockPackagesChange,
             onZoomLandscapeSideChange = onZoomLandscapeSideChange,
             onCheckUpdate = onCheckUpdate,
             onDismissUpdate = onDismissUpdate,
@@ -1845,8 +1813,6 @@ internal fun FreeNavRouteContent(
         AppRoute.PanelHiddenPicker -> PanelHiddenPickerRoutePage(params, entries)
         AppRoute.StatusScrollFilter -> StatusScrollFilterRoutePage(params, entries)
         AppRoute.StatusScrollFilterPicker -> StatusScrollFilterPickerRoutePage(params, entries)
-        AppRoute.AutoDock -> AutoDockRoutePage(params, entries)
-        AppRoute.AutoDockPicker -> AutoDockPickerRoutePage(params, entries)
         AppRoute.DragUnlock -> DragUnlockRoutePage(params, entries)
         AppRoute.DragUnlockPicker -> DragUnlockPickerRoutePage(params, entries)
         AppRoute.ZoomExcluded -> ZoomExcludedRoutePage(params, entries)

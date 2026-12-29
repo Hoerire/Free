@@ -106,6 +106,8 @@ import android.content.pm.ApplicationInfo
 import android.graphics.Rect
 import android.os.UserHandle
 import io.github.hoerire.free.log.ModuleLog
+import io.github.hoerire.free.platform.coloros.floatpanel.FloatPanelRuntime
+import io.github.hoerire.free.hook.system.ImeWindowVisibility
 import java.util.concurrent.ConcurrentHashMap
 
 // ColorOS 自由窗核心：运行时实例、形态状态、环境门禁与 system_server 协调器。
@@ -134,7 +136,7 @@ internal object ColorOsFreeformRuntime {
  *
  * 两个都拿不到时才退回尺寸判定——「迷你窗就是最小的可见窗口」。
  *
- * 状态取值：`1` = 普通小窗，`2` = 迷你窗，`8` = ready 态（贴边悬挂）。
+ * 状态取值：`1` = 普通小窗，`2` = 迷你窗，`4` = 退出到贴边浮标态，`8` = ready 态（贴边悬挂）。
  */
 internal object ColorOsFlexibleWindowState {
 
@@ -146,6 +148,9 @@ internal object ColorOsFlexibleWindowState {
 
     /** 迷你窗：最小的可见窗口形态。 */
     const val MINI = 2
+
+    /** 退出到贴边浮标态（系统 exitFlexibleTask(..., 16, ...) 内 setTaskState(4)）。 */
+    const val EXIT_TO_FLOAT = 4
 
     /** ready 态：贴边悬挂。 */
     const val READY = 8
@@ -264,19 +269,92 @@ internal class ColorOsFreeformEnvironmentGate(
 
     internal fun isInputMethodVisible(): Boolean {
         // 主判据：WMS 里那个 IME 窗口。窗外关闭（OutsideTapClose）用的就是这条链路。
-        // 只读 IMMS 的 mImeWindowVis 不够：取到 0 会当作没弹键盘，结果「拉起键盘」永远不生效。
+        // isVisible() 返回 false 时不能直接早退：动画/过渡中 WindowState 可能暂时报不可见，
+        // 仍要继续查 IMMS 的 mImeWindowVis / mInputShown / 可见高度，否则输入法门禁会漏放。
         inputMethodWindowState()?.let { window ->
-            (OemReflection.callNoArg(window, "isVisible") as? Boolean)?.let { return it }
+            if ((OemReflection.callNoArg(window, "isVisible") as? Boolean) == true) return true
         }
-        // 兜底：IMMS 的窗口可见标志 / 可见高度。
-        val service = inputMethodService() ?: return false
-        (OemReflection.readField(service, "mImeWindowVis") as? Int)?.let { return (it and IME_VISIBLE_BIT) != 0 }
-        val height =
-            OemReflection.call(service, "getInputMethodWindowVisibleHeight") as? Int
-                // 带 userId 的重载：系统进程按用户 0（主用户）查询；多用户不属于模块侧的目标场景。
-                ?: OemReflection.call(service, "getInputMethodWindowVisibleHeight", 0) as? Int
+        val service = inputMethodService()
+        if (service != null) {
+            (OemReflection.readField(service, "mImeWindowVis") as? Int)?.let {
+                if ((it and IME_VISIBLE_BIT) != 0) return true
+            }
+            (OemReflection.readField(service, "mInputShown") as? Boolean)?.let {
+                if (it) return true
+            }
+            val height =
+                OemReflection.call(service, "getInputMethodWindowVisibleHeight") as? Int
+                    // 带 userId 的重载：系统进程按用户 0（主用户）查询；多用户不属于模块侧的目标场景。
+                    ?: OemReflection.call(service, "getInputMethodWindowVisibleHeight", 0) as? Int
+            if (height != null && height > 0) return true
+        }
+        return runCatching { ImeWindowVisibility.isVisible() }.getOrDefault(false)
+    }
+
+    /**
+     * 输入法可见或输入法处于激活/编辑状态；手势横条轻击、底角手势与贴边收窗一律回避。
+     *
+     * 输入法激活（IME_ACTIVE / mInputShown / isInputMethodShown / isAcceptingText）覆盖
+     * 键盘动画、收起瞬间与实体键盘等「窗口未可见但仍在输入」的场景。
+     */
+    internal fun isInputMethodActive(): Boolean {
+        if (isInputMethodVisible()) return true
+        val service = inputMethodService()
+        if (service != null) {
+            (OemReflection.readField(service, "mImeWindowVis") as? Int)?.let {
+                if ((it and IME_ACTIVE_BIT) != 0) return true
+            }
+            (OemReflection.readField(service, "mInputShown") as? Boolean)?.let {
+                if (it) return true
+            }
+            val internal =
+                runCatching {
+                    val type = loader.loadClass(INPUT_METHOD_INTERNAL_CLASS)
+                    val localServices = loader.loadClass(LOCAL_SERVICES_CLASS)
+                    localServices.getMethod("getService", Class::class.java).invoke(null, type)
+                }.getOrNull()
+            if ((OemReflection.callNoArg(internal, "isInputMethodShown") as? Boolean) == true) return true
+        }
+        return runCatching { ImeWindowVisibility.isActive() }.getOrDefault(false)
+    }
+
+    /** 系统转场是否正在进行（WMS TransitionController 任一活动/收集/播放/排队转场）。 */
+    internal fun isSystemTransitioning(): Boolean {
+        val wms =
+            try {
+                readWindowManagerService()
+            } catch (_: ReflectiveOperationException) {
+                return false
+            } catch (_: RuntimeException) {
+                return false
+            }
+        val controller =
+            OemReflection.readField(wms, "mTransitionController")
+                ?: OemReflection.readField(wms, "mWindowOrganizerController")?.let {
+                    OemReflection.readField(it, "mTransitionController")
+                }
                 ?: return false
-        return height > 0
+        if (OemReflection.readField(controller, "mCollectingTransition") != null) return true
+        if (OemReflection.readField(controller, "mActiveTransition") != null) return true
+        if ((OemReflection.readField(controller, "mPlayingTransitions") as? Collection<*>)?.isNotEmpty() == true) {
+            return true
+        }
+        if ((OemReflection.readField(controller, "mWaitingTransitions") as? Collection<*>)?.isNotEmpty() == true) {
+            return true
+        }
+        if ((OemReflection.readField(controller, "mQueuedTransitions") as? Collection<*>)?.isNotEmpty() == true) {
+            return true
+        }
+        if ((OemReflection.callNoArg(controller, "isPlaying") as? Boolean) == true) return true
+        if ((OemReflection.callNoArg(controller, "isCollecting") as? Boolean) == true) return true
+        return false
+    }
+
+    /** 焦点窗口是否全屏（windowingMode 为 1/0）；取不到时保守返回 false。 */
+    internal fun isFocusedWindowFullscreen(): Boolean {
+        val window = focusedWindow() ?: return false
+        val mode = OemReflection.callNoArg(window, "getWindowingMode") as? Int ?: return false
+        return mode == WINDOWING_MODE_FULLSCREEN || mode == WINDOWING_MODE_UNDEFINED
     }
 
     /** 顶层显示内容里的 IME 窗口（WindowState）；取不到返回 null。 */
@@ -377,9 +455,15 @@ internal class ColorOsFreeformEnvironmentGate(
         /** 系统输入法服务与 LocalServices：取真实实例读 IME 窗口可见状态。 */
         const val INPUT_METHOD_SERVICE_CLASS =
             "com.android.server.inputmethod.InputMethodManagerService"
+        const val INPUT_METHOD_INTERNAL_CLASS =
+            "com.android.server.inputmethod.InputMethodManagerInternal"
         const val LOCAL_SERVICES_CLASS = "com.android.server.LocalServices"
-        /** InputMethodManager.IME_VISIBLE：mImeWindowVis 的最低位。 */
+        /** InputMethodManager.IME_VISIBLE / IME_ACTIVE：mImeWindowVis 的低两位。 */
         const val IME_VISIBLE_BIT = 1
+        const val IME_ACTIVE_BIT = 2
+        /** WindowManager 全屏/未指定 windowingMode。 */
+        const val WINDOWING_MODE_UNDEFINED = 0
+        const val WINDOWING_MODE_FULLSCREEN = 1
         val CRITICAL_PACKAGES =
             setOf(
                 KnownPackages.SYSTEM_UI,
@@ -414,6 +498,9 @@ internal class ColorOsFreeformCoordinator(
     private val configuration: ProcessConfiguration,
     private val environment: ModuleEnvironmentState,
     private val logger: (priority: Int, code: String, throwable: Throwable?) -> Unit,
+    /** 「手势横条·轻击」选贴边浮标时的执行入口：先回桌面，转场后再收窗；由贴边收窗执行器提供。 */
+    private val startHomeThenDock: (packageName: String, taskId: Int, userId: Int?) -> Boolean =
+        { _, _, _ -> false },
 ) : CornerRadialOverlayView.Listener {
     private val handler: Handler = Handler(Looper.getMainLooper())
 
@@ -559,6 +646,21 @@ internal class ColorOsFreeformCoordinator(
     private val formSwitcher: ColorOsFreeformFormSwitcher =
         ColorOsFreeformFormSwitcher(handler, logger, ::debug, taskReader, windowActions) { lastSettings }
 
+    /** 手势横条·轻击：SystemUI 广播到达后在主线程执行，自己再做一遍完整门禁。 */
+    private val gestureBarTapHandler: GestureBarActionHandler =
+        GestureBarActionHandler(
+            handler = handler,
+            logger = logger,
+            debug = ::debug,
+            taskReader = taskReader,
+            windowActions = windowActions,
+            gate = gate,
+            environment = environment,
+            currentSettings = { lastSettings },
+            modulePanelOpen = { overlay != null || sidebar.isPanelActive() || sidebar.isPending },
+            startHomeThenDock = startHomeThenDock,
+        )
+
     /** 菜单提交后的启动路径。 */
     private val entryLauncher: ColorOsFreeformEntryLauncher =
         ColorOsFreeformEntryLauncher(
@@ -590,10 +692,8 @@ internal class ColorOsFreeformCoordinator(
             currentSettings = { lastSettings },
             onPackageChanged = ::onPackageChanged,
             onPredictiveBackAction = ::performPredictiveBackAction,
-            // 这三个回调由接收器投递到主线程后调用，这里直接执行，不重复投递。
-            onPanelSwitchZoom = { packageName, userId ->
-                entryLauncher.switchPanelTargetToZoom(packageName, userId)
-            },
+            onGestureBarTapAction = { gestureBarTapHandler.onGestureBarTap() },
+            // 这两个回调由接收器投递到主线程后调用，这里直接执行，不重复投递。
             onRadialPreview = { hitRangeDp -> overlayHost.showRadialPreview(hitRangeDp) },
             onRadialPreviewEnd = { overlayHost.endRadialPreview() },
         )
@@ -608,7 +708,7 @@ internal class ColorOsFreeformCoordinator(
             debug = ::debug,
             windowManagerService = { gate.readWindowManagerService() },
             onMonitorEvent = { event, generation -> monitorDispatch.onMonitorEvent(event, generation) },
-            onWindowPointerEvent = { event, generation -> monitorDispatch.handleRawPointer(event, generation) },
+            onWindowPointerEvent = { event, generation -> monitorDispatch.onWindowPointerEvent(event, generation) },
             onQueuedEvent = { event -> gestureSession.processPointerEvent(event) },
         )
 
@@ -670,6 +770,9 @@ internal class ColorOsFreeformCoordinator(
             debug = ::debug,
             currentSettings = { lastSettings },
             touchSlop = touchSlop,
+            imeActive = { gate.isInputMethodActive() },
+            systemTransitioning = { gate.isSystemTransitioning() || windowActions.isSwitchToZoomAnimating() },
+            focusedFullscreen = { gate.isFocusedWindowFullscreen() },
         )
 
     fun start() {
@@ -686,6 +789,7 @@ internal class ColorOsFreeformCoordinator(
             receivers.registerPinnedTargetsObserver()
             receivers.registerToolLaunchObserver()
             receivers.registerPredictiveBackObserver()
+            receivers.registerGestureBarTapObserver()
             receivers.registerRadialPreviewObserver()
             configuration.observe {
                 handler.post { applySettings(configuration.snapshot) }
@@ -765,6 +869,27 @@ internal class ColorOsFreeformCoordinator(
             resetActiveGestureState()
             overlayHost.removeOverlay()
         }
+    }
+
+    /** 浮标收纳菜单：查询该任务所属应用当前是否处于本模块的 per-uid 静音态。 */
+    internal fun isWindowMuted(task: Any?): Boolean = windowGestures.isMuted(task)
+
+    /**
+     * 浮标收纳菜单：切换该任务所属应用的 per-uid 静音（与长按迷你窗静音共用同一份台账与
+     * WindowMuteEvents 自动恢复）。返回切换后的静音状态；无法解析任务/uid 或音频接口失败返回 null。
+     */
+    internal fun toggleWindowMute(task: Any?): Boolean? = windowGestures.toggleMuteForPanel(task)
+
+    /**
+     * 浮标收纳显示前收起底角菜单与「更多」面板：两块模块浮层互斥，后触发的面板优先。
+     * 只在主线程调用；返回是否确实收起了正在显示/准备中的浮层。
+     */
+    internal fun dismissForFloatPanel(): Boolean {
+        val showing = overlay != null || sidebar.isPanelActive() || sidebar.isPending
+        sidebar.cancel()
+        resetActiveGestureState()
+        overlayHost.removeOverlay()
+        return showing
     }
 
     /** 底角关闭 / 模块停用：把仍在进行的菜单手势就地收场。 */
@@ -898,6 +1023,40 @@ internal class ColorOsFreeformCoordinator(
 
 
 /**
+ * system_server 全量 InputMonitor（free-corner）的启用策略与抢流门禁（纯逻辑）。
+ *
+ * 产品定位以贴边后台挂机为主，悬浮 UI 只是收纳管理：不为附加的底角手势让一条全量
+ * InputMonitor 长期挂在 system_server 上抢流。默认关闭该路径，改用 WMS 旁观者指针监听
+ * （菜单/桌面手势仍工作，但不再 pilferPointers 抢走前台应用或输入法的触摸）；
+ * 即便将来重新启用，也必须满足「底角起手 + 手势门禁 + 非输入法/输入激活 + 非转场 +
+ * 前台全屏」才允许抢流。
+ */
+internal object FreeformSystemInputMonitorPolicy {
+    /** 默认禁用全量 InputMonitor 抢流路径；仅显式启用时才在 ColorOS 17+ 使用。 */
+    const val SYSTEM_INPUT_MONITOR_DEFAULT_ENABLED = false
+
+    fun useSystemMonitor(
+        colorOs17OrNewer: Boolean,
+        enabled: Boolean = SYSTEM_INPUT_MONITOR_DEFAULT_ENABLED,
+    ): Boolean = enabled && colorOs17OrNewer
+
+    fun canPilfer(
+        cornerStream: Boolean,
+        cornerInteractionActive: Boolean,
+        gestureAllowed: Boolean,
+        imeActive: Boolean,
+        systemTransitioning: Boolean,
+        focusedFullscreen: Boolean,
+    ): Boolean =
+        cornerStream &&
+            cornerInteractionActive &&
+            gestureAllowed &&
+            !imeActive &&
+            !systemTransitioning &&
+            focusedFullscreen
+}
+
+/**
  * system_server 进程内的 gesture monitor。
  *
  * 为什么必须在本进程：`pilferPointers()` 抢下的只是"这一个 monitor 通道"，事件继续投递给
@@ -937,11 +1096,16 @@ internal class SystemServerGestureMonitor(
             INPUT_MONITOR_CLASS.getMethod("pilferPointers").apply { isAccessible = true }
         }.getOrNull()
 
+    private val lock = Any()
     private var thread: HandlerThread? = null
     private var monitor: Any? = null
     private var receiver: InputEventReceiver? = null
+    private var inputChannel: InputChannel? = null
+    private var monitorHandler: Handler? = null
+    @Volatile private var active = false
+    @Volatile private var stopping = false
     private var pilferCount = 0L
-    private var pilferActive = false
+    @Volatile private var pilferActive = false
     private var downCount = 0L
     private var moveCount = 0L
 
@@ -951,7 +1115,10 @@ internal class SystemServerGestureMonitor(
 
     /** 建 monitor；返回 false 表示没建起来，调用方自行回退。 */
     fun start(name: String): Boolean {
-        if (receiver != null) return true
+        synchronized(lock) {
+            if (active && receiver != null) return true
+            if (stopping) return false
+        }
         val manager = inputManager ?: return fail("MONITOR_INPUT_MANAGER_MISSING")
         val monitorMethod = monitorGestureInput ?: return fail("MONITOR_API_MISSING")
         val channelMethod = getInputChannel ?: return fail("MONITOR_CHANNEL_API_MISSING")
@@ -959,25 +1126,36 @@ internal class SystemServerGestureMonitor(
 
         var worker: HandlerThread? = null
         var created: Any? = null
+        var createdChannel: InputChannel? = null
         var createdReceiver: InputEventReceiver? = null
+        var createdHandler: Handler? = null
         return try {
             val started = HandlerThread(THREAD_NAME, Process.THREAD_PRIORITY_DISPLAY).apply { start() }
             worker = started
+            val workerHandler = Handler(started.looper)
+            createdHandler = workerHandler
             created = monitorMethod.invoke(manager, name, Display.DEFAULT_DISPLAY)
             val rawChannel = channelMethod.invoke(created)
             val channel = rawChannel as? InputChannel
             if (channel == null) {
+                // 通道对象不是 InputChannel 或为空：同时释放原始对象与 monitor 可能持有的通道。
                 releaseQuietly(rawChannel)
-                started.quitSafely()
+                releaseChannelOf(created, channelMethod)
+                runCatching { workerHandler.looper.quitSafely() }
+                runCatching { started.quitSafely() }
                 fail("MONITOR_CHANNEL_MISSING")
             } else {
-                createdReceiver =
+                createdChannel = channel
+                val newReceiver =
                     object : InputEventReceiver(channel, started.looper) {
                         override fun onInputEvent(event: InputEvent) {
                             var handled = false
                             try {
-                                val motion = event as? MotionEvent
-                                if (motion != null) handled = dispatch(motion, pilferMethod)
+                                // stop() 已经发起时不再分发，但仍走 finally 结算这条事件。
+                                if (active && !stopping) {
+                                    val motion = event as? MotionEvent
+                                    if (motion != null) handled = dispatch(motion, pilferMethod)
+                                }
                             } catch (error: RuntimeException) {
                                 logger(Log.WARN, MONITOR_TAG, error)
                             } catch (error: LinkageError) {
@@ -991,37 +1169,121 @@ internal class SystemServerGestureMonitor(
                             }
                         }
                     }
-                thread = worker
-                monitor = created
-                receiver = createdReceiver
+                createdReceiver = newReceiver
+                synchronized(lock) {
+                    if (stopping) {
+                        // stop() 与 start() 竞态：同样在监视线程上 dispose，再退出线程。
+                        scheduleTeardown(workerHandler, started, newReceiver, channel)
+                        thread = null
+                        monitor = null
+                        receiver = null
+                        inputChannel = null
+                        monitorHandler = null
+                        active = false
+                        worker = null
+                        created = null
+                        createdChannel = null
+                        createdReceiver = null
+                        return false
+                    }
+                    thread = started
+                    monitor = created
+                    receiver = newReceiver
+                    inputChannel = channel
+                    monitorHandler = workerHandler
+                    active = true
+                }
                 logger(Log.INFO, "MONITOR_READY_" + name, null)
                 true
             }
         } catch (error: Throwable) {
-            // monitor/接收器可能已在系统侧建成：只退线程会残留一条没人读的活通道，
-            // 必须成对 dispose（与上文 channel==null 分支同一口径）。
-            runCatching { createdReceiver?.dispose() }
-            releaseQuietly(created)
-            runCatching { worker?.quitSafely() }
-            thread = null
-            monitor = null
-            receiver = null
+            // monitor/接收器可能已在系统侧建成：只退线程会残留一条没人读的活通道。
+            if (createdChannel == null && created != null) {
+                createdChannel = runCatching { channelMethod.invoke(created) as? InputChannel }.getOrNull()
+            }
+            if (worker != null && createdHandler != null) {
+                scheduleTeardown(createdHandler, worker, createdReceiver, createdChannel)
+            } else {
+                runCatching { createdReceiver?.dispose() }
+                runCatching { createdChannel?.dispose() }
+                runCatching { worker?.quitSafely() }
+            }
+            synchronized(lock) {
+                thread = null
+                monitor = null
+                receiver = null
+                inputChannel = null
+                monitorHandler = null
+                active = false
+            }
             logger(Log.WARN, MONITOR_TAG, error)
             false
         }
     }
 
+    /**
+     * 停止监视器：状态先同步摘除，再在监视线程 dispose InputEventReceiver 并退出。
+     *
+     * InputEventReceiver 必须在创建它的 looper 线程 dispose；投递到该 looper 的收尾 Runnable
+     * 会排在正在处理的事件之后，因此 onInputEvent 已经执行完 finally 的 finishInputEvent，
+     * 不会出现 InputDispatcher 永远等不到结算而触发 "free-corner is not responding" 的 ANR。
+     * 线程已退出或投递失败时才退化为当前线程直接释放。
+     */
     fun stop() {
-        val current = receiver
-        receiver = null
-        monitor = null
-        if (current != null) {
-            runCatching { current.javaClass.getMethod("dispose").invoke(current) }
+        val currentWorker: HandlerThread?
+        val currentHandler: Handler?
+        val currentReceiver: InputEventReceiver?
+        val currentChannel: InputChannel?
+        synchronized(lock) {
+            if (!active && receiver == null && thread == null && inputChannel == null) return
+            active = false
+            stopping = true
+            currentWorker = thread
+            currentHandler = monitorHandler
+            currentReceiver = receiver
+            currentChannel = inputChannel
+            thread = null
+            monitor = null
+            receiver = null
+            inputChannel = null
+            monitorHandler = null
         }
-        val worker = thread
-        thread = null
         pilferActive = false
-        runCatching { worker?.quitSafely() }
+        if (currentWorker != null && currentHandler != null) {
+            scheduleTeardown(currentHandler, currentWorker, currentReceiver, currentChannel)
+        } else {
+            runCatching { currentReceiver?.dispose() }
+            runCatching { currentChannel?.dispose() }
+            runCatching { currentWorker?.quitSafely() }
+        }
+    }
+
+    /** 在监视线程上释放接收器与通道，再让该 looper 退出；保证没有 in-flight 事件。 */
+    private fun scheduleTeardown(
+        handler: Handler,
+        worker: HandlerThread,
+        receiver: InputEventReceiver?,
+        channel: InputChannel?,
+    ) {
+        val teardown =
+            Runnable {
+                // 同一 looper 上：前一条 onInputEvent 的 finally 已调用 finishInputEvent。
+                runCatching { receiver?.dispose() }
+                runCatching { channel?.dispose() }
+                runCatching { worker.quit() }
+            }
+        val posted =
+            runCatching { worker.isAlive && handler.post(teardown) }.getOrDefault(false)
+        if (!posted) {
+            runCatching { receiver?.dispose() }
+            runCatching { channel?.dispose() }
+            runCatching { worker.quitSafely() }
+        }
+    }
+
+    private fun releaseChannelOf(monitor: Any?, channelMethod: Method) {
+        if (monitor == null) return
+        runCatching { channelMethod.invoke(monitor) }.getOrNull()?.let(::releaseQuietly)
     }
 
     /**
@@ -1085,7 +1347,7 @@ internal class SystemServerGestureMonitor(
                 }
             }
         }
-        if (wantsPilfer && !pilferActive) {
+        if (wantsPilfer && !pilferActive && !stopping) {
             val instance = monitor ?: return false
             try {
                 pilferMethod.invoke(instance)
@@ -1174,18 +1436,19 @@ internal class ColorOsFreeformPointerChannel(
     internal fun registerPointerListener() {
         if (pointerRegistered) return
         val generation = pointerGeneration
-        // 抢流（system_server InputMonitor）**只在 ColorOS 17+ 启用**：
-        // 该路径在 Android 16 / ColorOS 16（API 36）上会导致系统界面崩溃，
-        // 而 16 的原厂输入分发不需要这层抢流补偿。旧代一律走 WMS 旁观者，
-        // 行为保持不变（代价是旧代的左滑穿透问题依然存在：
-        // 宁可保留该问题也不能让 16 的系统界面崩溃）。
-        //
-        // ColorOS 17 的 SystemUI 侧 monitor 通道收不到事件（CORNER_TRACK 恒为 0），
-        // 抢流环节缺失会让触发范围内的左滑穿透到下层应用。
-        // 改用 system_server 内建 monitor（收到全部事件副本、不消费）后，
-        // 在首个有效 MOVE（6px 阈值）调 pilferPointers 抢流，穿透消失。
-        if (RomFlavor.isColorOs17OrNewer && startSystemGestureMonitor(generation)) return
-        // 退路：WMS 指针监听（只观察，不抢流）。菜单能用，但左滑会穿透到下层应用。
+        // system_server 全量 InputMonitor（free-corner）默认禁用：它只为底角手势/附加手势
+        // 挂在输入分发上，既是 pilferPointers 抢流源，也是输入通道不释放时卡死所有触摸的 ANR 源。
+        // 产品定位以贴边后台挂机为主，不为附加功能干扰桌面/输入法/前台应用。
+        // 默认走 WMS 旁观者指针监听（只观察、不抢流、不持有自建 InputEventReceiver）：
+        // 菜单与桌面手势仍可识别，但不再抢走应用/输入法的触摸。
+        if (FreeformSystemInputMonitorPolicy.useSystemMonitor(RomFlavor.isColorOs17OrNewer) &&
+            startSystemGestureMonitor(generation)
+        ) {
+            return
+        }
+        if (RomFlavor.isColorOs17OrNewer) {
+            logger(Log.INFO, "SYSTEM_GESTURE_MONITOR_DISABLED_WMS_FALLBACK", null)
+        }
         registerWindowPointerListener(generation)
     }
 
@@ -1285,13 +1548,17 @@ internal class ColorOsFreeformPointerChannel(
     }
 
     internal fun unregisterPointerListener(onUnregisterStarted: () -> Unit) {
+        // 顺序：先递增代次并摘掉 registered，令监视线程/旁观者回调立刻丢弃旧代事件；
+        // 再在主线程清队列并请求停止 monitor（实际 dispose 投递到监视线程，等待 in-flight
+        // finishInputEvent 完成后退出）；最后注销 WMS 指针监听。
         pointerGeneration++
+        pointerRegistered = false
         onUnregisterStarted()
         pointerStreamGate.reset()
         clearPendingMove()
-        pointerRegistered = false
-        gestureMonitor?.stop()
+        val monitor = gestureMonitor
         gestureMonitor = null
+        monitor?.stop()
         val listener = pointerListener ?: return
         try {
             val windowManagerService = windowManagerService()
@@ -1323,6 +1590,9 @@ internal class ColorOsFreeformPointerChannel(
 
     /** 这条排队事件是否仍属于当前注册代次。 */
     internal fun isCurrent(generation: Long): Boolean = generation == pointerGeneration && pointerRegistered
+
+    /** 回调是否仍属于当前注册代次（注销后旧代事件一律丢弃，不再触发任何手势）。 */
+    internal fun isCurrentGeneration(generation: Long): Boolean = generation == pointerGeneration
 
     /** 主线程排除底角手势后，后续事件是否还要继续复制给引擎。 */
     internal fun shouldForward(stream: Long): Boolean = pointerStreamGate.shouldForward(stream)
@@ -1359,6 +1629,9 @@ internal class ColorOsFreeformPointerChannel(
  * @param handler 主线程的 Handler；菜单之外的按下经它投递。
  * @param currentSettings 协调器的设置快照；每次读取都取最新值。
  * @param touchSlop 系统的 touchSlop（像素），抢流判定的手势参数输入之一。
+ * @param imeActive 输入法可见或激活：为真时不识别底角菜单、不抢流，避免键盘底部角落被抢。
+ * @param systemTransitioning 系统转场进行中：为真时不识别底角菜单、不抢流。
+ * @param focusedFullscreen 焦点窗口是否全屏：非全屏时不抢流。
  */
 internal class ColorOsFreeformMonitorDispatch(
     private val context: Context,
@@ -1373,12 +1646,22 @@ internal class ColorOsFreeformMonitorDispatch(
     private val debug: (String) -> Unit,
     private val currentSettings: () -> ModuleSettingsSnapshot,
     private val touchSlop: Float,
+    private val imeActive: () -> Boolean = { false },
+    private val systemTransitioning: () -> Boolean = { false },
+    private val focusedFullscreen: () -> Boolean = { false },
 ) {
     /** 设置快照与协调器共用：每次读取都取最新值。 */
     private val lastSettings: ModuleSettingsSnapshot get() = currentSettings()
 
     /** 当前这条指针流是不是从底角起手的；监视线程读写。 */
     @Volatile private var cornerStream = false
+
+    /** 本流按下时输入法/转场门禁是否命中；命中时整条流只结算、不识别、不抢流。 */
+    @Volatile private var streamInputBlocked = false
+
+    /** 输入法可见/激活或系统转场中：不识别角区菜单、不观察原始指针、不抢流。 */
+    private fun inputBlocked(): Boolean =
+        runCatching { imeActive() || systemTransitioning() }.getOrDefault(false)
 
     /** 与菜单引擎分开的一份抢流判定实例：只在监视线程同步运行，专门回答「这一帧能不能抢流」。 */
     private val pilferTracker = FreeformPilferTracker()
@@ -1393,11 +1676,21 @@ internal class ColorOsFreeformMonitorDispatch(
      * 即使中途因前置条件失效退出跟踪，也不再落到底角逻辑或抢流：抢流会立即取消系统原生预览。
      */
     internal fun onMonitorEvent(event: MotionEvent, generation: Long): Boolean {
+        if (!pointerChannel.isCurrentGeneration(generation)) return false
         val action = event.actionMasked
         if (action == MotionEvent.ACTION_DOWN) {
             desktopGestures.desktopBackStream = false
             // 每次新的按下都从干净状态开始：桌面返回手势接手的流不能残留桌面上下滑状态。
             desktopGestures.desktopSwipeTracker.reset()
+            pilferTracker.reset()
+            streamInputBlocked = inputBlocked()
+        }
+        if (streamInputBlocked) {
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                streamInputBlocked = false
+                pilferTracker.reset()
+            }
+            return false
         }
         val desktopBackWasActive = desktopGestures.desktopBackTracker.isActive
         desktopGestures.handleDesktopBackSwipe(event)
@@ -1423,6 +1716,46 @@ internal class ColorOsFreeformMonitorDispatch(
         return shouldStartPilfer(event)
     }
 
+    /**
+     * WMS 旁观者指针监听入口：只观察、绝不抢流。
+     *
+     * 默认关闭全量 InputMonitor 后由它继续喂桌面返回手势、桌面「上下滑动」、浮动窗口手势
+     * 与底角菜单；与 [onMonitorEvent] 的区别是不调用 pilferTracker / pilferPointers。
+     */
+    internal fun onWindowPointerEvent(event: MotionEvent, generation: Long) {
+        if (!pointerChannel.isCurrentGeneration(generation)) return
+        val action = event.actionMasked
+        if (action == MotionEvent.ACTION_DOWN) {
+            desktopGestures.desktopBackStream = false
+            desktopGestures.desktopSwipeTracker.reset()
+            pilferTracker.reset()
+            streamInputBlocked = inputBlocked()
+        }
+        if (streamInputBlocked) {
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                streamInputBlocked = false
+            }
+            return
+        }
+        val desktopBackWasActive = desktopGestures.desktopBackTracker.isActive
+        desktopGestures.handleDesktopBackSwipe(event)
+        val ownsDesktopStream =
+            desktopGestures.desktopBackStream || desktopBackWasActive || desktopGestures.desktopBackTracker.isActive
+        if (ownsDesktopStream) {
+            if (!desktopGestures.desktopBackStream) {
+                debug("DESKTOP_BACK_SWIPE_STREAM_OWNED")
+                pilferTracker.reset()
+                gestureSession.dropPilferState()
+            }
+            desktopGestures.desktopBackStream =
+                action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_CANCEL
+            return
+        }
+        // 桌面「上下滑动」：旁观者没有抢流能力，只执行面板动作；返回值忽略。
+        desktopGestures.handleDesktopVSwipe(event)
+        handleRawPointer(event, generation)
+    }
+
     /** 这条指针流归桌面返回手势：放弃它的底角归属，后续事件不再复制进指针队列。 */
     internal fun releaseCornerStream() {
         cornerStream = false
@@ -1442,7 +1775,9 @@ internal class ColorOsFreeformMonitorDispatch(
         // 底角手势关闭时角区不再属于菜单：输入监视器可能仍在（为桌面返回手势、长按静音保留），
         // 但这批事件不该被当成菜单手势复制进队列。
         if (!settings.cornerInteractionActive) return false
-        if (!environment.isGestureAllowed()) return false
+        // 输入法可见/激活或系统转场中：底角菜单不接管、不复制指针流，避免键盘角落与转场被打断。
+        if (inputBlocked()) return false
+        if (!gestureAllowed()) return false
         val metrics = context.resources.displayMetrics
         return CornerTriggerRegion.detectSide(
             x = event.x,
@@ -1457,6 +1792,19 @@ internal class ColorOsFreeformMonitorDispatch(
 
     /** 原始指针流：浮动窗口手势、菜单外点击、角区归属都在这里判一次；只观察，不抢流。 */
     internal fun handleRawPointer(event: MotionEvent, generation: Long): Boolean {
+        if (!pointerChannel.isCurrentGeneration(generation)) return false
+        // 输入法可见/激活或系统转场中不做任何指针观察，避免窗口手势/菜单外点击在键盘上误触发。
+        // 只在 DOWN 采样一次门禁，MOVE 用流内缓存，避免每个触摸帧做 WMS/IME 反射。
+        val action = event.actionMasked
+        if (action == MotionEvent.ACTION_DOWN) {
+            streamInputBlocked = inputBlocked()
+        }
+        if (streamInputBlocked) {
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                streamInputBlocked = false
+            }
+            return false
+        }
         // 浮动窗口手势（长按静音、双击放大）：与底角手势互不影响，先看它。
         windowGestures.onEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
@@ -1494,9 +1842,20 @@ internal class ColorOsFreeformMonitorDispatch(
             MotionEvent.ACTION_DOWN -> {
                 pilferTracker.reset()
                 val settings = lastSettings
-                // 只对路由到角区会话、且通过完整手势门禁的按下开始抢流判定：浮层在屏上时角区流不进入会话，
-                // 门禁拒绝（拉起键盘、排除列表、关键系统界面等）时菜单不会呼出，这两种情况下抢流只会白白夺走触摸。
-                if (!cornerStream || !settings.cornerInteractionActive || !gestureAllowed()) {
+                val imeBlocked = runCatching { imeActive() }.getOrDefault(true)
+                val transitionBlocked = runCatching { systemTransitioning() }.getOrDefault(true)
+                val fullscreen = runCatching { focusedFullscreen() }.getOrDefault(false)
+                // 只对路由到角区会话、且全部门禁通过的按下开始抢流判定：输入法可见/激活、
+                // 系统转场中、焦点非全屏（小窗/分屏/画中画）时一律不抢流，避免夺走应用或键盘触摸。
+                if (!FreeformSystemInputMonitorPolicy.canPilfer(
+                        cornerStream = cornerStream,
+                        cornerInteractionActive = settings.cornerInteractionActive,
+                        gestureAllowed = gestureAllowed(),
+                        imeActive = imeBlocked,
+                        systemTransitioning = transitionBlocked,
+                        focusedFullscreen = fullscreen,
+                    )
+                ) {
                     false
                 } else {
                     val metrics = context.resources.displayMetrics
@@ -1819,9 +2178,9 @@ internal sealed interface FreeformLaunchResult {
 }
 
 /**
- * 菜单提交后的启动路径：侧边栏条目转交侧边栏进程，应用按任务形态走系统入口或经启动器以小窗启动。
+ * 菜单提交后的启动路径：侧边栏条目转交侧边栏进程，应用恢复迷你/贴边任务后经启动器以小窗启动。
  *
- * 启动入口的选择由 logic/FreeformEntryPolicy 决定；本类读取任务快照、依次执行入口并输出日志码。
+ * 恢复入口的选择由 logic/FreeformEntryPolicy 决定；本类读取任务快照、依次执行入口并输出日志码。
  *
  * @param launchGeneration 当前菜单会话的代次。
  * @param nextLaunchGeneration 开始新的会话代次并返回它；之前的会话里排队中的启动随之失效。
@@ -1916,43 +2275,19 @@ internal class ColorOsFreeformEntryLauncher(
     }
 
     /**
-     * 普通应用：按目标包的窗口形态依次尝试系统入口，都没有执行时经启动器以小窗启动。
+     * 普通应用：迷你/贴边任务先走系统恢复入口，其余经启动器以小窗启动。
      */
     private fun launchAppEntry(target: PinnedTarget.App) {
-        // 就地切换、迷你窗/贴边浮标恢复和启动判定共用一次窗口树快照，避免重复遍历。
-        val startedAt = SystemClock.uptimeMillis()
+        // 迷你窗/贴边浮标恢复和启动判定共用一次窗口树快照，避免重复遍历。
         val tasks = taskReader.taskSnapshot()
-        // 「前台全屏 → 小窗」就地切换：走系统的 switchFocusedTaskToZoom，不启动 Activity、
-        // 不建新任务、不出起始窗口，只是同一个窗口改形态。重新拉起要走 ActivityStarter
-        // 加 OPEN 转场（转场结束前不可交互，约数百毫秒），差别就在这里。
-        // 三项系统入口依次尝试，前一项没有执行成功时才轮到后一项；后两项是否适用由
-        // FreeformEntryPolicy 按任务形态决定。就地切换排在最前：入口自身按「小窗服务 →
-        // 切换动画 → 全屏任务」的顺序校验，宿主不具备条件时不遍历任务树。
-        if (actions.switchFocusedFullscreenToZoom(tasks, target.packageName)) {
-            debug("SYSTEM_SWITCH_TO_ZOOM_" + target.packageName + "_" + (SystemClock.uptimeMillis() - startedAt))
-            return
-        }
-        // 其余入口用到的宿主读取都按需求值，同一轮判定内各读取一次：窗口形态在就地切换没有执行后
-        // 才读取；可见普通小窗只在窗口形态为「可见窗口」时查找；可恢复的任务在前两项都没有执行后读取。
-        val ordinaryZoomTask =
-            lazy(LazyThreadSafetyMode.NONE) { taskReader.visibleOrdinaryZoomTaskOf(tasks, target.packageName) }
+        // 宿主读取按需求值、同一轮判定内各读取一次：窗口形态用于诊断和启动判定，可恢复任务用于恢复入口。
         val restorableWindows =
             lazy(LazyThreadSafetyMode.NONE) { taskReader.restorableWindowsOf(tasks, target.packageName) }
         val entries =
             FreeformEntryPolicy.decide(
                 form = { taskReader.windowFormOf(tasks, target.packageName) },
-                visibleOrdinaryZoomTask = { ordinaryZoomTask.value != null },
                 restorableTaskCount = { restorableWindows.value.size },
             )
-        // 目标已经是一个可见的小窗：菜单再点它 → 切成迷你窗
-        // （等于在小窗底部横条上快速上滑）。不处理会让这一下「点了没反应」。
-        if (entries.switchToMini) {
-            val zoomTask = ordinaryZoomTask.value
-            if (zoomTask != null && actions.switchTaskToMini(zoomTask)) {
-                debug("SYSTEM_ZOOM_TO_MINI_" + target.packageName)
-                return
-            }
-        }
         debug("SYSTEM_LAUNCH_APP_" + target.packageName + "_LEFT_" + overlayHost.overlayAtLeft)
         // 迷你窗和贴边任务优先通过下方的系统恢复入口展开，避免新建任务或沿用错误比例。
         // 诊断（诊断模式）：把这次决策看到的真实状态打出来——每个该包的任务
@@ -2016,16 +2351,6 @@ internal class ColorOsFreeformEntryLauncher(
     }
 
 
-    /** 「更多」面板点中当前前台应用：侧边栏进程拦下原生启动，改由这里原地切成小窗。 */
-    internal fun switchPanelTargetToZoom(packageName: String, userId: Int) {
-        val tasks = taskReader.taskSnapshot()
-        if (actions.switchFocusedFullscreenToZoom(tasks, packageName, userId)) {
-            logger(Log.INFO, "SYSTEM_PANEL_SWITCH_TO_ZOOM_" + packageName + "#" + userId, null)
-        } else {
-            // 已经不在全屏（或正在切）时不插队：这一次点击就当无事发生。
-            logger(Log.WARN, "SYSTEM_PANEL_SWITCH_TO_ZOOM_SKIPPED_" + packageName + "#" + userId, null)
-        }
-    }
 }
 
 /**
@@ -2931,11 +3256,12 @@ internal class ColorOsFreeformOverlayExitFallback(
  * @param currentSettings 协调器的设置快照；每次读取都取最新值。
  * @param onPackageChanged 应用增删改：目录与侧边栏条目需要刷新。
  * @param onPredictiveBackAction 返回手势动作：打开「更多」面板或切换焦点应用形态。
- * @param onPanelSwitchZoom 「更多」面板点中当前前台应用，原地切成小窗；在主线程调用。
+ * @param onGestureBarTapAction 手势横条轻击：执行自由浮窗、迷你小窗或「先回桌面再收贴边浮标」。
  * @param onRadialPreview 设置页拖动「命中范围」时的实时预览；在主线程调用。
  * @param onRadialPreviewEnd 命中范围预览结束；在主线程调用。
  *
- * 后三个回调由接收器经主线程 Handler 投递后调用，调用方不再重复投递：窗口与任务操作都要求在主线程执行。
+ * 其中 onGestureBarTapAction、onRadialPreview、onRadialPreviewEnd 由接收器经
+ * 主线程 Handler 投递后调用，调用方不再重复投递：窗口与任务操作都要求在主线程执行。
  */
 internal class ColorOsFreeformReceivers(
     private val context: Context,
@@ -2948,7 +3274,7 @@ internal class ColorOsFreeformReceivers(
     private val currentSettings: () -> ModuleSettingsSnapshot,
     private val onPackageChanged: () -> Unit,
     private val onPredictiveBackAction: (action: String, sideLeft: Boolean, x: Float, y: Float) -> Unit,
-    private val onPanelSwitchZoom: (packageName: String, userId: Int) -> Unit,
+    private val onGestureBarTapAction: () -> Unit,
     private val onRadialPreview: (hitRangeDp: Int) -> Unit,
     private val onRadialPreviewEnd: () -> Unit,
 ) {
@@ -3032,6 +3358,31 @@ internal class ColorOsFreeformReceivers(
         }
 
     /**
+     * 手势横条·轻击：SystemUI 识别到横条轻击且预门禁通过后广播过来的动作。
+     *
+     * 只认 SystemUI / 系统进程 / 模块自身发出的广播；最终门禁与动作执行在主线程完成
+     * （[GestureBarActionHandler]），这里只做来源校验与投递。
+     */
+    private val gestureBarTapReceiver =
+        object : BroadcastReceiver() {
+            override fun onReceive(receiverContext: Context?, intent: Intent?) {
+                if (intent?.action != ModulePreferences.ACTION_GESTURE_BAR_TAP) return
+                if (!senders.isPredictiveBackSender(sentFromUid)) {
+                    logger(Log.WARN, "GESTURE_BAR_TAP_FOREIGN_SENDER_" + sentFromUid, null)
+                    return
+                }
+                if (!ColorOsPlatform.isColorOs17OrNewer) return
+                debug("GESTURE_BAR_TAP_RECV")
+                handler.post {
+                    runCatching { onGestureBarTapAction() }
+                        .onFailure {
+                            logger(Log.WARN, "GESTURE_BAR_TAP_ACTION_EXCEPTION", it)
+                        }
+                }
+            }
+        }
+
+    /**
      * 侧边栏进程里工具发来的统一启动请求（原生面板 / 模块自绘内容 / 独立侧边栏）。
      *
      * 载荷是原始 Intent + 启动类型（Activity / 前台服务 / 普通服务）；这里交给
@@ -3067,34 +3418,20 @@ internal class ColorOsFreeformReceivers(
             }
         }
 
-    /** 「更多」面板点中当前前台应用：侧边栏进程拦下原生启动，改由这里原地切小窗。 */
-    private val panelSwitchZoomReceiver =
+    /** 「更多」面板的「最近文件」：侧边栏进程请求让原生侧边栏自己弹出文件袋。 */
+    private val panelNativeReceiver =
         object : BroadcastReceiver() {
             override fun onReceive(receiverContext: Context?, intent: Intent?) {
-                if (intent?.action == ModulePreferences.ACTION_PANEL_OPEN_NATIVE) {
-                    if (!senders.isSidebarSender(sentFromUid)) {
-                        logger(Log.WARN, "SYSTEM_PANEL_NATIVE_FOREIGN_SENDER_" + sentFromUid, null)
-                        return
-                    }
-                    handler.post {
-                        if (!sidebar.openNativePanel()) {
-                            debug("SYSTEM_PANEL_OPEN_NATIVE_FAILED")
-                        }
-                    }
-                    return
-                }
-                if (intent?.action != ModulePreferences.ACTION_PANEL_SWITCH_ZOOM) return
+                if (intent?.action != ModulePreferences.ACTION_PANEL_OPEN_NATIVE) return
                 if (!senders.isSidebarSender(sentFromUid)) {
-                    logger(Log.WARN, "SYSTEM_PANEL_ZOOM_FOREIGN_SENDER_" + sentFromUid, null)
+                    logger(Log.WARN, "SYSTEM_PANEL_NATIVE_FOREIGN_SENDER_" + sentFromUid, null)
                     return
                 }
-                val packageName =
-                    intent.getStringExtra(ModulePreferences.EXTRA_PANEL_SWITCH_ZOOM_PACKAGE)
-                        ?: return
-                // 分身与主应用包名相同：必须连用户一起校验，不得将另一个实例切成小窗。
-                val userId =
-                    intent.getIntExtra(ModulePreferences.EXTRA_PANEL_SWITCH_ZOOM_USER, 0)
-                handler.post { onPanelSwitchZoom(packageName, userId) }
+                handler.post {
+                    if (!sidebar.openNativePanel()) {
+                        debug("SYSTEM_PANEL_OPEN_NATIVE_FAILED")
+                    }
+                }
             }
         }
 
@@ -3181,16 +3518,27 @@ internal class ColorOsFreeformReceivers(
         }
         try {
             context.registerReceiver(
-                panelSwitchZoomReceiver,
-                android.content.IntentFilter().apply {
-                    addAction(ModulePreferences.ACTION_PANEL_SWITCH_ZOOM)
-                    addAction(ModulePreferences.ACTION_PANEL_OPEN_NATIVE)
-                },
+                panelNativeReceiver,
+                android.content.IntentFilter(ModulePreferences.ACTION_PANEL_OPEN_NATIVE),
                 Context.RECEIVER_EXPORTED,
             )
-            debug("SYSTEM_PANEL_ZOOM_OBSERVER_READY")
+            debug("SYSTEM_PANEL_NATIVE_OBSERVER_READY")
         } catch (caught: RuntimeException) {
-            logger(Log.WARN, "SYSTEM_PANEL_ZOOM_OBSERVER_UNAVAILABLE", caught)
+            logger(Log.WARN, "SYSTEM_PANEL_NATIVE_OBSERVER_UNAVAILABLE", caught)
+        }
+    }
+
+    /** 手势横条·轻击：SystemUI 在轻击预门禁通过后广播过来，接收侧按发起方 UID 过滤。 */
+    internal fun registerGestureBarTapObserver() {
+        try {
+            context.registerReceiver(
+                gestureBarTapReceiver,
+                android.content.IntentFilter(ModulePreferences.ACTION_GESTURE_BAR_TAP),
+                Context.RECEIVER_EXPORTED,
+            )
+            debug("GESTURE_BAR_TAP_OBSERVER_READY")
+        } catch (caught: RuntimeException) {
+            logger(Log.WARN, "GESTURE_BAR_TAP_OBSERVER_UNAVAILABLE", caught)
         }
     }
 
@@ -3324,8 +3672,8 @@ internal class ColorOsFreeformTaskReader(
      * 任务所属用户：分身任务在独立用户下，包名与主应用相同。
      *
      * WM 的 Task 没有公开的 userId 字段（那是 TaskInfo 的），只读 `userId` 会一直拿到 0，
-     * 于是分身被当成主用户：主应用全屏时能认出分身（用户来自面板条目 key），
-     * 分身全屏时点主应用却会把分身切成小窗。这里按 Task → ActivityRecord 的顺序找。
+     * 于是分身与主应用会被混成同一个实例：切换形态或核对同包其它任务时会算错目标。
+     * 这里按 Task → ActivityRecord 的顺序找。
      */
     internal fun userIdOf(task: Any): Int {
         runCatching { task.javaClass.getField("userId").getInt(task) }
@@ -3443,6 +3791,40 @@ internal class ColorOsFreeformTaskReader(
             null
         }
 
+    /** 根容器下所有显示内容的全部任务；取不到返回 null。用于关闭卡片前核对同包同用户是否还有其它任务。 */
+    internal fun tasksOfAllDisplays(): List<Any>? =
+        try {
+            val atms = OemReflection.readField(windowController, "mAtms") ?: return null
+            val root = OemReflection.readField(atms, "mRootWindowContainer") ?: return null
+            val collected = ArrayList<Any>(8)
+            collectTasks(root, collected, 0)
+            collected
+        } catch (_: ReflectiveOperationException) {
+            null
+        } catch (_: RuntimeException) {
+            null
+        }
+
+    /**
+     * 同包同用户是否还有其它任务（排除 excludeTaskId）。
+     *
+     * 返回 null 表示任务树读取失败（未知）：调用方保守处理，不据此追加 forceStop。
+     * 其它任务的用户号读不到（-1）时按「可能存在」处理，避免误杀。
+     */
+    internal fun hasOtherTaskOfPackage(
+        packageName: String,
+        userId: Int,
+        excludeTaskId: Int,
+    ): Boolean? {
+        val tasks = tasksOfAllDisplays() ?: return null
+        return tasks.any { task ->
+            if (taskIdOf(task) == excludeTaskId) return@any false
+            if (packageOfTask(task) != packageName) return@any false
+            val taskUser = userIdOf(task)
+            taskUser < 0 || taskUser == userId
+        }
+    }
+
     /**
      * 容器树里收集 Task。实际层级有 8 层左右（ROOT → Display → 若干 DisplayArea →
      * TaskDisplayArea → Task），按 4 层截断时一个任务都爬不到。这里只沿
@@ -3545,6 +3927,17 @@ internal class ColorOsFreeformTaskReader(
         )
     }
 
+    /** 任务当前 windowingMode（1 全屏、2 画中画、3/4 分屏、5/6 多窗口）；取不到返回 null。 */
+    internal fun windowingModeOf(task: Any): Int? =
+        try {
+            OemReflection.requireMethod(task.javaClass, "getWindowingMode", 0)
+                .invoke(task) as? Int
+        } catch (_: ReflectiveOperationException) {
+            null
+        } catch (_: RuntimeException) {
+            null
+        }
+
     /** 默认显示屏的物理尺寸；取不到返回 null。 */
     internal fun displaySizePx(): android.graphics.Rect? =
         try {
@@ -3555,15 +3948,6 @@ internal class ColorOsFreeformTaskReader(
         } catch (_: RuntimeException) {
             null
         }
-
-    /** 该包里处于"可见普通小窗"形态的任务；不是小窗时返回 null。 */
-    internal fun visibleOrdinaryZoomTaskOf(tasks: List<Any>?, packageName: String): Any? {
-        if (tasks == null) return null
-        return tasks.firstOrNull { task ->
-            packageOfTask(task) == packageName &&
-                FreeformTaskFormPolicy.isOrdinaryZoomWindow(isTaskVisible(task), flexZoomStateOf(task))
-        }
-    }
 
     /** 该包里处于迷你窗或贴边悬挂状态、点一下就恢复为小窗的任务。 */
     internal fun restorableWindowsOf(tasks: List<Any>?, packageName: String): List<Any> {
@@ -4339,7 +4723,8 @@ internal class ColorOsFreeformDesktopGestures(
      */
     internal fun handleDesktopVSwipe(event: MotionEvent): Boolean {
         val settings = lastSettings
-        if (!settings.desktopSwipePanelEffective) {
+        // 桌面手势属于手势相关功能，仅支持 ColorOS 17+。
+        if (!ColorOsPlatform.isColorOs17OrNewer || !settings.desktopSwipePanelEffective) {
             desktopSwipeTracker.reset()
             return false
         }
@@ -4522,6 +4907,40 @@ internal class ColorOsFreeformWindowActions(
         }
     }
 
+    /** 系统此刻是否正在播「全屏→小窗」转场；供手势横条迷你窗两步转换等待第一步完成。 */
+    internal fun isSwitchToZoomAnimating(): Boolean {
+        val service = flexibleWindowService() ?: return false
+        return isAnimatingSwitchToZoom(service)
+    }
+
+    /**
+     * 系统是否正在播小窗↔迷你窗形态切换动画（FlexibleTaskController.isFlexibleSwitchStateAnimating
+     * 或 isFlexibleToMiniAnimating）。方法缺失按「没有」处理。
+     */
+    internal fun isFlexibleSwitchAnimating(): Boolean {
+        if ((OemReflection.call(windowController, "isFlexibleSwitchStateAnimating") as? Boolean) == true) {
+            return true
+        }
+        return (OemReflection.call(windowController, "isFlexibleToMiniAnimating") as? Boolean) == true
+    }
+
+    /**
+     * 当前最上层的可见自由浮窗/迷你窗任务（系统 getTopMiniOrDefaultZoomTask）。
+     *
+     * 手势横条轻击落在自由浮窗/迷你窗上时，系统 transient recents 会把桌面短暂前置且
+     * 不会把焦点还原到浮动窗；用这个入口找到屏幕上的浮动窗任务作为当前应用。
+     * 取不到或方法缺失返回 null。
+     */
+    internal fun topFlexibleTask(): Any? =
+        try {
+            OemReflection.requireMethod(windowController.javaClass, "getTopMiniOrDefaultZoomTask", 0)
+                .invoke(windowController)
+        } catch (_: ReflectiveOperationException) {
+            null
+        } catch (_: RuntimeException) {
+            null
+        }
+
     /** 系统正在播「切到小窗」的动画；方法缺失按「没有」处理。 */
     internal fun isAnimatingSwitchToZoom(service: Any): Boolean =
         try {
@@ -4535,6 +4954,84 @@ internal class ColorOsFreeformWindowActions(
         } catch (_: RuntimeException) {
             false
         }
+
+    /** 该任务是否已在贴边浮标列表里；贴边浮标控制器不可用时返回 null。 */
+    internal fun isTaskInFloatHandleList(taskId: Int): Boolean? {
+        if (taskId <= 0) return false
+        return try {
+            val type =
+                Class.forName(
+                    OemClasses.FLOAT_HANDLE_CONTROLLER,
+                    false,
+                    windowController.javaClass.classLoader,
+                )
+            val handle =
+                type.getDeclaredMethod("getInstance").apply { isAccessible = true }.invoke(null)
+                    ?: return null
+            OemReflection.requireMethod(handle.javaClass, "isInFloatingList", 1)
+                .invoke(handle, taskId) as? Boolean
+        } catch (_: ReflectiveOperationException) {
+            null
+        } catch (_: RuntimeException) {
+            null
+        }
+    }
+
+    /**
+     * 迷你窗 → 贴边浮标：复用系统自己的最小化到贴边策略
+     * `ExitFlexibleTaskToFloatStrategy`（系统把浮动窗收成贴边浮标的同一入口）。
+     *
+     * 由它按当前迷你窗 bounds/scale 建立 FloatHandleInfo、addFloatHandle，并在动画结束调用
+     * exitFlexibleTask(..., 16, ...) 把任务迁进贴边浮标态并隐藏；不结束应用进程。
+     * 这里只发起系统入口，是否真的进入贴边浮标由调用方轮询 isTaskInFloatHandleList
+     * 与任务可见性确认；宿主缺少入口或任务不是带标题栏的浮动任务时返回 false。
+     */
+    internal fun dockFocusedMiniTask(task: Any): Boolean {
+        val loader = windowController.javaClass.classLoader
+        val packageName = taskReader.packageOfTask(task)
+        val taskId = taskReader.taskIdOf(task)
+        debug("SYSTEM_MINI_DOCK_REQUEST_" + packageName + "_task" + taskId)
+        return try {
+            if (OemReflection.call(windowController, "isFlexibleTaskAndHasCaption", task) as? Boolean == false) {
+                debug("SYSTEM_MINI_DOCK_NO_CAPTION_" + packageName + "_task" + taskId)
+                return false
+            }
+            val strategyClass =
+                Class.forName(OemClasses.EXIT_FLEXIBLE_TASK_TO_FLOAT_STRATEGY, false, loader)
+            val taskClass = Class.forName(OemClasses.TASK, false, loader)
+            val constructor =
+                strategyClass.declaredConstructors.firstOrNull { candidate ->
+                    candidate.parameterTypes.size == 3 &&
+                        candidate.parameterTypes[0] == taskClass &&
+                        candidate.parameterTypes[1] == Boolean::class.javaPrimitiveType &&
+                        candidate.parameterTypes[2] == Rect::class.java
+                } ?: return false
+            constructor.apply { isAccessible = true }
+            val bounds =
+                OemReflection.requireMethod(task.javaClass, "getBounds", 0).invoke(task) as? Rect
+                    ?: Rect()
+            val strategy = constructor.newInstance(task, true, bounds)
+            // sourceFrom = 1：与手势横条底部触发同一来源口径。
+            strategyClass.methods
+                .firstOrNull { it.name == "setSourceFrom" && it.parameterTypes.size == 1 }
+                ?.let { setter ->
+                    setter.apply { isAccessible = true }
+                    runCatching { setter.invoke(strategy, MINI_DOCK_SOURCE_FROM) }
+                }
+            val baseClass = Class.forName(OemClasses.ABS_FLEXIBLE_TASK_EXIT_STRATEGY, false, loader)
+            val inner = windowController.javaClass.getMethod("exitFlexibleTaskWindowInnerLocked", baseClass)
+            inner.apply { isAccessible = true }
+            inner.invoke(windowController, strategy)
+            debug("SYSTEM_MINI_DOCK_STRATEGY_OK_" + packageName + "_task" + taskId)
+            true
+        } catch (caught: ReflectiveOperationException) {
+            debug("SYSTEM_MINI_DOCK_FAILED_" + caught.javaClass.simpleName + "_" + packageName + "_task" + taskId)
+            false
+        } catch (caught: RuntimeException) {
+            debug("SYSTEM_MINI_DOCK_FAILED_" + caught.javaClass.simpleName + "_" + packageName + "_task" + taskId)
+            false
+        }
+    }
 
     /** 把该包的可见任务提到前台。 */
     internal fun bringWindowToFront(packageName: String): Boolean {        val tasks = taskReader.tasksOfFocusedDisplay() ?: return false
@@ -4574,6 +5071,82 @@ internal class ColorOsFreeformWindowActions(
      */
     internal fun switchTaskToMini(task: Any): Boolean =
         switchTaskState(task, MINI_SWITCH_STATE, MINI_REASON)
+
+    /**
+     * 结束一个任务：调用系统 `ActivityTaskManagerService.removeTask(Task, reason)`，
+     * 底层走 `TaskSupervisor.removeTask(task, killProcess=true, removeFromRecents=true, reason)`，
+     * 与最近任务划掉任务同一条链路（移除任务、移出最近任务并结束进程）。
+     *
+     * 必须在主线程且不持 WMS 锁时调用；内部按宿主习惯在 WindowManagerGlobalLock 内执行。
+     * 调用方先挂 `TaskCloseGuard` 并摘掉贴边浮标，避免贴边保活拦截本次退出。
+     */
+    internal fun removeTask(task: Any, reason: String): Boolean {
+        val atms = OemReflection.readField(windowController, "mAtms") ?: return false
+        val lock = runCatching { atms.javaClass.getMethod("getGlobalLock")?.invoke(atms) }.getOrNull()
+        return try {
+            val exact =
+                OemReflection.findMethod(
+                    atms.javaClass,
+                    "removeTask",
+                    task.javaClass,
+                    String::class.java,
+                )
+            val action =
+                Runnable {
+                    runCatching {
+                        if (exact != null) {
+                            exact.invoke(atms, task, reason)
+                        } else {
+                            val byId =
+                                OemReflection.findMethod(
+                                    atms.javaClass,
+                                    "removeTask",
+                                    Int::class.javaPrimitiveType!!,
+                                ) ?: throw NoSuchMethodException("removeTask")
+                            byId.invoke(atms, taskReader.taskIdOf(task))
+                        }
+                    }.onFailure {
+                        logger(Log.WARN, "SYSTEM_REMOVE_TASK_FAILED_" + it.javaClass.simpleName, it)
+                    }
+                }
+            if (lock != null) synchronized(lock) { action.run() } else action.run()
+            true
+        } catch (_: ReflectiveOperationException) {
+            false
+        } catch (_: RuntimeException) {
+            false
+        }
+    }
+
+    /**
+     * 强制停止指定用户下的应用进程（`ActivityManager.getService().forceStopPackage`）。
+     *
+     * 由 ActivityTaskManagerService.removeTask 移除目标任务后，若确认同包同用户已无其它任务，
+     * 再停止包进程/服务，确保应用真正停止、不再在后台运行；同包还有其它任务时调用方跳过本步，
+     * 避免误杀其它窗口。必须在主线程、不持 WMS 锁时调用。
+     */
+    internal fun stopPackageProcess(packageName: String, userId: Int): Boolean {
+        if (packageName.isEmpty() || userId < 0) return false
+        return try {
+            val service =
+                Class.forName("android.app.ActivityManager")
+                    .getMethod("getService")
+                    .invoke(null) ?: return false
+            val forceStop =
+                OemReflection.findMethod(
+                    service.javaClass,
+                    "forceStopPackage",
+                    String::class.java,
+                    Int::class.javaPrimitiveType!!,
+                ) ?: return false
+            forceStop.invoke(service, packageName, userId)
+            true
+        } catch (_: ReflectiveOperationException) {
+            false
+        } catch (_: RuntimeException) {
+            false
+        }
+    }
 
     /**
      * 在系统全局锁内调用 `FlexibleTaskController#switchState(task, state, reason)`。
@@ -4660,6 +5233,8 @@ internal class ColorOsFreeformWindowActions(
         const val MINI_REASON = "freeFanMini"
         /** 前置已有窗口时写进系统日志的原因串。 */
         const val FRONT_REASON = "FreeFan"
+        /** 迷你窗收成贴边浮标时传给系统策略的 sourceFrom（底部手势来源）。 */
+        const val MINI_DOCK_SOURCE_FROM = 1
     }
 }
 
@@ -4740,7 +5315,7 @@ internal class ColorOsFreeformFormSwitcher(
     /**
      * 在「全屏」与「小窗」之间切换焦点应用（侧滑手势触发）。
      *
-     * 按窗口状态分流，与菜单同一套判断：
+     * 按窗口状态分流：
      *   - 全屏：switchFocusedTaskToZoom 就地变小窗，不重启 Activity；
      *   - 焦点在普通小窗：moveFocusedTaskToFullscreen 变回全屏；
      *   - 迷你窗 / 贴边浮标不在焦点上，不走这条（点一下会先变回小窗）；
@@ -4868,8 +5443,11 @@ internal class ColorOsFreeformFloatBalls(
             val info =
                 OemReflection.requireMethod(handleController.javaClass, "getFloatHandleInfo", 1)
                     .invoke(handleController, taskId) ?: return false
-            OemReflection.requireMethod(handleController.javaClass, "startActivityByFloatInfo", 2)
-                .invoke(handleController, info, BALL_OPEN_REASON)
+            // 菜单点已贴边应用保持直接打开：标成面板主动打开，绕过浮标收纳的兜底拦截。
+            FloatPanelRuntime.withPanelOpenMark {
+                OemReflection.requireMethod(handleController.javaClass, "startActivityByFloatInfo", 2)
+                    .invoke(handleController, info, BALL_OPEN_REASON)
+            }
             true
         } catch (_: ReflectiveOperationException) {
             false
@@ -5299,33 +5877,53 @@ internal class ColorOsWindowGestures(
         return if (rect.isEmpty) null else rect
     }
 
-    fun toggleMute(task: Any?) {
-        val target = task ?: return
-        val pkg = OemReflection.call(target, "getBasePackageName") as? String ?: return
-        val uid = uidOf(target, pkg) ?: return
+    /**
+     * 该任务所属应用当前是否处于本模块的 per-uid 静音态（面板菜单查询文案用；与长按静音共用台账）。
+     */
+    fun isMuted(task: Any?): Boolean {
+        val target = task ?: return false
+        val pkg = OemReflection.call(target, "getBasePackageName") as? String ?: return false
+        val uid = uidOf(target, pkg) ?: return false
+        return muted.containsKey(uid)
+    }
+
+    /**
+     * 切换该任务所属应用的 per-uid 静音：返回切换后的静音状态（true=已静音/false=已恢复），
+     * 无法解析任务/包名/uid、取不到任务号或音频接口失败时返回 null（调用方记失败日志）。
+     * 与长按方案共用同一份 muted 台账与 WindowMuteEvents 自动恢复。
+     */
+    fun toggleMuteForPanel(task: Any?): Boolean? {
+        val target = task ?: return null
+        val pkg = OemReflection.call(target, "getBasePackageName") as? String ?: return null
+        val uid = uidOf(target, pkg) ?: return null
         val previous = muted.remove(uid)
         if (previous != null) {
             if (setVolumeForUid(RESTORE_VOLUME, uid, pkg)) {
                 ModuleLog.info("MINI_LONG_PRESS_unmute_" + pkg)
-            } else {
-                // 恢复失败就记回台账：窗口关掉时还会再试一次，不能让应用留在静音里。
-                muted[uid] = previous
-                ModuleLog.warn("MINI_LONG_PRESS_MUTE_UNAVAILABLE_" + pkg)
+                return false
             }
-            return
+            // 恢复失败就记回台账：窗口关掉时还会再试一次，不能让应用留在静音里。
+            muted[uid] = previous
+            ModuleLog.warn("MINI_LONG_PRESS_MUTE_UNAVAILABLE_" + pkg)
+            return null
         }
         val taskId = taskIdOf(target)
         if (taskId <= 0) {
             // 取不到任务号即无法跟踪「窗口已关闭」事件：宁可不静音，也不将应用永久静音。
             ModuleLog.warn("MINI_LONG_PRESS_NO_TASK_ID_" + pkg)
-            return
+            return null
         }
         if (!setVolumeForUid(MUTED_VOLUME, uid, pkg)) {
             ModuleLog.warn("MINI_LONG_PRESS_MUTE_UNAVAILABLE_" + pkg)
-            return
+            return null
         }
         muted[uid] = MutedWindow(pkg, taskId)
         ModuleLog.info("MINI_LONG_PRESS_mute_" + pkg)
+        return true
+    }
+
+    fun toggleMute(task: Any?) {
+        toggleMuteForPanel(task)
     }
 
     /** 把已经静音的应用全部恢复回去，并取消挂起的长按：关闭功能、模块停用时调用。 */

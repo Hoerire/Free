@@ -3,9 +3,7 @@ package io.github.hoerire.free.ui.screen.zoom
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.res.vectorResource
 import io.github.hoerire.free.R
 import io.github.hoerire.free.framework.FrameworkConnectionState
 import io.github.hoerire.free.ui.component.ArrowPreference
@@ -124,7 +122,7 @@ internal fun ZoomLaunchScenesScreen(
 }
 
 /**
- * 灵动小窗。
+ * 自由浮窗。
  *
  * 排版遵循系统设置页的既有节奏：**分组标题在卡片外侧**，卡片内部只放原生偏好项。
  *
@@ -132,7 +130,7 @@ internal fun ZoomLaunchScenesScreen(
  * 开关类对应的 effective 布尔判定在快照中与 zoomInteractionActive 相与；小窗数量为数值型
  * 配置值（zoomMaxWindowCountEffective），使用处一律再与总闸相与，总闸关闭时不生效。
  *
- * 贴边浮标整组（贴边挂机 / 贴边白条 / 自动贴边 / 贴边数量）位于「系统相关」页，
+ * 贴边浮标整组（贴边挂机 / 贴边白条 / 贴边数量）位于「系统相关」页，
  * 而且**不受本页「启用交互」总闸管理**（只跟模块总开关走）——它管理收起为贴边浮标后的生命周期，
  * 与「改写小窗行为」是两件事；不要将总闸再套用到这一组。
  */
@@ -172,9 +170,6 @@ internal fun ZoomOptionsScreen(
         onBack = onBack,
         showBack = false,
     ) {
-        item(key = "window_title") {
-            SectionTitle(text = stringResource(R.string.zoom_group_window_title))
-        }
         item(key = "window") {
             SettingsGroup(modifier = Modifier.fillMaxWidth()) {
                 // 总闸置于最上方：与其它同类模块冲突时，关闭该项即可整体让出小窗链路。
@@ -349,10 +344,11 @@ internal fun ZoomSceneExcludedScreen(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 label = stringResource(R.string.search_apps_only_placeholder),
                 singleLine = true,
+                leadingIcon = FreeIcons.Search,
             )
         }
             item(key = "list") {
-                SettingsGroup(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                SettingsGroup(modifier = Modifier.fillMaxWidth().padding(top = 4.dp), showDividers = false) {
                     when {
                     appsLoading ->
                         BasicComponent(

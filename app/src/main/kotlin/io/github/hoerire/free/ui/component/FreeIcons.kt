@@ -10,7 +10,7 @@ import io.github.hoerire.free.theme.FreeIconSpec
  * 造型规则：主要块面厚度 2.4~3.8，圆头圆角收边，图形主体留 1.2~3 单位边距且不小于 2 单位，
  * 相邻块面之间保留清楚的负空间（主要间隙 1.2 单位以上），保证 20~24dp 下并排时视觉重量一致、轮廓清晰。
  * 新增图标：PredictiveBack（返回手势·侧滑，屏幕左缘 + 返回箭头）、
- * NavBarImmersive（横条沉浸，被斜向留白切开的手势指示条）。
+ * NavBarImmersive（沉浸，被斜向留白切开的手势指示条）。
  */
 internal object FreeIcons {
     /** 首页：实心屋顶折带 + 两侧墙柱与门楣，中间留出屋门 */
@@ -1451,7 +1451,7 @@ internal object FreeIcons {
         roundRect(9.0f, 12.9f, 15.0f, 20.8f, 3.0f, filled = true)
     }
 
-    /** 横条沉浸：手势指示条（横向细长圆条）被斜向留白切开，表示隐藏指示条 */
+    /** 沉浸：手势指示条（横向细长圆条）被斜向留白切开，表示隐藏指示条 */
     val NavBarImmersive = FreeIconSpec {
         path(
             listOf(
