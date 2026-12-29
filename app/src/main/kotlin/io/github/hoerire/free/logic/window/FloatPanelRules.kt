@@ -525,6 +525,8 @@ internal object FloatPanelEdgeLayout {
     const val CARD_PADDING_DP = 6f
     const val CARD_CORNER_RADIUS_DP = 12f
     const val PREVIEW_CORNER_RADIUS_DP = 10f
+    /** 预览 0.5dp 细描边；预览内层（镜像/快照/占位）按描边宽度内缩并保持圆角同心。 */
+    const val PREVIEW_STROKE_DP = 0.5f
     const val CARD_SPACING_DP = 8f
     /** 预览高宽比下限：横屏任务（如 2800x1272）允许横向宽幅卡片，不再强行方形/竖屏裁切。 */
     const val PREVIEW_MIN_ASPECT = 0.4f
@@ -532,6 +534,21 @@ internal object FloatPanelEdgeLayout {
     const val DEFAULT_PREVIEW_ASPECT = 16f / 9f
 
     private fun dpToPx(value: Float, density: Float): Int = (value * density + 0.5f).toInt()
+
+    /** 预览外框 10dp 圆角像素半径（与 View/Canvas 的 dp 取整一致）。 */
+    fun previewCornerRadiusPx(density: Float): Float =
+        if (!density.isFinite() || density <= 0f) 0f else dpToPx(PREVIEW_CORNER_RADIUS_DP, density).toFloat()
+
+    /** 预览 0.5dp 描边内缩像素（至少 1px，与 roundedDrawable 描边宽度一致）。 */
+    fun previewStrokeInsetPx(density: Float): Int =
+        if (!density.isFinite() || density <= 0f) 1 else maxOf(1, dpToPx(PREVIEW_STROKE_DP, density))
+
+    /**
+     * 预览内层（镜像 SurfaceView/快照/实时抓帧/占位）圆角像素半径：外框圆角内缩描边宽度后同心，
+     * 这样外层描边环完整露在内层之外，圆角弧线与外框保持同心（3.5 密度下 35px→33px）。
+     */
+    fun previewInnerRadiusPx(density: Float): Float =
+        (previewCornerRadiusPx(density) - previewStrokeInsetPx(density)).coerceAtLeast(0f)
 
     /** 面板宽度（像素）：竖屏 40% 屏宽、横屏 24% + 10dp，收口到 132–196dp，且不超过屏宽减去左右边距。 */
     fun widthPx(screenWidthPx: Int, screenHeightPx: Int, density: Float): Int {
@@ -734,28 +751,6 @@ internal object FloatPanelMaterialRules {
 
     /** 系统蓝强调色（清除按钮等）：深色模式 #0A84FF、浅色模式 #0080FF。 */
     fun accentArgb(dark: Boolean): Int = if (dark) ACCENT_DARK else ACCENT_LIGHT
-
-    /**
-     * 预览 10dp 圆角外角蒙版颜色（不透明）：绘制在窗口内容层覆盖预览四角，确保视觉圆角可靠，
-     * 同时遮盖圆角外未模糊的桌面/镜像直角。有局部模糊时取面板玻璃色在典型中等明度背景
-     * （#808080）上的近似合成色；兜底不透明磨砂时直接取磨砂表面色，与面板背景基本一致。
-     */
-    fun previewCornerMaskArgb(dark: Boolean, backdropBlurActive: Boolean): Int {
-        if (!backdropBlurActive) {
-            val rgb = if (dark) FALLBACK_DARK_RGB else FALLBACK_LIGHT_RGB
-            return (0xFF shl 24) or rgb
-        }
-        val surface = surfaceArgb(dark, true)
-        val alpha = ((surface ushr 24) and 0xFF) / 255f
-        val sr = (surface ushr 16) and 0xFF
-        val sg = (surface ushr 8) and 0xFF
-        val sb = surface and 0xFF
-        val neutral = 0x80
-        val r = (sr * alpha + neutral * (1f - alpha) + 0.5f).toInt().coerceIn(0, 255)
-        val g = (sg * alpha + neutral * (1f - alpha) + 0.5f).toInt().coerceIn(0, 255)
-        val b = (sb * alpha + neutral * (1f - alpha) + 0.5f).toInt().coerceIn(0, 255)
-        return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
-    }
 
     /** 面板表面 ARGB：有真机模糊用半透明玻璃，无模糊用近不透明磨砂兜底。 */
     fun surfaceArgb(dark: Boolean, backdropBlurActive: Boolean): Int {

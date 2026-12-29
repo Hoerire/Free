@@ -195,8 +195,8 @@ internal object FloatPanelText {
  * Light/DarkFreeColors 与 MorePanelColors）；system_server 无法稳定加载模块资源，因此在此镜像同一组系统色值。
  *
  * 材质分两档（[FloatPanelMaterialRules]）：
- * - 真机局部圆角背景模糊可用：表面约 60%/56%（浅/深）半透明中性浅/深灰玻璃，只让面板圆角内
- *   非预览区域的模糊背景透出（预览矩形挖洞、不进 blurRegion），叠加顶部高光/底部微暗/微噪点；
+ * - 真机局部圆角背景模糊可用：表面约 60%/56%（浅/深）半透明中性浅/深灰玻璃，整块面板圆角矩形
+ *   透出模糊背景（预览镜像位于窗口内容上层，自身不糊、圆角外直接透出同源模糊玻璃），叠加顶部高光/底部微暗/微噪点；
  * - 模糊不可用兜底：表面 ≥92% 不透明中性浅/深灰并加强细噪点与内高光，避免露出下层重复画面/黑块。
  * 文字/强调色/错误色与设置页一致，标签色取官方侧边栏深色字（#1F1F21/#F2F2F4）。
  */
@@ -2497,7 +2497,7 @@ internal class FloatPanelWindow(
     /**
      * 是否具备局部圆角背景模糊 API（Android 17）：ViewRootImpl.createBackgroundBlurDrawable()
      * 生成 BackgroundBlurDrawable，经 SurfaceControl.setBlurRegions 仅在本窗口的圆角矩形内模糊；
-     * 要求支持 8 参数 setCornerRadius（按背景条带设置四角圆角，避开卡片预览矩形）。
+     * 要求支持 8 参数 setCornerRadius（默认整块面板圆角；菜单期按背景条带设置圆角并避开可见镜像矩形）。
      */
     @SuppressLint("BlockedPrivateApi")
     private fun localizedBlurApiAvailable(): Boolean =
@@ -2558,13 +2558,14 @@ internal class FloatPanelWindow(
  * 安全区内垂直居中；宽度按 [FloatPanelEdgeLayout]（竖屏 40% 屏宽，收口 132–196dp）；高度固定为屏高约 70%
  * （不随卡片数量缩小），四角统一 28dp 圆角；卡片列表从顶部 8dp 内边距开始滚动（2.5dp 细滚动条 + 系统
  * overscroll），底部固定 14sp 系统蓝「清除」按钮。面板底为系统毛玻璃：局部圆角模糊启用时用约 60%/56%
- * （浅/深）半透明玻璃（只透出面板圆角内非预览区域被模糊的背景，面板外保持清晰；玻璃与 blurRegion
- * 都避开卡片预览矩形，预览完全清晰）+ 顶部高光/底部微暗/细噪点；局部模糊不可用时 ≥92% 不透明磨砂兜底。
- * 每张卡片为极简系统列表项（无厚重白卡片）：30dp 头部（22dp 圆角图标 + 12sp 常规应用名 + 30dp 三点按钮）
- * + 4dp 间距 + 10dp 圆角预览 + 0.5dp 细分隔线（末项隐藏）；预览底层静态快照/图标占位，中层普通 ImageView
- * 实时抓帧层，顶层 SurfaceView 只读镜像层；镜像绑定前/失败时由抓帧与静态层兜底，镜像绑定后显示实时镜像；
- * 静态层始终保留。预览高度只由真实任务 bounds/live 帧/镜像源宽高比统一决定（高宽比 0.4..2.2），
- * 快照异步到达不改变卡片高度。
+ * （浅/深）半透明玻璃，模糊区域为整块 28dp 圆角面板（只模糊面板后方桌面，面板外保持清晰）+ 顶部高光/
+ * 底部微暗/细噪点；局部模糊不可用时 ≥92% 不透明磨砂兜底。每张卡片为极简系统列表项（无厚重白卡片）：
+ * 30dp 头部（22dp 圆角图标 + 12sp 常规应用名 + 30dp 三点按钮）+ 4dp 间距 + 10dp 圆角预览（外框 0.5dp
+ * 描边、内层内容内缩描边宽并保持圆角同心）+ 0.5dp 细分隔线（末项隐藏）；预览底层静态快照/图标占位，
+ * 中层普通 ImageView 实时抓帧层，顶层 SurfaceView 只读镜像层位于窗口内容之上（圆角由 SurfaceControl
+ * 裁剪，圆角外透出同源模糊玻璃）；菜单打开时临时压回窗口内容下方并排除模糊区域，不释放镜像。镜像绑定前/
+ * 失败时由抓帧与静态层兜底，镜像绑定后显示实时镜像；静态层始终保留。预览高度只由真实任务 bounds/live 帧/
+ * 镜像源宽高比统一决定（高宽比 0.4..2.2），快照异步到达不改变卡片高度。
  */
 internal class FloatPanelView(
     context: Context,
@@ -2578,8 +2579,11 @@ internal class FloatPanelView(
         (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
     private val colors = FloatPanelColors(darkTheme)
+    private val previewStrokeInsetPx = FloatPanelEdgeLayout.previewStrokeInsetPx(density)
+    private val previewInnerRadiusPx = FloatPanelEdgeLayout.previewInnerRadiusPx(density)
+    private val previewInnerRadiusDp = previewInnerRadiusPx / density
 
-    /** 面板自身圆角背景容器：先画局部模糊区域，再画避开预览的玻璃/磨砂表面。 */
+    /** 面板自身 28dp 圆角背景容器：局部模糊区域 + 完整玻璃/磨砂表面（预览镜像在最上层，不再挖洞/蒙版）。 */
     private val panelBackground =
         PanelBackgroundDrawable(
             FloatPanelEdgeLayout.cornerRadii(
@@ -2588,21 +2592,22 @@ internal class FloatPanelView(
         )
 
     /**
-     * 预览四角 10dp 视觉圆角蒙版（绘制在面板前景、所有子 View/SurfaceView 之上）：
-     * 覆盖预览圆角外角三角区，避免以下任一情况造成方角/颜色异常：
-     * - 镜像 SurfaceControl 圆角未生效，直角镜像从圆角洞外露出；
-     * - 镜像已圆角，但窗口局部模糊按矩形排除预览区域，圆角外角露出未模糊的桌面/镜像直角。
-     * 不透明明亮/深色近似毛玻璃中性色，角区面积很小（约 10dp 三角），不引入黑角/漏洞。
+     * 预览镜像默认位于窗口内容之上（[previewMirrorBehind]=false）：
+     * - 窗口局部模糊覆盖整块面板圆角矩形，只模糊其后方桌面，不会糊掉上层实时镜像；
+     * - 预览圆角由 SurfaceView 自身 SurfaceControl 圆角裁剪，圆角外直接透出与面板同源的模糊玻璃，
+     *   不再需要固定颜色角蒙版（固定色在深浅/不同壁纸下必然与半透明玻璃错色）。
+     * 菜单打开时临时压回窗口内容下方（[previewMirrorBehind]=true），让同一窗口的菜单盖在预览之上，
+     * 同时窗口内容在圆角镜像处打洞、模糊区域排除可见镜像矩形，保持实时预览清晰。
      */
-    private val previewCornerMaskDrawable = PreviewCornerMaskDrawable()
-    private var cornerMaskLogged = false
+    private var previewMirrorBehind = false
+    private var previewCornerLogged = false
+    private var releasing = false
 
-    /** 局部圆角模糊是否已成功建立（仅面板背景区域模糊，预览矩形/面板外均保持清晰）。 */
+    /** 局部圆角模糊是否已成功建立（仅面板自身圆角矩形内模糊；预览镜像位于上层或菜单期排除）。 */
     private var backdropBlurActive = false
     /**
-     * VRI 局部模糊 Drawable 池：每个「面板圆角矩形减去预览矩形」后的背景条带/侧条各用一个
-     * BackgroundBlurDrawable（API 37），保证 blurRegion 不覆盖卡片预览（SurfaceView 镜像在
-     * 窗口内容下方，若被 blurRegion 覆盖会连实时画面一起糊掉）。
+     * VRI 局部模糊 Drawable 池（API 37）：默认一个整块面板圆角矩形；菜单期镜像临时压回窗口内容下方时，
+     * 按「面板圆角矩形减去可见镜像矩形」拆分条带，避免 blurRegion 糊掉下层实时镜像。
      */
     private val blurBackdrops = ArrayList<Drawable>()
     private val activeBlurBackdrops = ArrayList<Drawable>()
@@ -2675,7 +2680,6 @@ internal class FloatPanelView(
             LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 background = panelBackground
-                foreground = previewCornerMaskDrawable
                 // 窗口 bounds 紧贴面板矩形，外阴影会被窗口裁剪；改为自绘内高光/微暗/细噪点玻璃质感。
                 elevation = 0f
                 // 面板内容（卡片/预览/水波纹）严格裁剪在 28dp 圆角面板轮廓内，避免滚动时内容顶穿圆角；
@@ -2869,36 +2873,59 @@ internal class FloatPanelView(
 
     /**
      * 只按实时镜像目标集合切换 SurfaceView 可见性：菜单/滚动/开合动画都不释放镜像，
-     * 避免面板使用中实时画面频繁停掉重绑（菜单遮罩与面板同窗口、绘制在 SurfaceView 打洞层之上）。
+     * 避免面板使用中实时画面频繁停掉重绑（菜单打开时仅临时把镜像层压回内容下方，绑定保持不变）。
      */
     private fun applyMirrorVisibility() {
         cardHolders.forEach { (taskKey, holder) ->
             val target = if (taskKey in mirrorTargets) View.VISIBLE else View.GONE
             if (holder.mirror.visibility != target) holder.mirror.visibility = target
         }
-        // SurfaceView 镜像层在窗口内容下方，不继承 panel View 的 alpha；把当前动画 alpha 同步到其
+        // SurfaceView 镜像独立层不继承 panel View 的 alpha；把当前动画 alpha 同步到 View alpha 与
         // SurfaceControl，确保进场淡入、退场淡出与面板完全一致，不留下独立预览残影。
         val visibleMirrors = ArrayList<SurfaceView>()
         cardHolders.values.forEach { holder ->
             if (holder.mirror.visibility == View.VISIBLE) visibleMirrors.add(holder.mirror)
         }
+        visibleMirrors.forEach { it.alpha = currentMotionAlpha }
         MirrorSurfaceAlpha.applyAll(visibleMirrors, currentMotionAlpha)
     }
 
-    /** 把面板动画 alpha 同步到所有可见 SurfaceView 镜像层（SurfaceControl.setAlpha）。 */
+    /** 把面板动画 alpha 同步到所有可见 SurfaceView 镜像层（View alpha + SurfaceControl.setAlpha）。 */
     private fun applyMirrorSurfaceAlpha(alpha: Float) {
         currentMotionAlpha = alpha
         val visibleMirrors = ArrayList<SurfaceView>()
         cardHolders.values.forEach { holder ->
             if (holder.mirror.visibility == View.VISIBLE) visibleMirrors.add(holder.mirror)
         }
+        visibleMirrors.forEach { it.alpha = alpha }
         MirrorSurfaceAlpha.applyAll(visibleMirrors, alpha)
+    }
+
+    /**
+     * 预览镜像层级切换：默认位于窗口内容之上（窗口模糊不糊上层镜像，圆角外透出同源模糊玻璃）；
+     * 菜单打开时临时压回窗口内容下方，让同窗口菜单/遮罩可覆盖预览，同时通过圆角打洞 + 模糊排除
+     * 保持实时画面清晰。只切 SurfaceView 相对层级，不销毁/重绑镜像。
+     */
+    private fun setPreviewMirrorBehind(behind: Boolean) {
+        if (previewMirrorBehind == behind) return
+        previewMirrorBehind = behind
+        if (releasing) return
+        cardHolders.values.forEach { holder ->
+            runCatching { holder.mirror.setZOrderOnTop(!behind) }
+        }
+        markPreviewRegionsDirty()
+        runCatching { panel.invalidate() }
+        runCatching { invalidate() }
+        ModuleLog.infoRepeatable(
+            "FLOAT_PANEL_PREVIEW_LAYER_" + if (behind) "BELOW_FOR_MENU" else "ON_TOP",
+        )
     }
 
     /** 窗口移除前立即把所有镜像 SurfaceView 层 alpha 归零并隐藏，避免独立图层残留预览残影。 */
     private fun silenceMirrorSurfaces() {
         val mirrors = ArrayList<SurfaceView>(cardHolders.size)
         cardHolders.values.forEach { holder -> mirrors.add(holder.mirror) }
+        mirrors.forEach { it.alpha = 0f }
         MirrorSurfaceAlpha.applyAll(mirrors, 0f)
         cardHolders.values.forEach { holder -> holder.mirror.visibility = View.GONE }
         currentMotionAlpha = 0f
@@ -2986,8 +3013,9 @@ internal class FloatPanelView(
     /**
      * 在本窗口内建立局部圆角背景模糊（Android 17 / ColorOS 17）：
      * - 通过 ViewRootImpl.createBackgroundBlurDrawable() 取得 BackgroundBlurDrawable 池；
-     * - 每个「面板圆角矩形减去可见卡片预览矩形」后的背景条带/侧条注册一个 blurRegion，
-     *   预览矩形（含位于窗口内容下方的 portrait VRI 镜像 SurfaceView）与面板外桌面都保持完全清晰；
+     * - 默认注册整块面板 28dp 圆角矩形 blurRegion（预览镜像位于窗口内容上层，不在模糊背景内）；
+     *   菜单打开镜像压回内容下方时，updatePreviewRegionsAndBlur 改为按「面板减去可见镜像矩形」拆分条带，
+     *   保证实时预览清晰、面板外桌面始终清晰；
      * - 设置模糊半径 28dp、逐区域 8 参数圆角（仅面板外四角 28dp），alpha 随面板开合动画渐入渐出。
      * 任何一步失败都退回不透明磨砂兜底（玻璃 drawable 自动切 fallback 表面色）。
      */
@@ -3110,9 +3138,12 @@ internal class FloatPanelView(
     }
 
     /**
-     * 按当前布局重算预览矩形与局部模糊区域：
-     * - 玻璃 drawable 在可见预览矩形处挖透明洞（预览不被玻璃遮罩覆盖）；
-     * - 模糊区域 = 面板圆角矩形减去这些预览矩形（预览不被 blurRegion 覆盖，portrait 镜像不糊）。
+     * 按当前布局重算预览裁剪与局部模糊区域：
+     * - 预览镜像默认位于窗口内容上方：模糊区域就是整块面板 28dp 圆角矩形（只模糊桌面，不糊上层镜像），
+     *   玻璃 drawable 完整铺满面板，预览圆角外直接透出同源模糊玻璃；
+     * - 菜单打开时预览镜像临时压回窗口内容下方：模糊区域排除可见镜像矩形，保持实时预览清晰，
+     *   窗口内容由 SurfaceView 圆角打洞露出下方镜像；
+     * - 同时按可见范围更新镜像 SurfaceView 的 setClipBounds（本地坐标），保证滚动裁剪正确。
      */
     private fun updatePreviewRegionsAndBlur() {
         val panelW = panel.width.takeIf { it > 0 } ?: windowBounds?.width ?: 0
@@ -3124,16 +3155,13 @@ internal class FloatPanelView(
         previewRegionsDirty = false
         val geometry = collectPreviewGeometry(panelW, panelH)
         val holes = geometry.holes
-        panelBackground.setPreviewGeometry(geometry.fullRects, geometry.viewport)
-        val maskArgb = FloatPanelMaterialRules.previewCornerMaskArgb(darkTheme, backdropBlurActive)
-        previewCornerMaskDrawable.setGeometry(geometry.fullRects, geometry.viewport, maskArgb)
-        if (!cornerMaskLogged && geometry.fullRects.isNotEmpty()) {
-            cornerMaskLogged = true
+        if (!previewCornerLogged && holes.isNotEmpty()) {
+            previewCornerLogged = true
             logger(
                 Log.INFO,
-                "FLOAT_PANEL_CORNER_MASK_ON_dark" + (if (darkTheme) 1 else 0) +
-                    "_blur" + (if (backdropBlurActive) 1 else 0) +
-                    "_rgb" + (maskArgb and 0xFFFFFF).toString(16),
+                "FLOAT_PANEL_CORNER_PREVIEW_TOP_inset" + previewStrokeInsetPx +
+                    "_radius" + previewInnerRadiusPx.roundToInt() +
+                    "_blur" + (if (backdropBlurActive) 1 else 0),
                 null,
             )
         }
@@ -3143,15 +3171,20 @@ internal class FloatPanelView(
             fallbackFromLocalBlur("FLOAT_PANEL_BLUR_LOCAL_FALLBACK_REGION_FAILED")
             return
         }
+        val excluded =
+            if (previewMirrorBehind) {
+                holes.map { hole ->
+                    FloatPanelBlurRegion(hole.left, hole.top, hole.right, hole.bottom)
+                }
+            } else {
+                emptyList()
+            }
         val regions =
             FloatPanelBlurRegionRules.backgroundRegions(
                 panelWidth = panelW.toFloat(),
                 panelHeight = panelH.toFloat(),
                 cornerRadius = dp(FloatPanelEdgeLayout.CORNER_RADIUS_DP).toFloat(),
-                excluded =
-                    holes.map { hole ->
-                        FloatPanelBlurRegion(hole.left, hole.top, hole.right, hole.bottom)
-                    },
+                excluded = excluded,
             )
         if (!ensureBlurBackdropCount(regions.size)) {
             fallbackFromLocalBlur("FLOAT_PANEL_BLUR_LOCAL_FALLBACK_POOL_FAILED")
@@ -3226,37 +3259,33 @@ internal class FloatPanelView(
 
     private data class PreviewRegionGeometry(
         val holes: List<RectF>,
-        val fullRects: List<RectF>,
         val viewport: RectF?,
     )
 
     /**
-     * 计算当前预览几何：
-     * - holes：每个可见预览 ∩ ScrollView 视口 ∩ 面板（用于模糊区域排除）；
-     * - fullRects + viewport：完整预览矩形与视口（玻璃圆角洞按完整预览圆角矩形 ∩ 视口裁剪，
-     *   滚动截断边缘保持平直、仅预览真实四角为 10dp 圆角）；
-     * - 同时按可见范围更新镜像 SurfaceView 的 setClipBounds（本地坐标），保证滚动裁剪正确。
+     * 计算当前镜像几何：
+     * - holes：每个可见镜像 SurfaceView ∩ ScrollView 视口 ∩ 面板（菜单期压回内容下方时用于模糊排除）；
+     * - 同时按可见范围更新镜像 SurfaceView 的 setClipBounds（镜像自身本地坐标），保证滚动裁剪正确；
+     *   镜像位于预览描边环以内（内缩 0.5dp），几何以镜像视图自身矩形为准，滚动截断边平直。
      */
     private fun collectPreviewGeometry(panelW: Int, panelH: Int): PreviewRegionGeometry {
         if (cardHolders.isEmpty() || scroll.width <= 0 || scroll.height <= 0) {
-            return PreviewRegionGeometry(emptyList(), emptyList(), null)
+            return PreviewRegionGeometry(emptyList(), null)
         }
         val viewport =
-            frameInPanel(scroll) ?: return PreviewRegionGeometry(emptyList(), emptyList(), null)
+            frameInPanel(scroll) ?: return PreviewRegionGeometry(emptyList(), null)
         val viewportRect = RectF(viewport)
         val holes = ArrayList<RectF>()
-        val fullRects = ArrayList<RectF>()
         cardHolders.values.forEach { holder ->
-            val preview = holder.preview
-            if (preview.width <= 0 || preview.height <= 0) return@forEach
-            val previewRect = frameInPanel(preview) ?: return@forEach
-            fullRects.add(RectF(previewRect))
+            val mirror = holder.mirror
+            if (mirror.width <= 0 || mirror.height <= 0) return@forEach
+            val mirrorRect = frameInPanel(mirror) ?: return@forEach
             val visible =
                 FloatPanelBlurRegionRules.visiblePreviewRect(
-                    previewLeft = previewRect.left.toFloat(),
-                    previewTop = previewRect.top.toFloat(),
-                    previewRight = previewRect.right.toFloat(),
-                    previewBottom = previewRect.bottom.toFloat(),
+                    previewLeft = mirrorRect.left.toFloat(),
+                    previewTop = mirrorRect.top.toFloat(),
+                    previewRight = mirrorRect.right.toFloat(),
+                    previewBottom = mirrorRect.bottom.toFloat(),
                     viewportLeft = viewport.left.toFloat(),
                     viewportTop = viewport.top.toFloat(),
                     viewportRight = viewport.right.toFloat(),
@@ -3271,10 +3300,10 @@ internal class FloatPanelView(
             if (visible != null) {
                 val clip =
                     FloatPanelBlurRegionRules.localMirrorClipRect(
-                        previewWidth = preview.width,
-                        previewHeight = preview.height,
-                        previewLeft = previewRect.left.toFloat(),
-                        previewTop = previewRect.top.toFloat(),
+                        previewWidth = mirror.width,
+                        previewHeight = mirror.height,
+                        previewLeft = mirrorRect.left.toFloat(),
+                        previewTop = mirrorRect.top.toFloat(),
                         visibleLeft = visible.left,
                         visibleTop = visible.top,
                         visibleRight = visible.right,
@@ -3282,22 +3311,22 @@ internal class FloatPanelView(
                     )
                 if (clip != null) {
                     localClip.set(
-                        clip.left.roundToInt().coerceIn(0, preview.width),
-                        clip.top.roundToInt().coerceIn(0, preview.height),
-                        clip.right.roundToInt().coerceIn(0, preview.width),
-                        clip.bottom.roundToInt().coerceIn(0, preview.height),
+                        clip.left.roundToInt().coerceIn(0, mirror.width),
+                        clip.top.roundToInt().coerceIn(0, mirror.height),
+                        clip.right.roundToInt().coerceIn(0, mirror.width),
+                        clip.bottom.roundToInt().coerceIn(0, mirror.height),
                     )
                 }
             }
             if (localClip.right <= localClip.left || localClip.bottom <= localClip.top) {
                 localClip.setEmpty()
             }
-            val currentClip = holder.mirror.clipBounds
+            val currentClip = mirror.clipBounds
             if (currentClip == null || currentClip != localClip) {
-                holder.mirror.setClipBounds(localClip)
+                mirror.setClipBounds(localClip)
             }
         }
-        return PreviewRegionGeometry(holes, fullRects, viewportRect)
+        return PreviewRegionGeometry(holes, viewportRect)
     }
 
     /** 面板 alpha 动画同步所有局部模糊区域 alpha（0..255），避免面板未显示时模糊区域单独残留。 */
@@ -3401,6 +3430,7 @@ internal class FloatPanelView(
     }
 
     fun dispose() {
+        releasing = true
         cancelPanelAnimator()
         pendingExitRemoval = null
         animStage = Stage.IDLE
@@ -3853,23 +3883,40 @@ internal class FloatPanelView(
                     ).apply {
                         topMargin = dp(FloatPanelStyleRules.CARD_PREVIEW_TOP_MARGIN_DP)
                     }
-                background =
-                    roundedDrawable(
-                        colors.placeholder,
-                        FloatPanelEdgeLayout.PREVIEW_CORNER_RADIUS_DP,
-                        null,
-                    )
-                // 预览容器按 10dp 圆角裁剪全部子层（静态快照/占位/实时抓帧/镜像打洞），
-                // 确保预览内容不越过圆角；镜像 SurfaceView 另由镜像桥设置同样的表面圆角。
+                // 预览外框只负责 10dp 圆角轮廓与 0.5dp 细描边；内层内容按描边宽度内缩，
+                // 镜像位于描边环以内且圆角同心（3.5 密度下外 35px、内 33px），描边始终可见。
                 outlineProvider = roundedOutlineProvider(FloatPanelEdgeLayout.PREVIEW_CORNER_RADIUS_DP)
                 clipToOutline = true
-                // 预览细描边叠在画面之上：半透明玻璃/极简卡片上仍能分清截图边界。
                 foreground =
                     roundedDrawable(
                         Color.TRANSPARENT,
                         FloatPanelEdgeLayout.PREVIEW_CORNER_RADIUS_DP,
                         colors.previewStroke,
                     )
+            }
+        val previewContent =
+            FrameLayout(context).apply {
+                layoutParams =
+                    FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                    ).apply {
+                        setMargins(
+                            previewStrokeInsetPx,
+                            previewStrokeInsetPx,
+                            previewStrokeInsetPx,
+                            previewStrokeInsetPx,
+                        )
+                    }
+                background =
+                    roundedDrawable(
+                        colors.placeholder,
+                        previewInnerRadiusDp,
+                        null,
+                    )
+                outlineProvider = roundedOutlineProvider(previewInnerRadiusDp)
+                clipToOutline = true
+                clipChildren = true
             }
         val snapshotView =
             ImageView(context).apply {
@@ -3880,12 +3927,11 @@ internal class FloatPanelView(
                     )
                 scaleType = ImageView.ScaleType.CENTER_CROP
                 clipToOutline = true
-                outlineProvider =
-                    roundedOutlineProvider(FloatPanelEdgeLayout.PREVIEW_CORNER_RADIUS_DP)
+                outlineProvider = roundedOutlineProvider(previewInnerRadiusDp)
                 visibility = if (snapshot != null) View.VISIBLE else View.GONE
                 if (snapshot != null) setImageBitmap(snapshot)
             }
-        // 实时抓帧层：普通 ImageView，由 FrameLayout 正常合成/裁剪（无 SurfaceView 挖洞问题）。
+        // 实时抓帧层：普通 ImageView，由内层圆角容器正常合成/裁剪（无 SurfaceView 独立层问题）。
         val liveView =
             ImageView(context).apply {
                 layoutParams =
@@ -3895,8 +3941,7 @@ internal class FloatPanelView(
                     )
                 scaleType = ImageView.ScaleType.CENTER_CROP
                 clipToOutline = true
-                outlineProvider =
-                    roundedOutlineProvider(FloatPanelEdgeLayout.PREVIEW_CORNER_RADIUS_DP)
+                outlineProvider = roundedOutlineProvider(previewInnerRadiusDp)
                 visibility = View.GONE
             }
         val placeholder =
@@ -3922,9 +3967,10 @@ internal class FloatPanelView(
                     roundedOutlineProvider(FloatPanelStyleRules.PREVIEW_PLACEHOLDER_ICON_RADIUS_DP)
                 if (appIcon != null) setImageBitmap(appIcon)
             }
-        // 实时镜像层：SurfaceView 由 SurfaceFlinger 直接合成 mirrorSurface(task.getSurfaceControl())，
-        // 不挖洞依赖：默认 z 序在窗口内容之后，由 SurfaceView 自身打洞显示，同一窗口的菜单/卡片内容
-        // 在其上方仍正常绘制；可见性只按协调器的镜像目标集合切换（菜单/滚动/开合动画不释放镜像）。
+        // 实时镜像层：SurfaceView 由 SurfaceFlinger 直接合成 mirrorSurface(task.getSurfaceControl())。
+        // 默认置于窗口内容之上（setZOrderOnTop(true)）：窗口局部模糊与玻璃铺满整块面板（模糊只作用于其
+        // 后方桌面，不糊实时镜像），镜像自身圆角外的四角直接透出与面板同源的模糊玻璃，彻底消除固定色
+        // 角蒙版错色/未模糊角块；菜单打开时由 setPreviewMirrorBehind 临时压回内容下方，不释放镜像。
         val mirrorView =
             SurfaceView(context).apply {
                 layoutParams =
@@ -3934,15 +3980,15 @@ internal class FloatPanelView(
                     )
                 visibility = View.GONE
                 setWillNotDraw(true)
-                // 窗口内打洞/裁剪也按 10dp 预览圆角；独立 SurfaceControl 镜像层另由
-                // FloatPanelLiveTasks 对镜像层与 SurfaceView 层同步设置 10dp 圆角。
-                outlineProvider = roundedOutlineProvider(FloatPanelEdgeLayout.PREVIEW_CORNER_RADIUS_DP)
+                holder.setFormat(PixelFormat.TRANSLUCENT)
+                runCatching { setZOrderOnTop(!previewMirrorBehind) }
+                outlineProvider = roundedOutlineProvider(previewInnerRadiusDp)
                 clipToOutline = true
                 // ColorOS SurfaceViewExtImpl.isShowSurfaceCornerRadius() 默认 true：SurfaceView 每次
                 // performSurfaceTransaction 会把 mSurfaceControl.cornerRadius 重置为自身 mCornerRadius。
-                // 必须调用 SurfaceView.setCornerRadius(10dp) 让框架持续维护父层圆角（裁剪镜像子层 + 圆角
-                // 打洞）；同时开启 setEnableSurfaceClipping 并配合滚动时 setClipBounds，补偿 mCornerRadius>0
-                // 关闭自动视口裁剪后的滚动裁剪。
+                // 调用 SurfaceView.setCornerRadius(预览内层圆角) 让框架持续维护父层圆角并裁剪镜像子层；
+                // 开启 setEnableSurfaceClipping 并配合滚动时 setClipBounds，补偿 mCornerRadius>0 后关闭的
+                // 自动视口裁剪（菜单期压回内容下方时，同一 mCornerRadius 也用于窗口内容圆角打洞）。
                 val sv = this
                 val floatType = Float::class.javaPrimitiveType ?: Float::class.java
                 val boolType = Boolean::class.javaPrimitiveType ?: Boolean::class.java
@@ -3950,7 +3996,7 @@ internal class FloatPanelView(
                     OemReflection.findMethod(SurfaceView::class.java, "setCornerRadius", floatType)
                 val setClippingMethod =
                     OemReflection.findMethod(SurfaceView::class.java, "setEnableSurfaceClipping", boolType)
-                val cornerPx = dp(FloatPanelEdgeLayout.PREVIEW_CORNER_RADIUS_DP).toFloat()
+                val cornerPx = previewInnerRadiusPx
                 val svCornerApplied =
                     if (setCornerMethod != null && setClippingMethod != null) {
                         runCatching {
@@ -3964,9 +4010,10 @@ internal class FloatPanelView(
                 logger(
                     Log.INFO,
                     if (svCornerApplied) {
-                        "FLOAT_PANEL_CORNER_SV_ON_radius" + cornerPx.toInt()
+                        "FLOAT_PANEL_CORNER_SV_ON_radius" + cornerPx.roundToInt() +
+                            "_inset" + previewStrokeInsetPx
                     } else {
-                        "FLOAT_PANEL_CORNER_SV_FALLBACK_MASK"
+                        "FLOAT_PANEL_CORNER_SV_FALLBACK"
                     },
                     null,
                 )
@@ -4000,10 +4047,11 @@ internal class FloatPanelView(
                     }
             }
         placeholder.addView(previewIcon)
-        preview.addView(snapshotView)
-        preview.addView(placeholder)
-        preview.addView(liveView)
-        preview.addView(mirrorView)
+        previewContent.addView(snapshotView)
+        previewContent.addView(placeholder)
+        previewContent.addView(liveView)
+        previewContent.addView(mirrorView)
+        preview.addView(previewContent)
         root.addView(header)
         root.addView(preview)
         root.addView(divider)
@@ -4270,6 +4318,7 @@ internal class FloatPanelView(
         )
         menuScrim = scrim
         menuCard = menu
+        setPreviewMirrorBehind(true)
         applyMirrorVisibility()
         val muteTag =
             when (muteState) {
@@ -4286,6 +4335,7 @@ internal class FloatPanelView(
         menuScrim = null
         menuCard = null
         removeView(scrim)
+        setPreviewMirrorBehind(false)
         applyMirrorVisibility()
     }
 
@@ -4323,59 +4373,9 @@ internal class FloatPanelView(
         }.getOrNull()
 
     /**
-     * 面板前景视觉圆角蒙版：对每个完整预览矩形，绘制「矩形 - 10dp 圆角矩形」的四个外角三角区，
-     * 并裁剪到 ScrollView 视口。绘制层级在面板所有子 View/SurfaceView 之上（panel.foreground），
-     * 不透明中性毛玻璃近似色覆盖圆角外角，保证任何情况下四角视觉都是 10dp 圆角。
-     */
-    private inner class PreviewCornerMaskDrawable : Drawable() {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-        private val cornerPath = Path()
-        private val innerPath = Path()
-        private val holeRadius = dp(FloatPanelEdgeLayout.PREVIEW_CORNER_RADIUS_DP).toFloat()
-        private var previewRects: List<RectF> = emptyList()
-        private var viewport: RectF? = null
-
-        fun setGeometry(rects: List<RectF>, vp: RectF?, colorArgb: Int) {
-            previewRects = rects
-            viewport = vp
-            paint.color = colorArgb
-        }
-
-        override fun draw(canvas: Canvas) {
-            if (previewRects.isEmpty()) return
-            val save = canvas.save()
-            val vp = viewport
-            if (vp != null) canvas.clipRect(vp)
-            for (rect in previewRects) {
-                if (rect.right <= rect.left || rect.bottom <= rect.top) continue
-                cornerPath.reset()
-                cornerPath.addRect(rect, Path.Direction.CW)
-                innerPath.reset()
-                innerPath.addRoundRect(rect, holeRadius, holeRadius, Path.Direction.CW)
-                cornerPath.op(innerPath, Path.Op.DIFFERENCE)
-                if (!cornerPath.isEmpty) {
-                    canvas.drawPath(cornerPath, paint)
-                }
-            }
-            canvas.restoreToCount(save)
-        }
-
-        override fun setAlpha(alpha: Int) {
-            paint.alpha = alpha.coerceIn(0, 255)
-        }
-
-        override fun setColorFilter(colorFilter: ColorFilter?) {
-            paint.colorFilter = colorFilter
-        }
-
-        @Deprecated("Deprecated in Java")
-        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
-    }
-
-    /**
-     * 面板背景容器：先画各背景条带的局部模糊 Drawable（blurRegion 已避开预览矩形），
-     * 再画在预览矩形处挖透明洞的玻璃/磨砂表面。每个模糊 Drawable 的 bounds 由
-     * updatePreviewRegionsAndBlur 单独设置为对应条带矩形，不使用整个面板 bounds。
+     * 面板背景容器：先画各局部模糊 Drawable（默认整块面板圆角矩形；菜单期按可见镜像矩形拆分），
+     * 再画完整的玻璃/磨砂表面（预览镜像/抓帧/快照自身处理 10dp 圆角，不再挖玻璃洞）。
+     * 每个模糊 Drawable 的 bounds 由 updatePreviewRegionsAndBlur 设置。
      */
     private inner class PanelBackgroundDrawable(
         radii: FloatPanelEdgeRadii,
@@ -4387,10 +4387,6 @@ internal class FloatPanelView(
         fun setBlurBackdrops(next: List<Drawable>) {
             blurBackdrops = next
             invalidateSelf()
-        }
-
-        fun setPreviewGeometry(previewRects: List<RectF>, viewport: RectF?) {
-            glass.setPreviewGeometry(previewRects, viewport)
         }
 
         override fun draw(canvas: Canvas) {
@@ -4446,20 +4442,10 @@ internal class FloatPanelView(
                 style = Paint.Style.STROKE
             }
         private val path = Path()
-        private val holePath = Path()
-        private val viewportPath = Path()
         private val borderPath = Path()
         private val rect = RectF()
         private val borderRect = RectF()
-        private val holeRadius = dp(FloatPanelEdgeLayout.PREVIEW_CORNER_RADIUS_DP).toFloat()
-        private var previewRects: List<RectF> = emptyList()
-        private var previewViewport: RectF? = null
         private var drawableAlpha = 255
-
-        fun setPreviewGeometry(rects: List<RectF>, viewport: RectF?) {
-            previewRects = rects
-            previewViewport = viewport
-        }
 
         override fun draw(canvas: Canvas) {
             val b = bounds
@@ -4472,28 +4458,9 @@ internal class FloatPanelView(
             val radius = radii.topLeft.coerceAtLeast(0f)
             rect.set(left, top, right, bottom)
             path.reset()
+            // 玻璃完整铺满 28dp 圆角面板；预览镜像默认在窗口内容上层遮住自身区域，菜单期压回下层时
+            // 由 SurfaceView 在窗口内容圆角打洞，圆角外直接透出与四周同源的模糊玻璃。
             path.addRoundRect(rect, radius, radius, Path.Direction.CW)
-            // 预览矩形处挖透明洞：玻璃/柔光/噪点都不覆盖卡片预览（portrait 镜像 SurfaceView、
-            // 横屏抓帧 ImageView、静态快照/占位均保持完全清晰，不被玻璃遮罩或混合）。
-            // 圆角只作用在预览真实四角：完整预览圆角矩形 ∩ ScrollView 视口，滚动截断边保持平直。
-            if (previewRects.isNotEmpty()) {
-                val viewport = previewViewport
-                for (previewRect in previewRects) {
-                    if (previewRect.right <= previewRect.left || previewRect.bottom <= previewRect.top) {
-                        continue
-                    }
-                    holePath.reset()
-                    holePath.addRoundRect(previewRect, holeRadius, holeRadius, Path.Direction.CW)
-                    if (viewport != null) {
-                        viewportPath.reset()
-                        viewportPath.addRect(viewport, Path.Direction.CW)
-                        holePath.op(viewportPath, Path.Op.INTERSECT)
-                    }
-                    if (!holePath.isEmpty) {
-                        path.op(holePath, Path.Op.DIFFERENCE)
-                    }
-                }
-            }
 
             val blurActive = backdropBlurActive
             val surface = FloatPanelMaterialRules.surfaceArgb(darkTheme, blurActive)

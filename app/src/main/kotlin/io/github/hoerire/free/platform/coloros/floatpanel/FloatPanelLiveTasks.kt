@@ -440,11 +440,11 @@ internal class FloatPanelMirrorBridge private constructor(loader: ClassLoader) {
             showMethod.invoke(transaction, mirror)
             if (setAlpha != null) setAlpha.invoke(transaction, mirror, 1f)
             if (previewCornerRadiusPx > 0f && setCornerRadius != null) {
-                // 圆角设在 SurfaceView 的父 SurfaceControl（previewCornerRadiusPx 为视图像素坐标）。
-                // 之前仅靠这里不生效：ColorOS SurfaceViewExtImpl.isShowSurfaceCornerRadius() 默认为 true，
-                // SurfaceView 每次 performSurfaceTransaction 都会把 mSurfaceControl 的 cornerRadius
-                // 重置为自身 mCornerRadius（默认 0）；现由 FloatPanelView 调用 SurfaceView.setCornerRadius
-                // 让 SurfaceView 持续维护该圆角（并同步打洞/裁剪），父层圆角裁剪子镜像层。
+                // 圆角设在 SurfaceView 的父 SurfaceControl（previewCornerRadiusPx 为预览内层像素圆角，
+                // 与外层 10dp 描边环同心）。ColorOS SurfaceViewExtImpl.isShowSurfaceCornerRadius() 默认 true，
+                // SurfaceView 每次 performSurfaceTransaction 会把 mSurfaceControl.cornerRadius 重置为自身
+                // mCornerRadius；FloatPanelView 已调用 SurfaceView.setCornerRadius 维护同一数值（默认置于窗口
+                // 内容上方裁剪镜像子层；菜单期压回下方时同一圆角也用于窗口内容打洞），这里同步写入避免时序空档。
                 runCatching { setCornerRadius?.invoke(transaction, parentSurface, previewCornerRadiusPx) }
             }
             true
@@ -1032,7 +1032,7 @@ internal class FloatPanelLiveManager(
             return
         }
         val density = runCatching { context.resources.displayMetrics.density }.getOrDefault(3f)
-        val cornerPx = density * FloatPanelEdgeLayout.PREVIEW_CORNER_RADIUS_DP
+        val cornerPx = FloatPanelEdgeLayout.previewInnerRadiusPx(density)
         val existing = mirrors[taskKey]
         val reusableSource =
             existing?.let { binding ->
@@ -1149,7 +1149,7 @@ internal class FloatPanelLiveManager(
             return false
         }
         val density = runCatching { context.resources.displayMetrics.density }.getOrDefault(3f)
-        val cornerPx = density * FloatPanelEdgeLayout.PREVIEW_CORNER_RADIUS_DP
+        val cornerPx = FloatPanelEdgeLayout.previewInnerRadiusPx(density)
         var lastReason = "NO_MIRROR_SOURCE"
         for (source in sources) {
             val (srcW, srcH) = mirrorSourceSize(record, task, source.surface)
@@ -1234,7 +1234,7 @@ internal class FloatPanelLiveManager(
         }
         val preferred = sources.first()
         val density = runCatching { context.resources.displayMetrics.density }.getOrDefault(3f)
-        val cornerPx = density * FloatPanelEdgeLayout.PREVIEW_CORNER_RADIUS_DP
+        val cornerPx = FloatPanelEdgeLayout.previewInnerRadiusPx(density)
         bindings.forEach { binding ->
             val current = mirrors[binding.taskKey] ?: return@forEach
             if (current !== binding) return@forEach
