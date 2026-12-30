@@ -3174,12 +3174,10 @@ private fun VersionCard(entry: Changelog.Entry) {
     }
 }
 
-/** 随 APK 分发的许可文本：本项目在前，其次直接依赖。 */
+/** 随 APK 分发的许可文本：本项目在前，其次为参考项目许可。 */
 private val LicenseAssets =
     listOf(
         "licenses/GPL-3.0.txt" to "GNU General Public License v3.0",
-        "licenses/dexkit-APACHE-2.0.txt" to "DexKit · Apache License 2.0",
-        "licenses/dexkit-LGPL-3.0.txt" to "DexKit Core · GNU LGPL v3.0",
         "licenses/coloros-enhance-MIT.txt" to "coloros-mod 参考 · MIT License",
     )
 

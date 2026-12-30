@@ -11,8 +11,9 @@ package io.github.hoerire.free.logic.theme
  * - 浅色：中性浅灰页面底（#F3F4F6）+ 纯白卡片/弹层表面；深色：纯黑页面底 + #1C1C1E 卡片表面，
  *   与后台管理毛玻璃兜底表面保持同一组中性色，不跟随壁纸取色。
  * - 强调色统一为系统蓝（浅 #0080FF / 深 #0A84FF），错误色为系统红；不再使用装饰性分隔线。
- * - 字体紧凑：页面大标题 22sp、栏标题/弹窗标题 16sp、设置行标题 14sp medium、正文 14sp、
- *   次级说明 12sp、应用名/元信息 11sp；不使用大号粗体。
+ * - 字体恢复到舒适系统尺度：页面大标题 28sp medium、栏/弹窗标题 18sp medium、底部弹层标题 16sp medium、
+ *   设置行标题 16sp medium、正文 15sp、摘要/正文小号 13sp、次级说明 12sp、弹层选项 15sp、应用名 14sp；
+ *   保持 medium 字重而非大号粗体。
  * - 圆角沿用后台管理的 28dp 面板 / 12dp 卡片与菜单 / 10dp 预览与菜单项，弹层与输入框各自收口。
  */
 internal object SystemStyleRules {
@@ -55,30 +56,30 @@ internal object SystemStyleRules {
         const val PLACEHOLDER = 0xFF2B2B2E.toInt()
     }
 
-    /** 字号（sp）与行高（sp）。 */
+    /** 字号（sp）与行高（sp）：恢复 4.3.6 之前的舒适可读系统尺度，卡片结构不变。 */
     object Type {
-        const val PAGE_TITLE_SP = 22f
-        const val PAGE_TITLE_LINE_SP = 28f
-        const val BAR_TITLE_SP = 16f
-        const val BAR_TITLE_LINE_SP = 22f
-        const val DIALOG_TITLE_SP = 16f
-        const val DIALOG_TITLE_LINE_SP = 22f
-        const val SHEET_TITLE_SP = 15f
-        const val SHEET_TITLE_LINE_SP = 20f
-        const val ROW_TITLE_SP = 14f
-        const val ROW_TITLE_LINE_SP = 20f
-        const val BODY_M_SP = 14f
-        const val BODY_M_LINE_SP = 20f
-        const val BODY_S_SP = 12f
-        const val BODY_S_LINE_SP = 17f
-        const val SECONDARY_SP = 11f
-        const val SECONDARY_LINE_SP = 15f
-        const val SECTION_TITLE_SP = 12f
-        const val SECTION_TITLE_LINE_SP = 16f
-        const val MENU_ITEM_SP = 14f
-        const val MENU_ITEM_LINE_SP = 20f
-        const val APP_NAME_SP = 12f
-        const val APP_NAME_LINE_SP = 16f
+        const val PAGE_TITLE_SP = 28f
+        const val PAGE_TITLE_LINE_SP = 34f
+        const val BAR_TITLE_SP = 18f
+        const val BAR_TITLE_LINE_SP = 24f
+        const val DIALOG_TITLE_SP = 18f
+        const val DIALOG_TITLE_LINE_SP = 24f
+        const val SHEET_TITLE_SP = 16f
+        const val SHEET_TITLE_LINE_SP = 22f
+        const val ROW_TITLE_SP = 16f
+        const val ROW_TITLE_LINE_SP = 22f
+        const val BODY_M_SP = 15f
+        const val BODY_M_LINE_SP = 21f
+        const val BODY_S_SP = 13f
+        const val BODY_S_LINE_SP = 18f
+        const val SECONDARY_SP = 12f
+        const val SECONDARY_LINE_SP = 16f
+        const val SECTION_TITLE_SP = 13f
+        const val SECTION_TITLE_LINE_SP = 18f
+        const val MENU_ITEM_SP = 15f
+        const val MENU_ITEM_LINE_SP = 21f
+        const val APP_NAME_SP = 14f
+        const val APP_NAME_LINE_SP = 20f
         const val TAB_LABEL_SP = 11f
         const val TAB_LABEL_LINE_SP = 14f
         const val BADGE_SP = 10f

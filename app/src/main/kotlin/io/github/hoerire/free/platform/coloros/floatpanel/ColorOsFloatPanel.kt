@@ -1614,11 +1614,11 @@ internal class FloatPanelCoordinator(
             false
         }
 
-    /** 关闭类动作的保护名单：系统关键界面、桌面与面板排除的系统包/模块自身永不关闭。 */
+    /** 关闭类动作的保护名单：系统关键界面、桌面、系统包与模块自身永不关闭（模块自身可显示/点开）。 */
     private val closeProtectedPackages: Set<String> =
         GestureBarRules.CRITICAL_PACKAGES +
             GestureBarRules.LAUNCHER_PACKAGES +
-            FloatPanelRules.SYSTEM_EXCLUDED_PACKAGES
+            FloatPanelRules.CLOSE_PROTECTED_PACKAGES
 
     /**
      * 三点菜单「关闭」：真正关闭该卡片对应的应用（摘掉贴边浮标 + 系统 removeTask 移除任务并杀进程

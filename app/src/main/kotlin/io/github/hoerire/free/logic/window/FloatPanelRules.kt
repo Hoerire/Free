@@ -68,22 +68,26 @@ internal object FloatPanelRules {
         KnownPackages.LAUNCHERS_COLOROS3 + KnownPackages.LAUNCHERS_OHOME
 
     /**
-     * 默认排除的系统包：模块自身、system_server 侧伪包名、android 与 SystemUI。
+     * 默认排除的系统包：system_server 侧伪包名、android 与 SystemUI。
      *
-     * 这些包不会成为面板卡片；模块自身另外在筛选时无条件排除，调用方替换排除集合也不会把它放进来。
+     * 这些包不会成为面板卡片；模块自身允许作为普通应用卡片显示（用户要求 Free 自身也可收成贴边浮标），
+     * 但其关闭/清除仍由 [CLOSE_PROTECTED_PACKAGES] 保护，不会被面板结束任务。
      */
     val SYSTEM_EXCLUDED_PACKAGES: Set<String> =
         setOf(
-            KnownPackages.MODULE,
             KnownPackages.ANDROID,
             KnownPackages.SYSTEM,
             KnownPackages.SYSTEM_SERVER,
             KnownPackages.SYSTEM_UI,
         )
 
-    /** 默认排除集合：桌面 launcher 包 + 系统包（含模块自身）。 */
+    /** 默认排除集合：桌面 launcher 包 + 系统包。 */
     val DEFAULT_EXCLUDED_PACKAGES: Set<String> =
         LAUNCHER_PACKAGES + SYSTEM_EXCLUDED_PACKAGES
+
+    /** 关闭/清除动作的保护包：系统包与模块自身永不结束任务（模块自身仍可显示与点开恢复）。 */
+    val CLOSE_PROTECTED_PACKAGES: Set<String> =
+        SYSTEM_EXCLUDED_PACKAGES + KnownPackages.MODULE
 
     /** 卡片排序策略；两种策略都给出时间戳与来源序号时的先后不同。 */
     enum class SortOrder {
@@ -131,7 +135,7 @@ internal object FloatPanelRules {
      *
      * 1. 过滤无效卡片：taskId 不大于 0、包名空白或含空白字符、userId 为负；
      *    桌面 launcher 包与系统包按 [excludedPackages]（默认 [DEFAULT_EXCLUDED_PACKAGES]）排除，
-     *    [extraExcludedPackages] 另外叠加（例如模块前台黑名单）；模块自身无论排除集合怎么传都不显示。
+     *    [extraExcludedPackages] 另外叠加（例如模块前台黑名单）；模块自身可正常显示为卡片。
      * 2. 同一任务按 (taskId, userId) 去重，重复记录合并成一张卡（见 [mergeDuplicate]）；
      *    同一包的主应用与分身因 userId 不同各自保留。
      * 3. 按 [sortOrder] 排序并截断到 [maxTotal]（收口到 2..12）；截断在固定分组之前进行，保留排序靠前的卡片。
@@ -183,14 +187,13 @@ internal object FloatPanelRules {
         )
     }
 
-    /** 包名是否属于排除集合（模块自身始终排除，不受 [excludedPackages] 影响）。 */
+    /** 包名是否属于排除集合（桌面与系统包；模块自身不再无条件排除）。 */
     fun isExcludedPackage(
         packageName: String,
         excludedPackages: Set<String> = DEFAULT_EXCLUDED_PACKAGES,
         extraExcludedPackages: Set<String> = emptySet(),
     ): Boolean =
-        packageName == KnownPackages.MODULE ||
-            packageName in excludedPackages ||
+        packageName in excludedPackages ||
             packageName in extraExcludedPackages
 
     /** 单张候选卡片是否有效且未被排除。 */

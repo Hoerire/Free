@@ -104,6 +104,7 @@ internal object Changelog {
                         listOf(
                             "手势横条连续轻击等待动画结束后再切换，四态切换更顺滑",
                             "界面 UI 调整：优化设置页入口与分组布局",
+                            "自研纯 Kotlin DEX 查询引擎替换旧方案，移除原生库依赖",
                         ),
                     ),
                     Group(

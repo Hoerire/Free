@@ -65,13 +65,12 @@ import java.io.InterruptedIOException
 import java.lang.reflect.Field
 import java.lang.reflect.Modifier
 import java.util.Properties
-import org.luckypray.dexkit.DexKitBridge
-import org.luckypray.dexkit.result.FieldUsingType
-import org.luckypray.dexkit.result.MethodData
-import org.luckypray.dexkit.wrap.DexField
-import org.luckypray.dexkit.wrap.DexMethod
+import io.github.hoerire.free.dex.DexBridge
+import io.github.hoerire.free.dex.DexField
+import io.github.hoerire.free.dex.DexMethod
+import io.github.hoerire.free.dex.FieldUsingType
+import io.github.hoerire.free.dex.MethodData
 import io.github.hoerire.free.platform.coloros.launcher.DexApkIdentity
-import io.github.hoerire.free.platform.coloros.launcher.DexKitNative
 import android.app.ActivityOptions
 import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
@@ -1879,7 +1878,7 @@ internal object ColorOsSidebarClientUserScope {
     }
 }
 
-/** 这里只校验系统包身份与组件权限；能不能用还要看宿主接口与 DexKit 查询结果。 */
+/** 这里只校验系统包身份与组件权限；能不能用还要看宿主接口与 DEX 查询结果。 */
 internal object ColorOsSidebarTarget {
     const val PACKAGE_NAME = KnownPackages.SIDEBAR
     const val PROCESS_NAME = ColorOsSidebarTargetPolicy.PROCESS_NAME
@@ -2079,8 +2078,6 @@ internal data class ColorOsSidebarVisualTarget(
         ): ColorOsSidebarVisualTarget {
             val identity = DexApkIdentity.compute(apk, SidebarDexQuery.RULE_VERSION)
             ensureActive()
-            // Java 反射失败时描述符仍可能落到 DexKit 的 native 回退上，顺序不能反。
-            DexKitNative.ensureLoaded()
             val cacheHit = readCache(cache, identity, report)
             if (cacheHit != null) {
                 val bound = bindQuietly(loader, cacheHit, report)
@@ -2089,9 +2086,8 @@ internal data class ColorOsSidebarVisualTarget(
                     return bound
                 }
             }
-            // 只有缓存不可用时才打开 bridge；use 负责释放，桌面进程的同名 apk.path 不是同一实例。
-            @SuppressLint("DuplicateCreateDexKit")
-            val symbols = DexKitBridge.create(apk.path).use { bridge ->
+            // 只有缓存不可用时才打开查询桥；use 负责释放，桌面进程的同名 apk.path 不是同一实例。
+            val symbols = DexBridge.create(apk.path).use { bridge ->
                 bridge.setThreadNum(1)
                 SidebarDexQuery.find(bridge, report)
             }
@@ -2303,7 +2299,7 @@ internal data class ColorOsSidebarVisualTarget(
  * 产出的键与描述符格式是持久化契约，见 [SidebarSymbolCache]。
  */
 internal object SidebarDexQuery {
-    const val RULE_VERSION = "sidebar-v3-dexkit-2.3.0"
+    const val RULE_VERSION = "sidebar-v4-dexquery-1"
 
     /** 类路径在 4 个目标 APK 保留；方法本身按三个资源字段读取的结构形状定位。 */
     private const val SIZE_HELPER = "com.oplus.smartsidebar.panelview.edgepanel.utils.MainPanelSizeHelper"
@@ -2339,7 +2335,8 @@ internal object SidebarDexQuery {
         )
 
     @JvmOverloads
-    fun find(bridge: DexKitBridge, report: (String, Throwable?) -> Unit = { _, _ -> }): Map<String, String> {
+    fun find(bridge: DexBridge, report: (String, Throwable?) -> Unit = { _, _ -> }): Map<String, String> {
+        ensureActive()
         val symbols = LinkedHashMap<String, String>()
         val orientation = resolveOrientation(bridge)
         symbols["resource"] = orientation.resource
@@ -2371,7 +2368,7 @@ internal object SidebarDexQuery {
     }
 
     /** 方向谓词与资源字段同源：三者必须确认来自同一个类，否则跨类组合出的描述符不可用。 */
-    private fun resolveOrientation(bridge: DexKitBridge): Orientation {
+    private fun resolveOrientation(bridge: DexBridge): Orientation {
         val gap = panelGapReader(bridge)
         val predicates = gap.invokes
             .filter { invoked -> invoked.paramCount == 0 && invoked.returnTypeName == BOOLEAN }
@@ -2405,7 +2402,7 @@ internal object SidebarDexQuery {
     }
 
     /** 面板间距读取：静态无参返回 int，且方法体读取三个 panel_gap_* 资源字段；不按方法名挑。 */
-    private fun panelGapReader(bridge: DexKitBridge): MethodData {
+    private fun panelGapReader(bridge: DexBridge): MethodData {
         val helper = bridge.getClassData(SIZE_HELPER)
             ?: throw NoSuchMethodException("SIDEBAR_DEX_GAP_CLASS_MISSING")
         val candidates = helper.methods.filter { method ->
@@ -2456,7 +2453,7 @@ internal object SidebarDexQuery {
      * 只按结构定位——无参实例 toString():String 引用固定串 "kotlin.Unit"，
      * 且所属类恰有一个同类型的静态字段。字段与类名都不写死。
      */
-    private fun findUnitInstance(bridge: DexKitBridge): Map<String, String> {
+    private fun findUnitInstance(bridge: DexBridge): Map<String, String> {
         ensureActive()
         val methods = bridge.findMethod {
             matcher {
@@ -2506,7 +2503,7 @@ internal object SidebarDexQuery {
      * 它所在类还必须有一个静态 (View) 的 setup，setup 体内调用同类静态方法；
      * 唯一配对才接受。
      */
-    private fun findShadow(bridge: DexKitBridge): Map<String, String> {
+    private fun findShadow(bridge: DexBridge): Map<String, String> {
         val updates = bridge.findMethod {
             matcher {
                 paramTypes(VIEW, FLOAT)
@@ -2560,7 +2557,7 @@ internal object SidebarDexQuery {
      * attach 支持旧实例 r(View,Z,Z[,I])（有 Kotlin synthetic 默认桥时优先用桥）
      * 和新版静态 e(owner,View,Z,I,I)，update/close 按行为（invalidate / release 串）定位。
      */
-    private fun findBlur(bridge: DexKitBridge): Map<String, String> {
+    private fun findBlur(bridge: DexBridge): Map<String, String> {
         val attach = bridge.findMethod {
             matcher {
                 returnType = BOOLEAN
@@ -2650,8 +2647,8 @@ internal object SidebarDexQuery {
 /**
  * 侧边栏符号表缓存。
  *
- * 缓存里存的是 DexKit 成员描述符；读回来之前必须逐项校验，否则格式错误会在
- * DexKit 解析阶段变成 Error。键集合也按 kind 精确匹配：多一个少一个都当损坏。
+ * 缓存里存的是 DEX 成员描述符；读回来之前必须逐项校验，否则格式错误会在
+ * 反射解析阶段失败。键集合也按 kind 精确匹配：多一个少一个都当损坏。
  */
 internal object SidebarSymbolCache {
     private const val MAX_BYTES = 16_384L

@@ -2,15 +2,9 @@
 
 ## 概览
 
-项目代码直接依赖的第三方库只有 DexKit 一个，界面组件全部由本项目自行实现：
-
-| 库 | 用途 | 许可 |
-|---|---|---|
-| DexKit 2.3.0 | 在桌面与侧边栏 APK 里定位混淆成员 | Apache-2.0 / LGPL-3.0 |
-
-其余条目（FlatBuffers、libcxx-prefab）是 DexKit 的传递依赖，随构建传递进来，
-项目代码不直接引用；它们仍按各自的许可随 APK 附带许可文本。AndroidX / Compose 等
-标准 Android 组件同样以 Apache-2.0 分发，属于常规平台依赖。
+项目代码不直接依赖第三方运行时库，界面组件、DEX 解析与查询引擎全部由本项目自行实现。
+AndroidX / Jetpack Compose 等标准 Android 组件以 Apache-2.0 分发，属于常规平台依赖。
+以下条目为设计参考或转写来源，按各自许可列在下方。
 
 ## BubbleNotify
 
@@ -22,13 +16,9 @@
 
 参考项目以 MIT 许可证发布，版权归其权利人所有；本项目使用其设计思路与外观参数，未直接复制其源码文件。
 
-## DexKit
+## DEX 解析
 
-本项目使用 LuckyPray 的 [DexKit 2.3.0](https://github.com/LuckyPray/DexKit/tree/2.3.0) 定位桌面 APK 中的混淆输入成员，使用 Maven Central 发布的原始 AAR，未修改库源码。
-
-根据该版本发布配置，`Core/` 使用 LGPL-3.0，其余部分使用 Apache-2.0。部分源文件还保留 LGPL 声明，原始版权与许可声明以对应版本源码为准。完整源码可从上述版本链接取得；APK 的 `assets/licenses/` 附带 Apache-2.0、LGPL-3.0 与 GPL-3.0 文本。
-
-其传递依赖包括 [FlatBuffers](https://github.com/google/flatbuffers)（Apache-2.0）和 [libcxx Prefab](https://github.com/RikkaW/libcxx-prefab)（发布元数据声明 Apache-2.0）。
+桌面与侧边栏 APK 的 DEX 解析与结构化查询由本项目以纯 Kotlin 自行实现（`app/src/main/kotlin/io/github/hoerire/free/dex/`），不依赖第三方库或任何原生 `.so`，不包含第三方项目的代码或二进制。APK 只附带本项目 GPL-3.0 与参考项目许可文本。
 
 ## 应用图标
 

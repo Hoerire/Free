@@ -46,7 +46,7 @@
 
 1. Free 以 GNU General Public License v3.0（GPL-3.0）发布，完整协议文本可在“关于 → 开源许可”中查看，项目源代码与相关说明见 https://github.com/Hoerire/Free 。
 
-2. 本应用使用 DexKit 2.3.0（Apache-2.0 / LGPL-3.0）在桌面与智能侧边栏 APK 中定位混淆成员，并包含 AndroidX / Jetpack Compose 等以 Apache-2.0 分发的 Android 组件。
+2. 本应用在桌面与智能侧边栏 APK 中使用的 DEX 解析与成员定位功能由本项目以纯 Kotlin 自行实现，不依赖第三方原生库或外部解析库；应用同时包含 AndroidX / Jetpack Compose 等以 Apache-2.0 分发的 Android 组件。
 
 3. 气泡通知的视觉与动效层转写自 BubbleNotify（GPL-3.0）；贴边白条的外观与实现思路参考 coloros-mod（MIT）；“隐藏图标”方案参考 ColorOS-Enhance（MIT）。相关权利归各自作者所有。
 

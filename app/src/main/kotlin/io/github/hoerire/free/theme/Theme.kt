@@ -43,26 +43,26 @@ import io.github.hoerire.free.logic.theme.SystemStyleRules
  */
 internal val AppEntryIconShape = RoundedCornerShape(percent = 22)
 
-/** 菜单条目配色：圆盘「更多」按钮使用与后台管理/底部弹层同源的近不透明磨砂玻璃。 */
+/** 菜单条目配色：圆盘「更多」按钮使用扁平单色中性 surface 与极细扁平边界线。 */
 @Immutable
 internal data class RadialItemColors(
     val moreDot: Color,
-    val moreShadow: Color,
-    val moreGlass: FreeGlassColors,
+    val moreSurface: Color,
+    val moreBorder: Color,
 )
 
 private val LightRadialItemColors =
     RadialItemColors(
         moreDot = Color(SystemStyleRules.Light.LABEL_PRIMARY),
-        moreShadow = Color.Black.copy(alpha = 0.16f),
-        moreGlass = freeGlassColorsFor(false),
+        moreSurface = Color(SystemStyleRules.Light.SURFACE),
+        moreBorder = Color(SystemStyleRules.Light.STROKE),
     )
 
 private val DarkRadialItemColors =
     RadialItemColors(
         moreDot = Color(SystemStyleRules.Dark.LABEL_PRIMARY),
-        moreShadow = Color.Black.copy(alpha = 0.35f),
-        moreGlass = freeGlassColorsFor(true),
+        moreSurface = Color(SystemStyleRules.Dark.SURFACE_INSET),
+        moreBorder = Color(SystemStyleRules.Dark.STROKE),
     )
 
 /** 按深浅色构造近不透明磨砂玻璃配色（底部弹层/对话框/底角手势「更多」按钮共用）。 */
@@ -360,34 +360,34 @@ internal data class FreeColors(
  * 文字样式令牌。
  *
  * 这里只描述字号、字重与行高，颜色一律由调用方传入：同一套样式既能用于正文也能用于浅色按钮上的文字。
- * 字号按 ColorOS 系统设置与后台管理的紧凑尺度收敛：页面大标题 22sp、栏标题/弹窗标题 16sp、
- * 设置行标题 14sp Medium、正文 14sp、次级说明 12sp、元信息/标签 11sp，不使用大号粗体。
+ * 字号恢复舒适系统尺度：页面大标题 28sp Medium、栏/弹窗标题 18sp Medium、底部弹层标题 16sp Medium、
+ * 设置行标题 16sp Medium、正文 15sp、摘要 13sp、次级说明 12sp、弹层选项 15sp，使用 Medium 而非大号粗体。
  */
 @Immutable
 internal data class FreeTextStyles(
-    /** 12sp 正文（小号）：辅助说明、列表副标题。 */
+    /** 13sp 正文（小号）：辅助说明、列表副标题。 */
     val bodyS: TextStyle,
-    /** 14sp 正文（标准）：普通段落、表单值与弹窗正文。 */
+    /** 15sp 正文（标准）：普通段落、表单值与弹窗正文。 */
     val bodyM: TextStyle,
-    /** 14sp Medium：设置行标题。 */
+    /** 16sp Medium：设置行标题。 */
     val rowTitle: TextStyle,
-    /** 22sp Medium：页面大标题。 */
+    /** 28sp Medium：页面大标题。 */
     val pageTitle: TextStyle,
-    /** 16sp Medium：小标题栏标题。 */
+    /** 18sp Medium：小标题栏标题。 */
     val barTitle: TextStyle,
-    /** 16sp Medium：弹窗标题。 */
+    /** 18sp Medium：弹窗标题。 */
     val dialogTitle: TextStyle,
-    /** 15sp Medium：底部面板标题。 */
+    /** 16sp Medium：底部面板标题。 */
     val sheetTitle: TextStyle,
     /** 11sp：底部标签栏文字。 */
     val tabLabel: TextStyle,
-    /** 11sp：元信息、应用名、包名等次级文字。 */
+    /** 12sp：元信息、包名等次级文字。 */
     val secondary: TextStyle,
-    /** 12sp Medium：分组小标题。 */
+    /** 13sp Medium：分组小标题。 */
     val sectionTitle: TextStyle,
-    /** 14sp：菜单/底部面板选项行文字。 */
+    /** 15sp：菜单/底部面板选项行文字。 */
     val menuItem: TextStyle,
-    /** 12sp：应用列表行名称（与后台管理卡片应用名同尺度）。 */
+    /** 14sp：应用列表行名称。 */
     val appName: TextStyle,
     /** 10sp Medium：角标数字。 */
     val badge: TextStyle,

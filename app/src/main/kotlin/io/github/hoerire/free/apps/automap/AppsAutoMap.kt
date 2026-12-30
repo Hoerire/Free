@@ -2340,7 +2340,7 @@ internal class PanelAutoMapHostRules(private val graph: PanelAutoMapClassGraph) 
 }
 
 /**
- * 侧边栏 APK 的运行时自动解析入口（纯 Kotlin 解析 dex，不依赖 Android / DexKit）。
+ * 侧边栏 APK 的运行时自动解析入口（纯 Kotlin 解析 dex，不依赖 Android / 第三方库）。
  *
  * 新 ROM 上 SmartSideBar 被 R8 混淆，而且同一版本号在不同设备上的混淆名都可能不同，
  * 所以不能只靠写死的短名。本对象读取已安装 APK 的 classes*.dex，按结构特征与字节码特征产出

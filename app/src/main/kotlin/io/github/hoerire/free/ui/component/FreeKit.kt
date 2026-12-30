@@ -1142,7 +1142,7 @@ private val SearchClearIconSpec = FreeIconSpec {
  * 搜索 / 文本输入框：44dp 高、12dp 圆角、中性填充底。
  *
  * [leadingIcon] 非空时在框内左侧显示 18dp 线条图标；已有输入时右侧显示 36dp 触控区的
- * 清除按钮（点击回传空字符串），占位与输入文字统一 14sp。
+ * 清除按钮（点击回传空字符串），占位与输入文字统一 15sp。
  */
 @Composable
 internal fun FreeTextField(
