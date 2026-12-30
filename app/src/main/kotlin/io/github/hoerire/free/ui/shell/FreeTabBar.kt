@@ -139,7 +139,6 @@ private fun routeOfKey(key: String): AppRoute? =
         AppRoute.RadialSceneBlock.key -> AppRoute.RadialSceneBlock
         AppRoute.RadialSize.key -> AppRoute.RadialSize
         AppRoute.RadialEffect.key -> AppRoute.RadialEffect
-        AppRoute.ZoomGesture.key -> AppRoute.ZoomGesture
         AppRoute.SystemEnhance.key -> AppRoute.SystemEnhance
         AppRoute.StatusScrollNotification.key -> AppRoute.StatusScrollNotification
         AppRoute.BubbleNotification.key -> AppRoute.BubbleNotification
@@ -150,10 +149,10 @@ private fun routeOfKey(key: String): AppRoute? =
     }
 
 /**
- * 底部四个一级标签：首页、底角、小窗、系统。
+ * 底部四个一级标签：主页、底角、小窗、系统。
  *
- * 手势指底角呼出菜单那一条链路：扇形尺寸、微光、效果都在它自己的返回栈里。
- * 「关于」不占标签，它是首页推入的二级页。
+ * 底角手势指底角呼出菜单那一条链路：菜单尺寸、微光、效果都在它自己的返回栈里。
+ * 「关于」不占标签，它是主页推入的二级页。
  */
 internal enum class FreeTab(
     val root: AppRoute,
@@ -307,7 +306,9 @@ private fun tabProgressAtX(x: Float, bounds: Array<Rect>, contentWidth: Float): 
  *
  * 高亮块是绘制出来的全圆角蓝色胶囊（低透明度系统蓝填充 + 单层细描边），**只在底栏拖动期间
  * 出现**：拖动时按手指离当前标签中心的距离横向拉伸、轻微压扁；松手或取消后淡出并缩小消失，
- * 静止、点击、返回以及内容区滑页时都不绘制，界面只靠选中标签的蓝色图标/文字表达选中态。
+ * 静止、点击、返回时都不绘制，界面只靠选中标签的蓝色图标/文字表达选中态。
+ * 一级标签根页内容区与底栏本身都支持左右滑动切换标签；进入二级页面后内容区 pager 关闭用户横滑，
+ * 二级页/弹层/列表页不响应左右滑动切页。
  *
  * 高亮块的摆放与绘制见 [FreeTabBarIndicator]；单个标签项的绘制与点击见 [FreeTabBarItem]；
  * 拖动手势、动画状态及三段动画的启动键留在本函数。
@@ -597,7 +598,7 @@ internal fun RowScope.FreeTabBarItem(
  *
  * 1. **滚动收起**：页面列表向上滚动（查看后面的内容）时，悬浮底栏会遮挡列表靠近底部的一段；
  *    此时将其收起；往回滚动（查看前面的内容）或回到列表顶部时再放出。
- * 2. **页面声明收起**：标签页内部还有自己的 pageStack（例如系统页内部的手势相关/贴边浮标/更多面板二级页、
+ * 2. **页面声明收起**：标签页内部还有自己的 pageStack（例如系统页内部的系统手势/贴边浮标/更多面板二级页、
  *    气泡通知页的子页）。这些页面不经 [io.github.hoerire.free.ui.navigation.FreeNavHost] 的顶层栈，
  *    由对应标签页在离开根页时调用 [pushImmersive]、回到根页时调用 [popImmersive] 登记；
  *    栈里只要还有一层二级页，底栏就不出现。

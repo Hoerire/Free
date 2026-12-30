@@ -364,7 +364,7 @@ internal class NotificationPreviewPainter(context: Context, overlayAlphaPercent:
     private fun panelBackground(): GradientDrawable {
         val background = GradientDrawable()
         background.orientation = GradientDrawable.Orientation.TOP_BOTTOM
-        // 中性系统表面：仅保留轻微明暗层次，不使用高饱和蓝色渐变，与挂机管理/系统设置观感一致。
+        // 中性系统表面：仅保留轻微明暗层次，不使用高饱和蓝色渐变，与后台管理/系统设置观感一致。
         if (darkMode) {
             background.setColors(
                 intArrayOf(

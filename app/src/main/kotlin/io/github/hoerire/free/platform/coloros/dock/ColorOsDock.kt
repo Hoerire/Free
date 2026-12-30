@@ -167,7 +167,7 @@ internal class ColorOsDock(
             return false
         }
         // 新前台只是普通小窗 / 迷你窗 / 分屏 / 画中画盖在目标上面时，目标仍可见、没有回到后台，同样不收。
-        // 判据不看目标自己的 isVisible：贴边挂机保活会把它的可见性留住，全屏切走时也会读到「仍可见」。
+        // 判据不看目标自己的 isVisible：后台挂机保活会把它的可见性留住，全屏切走时也会读到「仍可见」。
         val covering =
             DockActionGate.partialForegroundCovering(
                 focusedTask = { tasks.firstOrNull { reader.isTaskFocused(it) } },

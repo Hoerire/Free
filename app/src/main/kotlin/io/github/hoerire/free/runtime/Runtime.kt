@@ -756,10 +756,16 @@ internal class ProcessConfiguration {
     private var fluidCloudSupported: Boolean = true
 
     /**
-     * 当前系统是否为 ColorOS 17+：由进程入口传入，用于把挂机管理与手势相关功能的
+     * 当前系统是否为 ColorOS 17+：由进程入口传入，用于把后台管理与其它系统手势功能的
      * 运行期快照派生值统一归零（ColorOS 16 未验证，不允许生效）。
      */
     private var colorOs17FeaturesSupported: Boolean = true
+
+    /**
+     * 当前系统是否支持底角手势（ColorOS 15+）：由进程入口传入。
+     * 与 17+ 门禁分开，ColorOS 15/16 上底角手势照常生效，其余手势功能仍归零。
+     */
+    private var cornerGestureSupported: Boolean = true
 
     /** 最近一次收到推送的时刻：只用于广播推送的迟到旧快照保护（见 [SettingsRevisionGuard.rejectsPush]）。 */
     @Volatile
@@ -778,10 +784,12 @@ internal class ProcessConfiguration {
         remotePreferences: SharedPreferences,
         fluidCloudSupported: Boolean = true,
         colorOs17FeaturesSupported: Boolean = true,
+        cornerGestureSupported: Boolean = true,
     ) {
         source = remotePreferences
         this.fluidCloudSupported = fluidCloudSupported
         this.colorOs17FeaturesSupported = colorOs17FeaturesSupported
+        this.cornerGestureSupported = cornerGestureSupported
         reload(remotePreferences, initial = true)
     }
 
@@ -812,6 +820,7 @@ internal class ProcessConfiguration {
             ColorOs17FeatureGate.apply(
                 FluidCloudSettingsRules.normalizeContentOverlay(next, fluidCloudSupported),
                 colorOs17FeaturesSupported,
+                cornerGestureSupported,
             )
         synchronized(stateLock) {
             isAvailable = true
@@ -881,6 +890,7 @@ internal class ProcessConfiguration {
                     fluidCloudSupported,
                 ),
                 colorOs17FeaturesSupported,
+                cornerGestureSupported,
             ).also { isAvailable = true }
         } catch (failure: ClassCastException) {
             isAvailable = false

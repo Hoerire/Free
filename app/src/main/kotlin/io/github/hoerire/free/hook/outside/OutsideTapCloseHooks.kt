@@ -41,7 +41,12 @@ import io.github.libxposed.api.XposedModule
 import io.github.hoerire.free.runtime.ProcessConfiguration
 import io.github.hoerire.free.runtime.ModuleEnvironmentState
 import io.github.hoerire.free.logic.window.OutsideTapCloseEvictionOrder
+import io.github.hoerire.free.logic.window.OutsideTapDockSwipePolicy
 import io.github.hoerire.free.platform.coloros.freeform.ColorOsFlexibleWindowState
+import io.github.hoerire.free.platform.coloros.freeform.ColorOsFreeformTaskReader
+import io.github.hoerire.free.platform.coloros.freeform.ColorOsFreeformWindowActions
+import io.github.hoerire.free.hook.float.PendingDock
+import io.github.hoerire.free.logic.window.FloatKeepAlivePolicy
 import io.github.hoerire.free.logic.radial.CloseDecision
 import io.github.hoerire.free.logic.radial.ClosePolicy
 import io.github.hoerire.free.logic.window.OutsideTapCloseExitVerdict
@@ -103,7 +108,7 @@ internal class OutsideTapCloseRuntime(
         val protectionWanted =
             OutsideTapCloseModePolicy.protectionWanted(
                 environmentActive = environmentActive(),
-                zoomInteractionActive = settings.zoomInteractionActive,
+                moduleActive = settings.enabled,
                 configured = settings.outsideTapCloseMode,
             )
         if (!protectionWanted) {
@@ -143,12 +148,12 @@ internal class OutsideTapCloseRuntime(
         regions.refreshCaptionRegion(controller, task)
     }
 
-    /** 处理一次全局指针事件；返回「该关哪个任务」，不关时为 null。 */
+    /** 处理一次全局指针事件；返回确认的窗外动作（关闭/收贴边浮标），不触发时为 null。 */
     fun handleBeforePointer(
         listener: Any,
         event: MotionEvent,
         settings: ModuleSettingsSnapshot,
-    ): Any? = pointers.handleBeforePointer(listener, event, settings)
+    ): OutsideTapActionRequest? = pointers.handleBeforePointer(listener, event, settings)
 
     /** 异常兜底：中止该监听器上进行中的手势。 */
     fun interrupt(listener: Any) {
@@ -158,6 +163,11 @@ internal class OutsideTapCloseRuntime(
     /** 窗外点击确认后关闭该任务；调用方已做过去抖。 */
     fun handleOutsideTapClose(listener: Any, task: Any) {
         closer.handleOutsideTapClose(listener, task)
+    }
+
+    /** 窗外点击确认后把该自由浮窗收成贴边浮标；调用方已做过去抖。 */
+    fun handleOutsideTapDock(listener: Any, task: Any, tapX: Float) {
+        closer.handleOutsideTapDock(listener, task, tapX)
     }
 }
 
@@ -465,6 +475,13 @@ internal class OutsideTapCloseMembers(
 /** 一次「窗外区域已并入」的结果：目标任务与要交给宿主的触摸区。 */
 internal class OutsideTapCloseTouchPlan(val task: Any, val region: Region)
 
+/** 一次窗外点击确认后的动作请求：目标任务、动作（关闭/收贴边浮标）与落点横坐标。 */
+internal class OutsideTapActionRequest(
+    val task: Any,
+    val action: OutsideTapCloseModePolicy.Action,
+    val tapX: Float = 0f,
+)
+
 // ---- 反射工具 ----
 // 查找语义保持固定：沿继承链向上，只缓存命中结果。按精确参数类型查找时不回退到接口方法，
 // 与 OemReflection.findMethod 的回退行为不同，两者不可互换。
@@ -687,8 +704,8 @@ internal object OutsideTapCloseTaskAccess {
  * 窗外点击手势跟踪：接收宿主的全局指针事件，判定本次是否为「窗外点击」。
  *
  * 点击分类由 OutsideTapGestureEngine 完成，落点放行条件由 [OutsideTapCloseReleasePolicy] 决定；
- * 本类只读取事件与宿主状态，并返回「该关哪个任务」。
- * 返回非 null 表示「本次为窗外点击，需关闭该任务」；调用方会先放行原始事件，再对返回值执行关闭。
+ * 本类只读取事件与宿主状态，并返回确认的窗外动作（关闭任务或收成贴边浮标）。
+ * 返回非 null 表示「本次为窗外点击，需执行该动作」；调用方会先放行原始事件，再执行动作。
  */
 internal class OutsideTapClosePointerTracker(
     private val members: OutsideTapCloseMembers,
@@ -700,25 +717,26 @@ internal class OutsideTapClosePointerTracker(
     /** 每个指针监听器的手势状态机，以监听器实例为键；整段处理都在该容器的锁内。 */
     private val engines = IdentityHashMap<Any, OutsideTapGestureEngine>()
 
-    /** 处理一次指针事件；不关窗时返回 null。 */
+    /** 处理一次指针事件；未确认窗外动作时返回 null。 */
     fun handleBeforePointer(
         listener: Any,
         event: MotionEvent,
         settings: ModuleSettingsSnapshot,
-    ): Any? =
+    ): OutsideTapActionRequest? =
         synchronized(engines) {
             val engine = engines.getOrPut(listener) { OutsideTapGestureEngine() }
             val mode =
                 OutsideTapCloseModePolicy.activeMode(
-                    zoomInteractionActive = settings.zoomInteractionActive,
+                    moduleActive = settings.enabled,
                     environmentActive = { environmentActive() },
                     configured = settings.outsideTapCloseMode,
                 )
             engine.updateMode(mode)
-            if (mode == OutsideTapCloseMode.Disabled) {
+            val action = OutsideTapCloseModePolicy.actionFor(mode)
+            if (action == null) {
                 null
             } else {
-                stepGesture(engine, listener, event, mode)
+                stepGesture(engine, listener, event, mode, action)
             }
         }
 
@@ -736,7 +754,8 @@ internal class OutsideTapClosePointerTracker(
         listener: Any,
         event: MotionEvent,
         mode: OutsideTapCloseMode,
-    ): Any? =
+        action: OutsideTapCloseModePolicy.Action,
+    ): OutsideTapActionRequest? =
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN ->
                 controllerOf(listener, engine)?.let { controller ->
@@ -758,7 +777,7 @@ internal class OutsideTapClosePointerTracker(
                     null
                 } else {
                     controllerOf(listener, engine)?.let { controller ->
-                        finishOutsideTap(engine, controller, event)
+                        finishOutsideTap(engine, controller, event, action)
                     }
                 }
 
@@ -783,7 +802,7 @@ internal class OutsideTapClosePointerTracker(
         controller: Any,
         event: MotionEvent,
         mode: OutsideTapCloseMode,
-    ): Any? {
+    ): OutsideTapActionRequest? {
         val acceptable =
             OutsideTapCloseReleasePolicy.pressTrackable(
                 mode,
@@ -818,7 +837,7 @@ internal class OutsideTapClosePointerTracker(
         engine: OutsideTapGestureEngine,
         controller: Any,
         event: MotionEvent,
-    ): Any? {
+    ): OutsideTapActionRequest? {
         val task = topOrdinaryZoomTask(controller, engine) ?: return null
         val slop = host.viewConfiguration(controller).scaledTouchSlop.toFloat()
         engine.move(
@@ -836,7 +855,8 @@ internal class OutsideTapClosePointerTracker(
         engine: OutsideTapGestureEngine,
         controller: Any,
         event: MotionEvent,
-    ): Any? {
+        action: OutsideTapCloseModePolicy.Action,
+    ): OutsideTapActionRequest? {
         if (event.pointerCount == 0) return interruptAndAbort(engine)
         val task = topOrdinaryZoomTask(controller, engine) ?: return null
         // 抬手时按当前状态重新核对一次：按下之后键盘可能刚弹出/收起，小窗可能正被
@@ -849,7 +869,7 @@ internal class OutsideTapClosePointerTracker(
         val config = host.viewConfiguration(controller)
         val index = event.actionIndex
         // 参数顺序：task, pointerId, x, y, eventTime, 长按阈值, touchSlop, 双击窗口, 双击容差。
-        val shouldClose =
+        val triggered =
             engine.finish(
                 task,
                 event.getPointerId(index),
@@ -861,7 +881,7 @@ internal class OutsideTapClosePointerTracker(
                 ViewConfiguration.getDoubleTapTimeout().toLong(),
                 config.scaledDoubleTapSlop.toFloat(),
             )
-        return if (shouldClose) task else null
+        return if (triggered) OutsideTapActionRequest(task, action, event.getRawX(index)) else null
     }
 
     /** 顶层窗口；它不是普通小窗时中止手势并返回 null。 */
@@ -871,7 +891,7 @@ internal class OutsideTapClosePointerTracker(
         return task
     }
 
-    private fun interruptAndAbort(engine: OutsideTapGestureEngine): Any? {
+    private fun interruptAndAbort(engine: OutsideTapGestureEngine): OutsideTapActionRequest? {
         engine.interrupt()
         return null
     }
@@ -944,7 +964,7 @@ internal class OutsideTapCloseRegionPlanner(
         state.rememberCaption(caption)
         val mode =
             OutsideTapCloseModePolicy.activeMode(
-                zoomInteractionActive = settings.zoomInteractionActive,
+                moduleActive = settings.enabled,
                 environmentActive = { environmentActive() },
                 configured = settings.outsideTapCloseMode,
             )
@@ -1169,7 +1189,7 @@ internal class OutsideTapCloseStripTap(
         val settings = outsideTapSettings() ?: return
         val mode =
             OutsideTapCloseModePolicy.activeMode(
-                zoomInteractionActive = settings.zoomInteractionActive,
+                moduleActive = settings.enabled,
                 environmentActive = { environmentActive() },
                 configured = settings.outsideTapCloseMode,
             )
@@ -1435,14 +1455,18 @@ internal class OutsideTapCloseHookInstaller(
                 val candidate = tapStep(runtime, listener, event)
                 val proceeded = hookCall.proceed()
                 if (listener != null && candidate != null) {
-                    fireOutsideClose(runtime, listener, candidate)
+                    fireOutsideAction(runtime, listener, candidate)
                 }
                 proceeded
             }
     }
 
-    /** 把这次指针事件交给手势状态机；返回「该关哪个任务」，不关时为 null。 */
-    private fun tapStep(runtime: OutsideTapCloseRuntime, listener: Any?, event: MotionEvent?): Any? {
+    /** 把这次指针事件交给手势状态机；返回确认的窗外动作，不触发时为 null。 */
+    private fun tapStep(
+        runtime: OutsideTapCloseRuntime,
+        listener: Any?,
+        event: MotionEvent?,
+    ): OutsideTapActionRequest? {
         if (listener == null || event == null) return null
         return try {
             runtime.handleBeforePointer(listener, event, configuration.snapshot)
@@ -1458,22 +1482,50 @@ internal class OutsideTapCloseHookInstaller(
     }
 
     /**
-     * 执行一次关闭。
+     * 执行一次窗外动作（关闭窗口或收成贴边浮标）。
      *
-     * 一次窗外点击会连续投递多个 pointer 事件；逐个关闭会表现为屏幕连续闪烁，
+     * 一次窗外点击会连续投递多个 pointer 事件；逐个执行会表现为屏幕连续闪烁/重复收窗，
      * 所以用一个短窗口把同一串事件压成一次。
      */
-    private fun fireOutsideClose(runtime: OutsideTapCloseRuntime, listener: Any, task: Any) {
+    private fun fireOutsideAction(
+        runtime: OutsideTapCloseRuntime,
+        listener: Any,
+        request: OutsideTapActionRequest,
+    ) {
         val timestamp = SystemClock.uptimeMillis()
         if (timestamp - closeFiredAt < OUTSIDE_TAP_CLOSE_REPEAT_WINDOW_MS) return
         closeFiredAt = timestamp
-        if (VerboseLog.enabled) ModuleLog.debug { "OUTSIDE_TAP_CLOSE_FIRED" }
+        if (VerboseLog.enabled) {
+            ModuleLog.debug {
+                when (request.action) {
+                    OutsideTapCloseModePolicy.Action.Close -> "OUTSIDE_TAP_CLOSE_FIRED"
+                    OutsideTapCloseModePolicy.Action.Dock -> "OUTSIDE_TAP_DOCK_FIRED"
+                }
+            }
+        }
         try {
-            runtime.handleOutsideTapClose(listener, task)
+            when (request.action) {
+                OutsideTapCloseModePolicy.Action.Close ->
+                    runtime.handleOutsideTapClose(listener, request.task)
+                OutsideTapCloseModePolicy.Action.Dock ->
+                    runtime.handleOutsideTapDock(listener, request.task, request.tapX)
+            }
         } catch (caught: ReflectiveOperationException) {
-            failures.log("OUTSIDE_TAP_CLOSE_REFLECTION_FAILED", caught)
+            failures.log(
+                when (request.action) {
+                    OutsideTapCloseModePolicy.Action.Close -> "OUTSIDE_TAP_CLOSE_REFLECTION_FAILED"
+                    OutsideTapCloseModePolicy.Action.Dock -> "OUTSIDE_TAP_DOCK_REFLECTION_FAILED"
+                },
+                caught,
+            )
         } catch (caught: RuntimeException) {
-            failures.log("OUTSIDE_TAP_CLOSE_FAILED", caught)
+            failures.log(
+                when (request.action) {
+                    OutsideTapCloseModePolicy.Action.Close -> "OUTSIDE_TAP_CLOSE_FAILED"
+                    OutsideTapCloseModePolicy.Action.Dock -> "OUTSIDE_TAP_DOCK_FAILED"
+                },
+                caught,
+            )
         }
     }
 }
@@ -1666,11 +1718,11 @@ internal class OutsideTapCloseExitHook(
                     return@intercept null
                 }
                 // 标题栏 ×、宿主自己的关闭入口也走这里。用户明确关窗时必须先挂「正在关窗」，
-                // 否则贴边挂机会挡下这轮的隐藏动作：任务回后台了，窗口却还留在屏幕上。
+                // 否则后台挂机会挡下这轮的隐藏动作：任务回后台了，窗口却还留在屏幕上。
                 if (strategy != null && backStrategyClass.isInstance(strategy)) {
                     markUserClosing(strategy)
                 }
-                // 长按静音的回收：退成贴边浮标的窗口还有效，静音保持；其余退场就是窗口没了。
+                // 窗口静音的回收：退成贴边浮标的窗口还有效，静音保持；其余退场就是窗口没了。
                 if (!floatExit) {
                     WindowMuteEvents.windowClosed(OutsideTapCloseTaskAccess.taskIdOfStrategy(strategy))
                 }
@@ -1707,7 +1759,7 @@ internal class OutsideTapCloseExitHook(
                             if (VerboseLog.enabled) {
                                 ModuleLog.debug { "ZOOM_REPLACE_TO_CLOSE_task" + closeId }
                             }
-                            // 退场变成了真关窗：窗口确实没了，静音要回收。
+                            // 退场变成了真关窗：窗口确实没了，窗口静音要回收。
                             WindowMuteEvents.windowClosed(closeId)
                             // 同帧换成 ToBack；退场动画仍交给宿主照常播完。
                             return@intercept hookCall.proceed(arrayOf(replacement.strategy))
@@ -1740,7 +1792,7 @@ internal class OutsideTapCloseExitHook(
         return OutsideTapCloseReplacement(task, replacement)
     }
 
-    /** 用户明确关窗：先挂「正在关窗」，避免贴边挂机挡下本次退出。 */
+    /** 用户明确关窗：先挂「正在关窗」，避免后台挂机挡下本次退出。 */
     private fun markUserClosing(strategy: Any) {
         val closingId = OutsideTapCloseTaskAccess.taskIdOfStrategy(strategy)
         if (closingId > 0) TaskCloseGuard.begin(closingId)
@@ -1756,6 +1808,9 @@ internal const val OUTSIDE_TAP_CLOSE_REPEAT_WINDOW_MS = 400L
 
 /** 提交关闭后多久复核；略长于一次退场动画即可。 */
 private const val CLOSE_RECHECK_DELAY_MS = 500L
+
+/** 收成贴边浮标后贴边保活待收标记的延长窗口：覆盖贴边浮标列表跟上之前的收尾。 */
+private const val DOCK_KEEP_EXTEND_MS = 15_000L
 
 /**
  * 关窗动作：按宿主自己的链路关闭普通小窗，并复核退出是否生效。
@@ -1781,6 +1836,9 @@ internal class OutsideTapCloseWindowCloser(
     /** 同一窗口短时间内的重复关闭抑制。 */
     private var lastCloseAt = 0L
 
+    /** 同一窗口短时间内的重复收贴边抑制。 */
+    private var lastDockAt = 0L
+
     /** 把关闭投递到主线程；供输入回调上的调用方使用，失败不向输入回调抛出。 */
     fun postClose(controller: Any, task: Any, caption: Any?) {
         mainHandler.post { runCatching { closeZoomWindow(controller, task, caption) } }
@@ -1793,23 +1851,119 @@ internal class OutsideTapCloseWindowCloser(
         closeZoomWindow(controller, task, captionForTask(task))
     }
 
-    /** 关闭小窗；前置条件在执行时逐项复核，任一不满足即放弃。 */
-    fun closeZoomWindow(controller: Any, task: Any, caption: Any?) {
-        // 关闭可能经主线程异步执行：按当前快照复核总闸与环境，任一关闭则放弃。
+    /** 窗外点击确认后把当前自由浮窗收成贴边浮标；调用方已做过去抖。 */
+    fun handleOutsideTapDock(listener: Any, task: Any, tapX: Float) {
+        if (!environmentActive()) return
+        val controller = members.listenerController.get(listener) ?: return
+        // 输入线程触发，回主线程执行（与底部横条关闭同一投递方式），避免与窗口动画抢状态。
+        mainHandler.post {
+            runCatching { dockZoomWindow(controller, task, tapX) }
+                .onFailure { failure -> ModuleLog.warn("OUTSIDE_TAP_DOCK_FAILED", failure) }
+        }
+    }
+
+    /**
+     * 把当前自由浮窗收成贴边浮标：走系统原生「小窗底部横条左右快速滑动变贴边浮标」同一路径
+     * （[ColorOsFreeformWindowActions.dockFlexibleTaskByBottomSwipe]：`ExitFlexibleTaskToFloatStrategy`
+     * needExitTask=false + startBounds + side + sourceFrom=1，经 `exitFlexibleTaskWindowInnerLocked`），
+     * 不结束应用进程；收窗后后台挂机/白条等行为与手动收成贴边浮标一致。
+     */
+    private fun dockZoomWindow(controller: Any, task: Any, tapX: Float) {
         val settings = outsideTapSettings() ?: return
         val mode =
             OutsideTapCloseModePolicy.activeMode(
-                zoomInteractionActive = settings.zoomInteractionActive,
+                moduleActive = settings.enabled,
                 environmentActive = { environmentActive() },
                 configured = settings.outsideTapCloseMode,
             )
-        if (mode == OutsideTapCloseMode.Disabled) return
+        if (OutsideTapCloseModePolicy.actionFor(mode) != OutsideTapCloseModePolicy.Action.Dock) return
+        if (host.topZoomTask(controller) !== task) return
+        if (!host.isOrdinaryZoom(controller, task)) return
+        val timestamp = SystemClock.uptimeMillis()
+        if (timestamp - lastDockAt < OUTSIDE_TAP_CLOSE_REPEAT_WINDOW_MS) return
+        lastDockAt = timestamp
+        val context =
+            host.contextOf(controller) ?: run {
+                ModuleLog.warn("OUTSIDE_TAP_DOCK_NO_CONTEXT", null)
+                return
+            }
+        val taskReader = ColorOsFreeformTaskReader(context, controller)
+        val pendingPackage = runCatching { taskReader.packageOfTask(task) }.getOrNull()
+        val taskId = runCatching { taskReader.taskIdOf(task) }.getOrDefault(-1)
+        val packageName = pendingPackage ?: "-"
+        // 原生左右滑动按方向决定贴左/贴右；窗外点击按落点半屏映射同一 side（0 左 / 1 右）。
+        val side =
+            OutsideTapDockSwipePolicy.sideForTap(
+                tapX,
+                context.resources.displayMetrics.widthPixels,
+            )
+        // 收窗动画期间任务可能先被暂停/停止：仅后台挂机开启时挂贴边保活待收标记，
+        // 贴边浮标列表建立后由挂机守卫按列表接管；后台挂机关闭时不挂任何保活标记。
+        if (pendingPackage != null && taskId > 0) {
+            if (FloatKeepAlivePolicy.shouldArmPendingDock(settings.floatKeepAliveEffective)) {
+                PendingDock.arm(pendingPackage, taskId)
+            } else {
+                PendingDock.clear(pendingPackage, taskId)
+            }
+        }
+        outsideTapDiag { "OUTSIDE_TAP_DOCK_START_task" + taskId + "_" + packageName + "_side" + side }
+        val docked =
+            try {
+                val actions =
+                    ColorOsFreeformWindowActions(
+                        windowController = controller,
+                        taskReader = taskReader,
+                        logger = { _, code, throwable ->
+                            if (throwable != null) {
+                                ModuleLog.warn(code, throwable)
+                            } else {
+                                ModuleLog.debug { code }
+                            }
+                        },
+                        debug = { message -> outsideTapDiag { message } },
+                        currentSettings = { outsideTapSettings() ?: settings },
+                    )
+                actions.dockFlexibleTaskByBottomSwipe(task, side)
+            } catch (caught: ReflectiveOperationException) {
+                ModuleLog.warn("OUTSIDE_TAP_DOCK_REFLECTION_FAILED", caught)
+                false
+            } catch (caught: RuntimeException) {
+                ModuleLog.warn("OUTSIDE_TAP_DOCK_FAILED", caught)
+                false
+            }
+        if (docked) {
+            ModuleLog.infoRepeatable("OUTSIDE_TAP_DOCKED_task" + taskId + "_" + packageName)
+            if (pendingPackage != null && taskId > 0) {
+                if (FloatKeepAlivePolicy.shouldArmPendingDock(outsideTapSettings()?.floatKeepAliveEffective == true)) {
+                    PendingDock.arm(pendingPackage, taskId, DOCK_KEEP_EXTEND_MS)
+                } else {
+                    PendingDock.clear(pendingPackage, taskId)
+                }
+            }
+        } else {
+            if (pendingPackage != null && taskId > 0) PendingDock.clear(pendingPackage, taskId)
+            ModuleLog.warn("OUTSIDE_TAP_DOCK_FAILED_task" + taskId + "_" + packageName, null)
+        }
+    }
+
+    /** 关闭小窗；前置条件在执行时逐项复核，任一不满足即放弃。 */
+    fun closeZoomWindow(controller: Any, task: Any, caption: Any?) {
+        // 关闭可能经主线程异步执行：按当前快照复核模块总开关与环境，任一关闭则放弃。
+        val settings = outsideTapSettings() ?: return
+        val mode =
+            OutsideTapCloseModePolicy.activeMode(
+                moduleActive = settings.enabled,
+                environmentActive = { environmentActive() },
+                configured = settings.outsideTapCloseMode,
+            )
+        // 贴边浮标档走收贴边动作，绝不能被关闭链路误当成关窗。
+        if (mode == OutsideTapCloseMode.Disabled || mode == OutsideTapCloseMode.Dock) return
         if (host.topZoomTask(controller) !== task) return
         if (!host.isOrdinaryZoom(controller, task)) return
         val timestamp = SystemClock.uptimeMillis()
         if (timestamp - lastCloseAt < OUTSIDE_TAP_CLOSE_REPEAT_WINDOW_MS) return
         lastCloseAt = timestamp
-        // 关闭是用户的明确意图：先让贴边挂机放开这个任务，否则只会暂停、窗口不消失。
+        // 关闭是用户的明确意图：先让后台挂机放开这个任务，否则只会暂停、窗口不消失。
         val taskId = taskIdViaAccessor(task)
         TaskCloseGuard.begin(taskId)
         val throughStrategy = exitThroughStrategy(controller, task, caption)

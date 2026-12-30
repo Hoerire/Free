@@ -72,7 +72,7 @@ internal class PredictiveBackSwipeHook(
     @Volatile private var injecting = false
 
     /**
-     * 桌面支持下的「仅方向提示」模式：桌面动作由 system_server 监视器在越过阈值当帧执行，
+     * 桌面返回下的「仅方向提示」模式：桌面动作由 system_server 监视器在越过阈值当帧执行，
      * SystemUI 侧仅跟踪手指方向以驱动箭头倾斜，不发送动作广播、不注入取消（原生预览交由系统）。
      */
     private var tiltOnly = false
@@ -154,7 +154,7 @@ internal class PredictiveBackSwipeHook(
         // 只看「侧滑链路」是否生效：方向提示是可选绘制，关掉它不能把侧滑动作一起停掉。
         val snapshot = configuration.snapshot
         val active = snapshot.predictiveBackSwipeActive
-        // 桌面支持：原生预览由 SystemUI 绘制，动作由 system_server 监视器统一执行。
+        // 桌面返回：原生预览由 SystemUI 绘制，动作由 system_server 监视器统一执行。
         // 此处仍启用 tracker 以跟踪竖向位移驱动方向提示，但标记为仅提示，不触发动作。
         val desktopEnabled = snapshot.predictiveBackDesktopEffective
         val desktop = desktopEnabled && isLauncherForeground()
@@ -230,7 +230,7 @@ internal class PredictiveBackSwipeHook(
             return
         }
         // 二次确认：DOWN 时若桌面判定因转场/任务快照瞬时失败而未生效，此处在实际触发前
-        // 再判定一次桌面前台。桌面支持生效时不得触发动作、不得注入取消：动作由
+        // 再判定一次桌面前台。桌面返回生效时不得触发动作、不得注入取消：动作由
         // system_server 监视器在越过阈值的当帧统一执行；此处重复发送会重复触发，注入取消
         // 则会提前收回系统原生预览。
         if (configuration.snapshot.predictiveBackDesktopEffective && isLauncherForeground()) {
@@ -425,7 +425,7 @@ internal class PredictiveBackSwipeHook(
     /**
      * 当前前台是否为系统桌面。
      *
-     * 桌面没有返回目标，但「桌面支持」开启时仍需让 SystemUI 接受边缘手势以显示原生
+     * 桌面没有返回目标，但「桌面返回」开启时仍需让 SystemUI 接受边缘手势以显示原生
      * 侧滑预览；此时 SystemUI 的侧滑动作钩子不得重复执行动作，因此按桌面前台切换为
      * 仅方向提示模式（仅驱动箭头倾斜，动作与取消交由 system_server 监视器）。
      * 查询使用 SystemUI 现成的 ActivityManagerWrapper；取不到时按非桌面处理，保持应用内行为。
@@ -1032,8 +1032,8 @@ internal class UahInputSuppressor(
     }
 
     fun install(loader: ClassLoader) {
-        // 底角手势输入抑制属于手势相关功能，仅支持 ColorOS 17+（ColorOS 16 未验证）。
-        if (!ColorOsPlatform.isGestureFeaturesSupported) {
+        // 底角手势输入抑制支持 ColorOS 15 及以上；低于 15 或非 ColorOS 不装钩子。
+        if (!ColorOsPlatform.isCornerGestureSupported) {
             ModuleLog.info("UAH_INPUT_SUPPRESSOR_SKIPPED_UNSUPPORTED_ROM")
             return
         }

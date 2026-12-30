@@ -46,9 +46,6 @@ import io.github.hoerire.free.ui.component.FreeTextField
 import io.github.hoerire.free.ui.screen.system.RemoteDpSliderPreference
 import io.github.hoerire.free.ui.navigation.SettingsPage
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -56,7 +53,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.hoerire.free.ui.component.ArrowPreference
-import io.github.hoerire.free.ui.component.SectionTitle
+import io.github.hoerire.free.ui.component.SettingsSection
 import io.github.hoerire.free.ui.shell.LocalFreeTabBarVisibility
 import io.github.hoerire.free.theme.FreeTokens
 import io.github.hoerire.free.config.PinnedTarget
@@ -1454,26 +1451,6 @@ internal fun BubbleNotificationScreen(
     )
 }
 
-/**
- * 一片分组 = 小标题 + 一张卡片，整体作为列表的一条。
- *
- * 标题与卡片绑定在同一条目内，滚动时不会出现标题留在上一屏、卡片已滑到下一屏的错位；
- * 片内的行距交给自研卡片，片与片之间与普通卡片一样由列表骨架的 itemGap 拉开。
- */
-@Composable
-private fun SettingsSection(
-    title: String? = null,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        if (title != null) {
-            SectionTitle(text = title)
-            Spacer(Modifier.height(FreeTokens.itemGap))
-        }
-        SettingsGroup(modifier = Modifier.fillMaxWidth(), content = content)
-    }
-}
-
 /** 停留时长入口：报「多少秒 + 到点怎么走」。 */
 @Composable
 private fun timingSummary(settings: ModuleSettingsSnapshot): String =
@@ -1661,7 +1638,7 @@ internal fun StatusScrollFilterPickerScreen(
             )
         }
         item(key = "list") {
-            SettingsGroup(modifier = Modifier.fillMaxWidth().padding(top = 4.dp), showDividers = false) {
+            SettingsGroup(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
                 when {
                     appsLoading ->
                         // 首次扫描需为数百个应用重建图标；先给出占位行，避免列表表现为无响应。

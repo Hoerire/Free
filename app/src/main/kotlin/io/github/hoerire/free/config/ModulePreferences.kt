@@ -98,6 +98,12 @@ internal object ModulePreferences {
     /** 第二组生效位置（[RadialGroupSide.storedValue]）：默认不启用，两侧都用默认组。 */
     const val KEY_SECONDARY_GROUP_SIDE = "secondary_group_side_v1"
     const val KEY_CORNER_PINS = "corner_pins_v1"
+    /**
+     * 关闭小窗：窗外/横条点击动作（[OutsideTapCloseMode.storedValue]）。
+     *
+     * 0 = 跟随系统（默认），1 = 轻击窗外，2 = 双击窗外，3 = 轻击横条，4 = 贴边浮标；
+     * 数值属于已发布配置格式，新增档位只能往后追加。
+     */
     const val KEY_OUTSIDE_TAP_CLOSE_MODE = "outside_tap_close_mode_v1"
     const val KEY_HANDLE_SWIPE_UP_TO_MINI_ENABLED = "handle_swipe_up_to_mini_enabled"
 
@@ -105,7 +111,7 @@ internal object ModulePreferences {
      * 沉浸：小窗的底部横条与顶部三点、以及全面屏手势指示条（手势横条与轻击同页），
      * 平时隐藏、触摸后重新显示（不占位、应用不下沉）。
      *
-     * 手势横条属于手势相关功能，仅支持 ColorOS 17+（ColorOS 16 未验证）；
+     * 手势横条属于系统手势功能，仅支持 ColorOS 17+（ColorOS 16 未验证）；
      * 默认关闭：关掉后系统显隐完全按原厂处理。
      */
     const val KEY_EXTERNAL_HANDLE_ENABLED = "external_handle_enabled_v1"
@@ -115,7 +121,7 @@ internal object ModulePreferences {
      *
      * 取值见 [GestureBarTapAction]：0 = 跟随系统（默认，不做动作），1 = 自由浮窗，
      * 2 = 贴边浮标（贴边浮标动作也属于手势横条功能）。与「沉浸」（[KEY_EXTERNAL_HANDLE_ENABLED]）共同构成
-     * 「手势横条」二级页；属于「系统相关」手势相关功能，仅支持 ColorOS 17+。
+     * 「手势横条」二级页；属于「系统相关」系统手势功能，仅支持 ColorOS 17+。
      */
     const val KEY_GESTURE_BAR_TAP_ACTION = "gesture_bar_tap_action_v1"
 
@@ -226,15 +232,6 @@ internal object ModulePreferences {
      */
     const val KEY_BUBBLE_OPEN_AT = "free_bubble_open_at"
 
-
-    /** 最近任务：把当前处于小窗状态的任务从最近任务卡片里隐藏。 */
-    const val KEY_HIDE_ZOOM_IN_RECENTS = "hide_zoom_in_recents_v1"
-    const val DEFAULT_HIDE_ZOOM_IN_RECENTS = false
-
-    /** 长按静音：长按迷你窗把该应用静音，再次长按恢复；普通小窗不响应。 */
-    const val KEY_LONG_PRESS_MUTE = "mini_long_press_v1"
-    const val DEFAULT_LONG_PRESS_MUTE = false
-
     /**
      * 返回手势·侧滑：边缘内滑开始返回手势后，手指**上滑或下拉**超过设定距离执行对应动作。
      *
@@ -242,7 +239,7 @@ internal object ModulePreferences {
      * 跟随系统 / 四个单向方案 / 两个双向方案。判据是方向 + 距离，没有时长：
      * 手指停多久都不会触发，停住期间滑回去就等于取消。
      *
-     * 属于手势相关功能，仅支持 ColorOS 17+。默认「跟随系统」（不接管），避免升级后行为突变。
+     * 属于系统手势功能，仅支持 ColorOS 17+。默认「跟随系统」（不接管），避免升级后行为突变。
      *
      * 旧版页面总闸「启用扩展」：只保留键名用于写盘时清掉残留值。
      */
@@ -253,8 +250,8 @@ internal object ModulePreferences {
     const val DEFAULT_PREDICTIVE_BACK_TILT = false
 
     /**
-     * 桌面支持：系统桌面（启动器前台、无返回目标）也能使用返回手势·侧滑，
-     * 触发与应用内相同的方向动作。属于手势相关功能，仅支持 ColorOS 17+；
+     * 桌面返回：系统桌面（启动器前台、无返回目标）也能使用返回手势·侧滑，
+     * 触发与应用内相同的方向动作。属于系统手势功能，仅支持 ColorOS 17+；
      * 默认关闭，桌面行为保持原样。
      */
     const val KEY_PREDICTIVE_BACK_DESKTOP = "predictive_back_desktop_v1"
@@ -264,7 +261,7 @@ internal object ModulePreferences {
      * 桌面手势：桌面下快速上滑再折返下滑，打开「更多」面板。
      *
      * 键名沿用 desktop_swipe_panel_v1（旧安装中该键可能留有值，原样复用）；
-     * 属于手势相关功能，仅支持 ColorOS 17+；默认关闭。
+     * 属于系统手势功能，仅支持 ColorOS 17+；默认关闭。
      */
     const val KEY_DESKTOP_SWIPE_PANEL = "desktop_swipe_panel_v1"
     const val DEFAULT_DESKTOP_SWIPE_PANEL = false
@@ -346,7 +343,7 @@ internal object ModulePreferences {
     const val EXTRA_GESTURE_Y = "gesture_y"
 
 
-    /** 贴边挂机：收成贴边浮标后保持应用继续运行，不停止任务。 */
+    /** 后台挂机：收成贴边浮标后保持应用继续运行，不停止任务。 */
     const val KEY_FLOAT_KEEP_ALIVE = "float_keep_alive_v1"
     const val DEFAULT_FLOAT_KEEP_ALIVE = false
 
@@ -377,7 +374,7 @@ internal object ModulePreferences {
         ModulePreferencesNumbers.floatHandleWhiteBarOpacity(transparency)
 
     /**
-     * 浮标收纳（挂机管理）：点按贴边浮标时弹出模块自有收纳面板，显示贴边与后台运行的应用卡片。
+     * 浮标收纳（后台管理）：点按贴边浮标时弹出模块自有收纳面板，显示贴边与后台运行的应用卡片。
      *
      * 仅支持 ColorOS 17+（ColorOS 16 未验证）；不受小窗「启用交互」总闸管理，
      * 默认关闭——未开启时点按贴边浮标保持系统原有行为。
@@ -400,11 +397,11 @@ internal object ModulePreferences {
     /**
      * 灵动小窗总闸（默认开）。
      *
-     * 关掉后整组小窗改写全部退出：启动改写、数量裁决、自动收窗、隐藏卡片、
-     * 点窗外关闭、快速上滑转迷你、长按静音、解除限制。
-     * **不含贴边浮标整组**（贴边挂机 / 贴边白条 / 贴边数量）：那一组是
+     * 关掉后整组小窗改写全部退出：启动改写、数量裁决、自动收窗、点窗外关闭、
+     * 快速上滑转迷你、解除限制。
+     * **不含贴边浮标整组**（后台挂机 / 贴边白条 / 贴边数量）：那一组是
      * 「收成贴边浮标之后的行为」，只跟模块总开关走，关掉本项不影响它；
-     * 挂机管理与手势相关功能按各自的 ColorOS 17+ 版本门禁执行。
+     * 后台管理与其它系统手势功能按 ColorOS 17+ 版本门禁执行；底角手势按 ColorOS 15+。
      * 与其它同类模块同时装时，用它一次性让出这条链路，不必逐项去关。
      */
     const val KEY_ZOOM_INTERACTION_ENABLED = "zoom_interaction_enabled_v1"
@@ -429,7 +426,7 @@ internal object ModulePreferences {
     /**
      * 底角手势总开关（默认开）。
      *
-     * 属于手势相关功能，仅支持 ColorOS 17+（ColorOS 16 未验证）。
+     * 支持 ColorOS 15 及以上（低于 15 或非 ColorOS 不可用）。
      * 关掉后底角不再呼出菜单，monitor 一并拆掉、手势原样交回系统；
      * 已配置的应用、特效与尺寸全部保留，重新打开即可恢复。
      */

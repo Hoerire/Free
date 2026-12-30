@@ -18,7 +18,7 @@ import io.github.hoerire.free.logic.radial.FreeformZoomState
  * @property appName 应用名；读不到时为 null，由面板层回退显示包名。
  * @property zoomState 任务此刻的形态，取值见 [FreeformZoomState]（0 全屏、1 普通小窗、2 迷你窗、8 贴边悬挂）。
  * @property inFloatList 是否在系统贴边浮标列表（FloatHandleController.getFloatHandleInfoList）。
- * @property keptAlive 是否被贴边挂机接管（FloatKeepAliveState.floatingKeptRecords）。
+ * @property keptAlive 是否被后台挂机接管（FloatKeepAliveState.floatingKeptRecords）。
  * @property enteredAt 进入贴边/后台运行的时间戳（毫秒）；只用于排序与实时额度，未知时为 0。
  * @property order 在来源列表中的序号，越小越靠前；未知时为 [Int.MAX_VALUE]。
  * @property liveAllowed 本卡片是否允许实时画面（由调用方按实时能力、任务状态、安全内容等判定）。
@@ -135,14 +135,14 @@ internal object FloatPanelRules {
      * 2. 同一任务按 (taskId, userId) 去重，重复记录合并成一张卡（见 [mergeDuplicate]）；
      *    同一包的主应用与分身因 userId 不同各自保留。
      * 3. 按 [sortOrder] 排序并截断到 [maxTotal]（收口到 2..12）；截断在固定分组之前进行，保留排序靠前的卡片。
-     * 4. 实时分配不再有张数限制，也不因任务是否屏内可见而排除：实时能力可用时，所有保留且
-     *    [FloatPanelCard.liveAllowed] 为 true 的卡片（含屏内/前台/自由浮窗任务）都进入 [liveCards]
-     *    （最多到面板总卡片上限），其余进入 [staticCards]；能力不可用时全部静态。
-     *    固定标记不影响实时分配，只影响最终显示顺序。
+     * 4. 实时分配不再有张数限制，也不因任务是否屏内可见而排除：实时能力可用（后台管理开启、
+     *    后台挂机开启且后端支持镜像/抓帧）时，所有保留且 [FloatPanelCard.liveAllowed] 为 true 的卡片
+     *    （含屏内/前台/自由浮窗任务）都进入 [liveCards]（最多到面板总卡片上限），其余进入 [staticCards]；
+     *    能力不可用（含未开启后台挂机）时全部静态，仅显示静态快照。固定标记不影响实时分配，只影响最终显示顺序。
      *
      * @param candidates 候选卡片；可来自多个来源，允许重复与无效项。
      * @param maxTotal 总卡片上限（通常传 floatHandleMaxCountEffective），越界收口到 2..12。
-     * @param liveSupported 实时画面能力是否可用（浮标收纳开启且后端支持镜像/抓帧）；false 时全部静态。
+     * @param liveSupported 实时画面能力是否可用（后台管理开启、后台挂机开启且后端支持镜像/抓帧）；false 时全部静态。
      * @param excludedPackages 排除集合，默认 [DEFAULT_EXCLUDED_PACKAGES]（桌面与系统包）。
      * @param extraExcludedPackages 额外排除集合，与 [excludedPackages] 一并生效。
      * @param sortOrder 排序策略，默认 [SortOrder.RecentFirst]。
@@ -390,19 +390,23 @@ internal object FloatPanelOpenPolicy {
 }
 
 /**
- * 浮标收纳面板卡片点击的打开路径规则（点击有效卡片后由协调器收起面板）。
+ * 后台管理面板卡片点击的打开路径规则（点击有效卡片后由协调器收起面板）。
  *
  * 有效卡片一律走系统打开/前置入口，不再因「当前激活/已在前台」做 no-op 短路：
  * - 任务号非法/包名空白 → 失效（只刷新卡片，不收起面板）；
- * - 任务在贴边浮标列表 → 走原浮标打开入口；
- * - 不在贴边列表 → 走后台恢复/前置入口（已在前台也调用前置入口保证可操作）。
+ * - 任务在贴边浮标列表，或能取到该任务的 FloatHandleInfo（即使不在列表）→ 强制走
+ *   系统浮标打开入口（先 markUnfloating 放行可见性，再 startActivityByFloatInfo）；
+ *   即使任务之前由迷你窗收成贴边，也走该入口，打开前按 [FloatHandleOpenRules] 归一化为
+ *   普通自由浮窗信息；
+ * - 任务不在贴边列表且取不到 FloatHandleInfo → 走后台恢复/前置入口（已在前台也调用前置
+ *   入口保证可操作）。
  */
 internal object FloatPanelSwitchPolicy {
     enum class SwitchAction(val code: String) {
-        /** 任务仍在贴边浮标列表：markUnfloating 后走 startActivityByFloatInfo。 */
+        /** 任务在贴边浮标列表或能取到 FloatHandleInfo：markUnfloating 后走 startActivityByFloatInfo。 */
         FLOAT_HANDLE("FLOAT_HANDLE"),
 
-        /** 任务不在贴边列表：走后台恢复/前置入口。 */
+        /** 任务不在贴边列表且无 FloatHandleInfo：走后台恢复/前置入口。 */
         BACKGROUND_RESUME("BACKGROUND_RESUME"),
 
         /** 卡片失效（任务号非法或包名空白）。 */
@@ -413,10 +417,11 @@ internal object FloatPanelSwitchPolicy {
         taskId: Int,
         packageName: String,
         inFloatList: Boolean,
+        hasFloatHandleInfo: Boolean = false,
     ): SwitchAction =
         when {
             taskId <= 0 || packageName.isBlank() -> SwitchAction.UNAVAILABLE
-            inFloatList -> SwitchAction.FLOAT_HANDLE
+            inFloatList || hasFloatHandleInfo -> SwitchAction.FLOAT_HANDLE
             else -> SwitchAction.BACKGROUND_RESUME
         }
 
@@ -427,6 +432,65 @@ internal object FloatPanelSwitchPolicy {
     /** 是否需要调用系统打开/前置入口（非失效）。 */
     fun shouldOpen(action: SwitchAction): Boolean =
         action == SwitchAction.FLOAT_HANDLE || action == SwitchAction.BACKGROUND_RESUME
+}
+
+/**
+ * 经系统 FloatHandle（startActivityByFloatInfo）入口打开前的信息归一化规则。
+ *
+ * 经 ExitFlexibleTaskToFloatStrategy 收成贴边的任务，FloatHandleInfo.flexibleTaskInfo 会保留
+ * 收窗时的形态：迷你窗收贴边时 flexibleState/zoomState 都是 [FreeformZoomState.MINI]（2），
+ * launchBounds 是迷你窗 bounds；普通自由浮窗收贴边（贴边浮标）或全屏直建贴边时为
+ * [FreeformZoomState.ORDINARY]（1）。系统的 startActivityByFloatInfo 在
+ * launchBounds 非空且屏幕/密度未变时会直接沿用这组 bounds，于是迷你窗收贴边的任务会按
+ * 迷你窗恢复。因此打开前统一归一化：
+ * - 缺少 flexibleTaskInfo：补一份普通自由浮窗信息（state=1、空 launchBounds）；
+ * - zoomState/flexibleState 不是普通自由浮窗（含迷你窗 2、未知值 0/-1 等）：归一化为
+ *   state=1 并清空 launchBounds，让系统按 appOrientation 重算普通自由浮窗 bounds；
+ * - 两者都是普通自由浮窗：保留现有信息（贴边浮标收贴边保留原普通小窗 bounds；全屏直建
+ *   贴边的空 bounds 由系统自行重算），不改写。
+ *
+ * 纯逻辑不触碰宿主对象，便于 JVM 单测；实际字段读写与系统方法调用由面板协调器完成。
+ */
+internal object FloatHandleOpenRules {
+
+    /** 普通自由浮窗形态（与宿主 FlexibleTaskInfo.flexibleState / FloatHandleInfo.zoomState 对齐）。 */
+    const val STATE_ORDINARY = FreeformZoomState.ORDINARY
+
+    /**
+     * 归一化计划。
+     *
+     * @property fillFlexibleTaskInfo 是否缺少 flexibleTaskInfo、需要补一份空信息。
+     * @property normalizeToOrdinary 是否把形态信息归一化为普通自由浮窗（state/zoomState=1）。
+     * @property clearLaunchBounds 是否清空现有 launchBounds，交给系统按 appOrientation 重算。
+     */
+    data class Plan(
+        val fillFlexibleTaskInfo: Boolean,
+        val normalizeToOrdinary: Boolean,
+        val clearLaunchBounds: Boolean,
+    )
+
+    /**
+     * 按现有 FloatHandleInfo 的形态字段决定是否需要补齐/归一化。
+     *
+     * @param hasFlexibleTaskInfo 是否存在 flexibleTaskInfo。
+     * @param zoomState FloatHandleInfo.zoomState；读不到传 null。
+     * @param flexibleState FlexibleTaskInfo.flexibleState；读不到传 null。
+     */
+    fun plan(
+        hasFlexibleTaskInfo: Boolean,
+        zoomState: Int?,
+        flexibleState: Int?,
+    ): Plan {
+        val fill = !hasFlexibleTaskInfo
+        val ordinary =
+            zoomState == STATE_ORDINARY && flexibleState == STATE_ORDINARY
+        val normalize = fill || !ordinary
+        return Plan(
+            fillFlexibleTaskInfo = fill,
+            normalizeToOrdinary = normalize,
+            clearLaunchBounds = normalize,
+        )
+    }
 }
 
 
@@ -1008,7 +1072,7 @@ internal object FloatPanelBlurRegionRules {
  *   避免误杀其它任务或分身实例；任务不存在（仅剩残留浮标/保活记录）仍允许摘掉浮标；
  * - 模块关闭或锁屏时拒绝执行（面板本应已收起，这里防点击竞态）；
  * - 系统关键包、桌面与模块自身永不处理；
- * - 动作前均按任务号解除该任务的贴边挂机/保活关系（挂机记录、pending、放行窗、release 标记；
+ * - 动作前均按任务号解除该任务的后台挂机/保活关系（挂机记录、pending、放行窗、release 标记；
  *   同包无其它贴边任务时撤销省电与 Hans 豁免），只影响该任务，不影响同包其它任务或其它挂机应用；
  * - forceStopPackage 仅用于关闭语义，且仅当确认同包同用户已无其它任务时才追加，避免误杀其它窗口。
  */
@@ -1074,7 +1138,7 @@ internal object FloatPanelClosePolicy {
     /** 是否在移除任务后复核/补发 removeTask：仅关闭语义。 */
     fun shouldVerifyRemoval(mode: Mode): Boolean = mode == Mode.CLOSE
 
-    /** 动作前是否解除该任务的贴边挂机/保活关系（移除挂机记录、pending、放行窗、省电/Hans 豁免）：关闭与清除都需要。 */
+    /** 动作前是否解除该任务的后台挂机/保活关系（移除挂机记录、pending、放行窗、省电/Hans 豁免）：关闭与清除都需要。 */
     fun shouldReleaseKeepAlive(mode: Mode): Boolean = mode == Mode.CLOSE || mode == Mode.CLEAR
 
     /** 同包同用户是否已无其它任务：只有明确知道「没有」（false）才追加 forceStopPackage。 */
@@ -1093,7 +1157,7 @@ internal object FloatPanelClosePolicy {
 /**
  * 底部「清除」后把任务交还系统正常后台生命周期的纯判定。
  *
- * 清除只摘浮标并解除挂机；但贴边挂机期间守卫会拦截 pause/stop（服务端用 fake pause 补完状态，
+ * 清除只摘浮标并解除挂机；但后台挂机期间守卫会拦截 pause/stop（服务端用 fake pause 补完状态，
  * 客户端从未收到 onPause/onStop），因此清除后需要对目标任务的顶层 Activity 补一次系统正常的
  * pause→stop 生命周期交付（让视频/短剧随 onPause/onStop 停止播放，音乐类仍按自身后台策略）。
  * 只作用于目标 taskId，且绝不触碰当前焦点/前台任务、已停止/未附着/正在结束的 Activity。

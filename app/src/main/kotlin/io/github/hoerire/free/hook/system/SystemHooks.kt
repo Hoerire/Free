@@ -98,7 +98,6 @@ import android.content.pm.ApplicationInfo
 import android.view.View
 import io.github.hoerire.free.platform.coloros.launcher.ColorOsLauncherInputTarget
 import io.github.hoerire.free.platform.coloros.core.ColorOsPlatform
-import io.github.hoerire.free.platform.coloros.launcher.RecentsFilterQuery
 import java.io.IOException
 import java.lang.reflect.Field
 import java.lang.reflect.InvocationTargetException
@@ -778,7 +777,7 @@ internal class SystemServerHookInstaller(
     }
 
     /**
-     * 小窗形态与输入手势相关的安装项。
+     * 小窗形态与输入系统手势的安装项。
      *
      * 单独成函数只用于控制 [install] 的行数，不改变安装顺序与执行线程。
      * 各项彼此没有依赖，每项单独经 [installStep] 隔离：一项在安装阶段抛出异常时只记录该项的失败码，
@@ -788,7 +787,7 @@ internal class SystemServerHookInstaller(
         installStep("SYSTEM_OUTSIDE_TAP_CLOSE_INSTALL_FAILED") {
             OutsideTapCloseHookInstaller(module, configuration, environment).install(classLoader)
         }
-        // 长按静音的回收：任务被划掉/被杀/被系统清理时，恢复该应用的音量。
+        // 窗口静音的回收：任务被划掉/被杀/被系统清理时，恢复该应用的音量。
         installStep("SYSTEM_WINDOW_MUTE_INSTALL_FAILED") {
             WindowMuteHook(module).install(classLoader)
         }
@@ -1741,7 +1740,7 @@ internal class PreSleepDetectionHook(
 }
 
 /**
- * 任务被移除时向长按静音投递「窗口已消失」事件。
+ * 任务被移除时向窗口静音台账投递「窗口已消失」事件。
  *
  * 关闭小窗走 `FlexibleTaskController` 的退场入口（事件在
  * [OutsideTapCloseExitHook] 中投递）；划掉任务、应用被杀、被系统清理等路径不走退场，
@@ -1810,7 +1809,7 @@ internal class WindowMuteHook(private val module: XposedModule) {
 /**
  * 「正在主动关窗」的短标记。
  *
- * 贴边挂机守卫按贴边浮标列表生效：贴边浮标展开成小窗后，任务通常仍留在浮动列表；
+ * 后台挂机守卫按贴边浮标列表生效：贴边浮标展开成小窗后，任务通常仍留在浮动列表；
  * 用户关闭时系统走 ExitFlexibleTaskToBackStrategy → 任务回后台并停止；
  * 保活会一并拦下这次停止，结果窗口只暂停、不消失。
  *
@@ -1868,8 +1867,8 @@ internal class SystemGestureSuppressor(
     private var touchSlopPx = -1f
 
     fun install(loader: ClassLoader) {
-        // 底角手势属于手势相关功能，仅支持 ColorOS 17+（ColorOS 16 未验证），不装钩子。
-        if (!ColorOsPlatform.isGestureFeaturesSupported) {
+        // 底角手势支持 ColorOS 15 及以上；低于 15 或非 ColorOS 不装钩子。
+        if (!ColorOsPlatform.isCornerGestureSupported) {
             ModuleLog.info("SYSTEM_GESTURE_SUPPRESS_SKIPPED_UNSUPPORTED_ROM")
             return
         }
@@ -3336,12 +3335,13 @@ internal class LauncherHookInstaller(
                 ModuleLog.warn("LAUNCHER_DEX_RESOLUTION_TIMEOUT")
             }
         }
-        // 底角手势与桌面支持属于手势相关功能，仅支持 ColorOS 17+；低版本不解析底角输入入口。
-        val gestureSupported = ColorOsPlatform.isGestureFeaturesSupported
-        if (gestureSupported) mainHandler.postDelayed(deadline, RESOLUTION_TIMEOUT_MS)
+        // 底角手势支持 ColorOS 15+；桌面返回（返回手势桌面桥）仍仅支持 ColorOS 17+。
+        val cornerSupported = ColorOsPlatform.isCornerGestureSupported
+        val desktopBackSupported = ColorOsPlatform.isGestureFeaturesSupported
+        if (cornerSupported) mainHandler.postDelayed(deadline, RESOLUTION_TIMEOUT_MS)
         // 解析前的事件完整交给桌面；发布 Hook 后也只从下一次 DOWN 开始接管。
         executor.execute {
-            if (gestureSupported) {
+            if (cornerSupported) {
                 try {
                     val resolved = ColorOsLauncherInputTarget.resolve(classLoader, apk, cache) { code, exception ->
                         ModuleLog.forward(if (exception == null) Log.INFO else Log.WARN, code, exception)
@@ -3368,15 +3368,12 @@ internal class LauncherHookInstaller(
             } else {
                 ModuleLog.info("LAUNCHER_CORNER_INPUT_SKIPPED_UNSUPPORTED_ROM")
             }
-            // 最近任务卡片过滤：与底角手势互不依赖，失败只影响这个开关（非手势功能，不受 17+ 门禁）。
-            runCatching { installRecentsCardFilter(apk, classLoader) }
-                .onFailure { ModuleLog.warn("LAUNCHER_RECENTS_FILTER_FAILED", it as? RuntimeException) }
         }
         // 这里只跑这一项任务，跑完线程即退出，不留线程池也不做重试。
         executor.shutdown()
-        // 桌面支持：允许系统侧滑手势在桌面生效，从而显示系统原生的侧滑预览。
+        // 桌面返回：允许系统侧滑手势在桌面生效，从而显示系统原生的侧滑预览。
         // 只去掉桌面根视图的全屏手势排除，不改动任何触摸事件与返回键路径。
-        if (gestureSupported) {
+        if (desktopBackSupported) {
             runCatching { installDesktopBackGestureBridge(classLoader) }
                 .onFailure { ModuleLog.warn("LAUNCHER_BACK_EXCLUSION_HOOK_FAILED", it as? RuntimeException) }
         } else {
@@ -3385,16 +3382,16 @@ internal class LauncherHookInstaller(
     }
 
     /**
-     * 桌面支持开启时，撤掉桌面根视图发布的「全屏系统手势排除区」。
+     * 桌面返回开启时，撤掉桌面根视图发布的「全屏系统手势排除区」。
      *
      * ColorOS 桌面在正常主屏状态会调用 OplusLauncherRootView.setDisallowBackGesture
      * 将整块根视图排除在系统手势之外；SystemUI 的侧滑检测据此拒绝整条边缘手势，
-     * 因此桌面上既无系统预览也不会开始返回手势。此处仅在模块「桌面支持」生效时
+     * 因此桌面上既无系统预览也不会开始返回手势。此处仅在模块「桌面返回」生效时
      * 清空排除区，由 SystemUI 自行绘制原生侧滑预览；桌面返回动作仍由 system_server
      * 输入监视器判定与执行，SystemUI 侧仅负责预览与方向提示，不重复触发动作。
      */
     private fun installDesktopBackGestureBridge(classLoader: ClassLoader) {
-        // 桌面支持属于手势相关功能，仅支持 ColorOS 17+。
+        // 桌面返回属于系统手势功能，仅支持 ColorOS 17+。
         if (!ColorOsPlatform.isGestureFeaturesSupported) {
             ModuleLog.info("LAUNCHER_BACK_EXCLUSION_SKIPPED_UNSUPPORTED_ROM")
             return
@@ -3449,7 +3446,7 @@ internal class LauncherHookInstaller(
                 val view = hookCall.thisObject as? View ?: return@intercept proceeded
                 runCatching {
                     backGestureRoot = java.lang.ref.WeakReference(view)
-                    // 桌面进程尽早挂上设置同步：切回桌面时才能拿到最新的「桌面支持」开关。
+                    // 桌面进程尽早挂上设置同步：切回桌面时才能拿到最新的「桌面返回」开关。
                     installSettingsSync(view.context)
                     applyLauncherBackExclusion(view)
                 }.onFailure { ModuleLog.warn("LAUNCHER_BACK_EXCLUSION_APPLY_FAILED", it as? RuntimeException) }
@@ -3458,7 +3455,7 @@ internal class LauncherHookInstaller(
         ModuleLog.info("LAUNCHER_BACK_EXCLUSION_HOOK_INSTALLED")
     }
 
-    /** 桌面支持生效且当前不是「启动过渡期强制隐藏返回」时才撤掉排除区。 */
+    /** 桌面返回生效且当前不是「启动过渡期强制隐藏返回」时才撤掉排除区。 */
     private fun desktopBackExclusionAllowed(view: View): Boolean {
         val settings = configuration.snapshot
         if (!ColorOsPlatform.isColorOs17OrNewer) return false
@@ -3551,104 +3548,6 @@ internal class LauncherHookInstaller(
         }
     }
 
-    /**
-     * 最近任务里隐藏小窗卡片。
-     *
-     * 列表由桌面拼装，过滤点亦在桌面进程内；此处仅将「当前为小窗的任务」这一判定
-     * 接入桌面过滤器：命中返回 true（不显示该卡片），其余原样交给桌面。
-     */
-    private fun installRecentsCardFilter(apk: File, classLoader: ClassLoader) {
-        try {
-            val filter = RecentsFilterQuery.resolve(classLoader, apk)
-            module
-                .hook(filter)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .setId("free.launcher.recents_hide")
-                .intercept { hookCall ->
-                    if (!configuration.snapshot.hideZoomInRecentsEffective) {
-                        return@intercept hookCall.proceed()
-                    }
-                    val grouped = hookCall.getArg(2)
-                    if (grouped != null && isSmallWindowGroup(grouped)) {
-                        true
-                    } else {
-                        hookCall.proceed()
-                    }
-                }
-            ModuleLog.info("LAUNCHER_RECENTS_FILTER_HOOK_INSTALLED")
-        } catch (caught: ReflectiveOperationException) {
-            ModuleLog.warn("LAUNCHER_RECENTS_FILTER_UNAVAILABLE", caught)
-        } catch (caught: LinkageError) {
-            ModuleLog.warn("LAUNCHER_RECENTS_FILTER_LINKAGE_FAILED", caught)
-        } catch (caught: RuntimeException) {
-            ModuleLog.warn("LAUNCHER_RECENTS_FILTER_FAILED", caught)
-        }
-    }
-
-    /** 一组卡片里任意一个任务是「小窗」就整组不显示。 */
-    private fun isSmallWindowGroup(grouped: Any): Boolean =
-        taskInfosOf(grouped).any(::isSmallWindowTask)
-
-    /** GroupedTaskInfo 里无参、返回 TaskInfo 的方法就是组内任务（主任务与分屏副任务）。 */
-    private fun taskInfosOf(grouped: Any): List<android.app.TaskInfo> =
-        grouped.javaClass.methods.mapNotNull { method ->
-            if (method.parameterCount != 0 || method.returnType != android.app.TaskInfo::class.java) {
-                return@mapNotNull null
-            }
-            runCatching { method.invoke(grouped) as? android.app.TaskInfo }.getOrNull()
-        }
-
-    /**
-     * 是否处于小窗形态。
-     *
-     * ColorOS 的小窗任务在任务栈里窗口模式仍报全屏，所以先排除分屏，再看：
-     * 1. 窗口模式是自由窗（5）；
-     * 2. 任务配置里的窗口边界明显小于可用最大边界；
-     * 3. 厂商状态位（小窗/迷你窗/悬浮等非普通、非分屏取值）。
-     */
-    private fun isSmallWindowTask(taskInfo: android.app.TaskInfo): Boolean {
-        val mode = runCatching {
-            taskInfo.javaClass.getMethod("getWindowingMode").invoke(taskInfo) as? Int
-        }.getOrNull() ?: 0
-        if (mode == WINDOWING_MODE_SPLIT_PRIMARY || mode == WINDOWING_MODE_SPLIT_SECONDARY) {
-            return false
-        }
-        if (mode == WINDOWING_MODE_FREEFORM) return true
-        val configuration = runCatching {
-            taskInfo.javaClass.getField("configuration").get(taskInfo)
-                as? android.content.res.Configuration
-        }.getOrNull()
-        if (configuration != null) {
-            val window = runCatching {
-                configuration.javaClass.getField("windowConfiguration").get(configuration)
-            }.getOrNull()
-            val bounds = rectOf(window, "getBounds")
-            val max = rectOf(window, "getMaxBounds")
-            if (bounds != null && max != null &&
-                max.width() > 0 && max.height() > 0 &&
-                (bounds.width() < max.width() * BOUNDS_WIDTH_RATIO ||
-                    bounds.height() < max.height() * BOUNDS_HEIGHT_RATIO)
-            ) {
-                return true
-            }
-        }
-        val state = flexibleState(taskInfo)
-        return state != null && state != FLEXIBLE_STATE_IDLE && state != FLEXIBLE_STATE_TILING
-    }
-
-    private fun rectOf(owner: Any?, method: String): android.graphics.Rect? = runCatching {
-        val target = owner ?: return null
-        target.javaClass.getMethod(method).invoke(target) as? android.graphics.Rect
-    }.getOrNull()
-
-    /** 厂商加在 TaskInfo extras 里的窗口形态；读不到返回 null。 */
-    private fun flexibleState(taskInfo: android.app.TaskInfo): Int? = runCatching {
-        val field = taskInfo.javaClass.getField("mOplusExtraBundle")
-        val bundle = field.get(taskInfo) as? android.os.Bundle ?: return null
-        if (!bundle.containsKey(KEY_FLEXIBLE_STATE)) return null
-        bundle.getInt(KEY_FLEXIBLE_STATE)
-    }.getOrNull()
-
     private fun shouldSuppress(owner: Context, event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             resetStream()
@@ -3712,8 +3611,8 @@ internal class LauncherHookInstaller(
         // 无条件挂载设置通道：若仅在「模块未启用」时注册广播接收器，桌面进程
         // 开启模块时将收不到后续设置推送；关闭「启用交互」后
         // 仍持有启动时的旧快照继续抢占底角输入。方法内部具备幂等保护，重复调用无额外代价。
-        // 底角手势属于手势相关功能，仅支持 ColorOS 17+。
-        if (!ColorOsPlatform.isGestureFeaturesSupported) return null
+        // 底角手势支持 ColorOS 15+。
+        if (!ColorOsPlatform.isCornerGestureSupported) return null
         installSettingsSync(owner)
         val settings = configuration.snapshot
         if (!settings.enabled) return null
@@ -3831,7 +3730,7 @@ internal class LauncherHookInstaller(
      */
     private fun installSettingsSync(context: android.content.Context) {
         if (settingsSyncInstalled.compareAndSet(false, true)) {
-            // 「桌面支持」等开关仅影响排除区，桌面自身不会因此重新计算：
+            // 「桌面返回」等开关仅影响排除区，桌面自身不会因此重新计算：
             // 快照变更后即按新开关重算最近的根视图，无需等待下次回到桌面。
             backGestureObserverBound.set(true)
             configuration.observe { _ ->
@@ -3848,15 +3747,6 @@ internal class LauncherHookInstaller(
     }
 
     private companion object {
-
-        const val WINDOWING_MODE_FREEFORM = 5
-        const val WINDOWING_MODE_SPLIT_PRIMARY = 3
-        const val WINDOWING_MODE_SPLIT_SECONDARY = 4
-        const val BOUNDS_WIDTH_RATIO = 0.98f
-        const val BOUNDS_HEIGHT_RATIO = 0.90f
-        const val KEY_FLEXIBLE_STATE = "key_flexible_task_state"
-        const val FLEXIBLE_STATE_IDLE = 0
-        const val FLEXIBLE_STATE_TILING = 9
 
         const val RESOLUTION_TIMEOUT_MS = 10_000L
         const val CLAIM_LOG_INTERVAL_MS = 2_000L
@@ -4179,7 +4069,7 @@ internal class SidebarHookInstaller(private val module: XposedModule, private va
                         installSettingsSync(boundService)
                     }
                     // 模块停用：侧边栏按原厂逻辑走，完全不接管面板与目录。
-                    // 底角开关不参与：返回手势（含桌面支持）打开的面板同样要这份原生桥。
+                    // 底角开关不参与：返回手势（含桌面返回）打开的面板同样要这份原生桥。
                     if (!configuration.snapshot.morePanelBridgeActive) return@intercept proceeded
                     // 仅保留「更多」面板的原生桥。目录读取由各进程自行直读侧边栏 APK，
                     // 不向侧边栏进程请求数据，不存在跨进程目录通道。
@@ -4884,7 +4774,7 @@ internal class NavigationHandleImmersiveHook(
         }
 
     fun install(classLoader: ClassLoader) {
-        // 手势横条（沉浸与轻击）属于手势相关功能，仅支持 ColorOS 17+（ColorOS 16 未验证）。
+        // 手势横条（沉浸与轻击）属于系统手势功能，仅支持 ColorOS 17+（ColorOS 16 未验证）。
         if (!ColorOsPlatform.isGestureFeaturesSupported) {
             ModuleLog.info("NAV_HANDLE_IMMERSIVE_SKIPPED_UNSUPPORTED_ROM")
             return

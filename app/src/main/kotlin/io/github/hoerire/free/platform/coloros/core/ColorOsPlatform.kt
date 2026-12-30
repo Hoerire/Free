@@ -19,7 +19,7 @@ import io.github.hoerire.free.platform.coloros.sidebar.ToolLaunchPolicy
  * 设备实际的 ColorOS 能力（进程内懒加载一次）。
  *
  * 厂商 ROM 属性不在公开 SDK 里：先反射 android.os.SystemProperties.get，读不到再退回
- * getprop 命令（与首页读取系统版本的做法一致）；显示版本、指纹、品牌与厂商直接取 Build
+ * getprop 命令（与主页读取系统版本的做法一致）；显示版本、指纹、品牌与厂商直接取 Build
  * 公共字段。任何一个来源失败都只影响对应的键，不会崩溃。
  */
 internal object ColorOsPlatform {
@@ -33,21 +33,17 @@ internal object ColorOsPlatform {
     val isFloatPanelSupported: Boolean
         get() = ColorOsSupportPolicy.floatPanelSupported(support)
 
-    /** 手势相关功能（底角手势、手势横条、返回手势、桌面手势/桌面支持、更多面板）只在 ColorOS 17+ 启用。 */
+    /** 系统手势功能（手势横条、返回手势、桌面手势/桌面返回）只在 ColorOS 17+ 启用；底角手势另按 ColorOS 15+ 判定。 */
     val isGestureFeaturesSupported: Boolean
         get() = ColorOsSupportPolicy.gestureFeaturesSupported(support)
 
-    /** 贴边能力（贴边浮标整组、气泡贴边等）只在 ColorOS 16+ 启用；灵动窗口与手势相关功能另需 17+。 */
+    /** 底角手势支持 ColorOS 15 及以上；低于 15 或非 ColorOS 不启用。 */
+    val isCornerGestureSupported: Boolean
+        get() = ColorOsSupportPolicy.cornerGestureSupported(support)
+
+    /** 贴边能力（贴边浮标整组、气泡贴边等）只在 ColorOS 16+ 启用；灵动窗口、除底角手势外的其它系统手势功能与贴边白条另需 17+。 */
     val isDockingSupported: Boolean
         get() = ColorOsSupportPolicy.dockingSupported(support)
-
-    /** 滚动通知在 ColorOS 15/16/17 均可用；仅非 ColorOS 返回 false（走全局禁用）。 */
-    val isStatusScrollSupported: Boolean
-        get() = ColorOsSupportPolicy.statusScrollSupported(support)
-
-    /** 气泡通知在 ColorOS 15/16/17 均可用；仅非 ColorOS 返回 false（走全局禁用）。 */
-    val isBubbleNotifySupported: Boolean
-        get() = ColorOsSupportPolicy.bubbleNotifySupported(support)
 
     /** 单色通知图标只在 ColorOS 17+ 启用；ColorOS 15/16 与非 ColorOS 返回 false。 */
     val isMonoIconSupported: Boolean
@@ -101,16 +97,20 @@ internal object ColorOsPlatform {
  *   （如 PLQ110_17.0.1.200(CN01)）。Android SDK 版本不参与认定。
  * - 是否为 ColorOS 17+：从 ROM 版本属性解析主版本号（V17.0.0 / 17.0.1），构建号仅作兜底。
  *   非 ColorOS 的 Android 17 既不是 ColorOS，也不满足 ColorOS 17；ColorOS 15/16 是受支持的
- *   ColorOS，但不满足 17 的版本要求。
+ *   ColorOS，但不满足 17 的版本要求（底角手势单独按 ColorOS 15+ 判定）。
  */
 internal data class ColorOsSupport(
     val isColorOs: Boolean,
     val majorVersion: Int?,
     val sdkInt: Int = 0,
 ) {
-    /** ColorOS 17 及以上：灵动窗口、全部手势相关功能（底角手势、手势横条、返回手势、桌面手势/桌面支持、更多面板）、贴边白条与其它 17+ 增强要求。 */
+    /** ColorOS 17 及以上：灵动窗口、手势横条、返回手势、桌面手势/桌面返回、贴边白条与其它 17+ 增强要求。 */
     val isColorOs17OrNewer: Boolean
         get() = isColorOs && (majorVersion ?: 0) >= 17
+
+    /** ColorOS 15 及以上：底角手势要求的最低版本；非 ColorOS 与更低版本不满足。 */
+    val isColorOs15OrNewer: Boolean
+        get() = isColorOs && (majorVersion ?: 0) >= 15
 }
 
 internal object ColorOsSupportPolicy {
@@ -186,7 +186,7 @@ internal object ColorOsSupportPolicy {
 
     // ---- UI 门禁（纯逻辑，便于单测） ---------------------------------------
 
-    /** 首页「系统不支持」：仅完全不是 ColorOS 时提示；ColorOS 15/16/17 都不提示。 */
+    /** 主页「系统不支持」：仅完全不是 ColorOS 时提示；ColorOS 15/16/17 都不提示。 */
     fun homepageSystemUnsupported(support: ColorOsSupport): Boolean = !support.isColorOs
 
     /**
@@ -202,21 +202,21 @@ internal object ColorOsSupportPolicy {
     fun predictiveBackVersionUnsupported(support: ColorOsSupport): Boolean =
         !predictiveBackSupported(support)
 
-    /** 手势相关功能（底角手势、手势横条、返回手势、桌面手势/桌面支持、更多面板）统一要求 ColorOS 17+。 */
+    /** 系统手势功能（手势横条、返回手势、桌面手势/桌面返回）统一要求 ColorOS 17+；底角手势按 ColorOS 15+、更多面板无版本限制。 */
     fun gestureFeaturesSupported(support: ColorOsSupport): Boolean = support.isColorOs17OrNewer
 
-    /** 手势相关功能「版本不支持」：ColorOS 15/16 与非 ColorOS。 */
+    /** 系统手势功能「版本不支持」：ColorOS 15/16 与非 ColorOS（底角手势除外）。 */
     fun gestureFeaturesVersionUnsupported(support: ColorOsSupport): Boolean =
         !gestureFeaturesSupported(support)
 
-    /** 底角手势支持：仅 ColorOS 17+（ColorOS 16 未验证）。 */
-    fun cornerGestureSupported(support: ColorOsSupport): Boolean = support.isColorOs17OrNewer
+    /** 底角手势支持：ColorOS 15 及以上可用；低于 15 或非 ColorOS 不支持。 */
+    fun cornerGestureSupported(support: ColorOsSupport): Boolean = support.isColorOs15OrNewer
 
-    /** 底角手势「版本不支持」：ColorOS 15/16 与非 ColorOS。 */
+    /** 底角手势「版本不支持」：ColorOS 14 及以下与非 ColorOS。 */
     fun cornerGestureVersionUnsupported(support: ColorOsSupport): Boolean =
         !cornerGestureSupported(support)
 
-    /** 底角手势控件可用性：原可用性成立且系统满足 ColorOS 17+。 */
+    /** 底角手势控件可用性：原可用性成立且系统满足 ColorOS 15+。 */
     fun cornerGestureControlsEnabled(baseEnabled: Boolean, support: ColorOsSupport): Boolean =
         baseEnabled && cornerGestureSupported(support)
 
@@ -246,14 +246,14 @@ internal object ColorOsSupportPolicy {
     fun desktopSwipeActive(baseActive: Boolean, support: ColorOsSupport): Boolean =
         baseActive && desktopSwipeSupported(support)
 
-    /** 更多面板支持（仅由手势入口打开）：仅 ColorOS 17+。 */
-    fun morePanelSupported(support: ColorOsSupport): Boolean = support.isColorOs17OrNewer
+    /** 更多面板支持：不属于手势功能，没有 ColorOS 版本限制；非 ColorOS 仍由全局系统门禁禁用。 */
+    fun morePanelSupported(support: ColorOsSupport): Boolean = support.isColorOs
 
-    /** 更多面板「版本不支持」：ColorOS 15/16 与非 ColorOS。 */
+    /** 更多面板「版本不支持」：没有版本限制；仅非 ColorOS 随全局系统门禁禁用。 */
     fun morePanelVersionUnsupported(support: ColorOsSupport): Boolean =
         !morePanelSupported(support)
 
-    /** 更多面板控件可用性：原可用性成立且系统满足 ColorOS 17+。 */
+    /** 更多面板控件可用性：原可用性成立且当前是 ColorOS（无版本限制）。 */
     fun morePanelControlsEnabled(baseEnabled: Boolean, support: ColorOsSupport): Boolean =
         baseEnabled && morePanelSupported(support)
 
@@ -277,9 +277,10 @@ internal object ColorOsSupportPolicy {
         !support.isColorOs17OrNewer
 
     /**
-     * 贴边能力（贴边浮标整组、贴边挂机、贴边数量、手动贴边等非手势功能）：ColorOS 16 及以上支持；
+     * 贴边能力（贴边浮标整组、后台挂机、贴边数量、手动贴边等非手势功能）：ColorOS 16 及以上支持；
      * 日志显示 ColorOS 15 贴边全部不可用，非 ColorOS 也不支持。
-     * 灵动窗口、手势相关功能与贴边白条另要求 ColorOS 17+，不随本门禁放宽。
+     * 灵动窗口、除底角手势外的其它系统手势功能与贴边白条另要求 ColorOS 17+；
+     * 底角手势单独要求 ColorOS 15+，不随本门禁放宽。
      */
     fun dockingSupported(support: ColorOsSupport): Boolean =
         support.isColorOs && (support.majorVersion ?: 0) >= 16
@@ -323,7 +324,7 @@ internal object ColorOsSupportPolicy {
     ): Boolean =
         floatHandleWhiteBarControlsEnabled(baseEnabled, support) && whiteBarChecked
 
-    /** 贴边相关入口可用性（贴边浮标组、贴边挂机、贴边数量等）：原可用性成立且满足 ColorOS 16+。 */
+    /** 贴边相关入口可用性（贴边浮标组、后台挂机、贴边数量等）：原可用性成立且满足 ColorOS 16+。 */
     fun dockingControlsEnabled(baseEnabled: Boolean, support: ColorOsSupport): Boolean =
         baseEnabled && dockingSupported(support)
 

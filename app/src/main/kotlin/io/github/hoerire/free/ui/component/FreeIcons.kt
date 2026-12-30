@@ -13,7 +13,7 @@ import io.github.hoerire.free.theme.FreeIconSpec
  * NavBarImmersive（沉浸，被斜向留白切开的手势指示条）。
  */
 internal object FreeIcons {
-    /** 首页：实心屋顶折带 + 两侧墙柱与门楣，中间留出屋门 */
+    /** 主页：实心屋顶折带 + 两侧墙柱与门楣，中间留出屋门 */
     val Home = FreeIconSpec {
         path(
             listOf(

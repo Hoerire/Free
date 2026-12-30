@@ -3,17 +3,17 @@ package io.github.hoerire.free.logic.theme
 /**
  * 模块界面统一的系统风格设计令牌（纯逻辑，不依赖 Compose 与 Android 资源）。
  *
- * 色值、字号、圆角与尺寸以挂机管理（`ColorOsFloatPanel.kt` / `FloatPanelRules.kt`）已验证的
+ * 色值、字号、圆角与尺寸以后台管理（`ColorOsFloatPanel.kt` / `FloatPanelRules.kt`）已验证的
  * ColorOS 官方侧边栏/系统设置观感为基准抽取，供 `theme/Theme.kt` 映射为 Compose 令牌，
  * 再由 `ui/component/FreeKit.kt` 与各页面共用；改版时只调整本文件与 Theme.kt 的映射。
  *
  * 约定：
  * - 浅色：中性浅灰页面底（#F3F4F6）+ 纯白卡片/弹层表面；深色：纯黑页面底 + #1C1C1E 卡片表面，
- *   与挂机管理毛玻璃兜底表面保持同一组中性色，不跟随壁纸取色。
- * - 强调色统一为系统蓝（浅 #0080FF / 深 #0A84FF），错误色为系统红；分隔线为低透明度细线。
+ *   与后台管理毛玻璃兜底表面保持同一组中性色，不跟随壁纸取色。
+ * - 强调色统一为系统蓝（浅 #0080FF / 深 #0A84FF），错误色为系统红；不再使用装饰性分隔线。
  * - 字体紧凑：页面大标题 22sp、栏标题/弹窗标题 16sp、设置行标题 14sp medium、正文 14sp、
  *   次级说明 12sp、应用名/元信息 11sp；不使用大号粗体。
- * - 圆角沿用挂机管理的 28dp 面板 / 12dp 卡片与菜单 / 10dp 预览与菜单项，弹层与输入框各自收口。
+ * - 圆角沿用后台管理的 28dp 面板 / 12dp 卡片与菜单 / 10dp 预览与菜单项，弹层与输入框各自收口。
  */
 internal object SystemStyleRules {
 
@@ -28,7 +28,6 @@ internal object SystemStyleRules {
         const val LABEL_SECONDARY = 0xFF78787D.toInt()
         const val LABEL_TERTIARY = 0xFFB6B6BB.toInt()
         const val DISABLED = 0xFFB6B6BB.toInt()
-        const val SEPARATOR = 0x14000000
         const val ERROR = 0xFFFF3B30.toInt()
         const val SWITCH_OFF = 0xFFE5E5EA.toInt()
         const val PRESSED = 0x0F000000
@@ -48,7 +47,6 @@ internal object SystemStyleRules {
         const val LABEL_SECONDARY = 0xFF9A9AA0.toInt()
         const val LABEL_TERTIARY = 0xFF5C5C61.toInt()
         const val DISABLED = 0xFF5C5C61.toInt()
-        const val SEPARATOR = 0x1FFFFFFF
         const val ERROR = 0xFFFF453A.toInt()
         const val SWITCH_OFF = 0xFF39393D.toInt()
         const val PRESSED = 0x1FFFFFFF
@@ -106,8 +104,6 @@ internal object SystemStyleRules {
     object Metric {
         const val PAGE_HORIZONTAL_DP = 16f
         const val ITEM_GAP_DP = 12f
-        const val SECTION_GAP_DP = 16f
-        const val HEADER_GAP_DP = 12f
         const val BOTTOM_PADDING_DP = 24f
         const val TAB_BAR_HEIGHT_DP = 56f
         const val TOP_BAR_SMALL_DP = 52f
@@ -116,8 +112,6 @@ internal object SystemStyleRules {
         const val ROW_VERTICAL_DP = 10f
         const val APP_ROW_VERTICAL_DP = 8f
         const val ROW_MIN_HEIGHT_DP = 48f
-        const val DIVIDER_INSET_DP = 16f
-        const val DIVIDER_HEIGHT_DP = 0.5f
         const val CARD_STROKE_DP = 0.5f
         const val SECTION_TITLE_START_DP = 32f
         const val SECTION_TITLE_TOP_DP = 8f
@@ -163,10 +157,10 @@ internal object SystemStyleRules {
     }
 
     /**
-     * 毛玻璃材质令牌：与挂机管理（FloatPanelMaterialRules / FloatPanelColors）同源。
+     * 毛玻璃材质令牌：与后台管理（FloatPanelMaterialRules / FloatPanelColors）同源。
      *
      * 浅/深玻璃底色与透明度（60% / 56%）、顶部高光/底部微暗、0.75dp 渐变内描边、细噪点
-     * 均取自挂机管理已验证的系统毛玻璃参数；模块内同窗口无法安全做真实背景模糊，因此另加
+     * 均取自后台管理已验证的系统毛玻璃参数；模块内同窗口无法安全做真实背景模糊，因此另加
      * 一层低透明度磨砂补偿（frost），在不掩盖下层内容的前提下保证玻璃上的标签可读。
      */
     object Glass {
@@ -192,7 +186,7 @@ internal object SystemStyleRules {
         /** 底部弹层玻璃的噪点强度系数：只保留极轻颗粒，不盖过内容。 */
         const val SHEET_NOISE_SCALE = 0.35f
         /**
-         * 底部弹层近不透明磨砂玻璃参数：对齐挂机管理无模糊兜底表面
+         * 底部弹层近不透明磨砂玻璃参数：对齐后台管理无模糊兜底表面
          * （浅 0.93/#F5F6F8、深 0.92/#1E1E20），再叠加一层 10% 磨砂补偿，
          * 等效不透明度约 0.938 / 0.928，避免透出下层页面文字/导航栏造成重影。
          */
@@ -211,9 +205,6 @@ internal object SystemStyleRules {
             return (alphaByte(alpha) shl 24) or surfaceRgb(dark)
         }
 
-        /** 无真实背景模糊时的额外磨砂叠加 ARGB（同底色、低透明度）。 */
-        fun frostArgb(dark: Boolean): Int = (alphaByte(FROST_OVERLAY_ALPHA) shl 24) or surfaceRgb(dark)
-
         /** 玻璃 + 磨砂叠加后的等效不透明度，用于评估下层内容干扰与标签可读性。 */
         fun effectiveAlpha(dark: Boolean): Float {
             val base = if (dark) ALPHA_DARK else ALPHA_LIGHT
@@ -224,7 +215,7 @@ internal object SystemStyleRules {
         fun sheetSurfaceRgb(dark: Boolean): Int =
             if (dark) SHEET_SURFACE_RGB_DARK else SHEET_SURFACE_RGB_LIGHT
 
-        /** 底部弹层磨砂表面 ARGB：与挂机管理无模糊兜底 surfaceArgb(dark, false) 一致。 */
+        /** 底部弹层磨砂表面 ARGB：与后台管理无模糊兜底 surfaceArgb(dark, false) 一致。 */
         fun sheetSurfaceArgb(dark: Boolean): Int {
             val alpha = if (dark) SHEET_ALPHA_DARK else SHEET_ALPHA_LIGHT
             return (alphaByte(alpha) shl 24) or sheetSurfaceRgb(dark)

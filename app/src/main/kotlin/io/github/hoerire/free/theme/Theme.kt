@@ -31,7 +31,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.ReadOnlyComposable
 import io.github.hoerire.free.logic.theme.SystemStyleRules
@@ -44,42 +43,71 @@ import io.github.hoerire.free.logic.theme.SystemStyleRules
  */
 internal val AppEntryIconShape = RoundedCornerShape(percent = 22)
 
-/** 菜单条目的绘制配色；「更多」数值取自同模式下 ColorOS 17 工具栏溢出按钮的实机测量。 */
+/** 菜单条目配色：圆盘「更多」按钮使用与后台管理/底部弹层同源的近不透明磨砂玻璃。 */
 @Immutable
 internal data class RadialItemColors(
-    val iconShadeAlpha: Float,
-    val morePlateTop: Color,
-    val morePlateBottom: Color,
-    val moreRim: Color,
     val moreDot: Color,
     val moreShadow: Color,
-    val moreShadowSpreadFraction: Float,
-    val moreShadowOffsetFraction: Float,
+    val moreGlass: FreeGlassColors,
 )
 
 private val LightRadialItemColors =
     RadialItemColors(
-        iconShadeAlpha = 0f,
-        morePlateTop = Color(0xFFF7F7F8),
-        morePlateBottom = Color(0xFFF7F7F8),
-        moreRim = Color.White,
         moreDot = Color(SystemStyleRules.Light.LABEL_PRIMARY),
-        moreShadow = Color.Black.copy(alpha = 0.05f),
-        moreShadowSpreadFraction = 0.25f,
-        moreShadowOffsetFraction = 0.03f,
+        moreShadow = Color.Black.copy(alpha = 0.16f),
+        moreGlass = freeGlassColorsFor(false),
     )
 
-// 深色主题下按钮外沿为向下的浅色微光而非阴影；图标需压暗，否则叠在黑色遮罩上过于刺眼。
 private val DarkRadialItemColors =
     RadialItemColors(
-        iconShadeAlpha = 0x1F / 255f,
-        morePlateTop = Color(0xFF1F1F1F),
-        morePlateBottom = Color(0xFF282828),
-        moreRim = Color.White.copy(alpha = 0.12f),
         moreDot = Color(SystemStyleRules.Dark.LABEL_PRIMARY),
-        moreShadow = Color.White.copy(alpha = 0.08f),
-        moreShadowSpreadFraction = 0.12f,
-        moreShadowOffsetFraction = 0.06f,
+        moreShadow = Color.Black.copy(alpha = 0.35f),
+        moreGlass = freeGlassColorsFor(true),
+    )
+
+/** 按深浅色构造近不透明磨砂玻璃配色（底部弹层/对话框/底角手势「更多」按钮共用）。 */
+internal fun freeGlassColorsFor(dark: Boolean): FreeGlassColors =
+    FreeGlassColors(
+        surface = Color(SystemStyleRules.Glass.sheetSurfaceArgb(dark)),
+        frost = Color(SystemStyleRules.Glass.sheetFrostArgb(dark)),
+        strokeTop =
+            Color(
+                if (dark) {
+                    SystemStyleRules.Glass.STROKE_TOP_DARK
+                } else {
+                    SystemStyleRules.Glass.STROKE_TOP_LIGHT
+                },
+            ),
+        strokeBottom =
+            Color(
+                if (dark) {
+                    SystemStyleRules.Glass.STROKE_BOTTOM_DARK
+                } else {
+                    SystemStyleRules.Glass.STROKE_BOTTOM_LIGHT
+                },
+            ),
+        sheenTop =
+            Color(
+                if (dark) {
+                    SystemStyleRules.Glass.SHEEN_TOP_DARK
+                } else {
+                    SystemStyleRules.Glass.SHEEN_TOP_LIGHT
+                },
+            ),
+        sheenBottom =
+            Color(
+                if (dark) {
+                    SystemStyleRules.Glass.SHEEN_BOTTOM_DARK
+                } else {
+                    SystemStyleRules.Glass.SHEEN_BOTTOM_LIGHT
+                },
+            ),
+        noiseAlpha =
+            if (dark) {
+                SystemStyleRules.Glass.NOISE_ALPHA_DARK
+            } else {
+                SystemStyleRules.Glass.NOISE_ALPHA_LIGHT
+            },
     )
 
 /** 内建「更多」面板的底色与标签颜色。 */
@@ -267,9 +295,6 @@ internal fun FreeIcon(
     }
 }
 
-/** 图标尺寸的公共入口，避免各处散写 dp。 */
-internal val FreeIconDefaultSize: Dp = 24.dp
-
 /**
  * 位图/矢量资源图标：给少数随包分发的 drawable（GitHub 标、诊断日志图标等）用。
  *
@@ -294,7 +319,7 @@ internal fun FreeVectorIcon(
  * 应用配色令牌。
  *
  * 全站只通过 [FreeUI.colors] 取色，不直接写死 [Color]；浅/深两组色值来自
- * [SystemStyleRules]，与挂机管理（ColorOsFloatPanel/FloatPanelRules）已验证的系统色保持一致。
+ * [SystemStyleRules]，与后台管理（ColorOsFloatPanel/FloatPanelRules）已验证的系统色保持一致。
  * 文本颜色由调用方显式通过参数传入（见 [FreeTextStyles] 的说明），不藏在 TextStyle 里。
  */
 @Immutable
@@ -315,8 +340,6 @@ internal data class FreeColors(
     val labelTertiary: Color,
     /** 禁用态的灰。 */
     val disabledNeutral: Color,
-    /** 分隔线颜色（低透明度细线，叠在任意底色上都成立）。 */
-    val separator: Color,
     /** 错误色。 */
     val error: Color,
     /** 开关关闭态的轨道色。 */
@@ -337,7 +360,7 @@ internal data class FreeColors(
  * 文字样式令牌。
  *
  * 这里只描述字号、字重与行高，颜色一律由调用方传入：同一套样式既能用于正文也能用于浅色按钮上的文字。
- * 字号按 ColorOS 系统设置与挂机管理的紧凑尺度收敛：页面大标题 22sp、栏标题/弹窗标题 16sp、
+ * 字号按 ColorOS 系统设置与后台管理的紧凑尺度收敛：页面大标题 22sp、栏标题/弹窗标题 16sp、
  * 设置行标题 14sp Medium、正文 14sp、次级说明 12sp、元信息/标签 11sp，不使用大号粗体。
  */
 @Immutable
@@ -364,7 +387,7 @@ internal data class FreeTextStyles(
     val sectionTitle: TextStyle,
     /** 14sp：菜单/底部面板选项行文字。 */
     val menuItem: TextStyle,
-    /** 12sp：应用列表行名称（与挂机管理卡片应用名同尺度）。 */
+    /** 12sp：应用列表行名称（与后台管理卡片应用名同尺度）。 */
     val appName: TextStyle,
     /** 10sp Medium：角标数字。 */
     val badge: TextStyle,
@@ -381,7 +404,6 @@ internal val LightFreeColors =
         labelSecondary = Color(SystemStyleRules.Light.LABEL_SECONDARY),
         labelTertiary = Color(SystemStyleRules.Light.LABEL_TERTIARY),
         disabledNeutral = Color(SystemStyleRules.Light.DISABLED),
-        separator = Color(SystemStyleRules.Light.SEPARATOR),
         error = Color(SystemStyleRules.Light.ERROR),
         switchOff = Color(SystemStyleRules.Light.SWITCH_OFF),
         surfaceInset = Color(SystemStyleRules.Light.SURFACE_INSET),
@@ -391,7 +413,7 @@ internal val LightFreeColors =
         placeholder = Color(SystemStyleRules.Light.PLACEHOLDER),
     )
 
-/** 深色配色：纯黑页面 + 深灰卡片表面（与挂机管理兜底表面同色）。 */
+/** 深色配色：纯黑页面 + 深灰卡片表面（与后台管理兜底表面同色）。 */
 internal val DarkFreeColors =
     FreeColors(
         primary = Color(SystemStyleRules.Dark.PRIMARY),
@@ -402,7 +424,6 @@ internal val DarkFreeColors =
         labelSecondary = Color(SystemStyleRules.Dark.LABEL_SECONDARY),
         labelTertiary = Color(SystemStyleRules.Dark.LABEL_TERTIARY),
         disabledNeutral = Color(SystemStyleRules.Dark.DISABLED),
-        separator = Color(SystemStyleRules.Dark.SEPARATOR),
         error = Color(SystemStyleRules.Dark.ERROR),
         switchOff = Color(SystemStyleRules.Dark.SWITCH_OFF),
         surfaceInset = Color(SystemStyleRules.Dark.SURFACE_INSET),
@@ -539,12 +560,6 @@ internal object FreeTokens {
     /** 列表里相邻卡片之间的间距。 */
     val itemGap = SystemStyleRules.Metric.ITEM_GAP_DP.dp
 
-    /** 两个分组之间的间距：比 itemGap 大一档，形成视觉分段。 */
-    val sectionGap = SystemStyleRules.Metric.SECTION_GAP_DP.dp
-
-    /** 顶部标题区与第一组内容之间的间距。 */
-    val headerGap = SystemStyleRules.Metric.HEADER_GAP_DP.dp
-
     /** 列表底部留白：避免最后一行贴住手势条。 */
     val bottomPadding = SystemStyleRules.Metric.BOTTOM_PADDING_DP.dp
 
@@ -554,7 +569,7 @@ internal object FreeTokens {
     /** 小标题栏高度。 */
     val topBarSmall = SystemStyleRules.Metric.TOP_BAR_SMALL_DP.dp
 
-    /** 首页大标题栏高度。 */
+    /** 主页大标题栏高度。 */
     val topBarLarge = SystemStyleRules.Metric.TOP_BAR_LARGE_DP.dp
 
     /** 设置行左右内边距。 */
@@ -568,12 +583,6 @@ internal object FreeTokens {
 
     /** 设置行最小高度（系统菜单行高 44–48dp 的上限）。 */
     val rowMinHeight = SystemStyleRules.Metric.ROW_MIN_HEIGHT_DP.dp
-
-    /** 行间细分隔线左右内缩。 */
-    val dividerInset = SystemStyleRules.Metric.DIVIDER_INSET_DP.dp
-
-    /** 行间细分隔线高度。 */
-    val dividerHeight = SystemStyleRules.Metric.DIVIDER_HEIGHT_DP.dp
 
     /** 卡片/弹窗轻描边宽度。 */
     val cardStroke = SystemStyleRules.Metric.CARD_STROKE_DP.dp
@@ -697,14 +706,11 @@ internal object FreeTokens {
 /**
  * 形状令牌：统一圆角尺寸（dp），取值来自 [SystemStyleRules.Shape]。
  *
- * 面板 28dp、卡片/菜单 12dp、预览/菜单项 10dp 与挂机管理一致；其余按系统弹层与表单收口。
+ * 组件直接使用卡片、弹窗、弹层、输入框、按钮与底栏圆角；面板/预览/菜单项等基础圆角
+ * 仍由 [SystemStyleRules.Shape] 与后台管理保持同一组数值。
  */
 internal object FreeShapes {
-    val panel = SystemStyleRules.Shape.PANEL_DP.dp
     val card = SystemStyleRules.Shape.CARD_DP.dp
-    val preview = SystemStyleRules.Shape.PREVIEW_DP.dp
-    val menu = SystemStyleRules.Shape.MENU_DP.dp
-    val menuItem = SystemStyleRules.Shape.MENU_ITEM_DP.dp
     val dialog = SystemStyleRules.Shape.DIALOG_DP.dp
     val sheet = SystemStyleRules.Shape.SHEET_DP.dp
     val field = SystemStyleRules.Shape.FIELD_DP.dp
@@ -721,7 +727,7 @@ internal object FreeMotion {
 /**
  * 毛玻璃材质配色：玻璃表面、磨砂补偿、内描边渐变与顶部/底部柔光。
  *
- * 数值来自 [SystemStyleRules.Glass] 的底部弹层近不透明磨砂参数，与挂机管理无模糊兜底表面
+ * 数值来自 [SystemStyleRules.Glass] 的底部弹层近不透明磨砂参数，与后台管理无模糊兜底表面
  * 同源（浅 0.93/#F5F6F8、深 0.92/#1E1E20 + 10% 磨砂补偿，等效约 0.94/0.93）；
  * 浅/深色各自成组，由 [FreeGlass.colors] 按系统深浅色提供。
  */
@@ -744,32 +750,14 @@ internal data class FreeGlassColors(
 )
 
 /** 浅色毛玻璃配色。 */
-internal val LightFreeGlassColors =
-    FreeGlassColors(
-        surface = Color(SystemStyleRules.Glass.sheetSurfaceArgb(false)),
-        frost = Color(SystemStyleRules.Glass.sheetFrostArgb(false)),
-        strokeTop = Color(SystemStyleRules.Glass.STROKE_TOP_LIGHT),
-        strokeBottom = Color(SystemStyleRules.Glass.STROKE_BOTTOM_LIGHT),
-        sheenTop = Color(SystemStyleRules.Glass.SHEEN_TOP_LIGHT),
-        sheenBottom = Color(SystemStyleRules.Glass.SHEEN_BOTTOM_LIGHT),
-        noiseAlpha = SystemStyleRules.Glass.NOISE_ALPHA_LIGHT,
-    )
+internal val LightFreeGlassColors = freeGlassColorsFor(false)
 
 /** 深色毛玻璃配色。 */
-internal val DarkFreeGlassColors =
-    FreeGlassColors(
-        surface = Color(SystemStyleRules.Glass.sheetSurfaceArgb(true)),
-        frost = Color(SystemStyleRules.Glass.sheetFrostArgb(true)),
-        strokeTop = Color(SystemStyleRules.Glass.STROKE_TOP_DARK),
-        strokeBottom = Color(SystemStyleRules.Glass.STROKE_BOTTOM_DARK),
-        sheenTop = Color(SystemStyleRules.Glass.SHEEN_TOP_DARK),
-        sheenBottom = Color(SystemStyleRules.Glass.SHEEN_BOTTOM_DARK),
-        noiseAlpha = SystemStyleRules.Glass.NOISE_ALPHA_DARK,
-    )
+internal val DarkFreeGlassColors = freeGlassColorsFor(true)
 
-/** 毛玻璃令牌入口：0.75dp 内描边与浅/深色玻璃配色（供底部弹层复用）。 */
+/** 毛玻璃令牌入口：0.75dp 内描边与浅/深色玻璃配色（供底部弹层/对话框/「更多」按钮复用）。 */
 internal object FreeGlass {
-    /** 内描边宽度（0.75dp，与挂机管理 PANEL_STROKE_DP 一致）。 */
+    /** 内描边宽度（0.75dp，与后台管理 PANEL_STROKE_DP 一致）。 */
     val strokeWidth = SystemStyleRules.Glass.STROKE_DP.dp
 
     /** 当前深浅色对应的玻璃配色。 */

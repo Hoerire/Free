@@ -6,6 +6,7 @@ import io.github.hoerire.free.runtime.ModuleEnvironmentState
 import io.github.hoerire.free.runtime.OemClasses
 import io.github.hoerire.free.config.KnownPackages
 import io.github.hoerire.free.logic.radial.FreeformSettingsPlanPolicy
+import io.github.hoerire.free.logic.window.OutsideTapDockSwipePolicy
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -158,14 +159,6 @@ internal object ColorOsFlexibleWindowState {
     /** 取不到状态（厂商成员缺失、反射被拦）时的返回值。 */
     const val UNREADABLE = -1
 
-    /**
-     * 尺寸兜底阈值：宽、高都不超过屏幕的这么多百分比，才算「最小的可见窗口」。
-     *
-     * 只在两条状态判据都拿不到时使用。正常小窗默认约占屏宽 80%，迷你窗只有屏宽的一小半，
-     * 55% 给两侧都留了余量。
-     */
-    private const val MINI_MAX_SIZE_PERCENT = 55
-
     /** `Task.getWrapper().getExtImpl().getFlexibleZoomState()`；读不到返回 [UNREADABLE]。 */
     fun zoomStateOf(task: Any?): Int {
         if (task == null) return UNREADABLE
@@ -181,37 +174,6 @@ internal object ColorOsFlexibleWindowState {
         }.getOrDefault(UNREADABLE)
     }
 
-    /**
-     * 系统的官方查询：这个任务此刻是不是 [state] 形态。判不了返回 null。
-     */
-    fun isInState(controller: Any?, task: Any?, state: Int): Boolean? =
-        OemReflection.call(controller, "isTaskInFlexibleState", task, state) as? Boolean
-
-    /**
-     * 这个窗口此刻是不是迷你窗。
-     *
-     * 两条系统判据任一命中即算迷你窗；两条都明确说「不是」才判否。都拿不到时才按尺寸：
-     * 宽、高都明显小于屏幕才算，普通小窗被用户手动缩小不会被误认成迷你窗。
-     *
-     * 为什么不能「普通小窗也算」：长按普通小窗是系统自己的「缩成迷你窗」手势，
-     * 模块在同一段长按里静音，用户每次想把窗口缩小都会把应用静音。
-     */
-    fun isMiniWindow(
-        apiSaysMini: Boolean?,
-        zoomState: Int,
-        widthPx: Int,
-        heightPx: Int,
-        displayWidthPx: Int,
-        displayHeightPx: Int,
-    ): Boolean {
-        if (apiSaysMini == true) return true
-        if (zoomState == MINI) return true
-        if (apiSaysMini == false) return false
-        if (zoomState != UNREADABLE) return false
-        if (widthPx <= 0 || heightPx <= 0 || displayWidthPx <= 0 || displayHeightPx <= 0) return false
-        return widthPx * 100 <= displayWidthPx * MINI_MAX_SIZE_PERCENT &&
-            heightPx * 100 <= displayHeightPx * MINI_MAX_SIZE_PERCENT
-    }
 }
 
 /**
@@ -318,36 +280,45 @@ internal class ColorOsFreeformEnvironmentGate(
         return runCatching { ImeWindowVisibility.isActive() }.getOrDefault(false)
     }
 
-    /** 系统转场是否正在进行（WMS TransitionController 任一活动/收集/播放/排队转场）。 */
-    internal fun isSystemTransitioning(): Boolean {
+    /** 系统转场是否正在进行（WMS TransitionController 任一活动/收集/播放/排队/收尾转场）。 */
+    internal fun isSystemTransitioning(): Boolean = systemTransitionBusyReason().isNotEmpty()
+
+    /**
+     * 系统转场忙的原因；空串表示 TransitionController 当前没有活动/收集/播放/等待/排队/
+     * 收尾中的转场（mFinishingTransition 覆盖 finishTransition 应用收尾事务的窗口）。
+     *
+     * 只读 WMS 字段，不持锁；反射缺失按「空闲」降级，避免宿主字段差异卡死手势。
+     */
+    internal fun systemTransitionBusyReason(): String {
         val wms =
             try {
                 readWindowManagerService()
             } catch (_: ReflectiveOperationException) {
-                return false
+                return ""
             } catch (_: RuntimeException) {
-                return false
+                return ""
             }
         val controller =
             OemReflection.readField(wms, "mTransitionController")
                 ?: OemReflection.readField(wms, "mWindowOrganizerController")?.let {
                     OemReflection.readField(it, "mTransitionController")
                 }
-                ?: return false
-        if (OemReflection.readField(controller, "mCollectingTransition") != null) return true
-        if (OemReflection.readField(controller, "mActiveTransition") != null) return true
+                ?: return ""
+        if (OemReflection.readField(controller, "mCollectingTransition") != null) return "collecting"
+        if (OemReflection.readField(controller, "mActiveTransition") != null) return "active"
+        if (OemReflection.readField(controller, "mFinishingTransition") != null) return "finishing"
         if ((OemReflection.readField(controller, "mPlayingTransitions") as? Collection<*>)?.isNotEmpty() == true) {
-            return true
+            return "playing"
         }
         if ((OemReflection.readField(controller, "mWaitingTransitions") as? Collection<*>)?.isNotEmpty() == true) {
-            return true
+            return "waiting"
         }
         if ((OemReflection.readField(controller, "mQueuedTransitions") as? Collection<*>)?.isNotEmpty() == true) {
-            return true
+            return "queued"
         }
-        if ((OemReflection.callNoArg(controller, "isPlaying") as? Boolean) == true) return true
-        if ((OemReflection.callNoArg(controller, "isCollecting") as? Boolean) == true) return true
-        return false
+        if ((OemReflection.callNoArg(controller, "isPlaying") as? Boolean) == true) return "isPlaying"
+        if ((OemReflection.callNoArg(controller, "isCollecting") as? Boolean) == true) return "isCollecting"
+        return ""
     }
 
     /** 焦点窗口是否全屏（windowingMode 为 1/0）；取不到时保守返回 false。 */
@@ -539,8 +510,8 @@ internal class ColorOsFreeformCoordinator(
         },
     )
 
-    private val windowGestures =
-        ColorOsWindowGestures(context, windowController, configuration, handler)
+    /** 后台管理卡片菜单的 per-uid 静音台账：不随设置开关重置，任务关闭时自动恢复音量。 */
+    private val windowMuteLedger = ColorOsWindowMuteLedger(context, handler)
 
     private val sidebar = ColorOsSidebarClient(context, handler, logger)
 
@@ -761,7 +732,6 @@ internal class ColorOsFreeformCoordinator(
             context = context,
             environment = environment,
             gestureAllowed = { gate.isGestureEnvironmentAllowed() },
-            windowGestures = windowGestures,
             desktopGestures = desktopGestures,
             pointerChannel = pointerChannel,
             gestureSession = gestureSession,
@@ -835,15 +805,15 @@ internal class ColorOsFreeformCoordinator(
         sidebar.syncKeepAlive(settings.enabled)
         // 「拉起键盘」是否真的到了本进程：设置推送/落地的诊断（诊断模式）。
         trace("SYSTEM_SETTINGS_APPLIED_pkb" + settings.pauseInKeyboard)
-        // 长按静音被关掉（或模块整体停用）时把还静着的应用恢复回去，否则会永久没声音。
-        if (!settings.longPressMuteEffective) windowGestures.releaseAll()
+        // 模块停用或后台管理关闭时把还静着的应用恢复回去，否则会永久没声音。
+        if (!settings.enabled || !settings.floatPanelActive) windowMuteLedger.releaseAll()
         // 命中范围预览刻意不压暗设置页：设置推送不能在拖动期间把遮罩加回来。
         if (overlay?.isPreviewMode() != true) {
             overlay?.setBackdropAlpha(ModulePreferences.backdropShadeAlpha(settings.backdropLevel))
         }
         overlay?.setHideMore(settings.radialHideMore)
         // monitor 的消费者不止底角菜单：桌面手势、桌面返回手势（都在 system_server 输入通道里判定）
-        // 与迷你窗长按静音也挂在同一条流上。任一需要就保持注册；底角关掉时
+        // 也挂在同一条流上。任一需要就保持注册；底角关掉时
          // **不得**一并拆除，否则桌面手势/桌面返回手势永远收不到事件（它们只在这条回调里）。
         //
         // 这里不看环境：环境判定本来就分两层（监视线程上的角区归属判定与底角手势会话的指针处理都会拒绝），
@@ -872,13 +842,13 @@ internal class ColorOsFreeformCoordinator(
     }
 
     /** 浮标收纳菜单：查询该任务所属应用当前是否处于本模块的 per-uid 静音态。 */
-    internal fun isWindowMuted(task: Any?): Boolean = windowGestures.isMuted(task)
+    internal fun isWindowMuted(task: Any?): Boolean = windowMuteLedger.isMuted(task)
 
     /**
-     * 浮标收纳菜单：切换该任务所属应用的 per-uid 静音（与长按迷你窗静音共用同一份台账与
-     * WindowMuteEvents 自动恢复）。返回切换后的静音状态；无法解析任务/uid 或音频接口失败返回 null。
+     * 浮标收纳菜单：切换该任务所属应用的 per-uid 静音（per-uid 音量台账 + WindowMuteEvents
+     * 自动恢复）。返回切换后的静音状态；无法解析任务/uid 或音频接口失败返回 null。
      */
-    internal fun toggleWindowMute(task: Any?): Boolean? = windowGestures.toggleMuteForPanel(task)
+    internal fun toggleWindowMute(task: Any?): Boolean? = windowMuteLedger.toggleMute(task)
 
     /**
      * 浮标收纳显示前收起底角菜单与「更多」面板：两块模块浮层互斥，后触发的面板优先。
@@ -1613,7 +1583,7 @@ internal class ColorOsFreeformPointerChannel(
  * 分发顺序固定，前一环节接手后不再进入后续环节：
  * - 桌面返回手势接手的指针流整条放行给系统：不抢流、不注入取消，SystemUI 的原生侧滑预览继续收到事件；
  * - 桌面「上下滑动」命中时由监视器抢流，桌面收到 CANCEL、不会停在半开抽屉；
- * - 其余事件先喂给原始指针流（浮动窗口手势、菜单外点击、角区归属），再回答「这一帧抢不抢」。
+ * - 其余事件先喂给原始指针流（菜单外点击、角区归属），再回答「这一帧抢不抢」。
  *
  * 抢流判定的状态机在 logic/FreeformPilferTracker，本实现只读取设置、环境与指针位置。
  *
@@ -1622,7 +1592,6 @@ internal class ColorOsFreeformPointerChannel(
  * 角区指针流交给输入通道排队、在主线程消费。
  *
  * @param gestureAllowed 手势环境门禁（与菜单会话同一口径）：抢流判定只在门禁放行时开始。
- * @param windowGestures 浮动窗口手势（长按静音、双击放大）；与底角手势互不影响，先看它。
  * @param desktopGestures 桌面返回手势与桌面「上下滑动」的识别。
  * @param pointerChannel 输入通道；底角起手的指针流经它排队。
  * @param gestureSession 底角手势会话；抢流成功时记下待消费的激活，指针流被桌面手势接手时丢弃它。
@@ -1637,7 +1606,6 @@ internal class ColorOsFreeformMonitorDispatch(
     private val context: Context,
     private val environment: ModuleEnvironmentState,
     private val gestureAllowed: () -> Boolean,
-    private val windowGestures: ColorOsWindowGestures,
     private val desktopGestures: ColorOsFreeformDesktopGestures,
     private val pointerChannel: ColorOsFreeformPointerChannel,
     private val gestureSession: ColorOsFreeformGestureSession,
@@ -1719,7 +1687,7 @@ internal class ColorOsFreeformMonitorDispatch(
     /**
      * WMS 旁观者指针监听入口：只观察、绝不抢流。
      *
-     * 默认关闭全量 InputMonitor 后由它继续喂桌面返回手势、桌面「上下滑动」、浮动窗口手势
+     * 默认关闭全量 InputMonitor 后由它继续喂桌面返回手势、桌面「上下滑动」
      * 与底角菜单；与 [onMonitorEvent] 的区别是不调用 pilferTracker / pilferPointers。
      */
     internal fun onWindowPointerEvent(event: MotionEvent, generation: Long) {
@@ -1772,7 +1740,7 @@ internal class ColorOsFreeformMonitorDispatch(
      */
     internal fun isInCornerZone(event: MotionEvent, margin: Float = 1f): Boolean {
         val settings = lastSettings
-        // 底角手势关闭时角区不再属于菜单：输入监视器可能仍在（为桌面返回手势、长按静音保留），
+        // 底角手势关闭时角区不再属于菜单：输入监视器可能仍在（为桌面返回手势保留），
         // 但这批事件不该被当成菜单手势复制进队列。
         if (!settings.cornerInteractionActive) return false
         // 输入法可见/激活或系统转场中：底角菜单不接管、不复制指针流，避免键盘角落与转场被打断。
@@ -1790,10 +1758,10 @@ internal class ColorOsFreeformMonitorDispatch(
         ) != null
     }
 
-    /** 原始指针流：浮动窗口手势、菜单外点击、角区归属都在这里判一次；只观察，不抢流。 */
+    /** 原始指针流：菜单外点击、角区归属都在这里判一次；只观察，不抢流。 */
     internal fun handleRawPointer(event: MotionEvent, generation: Long): Boolean {
         if (!pointerChannel.isCurrentGeneration(generation)) return false
-        // 输入法可见/激活或系统转场中不做任何指针观察，避免窗口手势/菜单外点击在键盘上误触发。
+        // 输入法可见/激活或系统转场中不做任何指针观察，避免菜单外点击在键盘上误触发。
         // 只在 DOWN 采样一次门禁，MOVE 用流内缓存，避免每个触摸帧做 WMS/IME 反射。
         val action = event.actionMasked
         if (action == MotionEvent.ACTION_DOWN) {
@@ -1805,8 +1773,6 @@ internal class ColorOsFreeformMonitorDispatch(
             }
             return false
         }
-        // 浮动窗口手势（长按静音、双击放大）：与底角手势互不影响，先看它。
-        windowGestures.onEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             val overlay = overlayHost.overlay
             if (overlay != null) {
@@ -3256,7 +3222,7 @@ internal class ColorOsFreeformOverlayExitFallback(
  * @param currentSettings 协调器的设置快照；每次读取都取最新值。
  * @param onPackageChanged 应用增删改：目录与侧边栏条目需要刷新。
  * @param onPredictiveBackAction 返回手势动作：打开「更多」面板或切换焦点应用形态。
- * @param onGestureBarTapAction 手势横条轻击：执行自由浮窗、迷你小窗或「先回桌面再收贴边浮标」。
+ * @param onGestureBarTapAction 手势横条轻击：执行自由浮窗四态循环或「先回桌面再收贴边浮标」。
  * @param onRadialPreview 设置页拖动「命中范围」时的实时预览；在主线程调用。
  * @param onRadialPreviewEnd 命中范围预览结束；在主线程调用。
  *
@@ -3731,6 +3697,14 @@ internal class ColorOsFreeformTaskReader(
 
     /** task.getWrapper().getExtImpl().getFlexibleZoomState()；判据与窗口手势共用一份。 */
     internal fun flexZoomStateOf(task: Any): Int = ColorOsFlexibleWindowState.zoomStateOf(task)
+
+    /** 任务当前的窗口 bounds（读不到返回 null）；供手势横条循环判断窗口连续稳定。 */
+    internal fun boundsOf(task: Any): android.graphics.Rect? =
+        try {
+            OemReflection.callNoArg(task, "getBounds") as? android.graphics.Rect
+        } catch (_: RuntimeException) {
+            null
+        }
 
     /** 系统的判据：该任务是否属于浮动窗口场景（带标题的小窗、迷你窗、贴边挂起都算）。 */
     internal fun isFlexibleScenario(task: Any): Boolean =
@@ -4489,7 +4463,7 @@ internal class ColorOsFreeformGestureSession(
 }
 
 /**
- * 桌面手势识别：桌面前台时的返回手势（「返回手势 → 桌面支持」）与「上下滑动」打开「更多」面板。
+ * 桌面手势识别：桌面前台时的返回手势（「返回手势 → 桌面返回」）与「上下滑动」打开「更多」面板。
  *
  * 两条识别都只在 system_server 的输入监视器线程上运行，全程只观察、不抢流；
  * 是否抢流由监视线程上的事件分发（ColorOsFreeformMonitorDispatch）按返回值决定。
@@ -4526,7 +4500,7 @@ internal class ColorOsFreeformDesktopGestures(
 
     /** 起手被拒诊断节流：按原因每 5 秒最多一行，放行时带 _x<次数>。 */
     private val rejectLogThrottle = io.github.hoerire.free.log.LogThrottle()
-    /** 桌面返回手势：只在「返回手势 → 桌面支持」开启且桌面在前台时介入。 */
+    /** 桌面返回手势：只在「返回手势 → 桌面返回」开启且桌面在前台时介入。 */
     internal val desktopBackTracker = PredictiveBackDesktopTracker()
 
     /** 桌面「上下滑动」打开「更多」面板的识别器（仅 monitor 线程读写）。 */
@@ -4541,7 +4515,7 @@ internal class ColorOsFreeformDesktopGestures(
     internal var desktopBackStream = false
 
     /**
-     * 桌面返回手势（「返回手势 → 桌面支持」）：桌面/启动器前台没有返回目标，系统不会开始
+     * 桌面返回手势（「返回手势 → 桌面返回」）：桌面/启动器前台没有返回目标，系统不会开始
      * 返回手势，所以这里在 system_server 的输入监视器上补上边缘内滑识别，并复用与应用内
      * 相同的方向判定（[PredictiveBackDesktopTracker] / [PredictiveBackSwipeTracker]）。
      *
@@ -4723,7 +4697,7 @@ internal class ColorOsFreeformDesktopGestures(
      */
     internal fun handleDesktopVSwipe(event: MotionEvent): Boolean {
         val settings = lastSettings
-        // 桌面手势属于手势相关功能，仅支持 ColorOS 17+。
+        // 桌面手势属于系统手势功能，仅支持 ColorOS 17+。
         if (!ColorOsPlatform.isColorOs17OrNewer || !settings.desktopSwipePanelEffective) {
             desktopSwipeTracker.reset()
             return false
@@ -4831,6 +4805,11 @@ internal class ColorOsFreeformWindowActions(
 ) {
     /** 设置快照与协调器共用：每次读取都取最新值。 */
     private val lastSettings: ModuleSettingsSnapshot get() = currentSettings()
+
+    /** FlexibleTaskAnimationMonitor 单例缓存：动画场景注册表是 switchState/贴边动画的可靠完成信号。 */
+    private var animationMonitorCache: Any? = null
+    private var animationMonitorResolved = false
+
     /** 系统小窗服务实例；模块跑在 system_server 内，直接读控制器的现成字段。 */
     internal fun flexibleWindowService(): Any? =
         OemReflection.readField(windowController, "mFlexibleWindowManagerService")
@@ -4922,6 +4901,92 @@ internal class ColorOsFreeformWindowActions(
             return true
         }
         return (OemReflection.call(windowController, "isFlexibleToMiniAnimating") as? Boolean) == true
+    }
+
+    /**
+     * 系统是否正在播全屏↔浮窗切换动画（FlexibleTaskController.isFullToFlexibleAnimating）。
+     * 与 isFlexibleSwitchAnimating 互补，供四态循环等待上一步动画彻底结束。
+     */
+    internal fun isFullToFlexibleAnimating(): Boolean =
+        (OemReflection.call(windowController, "isFullToFlexibleAnimating") as? Boolean) == true
+
+    /** 任务级 setIsSwitchStating 状态（FlexibleInfoManager.isSwitchStating）；读不到按 false。 */
+    internal fun isFlexibleSwitchStating(task: Any): Boolean =
+        try {
+            val method =
+                OemReflection.findMethod(windowController.javaClass, "getFlexibleInfoManager", task.javaClass)
+                    ?: OemReflection.findMethodByArity(windowController.javaClass, "getFlexibleInfoManager", 1)
+                    ?: return false
+            val manager = method.invoke(windowController, task)
+            (OemReflection.callNoArg(manager, "isSwitchStating") as? Boolean) == true
+        } catch (_: ReflectiveOperationException) {
+            false
+        } catch (_: RuntimeException) {
+            false
+        }
+
+    /**
+     * 任务是否仍带有指定自定义转场标记（TaskExtImpl.hasFlexibleCustomTransitionType）。
+     *
+     * 例如 1024 在 switchState(2) 发起时置位、onAnimationEnd/Cancel 清除；16 在贴边最小化
+     * 开始置位、退场收尾清除。读取失败按 false，由其它信号与超时兜底。
+     */
+    internal fun hasFlexibleTransitionFlag(task: Any, flag: Int): Boolean =
+        try {
+            val wrapper = OemReflection.callNoArg(task, "getWrapper") ?: return false
+            val ext = OemReflection.callNoArg(wrapper, "getExtImpl") ?: return false
+            (OemReflection.call(ext, "hasFlexibleCustomTransitionType", flag) as? Boolean) == true
+        } catch (_: RuntimeException) {
+            false
+        }
+
+    /** FlexibleTaskAnimationMonitor 单例（reflect，类未加载时每次重试，不永久缓存失败）。 */
+    private fun flexibleAnimationMonitor(): Any? {
+        if (animationMonitorResolved) return animationMonitorCache
+        val monitor =
+            runCatching {
+                val type =
+                    Class.forName(
+                        "com.android.server.wm.FlexibleTaskAnimationMonitor",
+                        false,
+                        windowController.javaClass.classLoader,
+                    )
+                OemReflection.findMethod(type, "getInstance")?.invoke(null)
+            }.getOrNull()
+        if (monitor != null) {
+            animationMonitorCache = monitor
+            animationMonitorResolved = true
+        }
+        return monitor
+    }
+
+    /** FlexibleTaskAnimationMonitor 当前是否注册了任意浮窗动画场景（待播/播放中）。 */
+    internal fun hasRegisteredFlexibleAnimationScenes(): Boolean {
+        val monitor = flexibleAnimationMonitor() ?: return false
+        return (OemReflection.callNoArg(monitor, "hasRegisteredScenes") as? Boolean) == true
+    }
+
+    /**
+     * 指定任务当前注册中的浮窗动画场景；无则返回 null。
+     *
+     * switchState(2) 在 FlexibleTaskAnimationMonitor 登记
+     * flexible_task_mini_switch_state#<taskId>，动画 onAnimationEnd/Cancel 回调里移除；
+     * 贴边最小化动画登记 flexible_task_start_click_toggle_handle_info_anim_inner#<taskId>。
+     * 场景是「动画真正结束」的可靠信号（覆盖 PENDING 待播阶段）。
+     */
+    internal fun activeFlexibleAnimationScene(task: Any): String? {
+        val monitor = flexibleAnimationMonitor() ?: return null
+        val taskId = taskReader.taskIdOf(task)
+        if (taskId <= 0) {
+            return if (hasRegisteredFlexibleAnimationScenes()) "any" else null
+        }
+        for (scene in FLEXIBLE_ANIMATION_SCENES) {
+            val sceneId = scene + "#" + taskId
+            val registered =
+                OemReflection.call(monitor, "isSceneRegistered", sceneId) as? Boolean
+            if (registered == true) return scene
+        }
+        return null
     }
 
     /**
@@ -5031,6 +5096,146 @@ internal class ColorOsFreeformWindowActions(
             debug("SYSTEM_MINI_DOCK_FAILED_" + caught.javaClass.simpleName + "_" + packageName + "_task" + taskId)
             false
         }
+    }
+
+    /**
+     * 自由浮窗 → 贴边浮标：对齐系统原生「小窗底部横条左右快速滑动变贴边浮标」路径。
+     *
+     * 反编译 ColorOS 17 `FlexibleTaskScaleManager.startGestureLeftOrRight` 确认原生参数与顺序：
+     * 触感反馈 → DCS `startMinimize(..., "3")` / `exitFloatWindow(..., "7")` →
+     * `ExitFlexibleTaskToFloatStrategy(task, false, task.getBounds())` +
+     * `setStartBounds(当前可见边界)` + `setSide(side)`（0 左 / 1 右）+ `setSourceFrom(1)` →
+     * `exitFlexibleTaskWindowInnerLocked(strategy)` → `notifySystemEvent(task, 1004)`。
+     *
+     * 与 [dockFocusedMiniTask] 的差异：原生横条左右滑动使用 needExitTask=false（不 unLinkAllTasks）、
+     * 明确 startBounds 与 side；手势横条迷你→贴边仍走 [dockFocusedMiniTask]。
+     *
+     * 窗外点击是离散确认后的即时动作，不套用原生触摸滑动路径的 isInTransition / 多窗分屏切换
+     * 门禁：点击后立即构造并提交策略，不等全屏→自由浮窗等过场动画结束；只保留显示/桌面扩展屏
+     * 保护（[OutsideTapDockSwipePolicy.canStartDock]）。
+     */
+    internal fun dockFlexibleTaskByBottomSwipe(task: Any, side: Int): Boolean {
+        val loader = windowController.javaClass.classLoader
+        val packageName = taskReader.packageOfTask(task)
+        val taskId = taskReader.taskIdOf(task)
+        debug("SYSTEM_BOTTOM_SWIPE_DOCK_REQUEST_" + packageName + "_task" + taskId + "_side" + side)
+        return try {
+            if (OemReflection.call(windowController, "isFlexibleTaskAndHasCaption", task) as? Boolean == false) {
+                debug("SYSTEM_BOTTOM_SWIPE_DOCK_NO_CAPTION_" + packageName + "_task" + taskId)
+                return false
+            }
+            // 只保留显示/桌面扩展屏保护；不等待转场或分屏切换动画，点击确认后立即收贴边。
+            val hasDisplay = OemReflection.call(task, "getDisplayContent") != null
+            val desktopConnected = desktopDisplayConnectedForTask(task)
+            if (!OutsideTapDockSwipePolicy.canStartDock(hasDisplay, desktopConnected)) {
+                if (!hasDisplay) {
+                    debug("SYSTEM_BOTTOM_SWIPE_DOCK_SKIP_NO_DISPLAY_" + packageName + "_task" + taskId)
+                } else {
+                    debug("SYSTEM_BOTTOM_SWIPE_DOCK_SKIP_DESKTOP_" + packageName + "_task" + taskId)
+                }
+                return false
+            }
+            // 原生顺序：触感反馈 → DCS 遥测（startMinimize "3" / exitFloatWindow "7"）。
+            performHapticFeedback()
+            notifyDockTelemetry(task)
+            val bounds =
+                OemReflection.requireMethod(task.javaClass, "getBounds", 0).invoke(task) as? Rect
+                    ?: Rect()
+            val visible =
+                (OemReflection.call(windowController, "getFlexibleTaskVisibleBounds", task) as? Rect)
+                    ?.takeUnless { it.isEmpty }
+                    ?: bounds
+            val strategyClass =
+                Class.forName(OemClasses.EXIT_FLEXIBLE_TASK_TO_FLOAT_STRATEGY, false, loader)
+            val taskClass = Class.forName(OemClasses.TASK, false, loader)
+            val constructor =
+                strategyClass.declaredConstructors.firstOrNull { candidate ->
+                    candidate.parameterTypes.size == 3 &&
+                        candidate.parameterTypes[0] == taskClass &&
+                        candidate.parameterTypes[1] == Boolean::class.javaPrimitiveType &&
+                        candidate.parameterTypes[2] == Rect::class.java
+                } ?: return false
+            constructor.apply { isAccessible = true }
+            // needExitTask=false：与原生横条左右快速滑动一致（不 unLinkAllTasks）。
+            val strategy = constructor.newInstance(task, false, Rect(bounds))
+            invokeStrategySetter(strategyClass, strategy, "setStartBounds", Rect(visible))
+            invokeStrategySetter(strategyClass, strategy, "setSide", side)
+            invokeStrategySetter(strategyClass, strategy, "setSourceFrom", MINI_DOCK_SOURCE_FROM)
+            val baseClass = Class.forName(OemClasses.ABS_FLEXIBLE_TASK_EXIT_STRATEGY, false, loader)
+            val inner = windowController.javaClass.getMethod("exitFlexibleTaskWindowInnerLocked", baseClass)
+            inner.apply { isAccessible = true }
+            inner.invoke(windowController, strategy)
+            OemReflection.callBoolean(
+                windowController,
+                "notifySystemEvent",
+                task,
+                BOTTOM_SWIPE_DOCK_SYSTEM_EVENT,
+            )
+            debug("SYSTEM_BOTTOM_SWIPE_DOCK_STRATEGY_OK_" + packageName + "_task" + taskId + "_side" + side)
+            true
+        } catch (caught: ReflectiveOperationException) {
+            debug("SYSTEM_BOTTOM_SWIPE_DOCK_FAILED_" + caught.javaClass.simpleName + "_" + packageName + "_task" + taskId)
+            false
+        } catch (caught: RuntimeException) {
+            debug("SYSTEM_BOTTOM_SWIPE_DOCK_FAILED_" + caught.javaClass.simpleName + "_" + packageName + "_task" + taskId)
+            false
+        }
+    }
+
+    private fun invokeStrategySetter(strategyClass: Class<*>, strategy: Any, name: String, value: Any) {
+        strategyClass.methods
+            .firstOrNull { it.name == name && it.parameterTypes.size == 1 }
+            ?.let { setter ->
+                setter.apply { isAccessible = true }
+                runCatching { setter.invoke(strategy, value) }
+            }
+    }
+
+    private fun desktopDisplayConnectedForTask(task: Any): Boolean {
+        val type =
+            runCatching {
+                Class.forName(
+                    "com.android.server.wm.OplusConnectedDisplayManager",
+                    false,
+                    task.javaClass.classLoader,
+                )
+            }.getOrNull() ?: return false
+        val method =
+            OemReflection.findMethod(type, "isDesktopDisplayConnectedForTask", task.javaClass)
+                ?: return false
+        return runCatching { method.invoke(null, task) as? Boolean == true }.getOrDefault(false)
+    }
+
+    private fun performHapticFeedback() {
+        val context = OemReflection.readField(windowController, "mContext") as? Context ?: return
+        val utils =
+            runCatching {
+                Class.forName(
+                    "com.android.server.wm.FlexibleWindowUtils",
+                    false,
+                    windowController.javaClass.classLoader,
+                )
+            }.getOrNull() ?: return
+        val method =
+            OemReflection.findMethod(
+                utils,
+                "performHapticFeedback",
+                Context::class.java,
+                Int::class.javaPrimitiveType!!,
+                Boolean::class.javaPrimitiveType!!,
+            ) ?: return
+        runCatching { method.invoke(null, context, 0, true) }
+    }
+
+    private fun notifyDockTelemetry(task: Any) {
+        val infoManager =
+            OemReflection.call(windowController, "getOplusFlexibleInfoManager", task)
+                ?: OemReflection.call(windowController, "getFlexibleInfoManager", task)
+                ?: return
+        val taskInfo = OemReflection.callNoArg(infoManager, "getTaskInfo") ?: return
+        val dcs = OemReflection.callNoArg(windowController, "getmOplusFlexibleDCSManager") ?: return
+        OemReflection.callBoolean(dcs, "startMinimize", taskInfo, task, "3")
+        OemReflection.callBoolean(dcs, "exitFloatWindow", taskInfo, task, "7")
     }
 
     /** 把该包的可见任务提到前台。 */
@@ -5235,6 +5440,33 @@ internal class ColorOsFreeformWindowActions(
         const val FRONT_REASON = "FreeFan"
         /** 迷你窗收成贴边浮标时传给系统策略的 sourceFrom（底部手势来源）。 */
         const val MINI_DOCK_SOURCE_FROM = 1
+        /** 原生底部横条左右快速滑动收贴边后投递的系统事件号（FlexibleTaskScaleManager:1004）。 */
+        const val BOTTOM_SWIPE_DOCK_SYSTEM_EVENT = 1004
+
+        /**
+         * FlexibleTaskAnimationMonitor 场景 id 前缀（真实场景 id 为 前缀 + "#" + taskId）。
+         * 覆盖四态循环涉及的 switchState 迷你切换、贴边最小化退场及常见浮窗动画。
+         */
+        val FLEXIBLE_ANIMATION_SCENES =
+            arrayOf(
+                "flexible_task_mini_switch_state",
+                "flexible_task_mini_switch_state_all",
+                "flexible_task_swipe_up_exit",
+                "flexible_task_start_click_toggle_handle_info_anim_inner",
+                "flexible_task_press_handler_animation",
+                "flexible_task_physic_engine_animation",
+                "flexible_task_scale_animation",
+                "flexible_task_start_rebounds_animation",
+                "flexible_task_start_bottom_handle_rebound_animation",
+                "flexible_task_swipe_down_fullscreen",
+                "flexible_task_dodge_animation",
+                "flexible_task_all_to_mini_anim",
+                "flexible_task_all_to_tiling_anim",
+                "flexible_task_pin_gesture_animation",
+                "flexible_task_same_ratio_animation",
+                "flexible_task_gauss_blur_animation_alpha_timeout",
+                "flexible_task_gauss_blur_animation_alpha",
+            )
     }
 }
 
@@ -5406,7 +5638,7 @@ internal class ColorOsFreeformFloatBalls(
     /**
      * 该任务是否已经收成贴边浮标（在贴边浮标列表里）。贴边浮标控制器不可用时返回 null。
      *
-     * 贴边浮标态下窗口不可见、也不在浮动窗形态里，但它是同一个窗口，长按静音要继续保持。
+     * 贴边浮标态下窗口不可见、也不在浮动窗形态里，但它是同一个窗口。
      */
     internal fun isFloatingTask(taskId: Int): Boolean? {
         val handleController = floatHandleController() ?: return null
@@ -5559,56 +5791,25 @@ internal class ColorOsFreeformTouchRegion(
     internal fun gestureInsetPx(): Int = bottomGestureInsetPx(context.resources.displayMetrics)
 }
 
-// ColorOS 自由窗窗口手势：迷你窗长按静音与窗口关闭事件出口。
-
+// ColorOS 自由窗窗口静音：后台管理卡片菜单共用的 per-uid 静音台账与窗口关闭事件出口。
 
 /**
- * 长按**迷你窗**静音/恢复。
+ * 后台管理卡片三点菜单「静音/取消静音」的 per-uid 音量台账。
  *
- * 命中条件：按下时窗口已经处于系统的迷你窗形态（`isTaskInFlexibleState(task, 2)` 或
- * `getFlexibleZoomState() == 2`），按压点落在它的可见范围内，持续超过系统长按阈值、
- * 位移不超过触摸 slop。
- *
- * 只在迷你窗上生效：长按普通小窗是系统自己的「缩成迷你窗」手势，模块不能在同一段
- * 长按里去静音，否则用户每次想把窗口缩小都会把应用静音。形态必须在 **ACTION_DOWN
- * 那一刻**判定——等到长按阈值再判，普通小窗已经先被系统缩成迷你窗了，照样误判。
- *
- * 静音是写进 AudioService 的 per-uid 音量（`PlaybackActivityMonitor.mPamExt.
- * setVolumeForUid`），不会整体静音、不影响别的应用；但它会一直留在 AudioService 里，
- * 模块不主动回收就是「这个应用被永久静音」。所以静音只跟着**这个窗口**走：迷你窗、
- * 点开成的普通小窗、收成的贴边浮标都继续静音，窗口真的关掉之后由
- * [WindowMuteEvents] 的事件恢复音量（退场到后台 / 任务被移除），不轮询。
+ * 静音是写进 AudioService 的 per-uid 音量（`PlaybackActivityMonitor.mPamExt.setVolumeForUid`），
+ * 不会整体静音、不影响别的应用；但它会一直留在 AudioService 里，模块不主动回收就是
+ * 「这个应用被永久静音」。所以静音只跟着**这个窗口**走：点开/收成贴边浮标都继续静音，
+ * 窗口真的关掉之后由 [WindowMuteEvents] 的事件恢复音量（退场到后台 / 任务被移除），不轮询。
  */
 @SuppressLint("PrivateApi")
-internal class ColorOsWindowGestures(
+internal class ColorOsWindowMuteLedger(
     private val context: Context,
-    private val controller: Any,
-    private val configuration: ProcessConfiguration,
     private val handler: Handler,
 ) {
-    private val longPressTimeout = ViewConfiguration.getLongPressTimeout().toLong()
-
-    /**
-     * 按压状态锁：onEvent（输入监视线程）写、fire（主线程）读改、onWindowClosed
-     * （WM/binder 线程，可能正持窗口锁）读改，状态段必须同锁。
-     * 锁内只动状态字段与 Handler 回调登记；miniWindowAt / taskStillPresent 等反射
-     * 可能取窗口锁，一律放锁外，避免与持窗口锁的 onWindowClosed 形成锁序反转。
-     */
-    private val stateLock = Any()
-
-    @Volatile private var pressedTask: Any? = null
-    @Volatile private var armed = false
-    @Volatile private var downX = 0f
-    @Volatile private var downY = 0f
-    @Volatile private var fired = false
-
-    /** 按压代次：每次 DOWN 递增；fire 提交前核对，期间被取消或换新按压则放弃。 */
-    private var pressSeq = 0
-
-    /** 静音时按下的窗口：任务号用于匹配「窗口已关闭」事件。 */
+    /** 静音时对应的窗口：任务号用于匹配「窗口已关闭」事件。 */
     private class MutedWindow(val pkg: String, val taskId: Int)
 
-    /** 被本功能静音的 uid → 静音时按下的那个窗口。 */
+    /** 被静音的 uid → 静音时对应的窗口。 */
     private val muted = ConcurrentHashMap<Int, MutedWindow>()
 
     init {
@@ -5622,11 +5823,6 @@ internal class ColorOsWindowGestures(
      * 事件来自系统的退场/移除路径（可能正持着窗口锁），恢复动作交由主线程执行。
      */
     private fun onWindowClosed(taskId: Int) {
-        synchronized(stateLock) {
-            val pressed = pressedTask
-            // taskIdOf 只读 mTaskId 字段，不取窗口锁，可在状态锁内执行。
-            if (pressed != null && taskIdOf(pressed) == taskId) cancelLocked()
-        }
         if (muted.isEmpty()) return
         handler.post { restoreForClosedTask(taskId) }
     }
@@ -5635,110 +5831,10 @@ internal class ColorOsWindowGestures(
         val target = muted.entries.firstOrNull { it.value.taskId == taskId } ?: return
         if (setVolumeForUid(RESTORE_VOLUME, target.key, target.value.pkg)) {
             muted.remove(target.key)
-            ModuleLog.info("MINI_LONG_PRESS_AUTO_UNMUTE_" + target.value.pkg)
+            ModuleLog.info("WINDOW_MUTE_AUTO_UNMUTE_" + target.value.pkg)
         } else {
-            // 恢复失败就把台账留着：关功能/停用模块时的 releaseAll 还会再试一次。
-            ModuleLog.warn("MINI_LONG_PRESS_MUTE_UNAVAILABLE_" + target.value.pkg)
-        }
-    }
-
-    private val fire =
-        Runnable {
-            val (task, seq) =
-                synchronized(stateLock) {
-                    if (!armed) return@Runnable
-                    val pressed = pressedTask ?: return@Runnable
-                    pressed to pressSeq
-                }
-            // 长按期间开关可能被关掉：触发前复查，关闭后不得再静音。
-            if (!configuration.snapshot.longPressMuteEffective) {
-                abandonPress(seq)
-                return@Runnable
-            }
-            if (!taskStillPresent(task)) {
-                ModuleLog.info("MINI_LONG_PRESS_STALE_TASK")
-                abandonPress(seq)
-                return@Runnable
-            }
-            // 与 cancel 同锁提交：复查期间按压被取消（移出 slop / 窗口关闭 / 新按压）
-            // 则放弃本次触发，不得在用户已移开后静音。
-            val committed =
-                synchronized(stateLock) {
-                    if (!armed || pressSeq != seq) {
-                        false
-                    } else {
-                        armed = false
-                        pressedTask = null
-                        fired = true
-                        true
-                    }
-                }
-            if (!committed) return@Runnable
-            runCatching { toggleMute(task) }
-                .onFailure { ModuleLog.warn("WINDOW_MUTE_FAILED", it) }
-        }
-
-    /** 返回 true 表示这一下已经触发过静音，交给上层决定是否消费。 */
-    fun onEvent(event: MotionEvent): Boolean {
-        if (!configuration.snapshot.longPressMuteEffective) {
-            cancel()
-            return false
-        }
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                synchronized(stateLock) {
-                    cancelLocked()
-                    fired = false
-                    downX = event.x
-                    downY = event.y
-                }
-                // 形态判定走反射、可能取窗口锁，必须在状态锁外。
-                val task = miniWindowAt(event.x, event.y) ?: return false
-                synchronized(stateLock) {
-                    pressedTask = task
-                    armed = true
-                    pressSeq++
-                    handler.postDelayed(fire, longPressTimeout)
-                }
-            }
-            MotionEvent.ACTION_MOVE -> {
-                synchronized(stateLock) {
-                    if (!armed) return fired
-                    val dx = event.x - downX
-                    val dy = event.y - downY
-                    if (dx * dx + dy * dy > SLOP_PX * SLOP_PX) cancelLocked()
-                }
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                synchronized(stateLock) {
-                    val wasFired = fired
-                    cancelLocked()
-                    fired = false
-                    return wasFired
-                }
-            }
-        }
-        return false
-    }
-
-    private fun cancel() {
-        synchronized(stateLock) { cancelLocked() }
-    }
-
-    /** 须持 stateLock。置空 pressedTask，释放对 Task 的强引用。 */
-    private fun cancelLocked() {
-        armed = false
-        pressedTask = null
-        handler.removeCallbacks(fire)
-    }
-
-    /** fire 复查放弃时清按压态：释放 Task 强引用。核对代次，期间已有新按压则不动新状态。 */
-    private fun abandonPress(seq: Int) {
-        synchronized(stateLock) {
-            if (pressSeq == seq) {
-                armed = false
-                pressedTask = null
-            }
+            // 恢复失败就把台账留着：模块停用/后台管理关闭时的 releaseAll 还会再试一次。
+            ModuleLog.warn("WINDOW_MUTE_UNAVAILABLE_" + target.value.pkg)
         }
     }
 
@@ -5780,7 +5876,7 @@ internal class ColorOsWindowGestures(
     /**
      * 解析任务所属用户的 uid。
      *
-     * system_server 的 Context 默认落在用户 0，分身迷你窗必须按任务 userId 查询；
+     * system_server 的 Context 默认落在用户 0，分身任务必须按任务 userId 查询；
      * 取不到 userId 时退回旧的主用户查询。
      */
     private fun uidOf(task: Any, pkg: String): Int? {
@@ -5821,65 +5917,7 @@ internal class ColorOsWindowGestures(
         }.getOrNull()
     }
 
-    /** 触发前确认按下的任务仍是顶层浮动任务（已关闭或被替换则不再操作）。 */
-    private fun taskStillPresent(task: Any): Boolean {
-        val taskId = taskIdOf(task)
-        if (taskId <= 0) return false
-        val top = OemReflection.call(controller, "getTopZoomTask") ?: return false
-        return top === task || taskIdOf(top) == taskId
-    }
-
-    /**
-     * 按下位置所在的迷你窗任务；普通小窗、贴边悬挂、没有浮动窗口都返回 null。
-     *
-     * 形态必须在 DOWN 当帧判定并锁定：等到长按阈值再判，系统可能已经把普通小窗缩成了
-     * 迷你窗，同一段长按就会被误当成迷你窗长按。
-     */
-    private fun miniWindowAt(x: Float, y: Float): Any? {
-        val task = OemReflection.call(controller, "getTopZoomTask") ?: return null
-        val taskBounds = OemReflection.call(task, "getBounds") as? Rect ?: return null
-        // 迷你窗是缩放后的窗口：task 的 bounds 仍是整块显示区域，长按屏幕任何位置都会落进去。
-        // 系统的 getFlexibleTaskVisibleBounds() 给的是实际可见（缩放后）的矩形，按它判定，
-        // 「在迷你窗外面长按」才不会被算成迷你窗长按；取不到时退回 task bounds。
-        val visible = visibleBoundsOf(task) ?: taskBounds
-        if (!visible.contains(x.toInt(), y.toInt())) return null
-        val metrics = context.resources.displayMetrics
-        val apiSaysMini =
-            ColorOsFlexibleWindowState.isInState(controller, task, ColorOsFlexibleWindowState.MINI)
-        val state = ColorOsFlexibleWindowState.zoomStateOf(task)
-        val size =
-            "vb" + visible.width() + "x" + visible.height() +
-                "_tb" + taskBounds.width() + "x" + taskBounds.height()
-        if (ColorOsFlexibleWindowState.isMiniWindow(
-                apiSaysMini,
-                state,
-                visible.width(),
-                visible.height(),
-                metrics.widthPixels,
-                metrics.heightPixels,
-            )
-        ) {
-            ModuleLog.info("MINI_LONG_PRESS_ARMED_api" + apiSaysMini + "_zoom" + state + "_" + size)
-            return task
-        }
-        // 普通小窗上的长按要留给系统的「缩成迷你窗」，这里只记录被放过（诊断模式才输出）。
-        ModuleLog.info(
-            "MINI_LONG_PRESS_IGNORED_api" + apiSaysMini + "_zoom" + state + "_" + size + "_" +
-                (OemReflection.call(task, "getBasePackageName") as? String),
-        )
-        return null
-    }
-
-    /** 系统给出的实际可见矩形；取不到或为空返回 null。 */
-    private fun visibleBoundsOf(task: Any): Rect? {
-        val rect =
-            OemReflection.call(controller, "getFlexibleTaskVisibleBounds", task) as? Rect ?: return null
-        return if (rect.isEmpty) null else rect
-    }
-
-    /**
-     * 该任务所属应用当前是否处于本模块的 per-uid 静音态（面板菜单查询文案用；与长按静音共用台账）。
-     */
+    /** 该任务所属应用当前是否处于本模块的 per-uid 静音态（面板菜单查询文案用）。 */
     fun isMuted(task: Any?): Boolean {
         val target = task ?: return false
         val pkg = OemReflection.call(target, "getBasePackageName") as? String ?: return false
@@ -5890,50 +5928,44 @@ internal class ColorOsWindowGestures(
     /**
      * 切换该任务所属应用的 per-uid 静音：返回切换后的静音状态（true=已静音/false=已恢复），
      * 无法解析任务/包名/uid、取不到任务号或音频接口失败时返回 null（调用方记失败日志）。
-     * 与长按方案共用同一份 muted 台账与 WindowMuteEvents 自动恢复。
      */
-    fun toggleMuteForPanel(task: Any?): Boolean? {
+    fun toggleMute(task: Any?): Boolean? {
         val target = task ?: return null
         val pkg = OemReflection.call(target, "getBasePackageName") as? String ?: return null
         val uid = uidOf(target, pkg) ?: return null
         val previous = muted.remove(uid)
         if (previous != null) {
             if (setVolumeForUid(RESTORE_VOLUME, uid, pkg)) {
-                ModuleLog.info("MINI_LONG_PRESS_unmute_" + pkg)
+                ModuleLog.info("WINDOW_MUTE_unmute_" + pkg)
                 return false
             }
             // 恢复失败就记回台账：窗口关掉时还会再试一次，不能让应用留在静音里。
             muted[uid] = previous
-            ModuleLog.warn("MINI_LONG_PRESS_MUTE_UNAVAILABLE_" + pkg)
+            ModuleLog.warn("WINDOW_MUTE_UNAVAILABLE_" + pkg)
             return null
         }
         val taskId = taskIdOf(target)
         if (taskId <= 0) {
             // 取不到任务号即无法跟踪「窗口已关闭」事件：宁可不静音，也不将应用永久静音。
-            ModuleLog.warn("MINI_LONG_PRESS_NO_TASK_ID_" + pkg)
+            ModuleLog.warn("WINDOW_MUTE_NO_TASK_ID_" + pkg)
             return null
         }
         if (!setVolumeForUid(MUTED_VOLUME, uid, pkg)) {
-            ModuleLog.warn("MINI_LONG_PRESS_MUTE_UNAVAILABLE_" + pkg)
+            ModuleLog.warn("WINDOW_MUTE_UNAVAILABLE_" + pkg)
             return null
         }
         muted[uid] = MutedWindow(pkg, taskId)
-        ModuleLog.info("MINI_LONG_PRESS_mute_" + pkg)
+        ModuleLog.info("WINDOW_MUTE_mute_" + pkg)
         return true
     }
 
-    fun toggleMute(task: Any?) {
-        toggleMuteForPanel(task)
-    }
-
-    /** 把已经静音的应用全部恢复回去，并取消挂起的长按：关闭功能、模块停用时调用。 */
+    /** 把已经静音的应用全部恢复回去：模块停用或后台管理关闭时调用。 */
     fun releaseAll() {
-        cancel()
         if (muted.isEmpty()) return
         for ((uid, entry) in muted) {
             if (setVolumeForUid(RESTORE_VOLUME, uid, entry.pkg)) muted.remove(uid)
         }
-        if (muted.isEmpty()) ModuleLog.info("MINI_LONG_PRESS_RELEASED_ALL")
+        if (muted.isEmpty()) ModuleLog.info("WINDOW_MUTE_RELEASED_ALL")
     }
 
     /**
@@ -5978,9 +6010,6 @@ internal class ColorOsWindowGestures(
     private var audioServiceCache: Any? = null
 
     private companion object {
-        /** 位移超过这个像素数就不再算长按。 */
-        const val SLOP_PX = 40f
-
         /** 静音态与恢复态的音量（per-uid 增益，1f = 正常）。 */
         const val MUTED_VOLUME = 0f
         const val RESTORE_VOLUME = 1f
@@ -5997,14 +6026,14 @@ internal class ColorOsWindowGestures(
 /**
  * 窗口生命周期的极简事件出口：只关心「窗口已关闭」。
  *
- * 长按静音是写进 AudioService 的 per-uid 音量，必须由事件回收（轮询既慢又浪费）。
+ * 后台管理卡片菜单静音是写进 AudioService 的 per-uid 音量，必须由事件回收（轮询既慢又浪费）。
  * 两个事件源都往这里投：
  *
  * 1. `FlexibleTaskController.exitFlexibleTaskWindowInnerLocked(strategy)`：窗口退场。
  *    退到后台（含被「自动收窗」替换成关闭）才算窗口关闭；退成贴边浮标保持静音；
  * 2. `Task.removeImmediately()` / `removeIfPossible()`：任务被移除（划掉、被杀、被系统清理）。
  *
- * 由 `ColorOsWindowGestures` 在构造时订阅。
+ * 由 `ColorOsWindowMuteLedger` 在构造时订阅。
  */
 internal object WindowMuteEvents {
 

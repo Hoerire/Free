@@ -179,7 +179,7 @@ internal object DockActionGate {
      *
      * 新前台只是普通小窗、迷你窗、分屏或画中画时，目标仍可见、没有回到后台；
      * 此时收成贴边浮标会抽走用户正在看的那块窗口。
-     * 判据不能改看目标自己的可见性：贴边挂机保活会把目标的可见性留住，全屏切走时也会读到「仍可见」。
+     * 判据不能改看目标自己的可见性：后台挂机保活会把目标的可见性留住，全屏切走时也会读到「仍可见」。
      * 焦点与目标按任务号区分：分身与主应用包名相同，包名分不出「焦点就是目标自己」与「同一包的另一份」。
      *
      * 读取按需求值：没有焦点任务时不读任务号；焦点就是目标时不读形态；焦点属于浮动场景时不读 windowing mode。
@@ -639,7 +639,7 @@ internal object FloatHandleWhiteBarRules {
 }
 
 /**
- * 贴边挂机期间的后台运行保障判定：让贴边浮标里的应用按「仍在前台工作」运行。
+ * 后台挂机期间的后台运行保障判定：让贴边浮标里的应用按「仍在前台工作」运行。
  *
  * 两部分：向保活应用代答电源、锁屏与广播查询的条件；省电白名单与 Hans 白名单的同步条件。
  * 现场状态由调用方读入后传入，本文件不读反射、不读系统状态，可在 JVM 单测中直接验证。
@@ -707,10 +707,31 @@ internal object FloatKeepAliveFreezeMatch {
      * 是否为最终执行冻结的底层入口：方法名（小写）含以下任一片段。
      * 方法名分布在 `android.os.Process` 与 `CachedAppOptimizer` 两个类里，按名字片段匹配以覆盖不同 ROM 版本。
      */
-    fun isLowLevelFreezeMethod(lowerName: String): Boolean =
-        lowerName.contains("freezeprocess") ||
+    fun isLowLevelFreezeMethod(lowerName: String): Boolean {
+        // 名字里带 unfreeze/unfrozen 的是解冻入口（例如 unfreezeAppInternalLSP 也包含 freezeApp），
+        // 绝不能挂钩拦下，否则被后台挂机接管的进程会永远解不了冻。
+        if (lowerName.contains("unfreeze") || lowerName.contains("unfrozen")) return false
+        return lowerName.contains("freezeprocess") ||
             lowerName.contains("setprocessfrozen") ||
             lowerName.contains("freezeapp")
+    }
+
+    /**
+     * 一次底层冻结调用是否真的是「冻结」而非「解冻」。
+     *
+     * `Process.setProcessFrozen(pid, uid, frozen)` 用同一个方法承载冻结与解冻：
+     * frozen=false 是解冻，必须放行；只有 frozen=true 才按保活名单跳过。
+     * 其余 freezeApp* / freezeProcess 调用按冻结处理。
+     */
+    fun isLowLevelFreezeCall(methodName: String, args: List<Any?>): Boolean {
+        val lower = methodName.lowercase()
+        if (lower.contains("unfreeze") || lower.contains("unfrozen")) return false
+        if (lower.contains("setprocessfrozen")) {
+            val frozen = args.lastOrNull { it is Boolean } as? Boolean ?: return true
+            return frozen
+        }
+        return true
+    }
 
     /**
      * 底层入口的返回类型是否可接管：只有 void 与 boolean。
@@ -771,7 +792,7 @@ internal object FloatKeepAliveFreezeMatch {
 /**
  * 游戏应用识别：按应用类别判断，不维护包名表。
  *
- * 贴边挂机对游戏应用保持窗口可见，对非游戏应用只拦暂停与停止，因此需要先分清应用类别。
+ * 后台挂机对游戏应用保持窗口可见，对非游戏应用只拦暂停与停止，因此需要先分清应用类别。
  */
 internal object FloatKeepAliveGamePolicy {
 
@@ -810,7 +831,7 @@ internal object FloatKeepAliveGamePolicy {
 }
 
 /**
- * 贴边挂机的可见性放行窗：记下「用户点开或摘掉贴边浮标」「贴边应用回到前台」的时刻，
+ * 后台挂机的可见性放行窗：记下「用户点开或摘掉贴边浮标」「贴边应用回到前台」的时刻，
  * 其后短时内的可见性请求放行。
  *
  * 展开贴边浮标与应用自己起新页面走的是同一个 `setVisibleRequested(true)`，单看请求无法区分。
@@ -853,9 +874,17 @@ internal class FloatKeepAlivePermitWindows {
         foregroundAllowAt.remove(taskId)
     }
 
+    /** 后台挂机关闭时清空全部放行窗（全局与任务级）。 */
+    fun clearAll() {
+        unfloatAt.clear()
+        foregroundAllowAt.clear()
+        unfloatAllAt.set(0L)
+    }
+
     /** 这个任务是不是刚刚被用户点开或摘掉贴边浮标、或者刚刚回到前台（短时放行窗内）。 */
     fun isUnfloating(taskId: Int, nowMs: Long): Boolean {
-        if (nowMs - unfloatAllAt.get() <= UNFLOAT_PERMIT_MS) return true
+        val unfloatAll = unfloatAllAt.get()
+        if (unfloatAll > 0L && nowMs - unfloatAll <= UNFLOAT_PERMIT_MS) return true
         if (taskId <= 0) return false
         val foregroundAt = foregroundAllowAt[taskId]
         if (foregroundAt != null) {
@@ -880,7 +909,7 @@ internal class FloatKeepAlivePermitWindows {
 }
 
 /**
- * 贴边挂机的判定：宿主要暂停、停止、收起可见性或把任务移出贴边浮标时，模块侧是否接管、以何种方式接管。
+ * 后台挂机的判定：宿主要暂停、停止、收起可见性或把任务移出贴边浮标时，模块侧是否接管、以何种方式接管。
  *
  * 判断所需的现场状态（开关是否生效、任务是否在贴边浮标列表、当前时刻）由调用方读入后传入，
  * 本文件不读反射、不读系统状态，可在 JVM 单测中直接验证。
@@ -908,7 +937,7 @@ internal object FloatKeepAlivePolicy {
         dockingSupported && userLeaving && floating()
 
     /**
-     * 任务是否由贴边挂机负责：仍在贴边浮标列表里，或本轮接管过。
+     * 任务是否由后台挂机负责：仍在贴边浮标列表里，或本轮接管过。
      *
      * 宿主可能先摘掉贴边浮标再执行后续动作，只看贴边浮标列表会让这些动作漏过拦截。
      * 用户主动关窗期间不算：关闭是用户的明确意图，优先于保活。
@@ -925,6 +954,31 @@ internal object FloatKeepAlivePolicy {
         released: Boolean = false,
     ): Boolean =
         taskId > 0 && !closing && !released && (floating() || tracked)
+
+    /**
+     * 后台挂机任务是否仍应处于模块保活接管：开关必须生效（模块总开关 × 后台挂机开关），
+     * 且任务未在关闭、未被清除释放、仍在贴边浮标列表或本轮接管过。
+     */
+    fun keepAliveTask(
+        keepAliveEffective: Boolean,
+        closing: Boolean,
+        released: Boolean,
+        keptFloat: Boolean,
+    ): Boolean = keepAliveEffective && !closing && !released && keptFloat
+
+    /** 后台挂机开关从生效变为关闭时，需要立即释放全部保活状态/豁免并交还系统后台生命周期。 */
+    fun shouldReleaseOnSettingChange(wasActive: Boolean, nowActive: Boolean): Boolean =
+        wasActive && !nowActive
+
+    /**
+     * 后台挂机开关从关闭变为生效时，需要立即接管此前已在贴边浮标列表里的任务：
+     * 补登记保活记录与省电/Hans 豁免并解冻可能已被系统冻结的进程，之后从后台管理点开才能正常恢复。
+     */
+    fun shouldInitializeOnSettingChange(wasActive: Boolean, nowActive: Boolean): Boolean =
+        !wasActive && nowActive
+
+    /** 手动 Dock（手势横条轻击/窗外点击）转场期间是否挂 PendingDock 保活待收标记：仅后台挂机生效时。 */
+    fun shouldArmPendingDock(keepAliveEffective: Boolean): Boolean = keepAliveEffective
 
     /**
      * 可见性守卫是否生效：接管的任务保持可见，宿主做整屏重排时放行。
@@ -971,7 +1025,7 @@ internal object FloatKeepAlivePolicy {
 
     /** 一次可见性请求的处置。 */
     enum class VisibilityAction {
-        /** 与贴边挂机无关：按原参数执行。 */
+        /** 与后台挂机无关：按原参数执行。 */
         PROCEED,
 
         /** 用户刚点开贴边浮标，这次可见性是展开窗口：按原参数执行。 */
@@ -1051,7 +1105,7 @@ internal object FloatKeepAlivePolicy {
 
     /** `setState` 的处置。 */
     enum class StateAction {
-        /** 与贴边挂机无关：按原样执行。 */
+        /** 与后台挂机无关：按原样执行。 */
         PROCEED,
 
         /** 保活任务向停止态迁移：跳过这次调用。 */
@@ -1079,8 +1133,8 @@ internal object FloatKeepAlivePolicy {
      * 是否拦下把保活任务放回全屏的调用。
      *
      * 三个条件缺一不可：
-     * - 开关生效：关闭贴边挂机后不再拦截；
-     * - 任务由贴边挂机负责：宿主把普通小窗放回全屏走的是同一个方法，不限定任务会拦下用户的正常操作；
+     * - 开关生效：关闭后台挂机后不再拦截；
+     * - 任务由后台挂机负责：宿主把普通小窗放回全屏走的是同一个方法，不限定任务会拦下用户的正常操作；
      * - 满足以下任一情形：宿主处于锁屏或息屏（宿主在锁屏状态下会把小窗任务直接放回全屏，
      *   保活中的应用在锁屏期间自己启动新页面就会命中）、调用由应用自己启动新页面引起、
      *   或处于解锁后的过渡窗口内。
@@ -1294,12 +1348,34 @@ internal object OutsideTapCloseExitVerdict {
 /**
  * 「关闭小窗」的档位闸门：当前生效的档位、环境闸门与触摸区保护标记的去留。
  *
- * 档位只在两道闸门都放行时生效：小窗手势总闸（模块总开关 ×「启用交互」）与环境闸门。
- * 总闸关闭时整组小窗能力都不介入宿主；锁屏、息屏或前台应用在排除列表内时没有需要
+ * 档位只在模块总开关与环境闸门都放行时生效（不受自由浮窗「启用交互」总闸管制）。
+ * 模块关闭时整组小窗能力都不介入宿主；锁屏、息屏或前台应用在排除列表内时没有需要
  * 关闭的小窗，触摸还可能穿透到下层界面，因此同样按「关闭小窗」未启用处理。
  * 横屏与游戏模式不属于环境闸门：「关闭小窗」只处理已打开的小窗，不涉及呼出手势。
  */
 internal object OutsideTapCloseModePolicy {
+
+    /** 窗外点击确认后要执行的动作。 */
+    enum class Action {
+        /** 按原「关闭小窗」语义退出窗口。 */
+        Close,
+
+        /** 把当前自由浮窗收成贴边浮标（不关闭应用）。 */
+        Dock,
+    }
+
+    /**
+     * 档位对应的窗外点击动作。
+     *
+     * 「跟随系统」与「轻击横条」没有窗外动作（横条档只处理小窗自己的底部横条）；
+     * 单击/双击档关闭窗口；贴边浮标档收成贴边浮标。
+     */
+    fun actionFor(mode: OutsideTapCloseMode): Action? =
+        when (mode) {
+            OutsideTapCloseMode.Disabled, OutsideTapCloseMode.BottomTap -> null
+            OutsideTapCloseMode.SingleTap, OutsideTapCloseMode.DoubleTap -> Action.Close
+            OutsideTapCloseMode.Dock -> Action.Dock
+        }
 
     /** 环境闸门：宿主侧模块状态允许响应，且前台应用不在排除列表内。 */
     fun environmentAllowed(moduleActive: Boolean, foregroundExcluded: Boolean): Boolean =
@@ -1309,14 +1385,14 @@ internal object OutsideTapCloseModePolicy {
      * 当前生效的档位；任一闸门关闭时为 [OutsideTapCloseMode.Disabled]。
      *
      * [environmentActive] 取惰性求值：环境闸门要读取模块状态、前台应用与锁屏状态，而本判定
-     * 位于指针事件与触摸区刷新的调用热路径；小窗手势总闸关闭时不读取。
+     * 位于指针事件与触摸区刷新的调用热路径；模块关闭时不读取。
      */
     fun activeMode(
-        zoomInteractionActive: Boolean,
+        moduleActive: Boolean,
         environmentActive: () -> Boolean,
         configured: OutsideTapCloseMode,
     ): OutsideTapCloseMode =
-        if (zoomInteractionActive && environmentActive()) {
+        if (moduleActive && environmentActive()) {
             configured
         } else {
             OutsideTapCloseMode.Disabled
@@ -1331,12 +1407,32 @@ internal object OutsideTapCloseModePolicy {
      */
     fun protectionWanted(
         environmentActive: Boolean,
-        zoomInteractionActive: Boolean,
+        moduleActive: Boolean,
         configured: OutsideTapCloseMode,
     ): Boolean =
         environmentActive &&
-            zoomInteractionActive &&
+            moduleActive &&
             configured != OutsideTapCloseMode.Disabled
+}
+
+/**
+ * 窗外点击收贴边时对齐系统原生「小窗底部横条左右快速滑动」路径的输入映射。
+ *
+ * 原生左右滑动按滑动方向决定浮标贴左（side=0）还是贴右（side=1）；窗外点击没有滑动方向，
+ * 按落点所在半屏决定目标侧（左半屏→左、右半屏→右），与原生 side 取值一致。
+ */
+internal object OutsideTapDockSwipePolicy {
+    fun sideForTap(tapX: Float, screenWidth: Int): Int =
+        if (screenWidth > 0 && tapX >= screenWidth / 2f) 1 else 0
+
+    /**
+     * 窗外点击收贴边是否开始：只保留显示与桌面扩展屏保护。
+     *
+     * 不检查系统转场/动画状态：点击确认后立即触发系统收贴边策略，不等待全屏→自由浮窗等
+     * 过场动画结束（系统原生横条滑动的 isInTransition 门禁只针对触摸滑动输入）。
+     */
+    fun canStartDock(hasDisplayContent: Boolean, desktopDisplayConnected: Boolean): Boolean =
+        hasDisplayContent && !desktopDisplayConnected
 }
 
 /** caption 与窗口可见边界之间的缩放比容许误差。 */
@@ -1414,7 +1510,8 @@ internal object OutsideTapCloseRegionPolicy {
 
     /**
      * 逐道闸门判定是否改写本次触摸区，依据如下：
-     * - 档位：底部横条档不做防穿透，不改写触摸区。
+     * - 档位：底部横条档不做防穿透，不改写触摸区；单击/双击/贴边浮标档都要捕获窗外点击，
+     *   照常改写。
      * - 窗口形态：只有普通小窗参与「关闭小窗」，其余形态由宿主管理。
      * - 菜单与扩展区：宿主报告菜单正在显示，或声明忽略触摸区扩展时，不改写。
      * - 缩放比：caption 尺寸与窗口可见边界的比例是坐标换算的依据，两轴比例不一致时换算结果

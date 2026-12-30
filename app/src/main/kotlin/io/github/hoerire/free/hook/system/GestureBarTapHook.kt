@@ -182,5 +182,6 @@ internal class GestureBarTapHook(private val configuration: ProcessConfiguration
         }
 
     // 冷却与门禁口径统一在 GestureBarRules.triggerCooldownMs：
-    // 贴边浮标 500ms 防连点/误触；自由浮窗保留 120ms 以支持四态循环快速连点排队。
+    // 贴边浮标 500ms 防连点/误触；自由浮窗 60ms 仅去抖同一次触摸/机械连击，
+    // 连续轻击由 system_server 四态循环队列累计推进，不在 SystemUI 侧吞掉广播。
 }

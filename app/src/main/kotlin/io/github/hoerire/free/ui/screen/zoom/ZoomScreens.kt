@@ -124,13 +124,17 @@ internal fun ZoomLaunchScenesScreen(
 /**
  * 自由浮窗。
  *
- * 排版遵循系统设置页的既有节奏：**分组标题在卡片外侧**，卡片内部只放原生偏好项。
+ * 本页保持未分组的单卡片列表，卡片内部只放原生偏好项（不显示分组标题）。
  *
  * **本页所有功能都受「启用交互」总闸控制**（总闸那一行本身除外）：置灰与生效判定一致，
  * 开关类对应的 effective 布尔判定在快照中与 zoomInteractionActive 相与；小窗数量为数值型
  * 配置值（zoomMaxWindowCountEffective），使用处一律再与总闸相与，总闸关闭时不生效。
  *
- * 贴边浮标整组（贴边挂机 / 贴边白条 / 贴边数量）位于「系统相关」页，
+ * 小窗手势（快速上滑 / 左右拖动 / 关闭小窗）已移至「系统相关 → 系统手势」页底部：
+ * 快速上滑与关闭小窗不受本页「启用交互」总闸管理（只跟模块总开关走，也没有 ColorOS 17+ 版本门禁）；
+ * 左右拖动保持原有「启用交互」语义，仍随本页总闸开关。
+ *
+ * 贴边浮标整组（后台挂机 / 贴边白条 / 贴边数量）位于「系统相关」页，
  * 而且**不受本页「启用交互」总闸管理**（只跟模块总开关走）——它管理收起为贴边浮标后的生命周期，
  * 与「改写小窗行为」是两件事；不要将总闸再套用到这一组。
  */
@@ -156,11 +160,8 @@ internal fun ZoomOptionsScreen(
     onAutoCloseWindowChange: (Boolean) -> Unit,
     onZoomMaxWindowCountChange: (Int) -> Unit,
     onZoomLandscapeSideChange: (LandscapeZoomSide) -> Unit,
-    onHideZoomInRecentsChange: (Boolean) -> Unit,
-    onEdgeDragFullScreenChange: (Boolean) -> Unit,
     onNavigateToZoomExcluded: () -> Unit,
     onNavigateToZoomLaunchScenes: () -> Unit,
-    onNavigateToGesture: () -> Unit,
 ) {
     val enabled = state.settingsEditable && state.settings.enabled
     // 关闭「启用交互」时整页其余项一并置灰：参数保留，重新开启后继续可用。
@@ -170,6 +171,7 @@ internal fun ZoomOptionsScreen(
         onBack = onBack,
         showBack = false,
     ) {
+        // 本页保持未分组的单卡片列表：条目按原顺序排列，不显示分组标题。
         item(key = "window") {
             SettingsGroup(modifier = Modifier.fillMaxWidth()) {
                 // 总闸置于最上方：与其它同类模块冲突时，关闭该项即可整体让出小窗链路。
@@ -219,24 +221,6 @@ internal fun ZoomOptionsScreen(
                     enabled = sub,
                     startAction = { PreferenceIcon(FreeIcons.DeleteSweep, sub) },
                 )
-                // 隐藏卡片：紧跟「自动收窗」，两者都管窗口去留。
-                SwitchPreference(
-                    checked = state.settings.hideZoomInRecents,
-                    onCheckedChange = onHideZoomInRecentsChange,
-                    title = stringResource(R.string.hide_zoom_in_recents_title),
-                    summary = stringResource(R.string.hide_zoom_in_recents_summary),
-                    enabled = sub,
-                    startAction = { PreferenceIcon(FreeIcons.VisibilityOff, sub) },
-                )
-                // 左右拖动：把窗口左右边向外拉一点、松手变全屏；属于小窗的形态操作。
-                SwitchPreference(
-                    checked = state.settings.edgeDragFullScreen,
-                    onCheckedChange = onEdgeDragFullScreenChange,
-                    title = stringResource(R.string.edge_drag_title),
-                    summary = stringResource(R.string.edge_drag_summary),
-                    enabled = sub,
-                    startAction = { PreferenceIcon(FreeIcons.SwipeRight, sub) },
-                )
                 // 小窗数量随总闸置灰；使用处同样与总闸相与，配置值保留但总闸关闭时不生效。
                 RemoteDpSliderPreference(
                     icon = FreeIcons.Layers,
@@ -270,15 +254,6 @@ internal fun ZoomOptionsScreen(
                     onSelected = onZoomLandscapeSideChange,
                     enabled = sub,
                     description = stringResource(R.string.zoom_landscape_side_summary),
-                )
-
-                // 小窗手势收为一行入口，具体开关在二级页；summary 只列条目名。
-                ArrowPreference(
-                    title = stringResource(R.string.zoom_group_gesture_title),
-                    summary = stringResource(R.string.zoom_gesture_entry_summary),
-                    onClick = onNavigateToGesture,
-                    enabled = sub,
-                    startAction = { PreferenceIcon(FreeIcons.SwipeUp, sub) },
                 )
             }
         }
@@ -348,7 +323,7 @@ internal fun ZoomSceneExcludedScreen(
             )
         }
             item(key = "list") {
-                SettingsGroup(modifier = Modifier.fillMaxWidth().padding(top = 4.dp), showDividers = false) {
+                SettingsGroup(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
                     when {
                     appsLoading ->
                         BasicComponent(

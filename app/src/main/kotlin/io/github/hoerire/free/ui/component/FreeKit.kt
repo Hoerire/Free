@@ -56,7 +56,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.remember
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Rect
@@ -139,7 +138,7 @@ import kotlinx.coroutines.launch
  * 换外观或调间距时不必逐页修改。
  *
  * 设置分组采用 ColorOS 系统设置风格：分组用 [FreeCard] 圆角卡片承载，
- * 行间细分隔线由卡片统一绘制；页面底色、卡片表面、字号、圆角与按压反馈全部取自主题令牌。
+ * 页面底色、卡片表面、字号、圆角与按压反馈全部取自主题令牌。
  */
 
 /**
@@ -158,7 +157,7 @@ private fun PageTopBar(
     large: Boolean,
 ) {
     val height = if (large) FreeTokens.topBarLarge else FreeTokens.topBarSmall
-    // 标题点击（仅首页大标题传入）：无按压态，保留无障碍动作标签与按钮角色。
+    // 标题点击（仅主页大标题传入）：无按压态，保留无障碍动作标签与按钮角色。
     val titleClickModifier =
         if (onTitleClick != null) {
             Modifier.clickable(
@@ -335,7 +334,7 @@ internal fun SettingsPage(
     /** 是否显示返回箭头：只有一级标签的根页传 false（根页没有上级）；二级页保持默认值，箭头统一由骨架绘制。 */
     showBack: Boolean = true,
     subtitle: String? = null,
-    /** 压在列表上方的浮层（例如首页的更新提示）：默认没有。 */
+    /** 压在列表上方的浮层（例如主页的更新提示）：默认没有。 */
     overlay: @Composable () -> Unit = {},
     content: LazyListScope.() -> Unit,
 ) {
@@ -349,12 +348,12 @@ internal fun SettingsPage(
     )
 }
 
-/** 首页骨架：大标题顶栏（无返回按钮）+ 列表页面。 */
+/** 主页骨架：大标题顶栏（无返回按钮）+ 列表页面。 */
 @Composable
 internal fun HomeScaffold(
     title: String,
     overlay: @Composable () -> Unit = {},
-    /** 首页标题点击（仅首页传入）：用于打开重启系统界面确认弹窗。 */
+    /** 主页标题点击（仅主页传入）：用于打开重启系统界面确认弹窗。 */
     onTitleClick: (() -> Unit)? = null,
     titleClickLabel: String? = null,
     content: LazyListScope.() -> Unit,
@@ -377,18 +376,35 @@ internal fun SettingsGroup(
     modifier: Modifier = Modifier,
     /** 是否绘制卡片底色；嵌在弹窗等已有表面的容器里时关掉，避免多出一层色块。 */
     framed: Boolean = true,
-    /** 是否绘制行间细分隔线；添加应用等纯选择列表关闭后保持干净无横线。 */
-    showDividers: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (framed) {
         FreeCard(
             modifier = modifier.fillMaxWidth().padding(horizontal = FreeTokens.pageHorizontal),
-            showDividers = showDividers,
             content = content,
         )
     } else {
         Column(modifier = modifier.fillMaxWidth(), content = content)
+    }
+}
+
+/**
+ * 一片分组 = 分组小标题 + 一张系统风格卡片，整体作为列表的一条。
+ *
+ * 标题与卡片绑定在同一条目内，滚动时不会出现标题留在上一屏、卡片已滑到下一屏的错位；
+ * 片与片之间由列表骨架的 itemGap 拉开，片内行间不再绘制分隔线。
+ */
+@Composable
+internal fun SettingsSection(
+    title: String? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        if (title != null) {
+            SectionTitle(text = title)
+            Spacer(Modifier.height(FreeTokens.itemGap))
+        }
+        SettingsGroup(modifier = Modifier.fillMaxWidth(), content = content)
     }
 }
 
@@ -452,8 +468,6 @@ internal fun SwitchPreference(
     summary: String? = null,
     enabled: Boolean = true,
     startAction: (@Composable () -> Unit)? = null,
-    /** 保留参数：行间分隔线由分组卡片统一绘制，值被忽略。 */
-    @Suppress("UNUSED_PARAMETER") showTopSeparator: Boolean = false,
 ) {
     FreeRow(
         title = title,
@@ -478,8 +492,6 @@ internal fun ArrowPreference(
     onClick: () -> Unit,
     enabled: Boolean = true,
     startAction: (@Composable () -> Unit)? = null,
-    /** 保留参数：行间分隔线由分组卡片统一绘制，值被忽略。 */
-    @Suppress("UNUSED_PARAMETER") showTopSeparator: Boolean = false,
 ) {
     FreeRow(
         title = title,
@@ -500,8 +512,6 @@ internal fun BasicComponent(
     endActions: (@Composable androidx.compose.foundation.layout.RowScope.() -> Unit)? = null,
     onClick: (() -> Unit)? = null,
     enabled: Boolean = true,
-    /** 保留参数：行间分隔线由分组卡片统一绘制，值被忽略。 */
-    @Suppress("UNUSED_PARAMETER") showTopSeparator: Boolean = false,
     titleStyle: TextStyle? = null,
     summaryStyle: TextStyle? = null,
     verticalPadding: Dp = FreeTokens.rowVertical,
@@ -531,8 +541,6 @@ internal fun SliderRow(
     valueText: String,
     icon: (@Composable () -> Unit)? = null,
     enabled: Boolean = true,
-    /** 保留参数：行间分隔线由分组卡片统一绘制，值被忽略。 */
-    @Suppress("UNUSED_PARAMETER") showTopSeparator: Boolean = false,
 ) {
     // 数值交给组件的 valueText：自研滑条行按固定宽度排版行尾数值，
     // 拖动时列宽不再随「9 dp」与「200 dp」的宽度差变化，标题列不会重新折行、行高也不会跳。
@@ -577,8 +585,6 @@ internal fun <T> ListChoicePreference(
      * 用于「该行作用需要展开解释」的场景，例如手势类选项。
      */
     description: String? = null,
-    /** 保留参数：行间分隔线由分组卡片统一绘制，值被忽略。 */
-    @Suppress("UNUSED_PARAMETER") showTopSeparator: Boolean = false,
 ) {
     val labels = values.map { valueText(it) }
     val selectedIndex = values.indexOf(selected)
@@ -748,54 +754,32 @@ internal fun SupportNoticeRow(
 /**
  * 自研界面组件集中的行与分组：分组卡片、分组小标题、通用设置行、圆形图标按钮。
  *
- * 组件集不依赖任何第三方 UI 库，按类别分放在同包的 `FreeKit.kt` 与 `FreeIcons.kt` 中：
- * 开关、滑条、选项行、输入框、底部选择面板、提示对话框各自成文件。
+ * 组件集不依赖任何第三方 UI 库，图标在 `FreeIcons.kt`，其余组件都集中在 `FreeKit.kt`。
  * 颜色、字号、圆角与间距全部取自 [FreeUI]/[FreeShapes]/[FreeTokens]，组件自身只负责布局与交互。
- * 设置分组采用系统设置风格：浅灰/纯黑页面上的 12dp 圆角卡片表面，行与行之间用低透明度细线分隔。
+ * 设置分组采用系统设置风格：浅灰/纯黑页面上的 12dp 圆角卡片表面，行与行之间不绘制装饰性分隔线。
  */
 
 /**
- * 分组卡片：圆角表面 + 行间细分隔线，子项按纵向堆叠。
+ * 分组卡片：圆角表面，子项按纵向堆叠。
  *
  * 卡片表面使用 [FreeUI.colors.backgroundElevated]（浅色纯白、深色深灰），与页面底色形成层级；
- * 分隔线画在相邻子项之间并左右内缩，不依赖第三方列表组件。子项仍可使用 [ColumnScope] 的
- * `weight`/`align`，页面左右留白由调用方通过 [modifier] 提供。
+ * 行与行之间不再绘制装饰性分隔线，仅靠卡片圆角/轻描边与按压反馈区分。子项仍可使用
+ * [ColumnScope] 的 `weight`/`align`，页面左右留白由调用方通过 [modifier] 提供。
  */
 @Composable
 internal fun FreeCard(
     modifier: Modifier = Modifier,
-    showDividers: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = FreeUI.colors
     val shape = RoundedCornerShape(FreeShapes.card)
-    val dividerPositions = remember { mutableStateOf(emptyList<Float>()) }
-    val dividerColor = colors.separator
     Layout(
         modifier =
             modifier
                 .fillMaxWidth()
                 .clip(shape)
                 .background(colors.backgroundElevated)
-                .border(FreeTokens.cardStroke, colors.stroke, shape)
-                .then(
-                    if (showDividers) {
-                        Modifier.drawBehind {
-                            val inset = FreeTokens.dividerInset.toPx()
-                            val strokeWidth = FreeTokens.dividerHeight.toPx().coerceAtLeast(1f)
-                            dividerPositions.value.forEach { y ->
-                                drawLine(
-                                    color = dividerColor,
-                                    start = Offset(inset, y),
-                                    end = Offset(size.width - inset, y),
-                                    strokeWidth = strokeWidth,
-                                )
-                            }
-                        }
-                    } else {
-                        Modifier
-                    },
-                ),
+                .border(FreeTokens.cardStroke, colors.stroke, shape),
         content = { FreeCardColumnScope.content() },
     ) { measurables, constraints ->
         val width = constraints.maxWidth
@@ -834,13 +818,6 @@ internal fun FreeCard(
         val resolved = placeables.map { it ?: error("FreeCard child not measured") }
         val naturalHeight = resolved.sumOf { it.height }
         val height = naturalHeight.coerceIn(constraints.minHeight, constraints.maxHeight)
-        val positions = ArrayList<Float>(resolved.size)
-        var cursor = 0
-        resolved.forEachIndexed { index, placeable ->
-            cursor += placeable.height
-            if (index < resolved.lastIndex && placeable.height > 0) positions.add(cursor.toFloat())
-        }
-        if (dividerPositions.value != positions) dividerPositions.value = positions
         layout(width, height) {
             var top = 0
             resolved.forEachIndexed { index, placeable ->
@@ -994,19 +971,6 @@ internal fun FreeRow(
     }
 }
 
-/** 列表行间细分隔线：0.5dp、左右内缩 16dp，卡片与底部弹层共用。 */
-@Composable
-internal fun FreeListDivider(modifier: Modifier = Modifier) {
-    Box(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .padding(horizontal = FreeTokens.rowHorizontal)
-                .height(FreeTokens.dividerHeight)
-                .background(FreeUI.colors.separator),
-    )
-}
-
 /** 圆形图标按钮：返回箭头等；48dp 触控热区 + 中性按压反馈，无额外底板/阴影。 */
 @Composable
 internal fun FreeIconButton(onClick: () -> Unit, content: @Composable BoxScope.() -> Unit) {
@@ -1033,12 +997,6 @@ internal fun FreeIconButton(onClick: () -> Unit, content: @Composable BoxScope.(
         content = content,
     )
 }
-
-/**
- * 自研界面组件集中的选项行：在设置行右侧显示当前值，点击后弹出底部单选面板。
- *
- * 选项与选中回调由调用方提供，面板的开合状态由选项行自己持有。
- */
 
 /**
  * 选项行：右侧显示当前值，点击弹出底部单选面板。
@@ -1113,12 +1071,6 @@ internal fun FreeListChoiceRow(
     }
 }
 
-/**
- * 自研界面组件集中的开关：放在设置行右侧的胶囊开关。
- *
- * 轨道与圆钮由 [FreeSwitch] 直接绘制，触感反馈在开关内部触发，调用方只接收开关回调。
- */
-
 /** 开关：44×24dp 系统胶囊 + 20dp 白色圆钮，44×36dp 触控区。 */
 @Composable
 internal fun FreeSwitch(
@@ -1179,12 +1131,6 @@ internal fun FreeSwitch(
         }
     }
 }
-
-/**
- * 自研界面组件集中的文本输入框。
- *
- * 基于 BasicTextField 绘制圆角浅底与占位文字，颜色与字号取自 [FreeUI]。
- */
 
 /** 搜索框清除按钮的 × 图标。 */
 private val SearchClearIconSpec = FreeIconSpec {
@@ -1289,12 +1235,6 @@ internal fun FreeTextField(
         }
     }
 }
-
-/**
- * 自研界面组件集中的滑条：标题与说明在上、滑条在下的设置行，以及它使用的自绘滑条。
- *
- * 拖动期间临时收起悬浮底栏，松手后恢复；填充比例与档位触感反馈的规则见 [FreeSliderBar]。
- */
 
 /**
  * 数值滑条行：标题与说明在上，滑条在下，右侧固定宽度显示当前值。
@@ -1483,15 +1423,10 @@ private fun FreeSliderBar(
 }
 
 /**
- * 自研界面组件集中的提示对话框：对话框容器与底部按钮条。
- *
- * 对话框容器定义圆角、底色与内边距；压暗与窗口动画沿用平台 Dialog 的默认行为，不做接管。
- */
-
-/**
  * 提示对话框：标题 + 内容 + 按钮条。
  *
  * 内容槽不带水平内边距（与调用方约定一致），标题自带左右 16dp；圆角 20dp、内边距 18dp。
+ * 更新弹窗（UpdateOverlay）与重启确认弹窗（ControlScopeRestartDialog）共用本组件。
  */
 @Composable
 internal fun FreeAlertDialog(
@@ -1502,6 +1437,8 @@ internal fun FreeAlertDialog(
 ) {
     if (!show) return
     val colors = FreeUI.colors
+    val glass = FreeGlass.colors
+    val dialogNoise = rememberFrostNoiseBrush()
     Dialog(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -1511,9 +1448,13 @@ internal fun FreeAlertDialog(
             modifier =
                 Modifier
                     .fillMaxWidth(0.9f)
+                    .shadow(
+                        elevation = FreeTokens.sheetElevation,
+                        shape = shape,
+                        clip = false,
+                    )
                     .clip(shape)
-                    .background(colors.backgroundElevated)
-                    .border(FreeTokens.cardStroke, colors.stroke, shape)
+                    .dialogGlassSurface(glass, dialogNoise)
                     .padding(vertical = FreeTokens.dialogVerticalPadding),
         ) {
             if (!title.isNullOrEmpty()) {
@@ -1530,7 +1471,7 @@ internal fun FreeAlertDialog(
     }
 }
 
-/** 对话框底部按钮条：顶部分隔线 + 左负右正等宽按钮，按钮高 44dp。 */
+/** 对话框底部按钮条：左负右正等宽按钮，按钮高 44dp（上方不再绘制分隔线）。 */
 @Composable
 internal fun FreeDialogButtonBar(
     negativeText: String,
@@ -1539,7 +1480,6 @@ internal fun FreeDialogButtonBar(
     onPositive: () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxWidth().padding(top = FreeTokens.dialogButtonBarTop)) {
-        FreeListDivider()
         Row(
             modifier =
                 Modifier
@@ -1597,7 +1537,7 @@ private fun DialogButton(
 }
 
 /**
- * 底部弹层近不透明磨砂玻璃表面：浅/深 93%/92% 中性表面（对齐挂机管理无模糊兜底参数）+
+ * 底部弹层近不透明磨砂玻璃表面：浅/深 93%/92% 中性表面（对齐后台管理无模糊兜底参数）+
  * 10% 磨砂补偿（等效约 0.938/0.928）+ 顶部柔光/底部微暗 + 极轻细噪点 + 0.75dp 渐变内描边，
  * 顶部 24dp 圆角，既保留磨砂玻璃层次，又不透出下层页面文字/导航栏造成重影。
  *
@@ -1674,7 +1614,84 @@ private fun Modifier.sheetGlassSurface(glass: FreeGlassColors, noise: Brush?): M
         }
     }
 
-/** 生成底部弹层用的低 alpha 明暗噪点画刷（96px tile，同挂机管理种子；失败时返回 null）。 */
+/**
+ * 对话框近不透明磨砂玻璃表面：与底部弹层/后台管理同源（浅 93% #F5F6F8 / 深 92% #1E1E20 +
+ * 10% 磨砂补偿、顶部柔光/底部微暗、极轻细噪点、0.75dp 渐变内描边），四角统一 20dp 圆角。
+ *
+ * 更新弹窗与重启确认弹窗共用；外层配 4dp 柔和阴影，保证正文/标题/按钮清晰、不透底重影。
+ */
+private fun Modifier.dialogGlassSurface(glass: FreeGlassColors, noise: Brush?): Modifier =
+    drawWithCache {
+        val width = size.width
+        val height = size.height
+        val cornerPx = FreeShapes.dialog.toPx()
+        val strokePx = FreeGlass.strokeWidth.toPx().coerceAtLeast(1f)
+        val inset = strokePx / 2f
+        val shapePath =
+            Path().apply {
+                addRoundRect(
+                    RoundRect(
+                        rect = Rect(0f, 0f, width, height),
+                        topLeft = CornerRadius(cornerPx),
+                        topRight = CornerRadius(cornerPx),
+                        bottomRight = CornerRadius(cornerPx),
+                        bottomLeft = CornerRadius(cornerPx),
+                    ),
+                )
+            }
+        val innerCorner = (cornerPx - inset).coerceAtLeast(0f)
+        val borderPath =
+            Path().apply {
+                addRoundRect(
+                    RoundRect(
+                        rect =
+                            Rect(
+                                inset,
+                                inset,
+                                (width - inset).coerceAtLeast(inset),
+                                (height - inset).coerceAtLeast(inset),
+                            ),
+                        topLeft = CornerRadius(innerCorner),
+                        topRight = CornerRadius(innerCorner),
+                        bottomRight = CornerRadius(innerCorner),
+                        bottomLeft = CornerRadius(innerCorner),
+                    ),
+                )
+            }
+        val borderBrush =
+            Brush.verticalGradient(
+                colors = listOf(glass.strokeTop, glass.strokeBottom),
+                startY = 0f,
+                endY = height,
+            )
+        val topSheen =
+            Brush.verticalGradient(
+                colors = listOf(glass.sheenTop, glass.sheenTop.copy(alpha = 0f)),
+                startY = 0f,
+                endY = height * 0.50f,
+            )
+        val bottomSheen =
+            Brush.verticalGradient(
+                colors = listOf(glass.sheenBottom.copy(alpha = 0f), glass.sheenBottom),
+                startY = height * 0.70f,
+                endY = height,
+            )
+        val noiseAlpha = glass.noiseAlpha / 255f * SystemStyleRules.Glass.SHEET_NOISE_SCALE
+        onDrawBehind {
+            drawPath(shapePath, glass.surface)
+            if (glass.frost.alpha > 0f) drawPath(shapePath, glass.frost)
+            clipPath(shapePath) {
+                drawRect(brush = topSheen, size = Size(width, height))
+                drawRect(brush = bottomSheen, size = Size(width, height))
+                if (noise != null) {
+                    drawRect(brush = noise, size = Size(width, height), alpha = noiseAlpha)
+                }
+            }
+            drawPath(borderPath, borderBrush, style = Stroke(width = strokePx))
+        }
+    }
+
+/** 生成底部弹层用的低 alpha 明暗噪点画刷（96px tile，同后台管理种子；失败时返回 null）。 */
 @Composable
 private fun rememberFrostNoiseBrush(): Brush? =
     remember {
@@ -1694,12 +1711,6 @@ private fun rememberFrostNoiseBrush(): Brush? =
             ShaderBrush(shader)
         }.getOrNull()
     }
-
-/**
- * 自研界面组件集中的底部选择面板：可下滑收起的面板容器及其窗口设置。
- *
- * 面板自带把手与标题，内容槽由调用方提供；遮罩、压暗与进出场动画的取舍见 [FreeBottomSheet]。
- */
 
 /**
  * 底部选择面板：标题 + 内容，顶部圆角，点击面板外关闭。

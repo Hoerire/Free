@@ -11,6 +11,7 @@ import io.github.hoerire.free.framework.FrameworkConnectionState
 import io.github.hoerire.free.platform.coloros.core.ColorOsPlatform
 import io.github.hoerire.free.ui.component.ArrowPreference
 import io.github.hoerire.free.ui.component.SettingsGroup
+import io.github.hoerire.free.ui.component.SettingsSection
 import io.github.hoerire.free.ui.component.PreferenceIcon
 import io.github.hoerire.free.ui.component.FreeIcons
 import io.github.hoerire.free.ui.component.SupportNoticeRow
@@ -87,18 +88,18 @@ import io.github.hoerire.free.logic.radial.PinnedAppsListRules
 import io.github.hoerire.free.ui.screen.system.ScreenHorizontalMargin
 import io.github.hoerire.free.ui.screen.system.ScreenContentMaxWidth
 
-/** 底角手势属于手势相关功能，仅支持 ColorOS 17+（ColorOS 16 未验证）。 */
-private fun colorOs17Supported(): Boolean = ColorOsPlatform.support.isColorOs17OrNewer
+/** 底角手势支持 ColorOS 15 及以上；低于 15 或非 ColorOS 不支持。 */
+private fun cornerGestureSupported(): Boolean = ColorOsPlatform.isCornerGestureSupported
 
 /**
- * 底角手势各页共用的版本提示：非 ColorOS 17+ 时置顶显示「仅支持 ColorOS 17 及以上系统」。
+ * 底角手势各页共用的版本提示：低于 ColorOS 15 / 非 ColorOS 时置顶显示「仅支持 ColorOS 15 及以上系统」。
  */
 @Composable
-private fun ColorOs17RequiredNotice(supported: Boolean) {
+private fun CornerGestureRequiredNotice(supported: Boolean) {
     if (!supported) {
         SupportNoticeRow(
             title = stringResource(R.string.version_unsupported_title),
-            summary = stringResource(R.string.version_unsupported_summary),
+            summary = stringResource(R.string.version_unsupported_coloros15_summary),
         )
     }
 }
@@ -119,15 +120,15 @@ internal fun RadialEffectScreen(
     onNavigateToRadialShimmer: () -> Unit,
 ) {
     BackHandler(enabled = active, onBack = onBack)
-    val colorOs17 = colorOs17Supported()
-    val enabled = colorOs17 && state.settingsEditable && state.settings.enabled
+    val cornerSupported = cornerGestureSupported()
+    val enabled = cornerSupported && state.settingsEditable && state.settings.enabled
     SettingsPage(
         title = stringResource(R.string.radial_effect_group_title),
         onBack = onBack,
     ) {
         item(key = "effectGroup") {
             SettingsGroup(modifier = Modifier.fillMaxWidth()) {
-                ColorOs17RequiredNotice(colorOs17)
+                CornerGestureRequiredNotice(cornerSupported)
                 // 选中放大：默认 0（关闭），需要时自行调整；只作用于选中的那一格。
                 RemoteDpSliderPreference(
                     icon = FreeIcons.ZoomIn,
@@ -196,8 +197,8 @@ internal fun RadialEffectScreen(
 /**
  * 底角手势的二级页面。
  *
- * 整页共 8 项：启用交互、保持挂起、底角应用、隐藏更多、触发位置、识别范围入口、
- * 场景屏蔽入口、外观细节入口。
+ * 整页共 8 项，分为扇形菜单与扇形参数两组：启用交互、保持挂起、底角应用、隐藏更多；
+ * 触发位置、识别范围入口、场景屏蔽入口、外观细节入口。
  * 触发范围与命中范围归入「识别范围」页；横屏模式/游戏模式/拉起键盘三项暂停开关归入
  * 「场景屏蔽」页；尺寸、时长和背景参数集中于「外观细节」页，「选中特效」也由该页进入，
  * 避免入口重复。
@@ -217,9 +218,9 @@ internal fun RadialSettingsScreen(
     onNavigateToRadialSceneBlock: () -> Unit,
     onNavigateToRadialSize: () -> Unit,
 ) {
-    val colorOs17 = colorOs17Supported()
-    // 底角手势仅支持 ColorOS 17+：非 17 整页置灰并在页首提示版本不支持。
-    val enabled = colorOs17 && state.settingsEditable && state.settings.enabled
+    val cornerSupported = cornerGestureSupported()
+    // 底角手势支持 ColorOS 15+：低于 15 / 非 ColorOS 整页置灰并在页首提示版本不支持。
+    val enabled = cornerSupported && state.settingsEditable && state.settings.enabled
     // 「启用交互」关闭时底角菜单相关项置灰（参数保留）；场景屏蔽走共享闸门，只跟 enabled。
     val rowEnabled = enabled && state.settings.radialInteractionEnabled
     val left = state.settings.leftCornerEnabled
@@ -248,10 +249,17 @@ internal fun RadialSettingsScreen(
         onBack = onBack,
         showBack = false,
     ) {
-        // 整页只有一个卡片：八项都是同一层级的开关或入口，再分四段会让页面被标题切成碎片。
-        item(key = "radialSettings") {
-            SettingsGroup(modifier = Modifier.fillMaxWidth()) {
-                ColorOs17RequiredNotice(colorOs17)
+        // 版本提示保留在页顶：底角手势仅支持 ColorOS 15+，低于 15 / 非 ColorOS 整页置灰。
+        if (!cornerSupported) {
+            item(key = "versionNotice") {
+                SettingsSection {
+                    CornerGestureRequiredNotice(false)
+                }
+            }
+        }
+        // 分组一：扇形菜单（启用交互、保持挂起、底角应用、隐藏更多）。
+        item(key = "radialMenuSection") {
+            SettingsSection(title = stringResource(R.string.radial_section_menu)) {
                 // 总开关置于最上方：不需要菜单时直接关闭，下方配置全部保留。
                 SwitchPreference(
                     checked = state.settings.radialInteractionEnabled,
@@ -284,6 +292,11 @@ internal fun RadialSettingsScreen(
                     enabled = rowEnabled,
                     startAction = { PreferenceIcon(FreeIcons.VisibilityOff, rowEnabled) },
                 )
+            }
+        }
+        // 分组二：扇形参数（触发位置、识别范围、场景屏蔽、外观细节）。
+        item(key = "radialFanMenuSection") {
+            SettingsSection(title = stringResource(R.string.radial_section_trigger)) {
                 ListChoicePreference(
                     title = stringResource(R.string.corner_trigger_side_title),
                     icon = { PreferenceIcon(FreeIcons.SwipeRight, rowEnabled) },
@@ -343,8 +356,8 @@ internal fun RadialRangeScreen(
     onCornerTriggerRangeChange: (Int) -> Unit,
     onRadialHitRangeChange: (Int) -> Unit,
 ) {
-    val colorOs17 = colorOs17Supported()
-    val enabled = colorOs17 && state.settingsEditable && state.settings.enabled
+    val cornerSupported = cornerGestureSupported()
+    val enabled = cornerSupported && state.settingsEditable && state.settings.enabled
     // 「启用交互」关闭时底角菜单相关项置灰（参数保留）。
     val rowEnabled = enabled && state.settings.radialInteractionEnabled
     var cornerRangePreviewDp by remember { mutableStateOf<Int?>(null) }
@@ -368,7 +381,7 @@ internal fun RadialRangeScreen(
         ) {
             item(key = "rangeGroup") {
                 SettingsGroup(modifier = Modifier.fillMaxWidth()) {
-                    ColorOs17RequiredNotice(colorOs17)
+                    CornerGestureRequiredNotice(cornerSupported)
                     RemoteDpSliderPreference(
                         icon = FreeIcons.Straighten,
                         confirmedValue = state.settings.cornerTriggerRangeDp,
@@ -435,8 +448,8 @@ internal fun RadialSceneBlockScreen(
     onPauseInGameModeChange: (Boolean) -> Unit,
     onPauseInKeyboardChange: (Boolean) -> Unit,
 ) {
-    val colorOs17 = colorOs17Supported()
-    val enabled = colorOs17 && state.settingsEditable && state.settings.enabled
+    val cornerSupported = cornerGestureSupported()
+    val enabled = cornerSupported && state.settingsEditable && state.settings.enabled
     BackHandler(enabled = active, onBack = onBack)
 
     SettingsPage(
@@ -445,7 +458,7 @@ internal fun RadialSceneBlockScreen(
     ) {
         item(key = "sceneBlockGroup") {
             SettingsGroup(modifier = Modifier.fillMaxWidth()) {
-                ColorOs17RequiredNotice(colorOs17)
+                CornerGestureRequiredNotice(cornerSupported)
                 SwitchPreference(
                     checked = state.settings.pauseInLandscape,
                     onCheckedChange = onPauseInLandscapeChange,
@@ -541,17 +554,25 @@ internal fun RadialShimmerScreen(
     onRadialShimmerChange: (BubbleSettingsTransform) -> Unit,
 ) {
     BackHandler(enabled = active, onBack = onBack)
-    val colorOs17 = colorOs17Supported()
-    val enabled = colorOs17 && state.settingsEditable && state.settings.enabled
+    val cornerSupported = cornerGestureSupported()
+    val enabled = cornerSupported && state.settingsEditable && state.settings.enabled
     val shimmerEnabled = state.settings.radialShimmerEnabled
     val paramsEnabled = enabled && shimmerEnabled
     SettingsPage(
         title = stringResource(R.string.radial_shimmer_title),
         onBack = onBack,
     ) {
-        item(key = "shimmerParams") {
-            SettingsGroup(modifier = Modifier.fillMaxWidth()) {
-                ColorOs17RequiredNotice(colorOs17)
+        // 版本提示保留在页顶：底角手势仅支持 ColorOS 15+。
+        if (!cornerSupported) {
+            item(key = "versionNotice") {
+                SettingsSection {
+                    CornerGestureRequiredNotice(false)
+                }
+            }
+        }
+        // 分组一：特效（启用特效总开关）。
+        item(key = "shimmerEffectSection") {
+            SettingsSection(title = stringResource(R.string.radial_shimmer_section_effect)) {
                 SwitchPreference(
                     checked = shimmerEnabled,
                     onCheckedChange = onRadialShimmerEnabledChange,
@@ -561,6 +582,11 @@ internal fun RadialShimmerScreen(
                     enabled = enabled,
                     startAction = { PreferenceIcon(FreeIcons.AutoAwesome, enabled && shimmerEnabled) },
                 )
+            }
+        }
+        // 分组二：参数（六条流光参数滑杆，未启用时整组置灰）。
+        item(key = "shimmerParamsSection") {
+            SettingsSection(title = stringResource(R.string.radial_shimmer_section_params)) {
                 val shimmer = state.settings.radialShimmer
                 ShimmerSlider(
                     title = stringResource(R.string.radial_shimmer_speed_title),
@@ -699,16 +725,24 @@ internal fun RadialSizeScreen(
     onNavigateToRadialEffect: () -> Unit,
 ) {
     BackHandler(enabled = active, onBack = onBack)
-    val colorOs17 = colorOs17Supported()
-    val enabled = colorOs17 && state.settingsEditable && state.settings.enabled
+    val cornerSupported = cornerGestureSupported()
+    val enabled = cornerSupported && state.settingsEditable && state.settings.enabled
 
     SettingsPage(
         title = stringResource(R.string.radial_size_page_title),
         onBack = onBack,
     ) {
-        item(key = "sizeGroup") {
-            SettingsGroup(modifier = Modifier.fillMaxWidth()) {
-                ColorOs17RequiredNotice(colorOs17)
+        // 版本提示保留在页顶：底角手势仅支持 ColorOS 15+。
+        if (!cornerSupported) {
+            item(key = "versionNotice") {
+                SettingsSection {
+                    CornerGestureRequiredNotice(false)
+                }
+            }
+        }
+        // 分组一：尺寸与背景（图标大小、菜单大小、背景遮罩）。
+        item(key = "sizeBackdropSection") {
+            SettingsSection(title = stringResource(R.string.radial_size_section_size_backdrop)) {
                 RemoteDpSliderPreference(
                     icon = FreeIcons.Apps,
                     confirmedValue = state.settings.radialIconSizeDp,
@@ -750,6 +784,11 @@ internal fun RadialSizeScreen(
                     onCommit = onBackdropLevelChange,
                     showDpUnit = false,
                 )
+            }
+        }
+        // 分组二：动画与特效（展开时长、收回时长、选中特效入口）。
+        item(key = "animationEffectSection") {
+            SettingsSection(title = stringResource(R.string.radial_size_section_animation_effect)) {
                 RemoteDpSliderPreference(
                     icon = FreeIcons.UnfoldMore,
                     confirmedValue = state.settings.radialExpandDurationMs,
@@ -1303,10 +1342,10 @@ internal fun PinnedAppsScreen(
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     var rowHeightPx by remember { mutableFloatStateOf(0f) }
     val title = stringResource(R.string.radial_apps_screen_title)
-    // 二级页门禁跟随父页「底角手势」：仅 ColorOS 17+；模块总闸或「启用交互」关闭时整页置灰。
-    val colorOs17 = colorOs17Supported()
+    // 二级页门禁跟随父页「底角手势」：ColorOS 15+；模块总闸或「启用交互」关闭时整页置灰。
+    val cornerSupported = cornerGestureSupported()
     val enabled =
-        colorOs17 &&
+        cornerSupported &&
             state.settingsEditable && state.settings.enabled && state.settings.radialInteractionEnabled
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val side = maxOf(ScreenHorizontalMargin, (maxWidth - ScreenContentMaxWidth) / 2)
@@ -1323,10 +1362,10 @@ internal fun PinnedAppsScreen(
             title = title,
             onBack = onBack,
         ) {
-            if (!colorOs17) {
+            if (!cornerSupported) {
                 item(key = "version_notice") {
                     SettingsGroup(modifier = Modifier.fillMaxWidth()) {
-                        ColorOs17RequiredNotice(colorOs17)
+                        CornerGestureRequiredNotice(cornerSupported)
                     }
                 }
             }

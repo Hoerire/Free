@@ -47,91 +47,8 @@ internal object FloatPanelLiveRuntime {
     @Volatile
     private var manager: FloatPanelLiveManager? = null
 
-    @Volatile
-    private var active: Boolean = false
-
     fun attach(value: FloatPanelLiveManager) {
         manager = value
-        refreshActive()
-    }
-
-    fun detach() {
-        manager = null
-        active = false
-    }
-
-    fun refreshActive() {
-        active = runCatching { manager?.isEnabledNow() == true }.getOrDefault(false)
-    }
-
-    fun isActive(): Boolean = active && manager != null
-
-    // ---- 兼容旧入口：实时路线已停用任何系统任务/焦点/触摸改写，全部为安全空实现 ----
-
-    /** exitFlexibleTask 钩子已停用：永不吞掉系统退出，也绝不保持屏幕外 flexible。 */
-    fun handleExit(
-        task: Any,
-        controller: Any,
-        transition: Int,
-        exitFreeFormStack: Boolean,
-        sourceFrom: Int,
-    ): Boolean = false
-
-    fun isLiveTask(taskId: Int): Boolean = manager?.isLiveTask(taskId) == true
-
-    /** 该 live 任务是否允许只读镜像（所有卡片均尝试多源镜像，失败时由抓帧/动态快照兜底）。 */
-    fun isMirrorAllowed(taskId: Int): Boolean = manager?.isMirrorAllowed(taskId) == true
-
-    /** 不再存在屏幕外 flexible live 任务/复活待办（兼容旧调用点，恒 false）。 */
-    fun isOffscreenLiveTask(taskId: Int): Boolean = false
-
-    fun isRevivePending(taskId: Int): Boolean = false
-
-    fun shouldSkipFloatOpen(taskId: Int): Boolean = false
-
-    fun onFloatHandleRemove(taskId: Int, removeFlag: Int): Boolean = false
-
-    fun onTaskBeforeFront(task: Any) {}
-
-    fun onTaskBeforeFlexibleChange(task: Any) {}
-
-    fun onLauncherFullscreenLaunch(task: Any): Boolean = false
-
-    fun onDisplayChanged(task: Any): Boolean = false
-
-    fun injectLaunchInsensible(options: Any, flexibleTaskInfo: Any?) {}
-
-    // ---- 面板侧入口（主线程） ----
-
-    fun onPanelShown(liveCards: List<FloatPanelCard>) {
-        runCatching {
-            refreshActive()
-            manager?.onPanelShown(liveCards)
-        }.onFailure { ModuleLog.warn("FLOAT_PANEL_LIVE_PANEL_SHOW_FAILED", it) }
-    }
-
-    fun onPanelHidden() {
-        runCatching {
-            manager?.onPanelHidden()
-            refreshActive()
-        }.onFailure { ModuleLog.warn("FLOAT_PANEL_LIVE_PANEL_HIDE_FAILED", it) }
-    }
-
-    fun prepareForOpen(taskId: Int) {
-        runCatching { manager?.prepareForOpen(taskId) }
-            .onFailure { ModuleLog.warn("FLOAT_PANEL_LIVE_OPEN_FAILED_task" + taskId, it) }
-    }
-
-    fun prepareForClose(taskId: Int) {
-        runCatching { manager?.prepareForClose(taskId) }
-            .onFailure { ModuleLog.warn("FLOAT_PANEL_LIVE_CLOSE_FAILED_task" + taskId, it) }
-    }
-
-    fun onSettingsChanged(snapshot: ModuleSettingsSnapshot) {
-        runCatching {
-            refreshActive()
-            manager?.onSettingsChanged(snapshot)
-        }.onFailure { ModuleLog.warn("FLOAT_PANEL_LIVE_SETTINGS_FAILED", it) }
     }
 
     fun bindMirror(taskKey: String, taskId: Int, surfaceView: SurfaceView, width: Int, height: Int) {
@@ -142,17 +59,6 @@ internal object FloatPanelLiveRuntime {
     fun unbindMirror(taskKey: String, surfaceView: SurfaceView?) {
         runCatching { manager?.unbindMirror(taskKey, surfaceView) }
             .onFailure { ModuleLog.warn("FLOAT_PANEL_LIVE_UNBIND_FAILED", it) }
-    }
-
-    fun isMirrorBound(taskKey: String): Boolean = manager?.isMirrorBound(taskKey) == true
-
-    fun isMirrorUsable(taskId: Int): Boolean = manager?.isMirrorUsable(taskId) == true
-
-    /** 面板可见期间周期巡检（主线程）：清理已失效 live，并补齐所有卡片只读预览与镜像资格。 */
-    fun onPanelTick() {
-        if (!isActive()) return
-        runCatching { manager?.onPanelTick() }
-            .onFailure { ModuleLog.warn("FLOAT_PANEL_LIVE_TICK_FAILED", it) }
     }
 }
 
@@ -492,7 +398,6 @@ internal class FloatPanelLiveManager(
     private val windowController: Any,
     private val loader: ClassLoader,
     private val configuration: ProcessConfiguration,
-    @Suppress("unused") private val environment: Any?,
     private val taskReader: ColorOsFreeformTaskReader,
     private val mainHandler: Handler,
     private val onLiveChanged: () -> Unit,
@@ -521,8 +426,8 @@ internal class FloatPanelLiveManager(
     fun isEnabledNow(): Boolean {
         if (!ColorOsPlatform.isColorOs17OrNewer) return false
         val s = snapshot() ?: return false
-        // 面板开启即启用实时画面（不依赖「贴边挂机」用户开关，也不再有张数设置/上限）；
-        // ColorOS 17+ 与镜像/抓帧 API 能力由 bridge / screenCaptureFallback 判定。
+        // 实时画面/动态保活依赖「后台管理」与「后台挂机」同时开启（floatPanelLiveActive），
+        // 后台挂机关闭时面板只做静态收纳；ColorOS 17+ 与镜像/抓帧 API 能力由 bridge / screenCaptureFallback 判定。
         if (!s.floatPanelLiveActive) return false
         return bridge != null || screenCaptureFallback
     }
@@ -943,7 +848,6 @@ internal class FloatPanelLiveManager(
     }
 
     fun onSettingsChanged(snapshot: ModuleSettingsSnapshot) {
-        FloatPanelLiveRuntime.refreshActive()
         if (!isEnabledNow() && panelVisible) {
             mainHandler.post { releaseAllLive("SETTINGS_OFF") }
         }

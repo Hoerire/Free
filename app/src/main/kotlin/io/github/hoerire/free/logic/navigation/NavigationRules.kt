@@ -37,6 +37,38 @@ internal object TabScrubRules {
 }
 
 /**
+ * 顶层标签切换的触摸输入边界。
+ *
+ * 四个一级标签的根页内容区保留左右滑动切换（与底部悬浮导航栏点击/拖动切换并存）；
+ * 二级页面（含标签页内部的二级页、弹层与列表页）不响应左右滑动切页，
+ * 也不添加全屏手势拦截，以免抢占页面内部滚动/滑块与系统左右边缘返回手势。
+ */
+internal object TabSwipeRules {
+    /** 一级标签根页内容区横向滑动切换标签：保留。 */
+    const val CONTENT_SWIPE_ENABLED = true
+
+    /** 底部悬浮导航栏自身区域的点击与横向拖动切换：保留。 */
+    const val TAB_BAR_SWIPE_ENABLED = true
+
+    /** 二级页面/弹层/列表页横向滑动切页：固定关闭（无页面级横滑手势，也不由 pager 代切）。 */
+    const val SECONDARY_PAGE_SWIPE_ENABLED = false
+
+    /**
+     * 当前显示的内容区是否允许横向滑动切换一级标签。
+     *
+     * 只有当前标签停在顶层根页时启用：标签返回栈只有根路由（[stackSize] <= 1），
+     * 且标签页内部没有压在根页上的二级页（[internalSecondaryPage] = false）。
+     * 任一条件不满足（正在显示二级页面）即关闭，避免在二级页上横滑切走顶层标签。
+     */
+    fun contentSwipeEnabled(stackSize: Int, internalSecondaryPage: Boolean = false): Boolean =
+        if (stackSize <= 1 && !internalSecondaryPage) {
+            CONTENT_SWIPE_ENABLED
+        } else {
+            SECONDARY_PAGE_SWIPE_ENABLED
+        }
+}
+
+/**
  * 标签切换的过渡参数：只作用于一级标签之间的切换，不影响栈内二级页的转场。
  *
  * 参数与时长规则不依赖界面，放在纯逻辑层以便在 JVM 单测中固定取值。
@@ -48,7 +80,7 @@ internal object TabSwitchSpec {
     /** 每多跨一个标签增加的时长（毫秒）：跨多页时中间页保持可见，不会一闪而过。 */
     const val PER_PAGE_MS = 55
 
-    /** 跨多页切换的时长上限（毫秒）：从「首页」切到「系统」标签不超过这一时长。 */
+    /** 跨多页切换的时长上限（毫秒）：从「主页」切到「系统」标签不超过这一时长。 */
     const val MAX_MS = 420
 
     /**
@@ -67,14 +99,14 @@ internal object TabSwitchSpec {
 }
 
 /**
- * 悬浮底栏四个顶层导航页（首页、底角、小窗、系统）的系统返回规则。
+ * 悬浮底栏四个顶层导航页（主页、底角、小窗、系统）的系统返回规则。
  *
  * 顶层标签的返回栈栈底固定是标签根页：当前标签停在根页、没有压入二级页面时，系统返回回到桌面
  * （应用不退出，保留后台任务与当前页面状态）；压入二级页面后，系统返回由返回栈与页面自己的返回处理逐级返回。
  * 判定不依赖界面状态，放在纯逻辑层以便在 JVM 单测中固定取值。
  */
 internal object TopLevelBackRules {
-    /** 悬浮底栏的顶层导航页数量：首页、底角、小窗、系统。 */
+    /** 悬浮底栏的顶层导航页数量：主页、底角、小窗、系统。 */
     const val TOP_LEVEL_TAB_COUNT = 4
 
     /** 系统返回键在顶层导航页上的落点。 */

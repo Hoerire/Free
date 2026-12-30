@@ -97,7 +97,6 @@ import java.util.Locale
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicLong
 import io.github.hoerire.free.platform.coloros.launcher.ColorOsRadialIconRenderer
-import io.github.hoerire.free.platform.coloros.core.ColorOsPlatform
 import io.github.hoerire.free.platform.coloros.core.OplusZoomWindow
 import android.app.BroadcastOptions
 import android.os.Looper
@@ -524,9 +523,9 @@ internal class ColorOsFreeformMorePanel(
     }
 
     internal fun openMorePanelRequested() {
-        // 更多面板只由手势入口打开，属于手势相关功能：仅支持 ColorOS 17+。
-        if (!ColorOsPlatform.isColorOs17OrNewer || !lastSettings.morePanelBridgeActive) {
-            debug("SYSTEM_MORE_PANEL_SKIPPED_UNSUPPORTED_ROM")
+        // 更多面板不属于手势功能，没有 ColorOS 版本限制；仅模块总开关关闭时跳过。
+        if (!lastSettings.morePanelBridgeActive) {
+            debug("SYSTEM_MORE_PANEL_SKIPPED_MODULE_OFF")
             return
         }
         debug("SYSTEM_MORE_PANEL_REQUESTED")
@@ -686,10 +685,7 @@ internal class ColorOsFreeformMorePanel(
         y: Float,
         requireNoOverlay: Boolean = false,
     ) {
-        if (!ColorOsPlatform.isColorOs17OrNewer) {
-            debug("SYSTEM_PREDICTIVE_BACK_PANEL_BLOCKED_UNSUPPORTED_ROM")
-            return
-        }
+        // 更多面板没有版本限制；前置环境/模块/占用检查仍由 FreeformPanelGate 负责。
         val block =
             FreeformPanelGate.openBlock(
                 moduleEnabled = lastSettings.enabled,

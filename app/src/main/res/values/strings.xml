@@ -3,7 +3,7 @@
     <!-- API 102 规范：模块名称取 android:label，模块描述取 android:description。 -->
     <string name="module_description">ColorOS 增强模块：小窗、手势、通知与状态栏的系统级增强。</string>
 
-    <!-- 系统/版本门禁：非 ColorOS 首页提示且全部选项禁用；贴边非手势功能（贴边挂机/贴边数量等）要求 ColorOS 16+，挂机管理、全部手势相关功能（底角手势/手势横条/返回手势/桌面手势/桌面支持/更多面板）与贴边白条要求 17+。 -->
+    <!-- 系统/版本门禁：非 ColorOS 主页提示且全部选项禁用；底角手势要求 ColorOS 15+；贴边非手势功能（后台挂机/贴边数量等）要求 ColorOS 16+；后台管理、其它系统手势功能（手势横条/返回手势/桌面手势/桌面返回）与贴边白条要求 17+；更多面板没有 ColorOS 版本限制。 -->
     <string name="system_unsupported_title">系统不支持</string>
     <string name="system_unsupported_summary">Free 仅支持 ColorOS 系统</string>
     <string name="version_unsupported_title">版本不支持</string>
@@ -11,6 +11,7 @@
     <string name="version_unsupported_row_summary">版本不支持，仅支持 ColorOS 17 及以上</string>
     <string name="version_unsupported_coloros16_summary">仅支持 ColorOS 16 及以上系统</string>
     <string name="version_unsupported_coloros16_row_summary">版本不支持，仅支持 ColorOS 16 及以上</string>
+    <string name="version_unsupported_coloros15_summary">仅支持 ColorOS 15 及以上系统</string>
 
     <string name="framework_service_title">框架服务</string>
     <string name="framework_status_waiting">等待连接</string>
@@ -126,10 +127,10 @@
     <string name="bubble_preview_summary_blocked_fluid">灵动通知显示中，关闭后可设置</string>
     <string name="entry_on">开</string>
     <string name="gesture_enhance_summary">返回手势 %1$s</string>
-    <string name="gesture_enhance_summary_desktop_back">返回手势 %1$s（桌面支持）</string>
+    <string name="gesture_enhance_summary_desktop_back">返回手势 %1$s（桌面返回）</string>
     <string name="gesture_enhance_entry_summary">%1$s · 桌面手势 %2$s</string>
     <string name="float_group_title">贴边浮标</string>
-    <string name="float_entry_summary">挂机管理 · 贴边挂机 · 贴边白条 · 贴边数量</string>
+    <string name="float_entry_summary">后台管理 · 后台挂机 · 贴边白条 · 贴边数量</string>
     <string name="entry_off">关</string>
     <string name="blacklist_title">排除列表</string>
     <string name="blacklist_summary">排除列表内的应用在前台时停用模块全部功能，离开后自动恢复</string>
@@ -175,9 +176,15 @@
     <string name="radial_backdrop_summary">向左压暗，向右系统模糊，0 为不处理</string>
     <string name="outside_tap_close_title">关闭小窗</string>
     <string name="outside_tap_mode_disabled">跟随系统</string>
+    <string name="outside_tap_mode_disabled_summary">交给系统处理</string>
     <string name="outside_tap_mode_single">轻击窗外</string>
+    <string name="outside_tap_mode_single_summary">单击窗外关闭小窗</string>
     <string name="outside_tap_mode_double">双击窗外</string>
+    <string name="outside_tap_mode_double_summary">双击窗外关闭小窗</string>
     <string name="outside_tap_mode_bottom">轻击横条</string>
+    <string name="outside_tap_mode_bottom_summary">轻击小窗底部横条关闭</string>
+    <string name="outside_tap_mode_dock">贴边浮标</string>
+    <string name="outside_tap_mode_dock_summary">收成贴边浮标，不关闭应用</string>
     <string name="radial_interaction_title">启用交互</string>
     <string name="radial_interaction_summary">关闭后底角手势全部停用</string>
     <string name="radial_keep_open_title">保持挂起</string>
@@ -213,8 +220,6 @@
     <string name="zoom_launch_scenes_hint">在以下场景使用自由浮窗打开</string>
     <string name="zoom_launch_entry_on">已开启 %1$d 项场景</string>
     <string name="zoom_launch_entry_off">已关闭</string>
-    <string name="zoom_group_gesture_title">小窗手势</string>
-    <string name="zoom_gesture_entry_summary">快速上滑 · 长按静音 · 关闭方式</string>
     <string name="zoom_max_windows_title">小窗数量</string>
     <string name="zoom_max_windows_summary">同时存在的自由浮窗个数，最多 12 个</string>
     <string name="zoom_allow_any_app_title">解除限制</string>
@@ -234,16 +239,31 @@
     <string name="zoom_scene_control_center">控制中心</string>
     <string name="zoom_scene_inter_app">应用跳转</string>
     <string name="zoom_scene_clipboard">复制链接</string>
-    <string name="hide_zoom_in_recents_title">隐藏卡片</string>
-    <string name="hide_zoom_in_recents_summary">隐藏小窗的多任务卡片</string>
     <string name="auto_close_window_title">自动收窗</string>
     <string name="auto_close_window_summary">超过数量限制时直接关闭旧窗口，不收成浮标</string>
-    <string name="mini_long_press_title">长按静音</string>
-    <string name="mini_long_press_summary">长按迷你窗静音，再长按恢复</string>
-    <string name="predictive_back_title">手势相关</string>
+    <string name="predictive_back_title">系统手势</string>
+    <string name="system_gesture_section_back_desktop">返回手势</string>
+    <string name="system_gesture_section_desktop">系统桌面</string>
+    <string name="system_gesture_section_zoom">小窗手势</string>
+    <string name="predictive_back_version_unsupported_summary">手势横条、返回手势、桌面返回与桌面手势仅支持 ColorOS 17 及以上系统</string>
+    <string name="system_gesture_section_gesture_bar">全面屏手势横条</string>
+    <string name="system_overview_section_gesture">手势交互</string>
+    <string name="system_overview_section_window">后台管理</string>
+    <string name="system_overview_section_more_panel">更多面板</string>
+    <string name="system_overview_section_notification">通知与状态栏</string>
+    <string name="float_handle_section_behavior">后台运行</string>
+    <string name="float_handle_section_display">贴边显示</string>
+    <string name="about_section_info">应用信息</string>
+    <string name="about_section_advanced">高级</string>
+    <string name="radial_section_menu">扇形菜单</string>
+    <string name="radial_section_trigger">扇形参数</string>
+    <string name="radial_size_section_size_backdrop">尺寸与背景</string>
+    <string name="radial_size_section_animation_effect">动画与特效</string>
+    <string name="radial_shimmer_section_effect">特效</string>
+    <string name="radial_shimmer_section_params">参数</string>
     <string name="predictive_back_mode_title">返回手势</string>
     <string name="predictive_back_tilt_title">方向提示</string>
-    <string name="predictive_back_desktop_title">桌面支持</string>
+    <string name="predictive_back_desktop_title">桌面返回</string>
     <string name="predictive_back_desktop_summary">系统桌面也能用返回手势（与内部应用相同的方向动作）</string>
     <string name="predictive_back_tilt_summary">返回手势时箭头随手指方向倾斜</string>
     <string name="predictive_back_mode_summary">选择要接管的方向</string>
@@ -261,7 +281,7 @@
     <string name="zoom_landscape_side_follow">跟随系统</string>
     <string name="zoom_landscape_side_left">靠左</string>
     <string name="zoom_landscape_side_right">靠右</string>
-    <string name="float_keep_alive_title">贴边挂机</string>
+    <string name="float_keep_alive_title">后台挂机</string>
     <string name="float_keep_alive_summary">收成贴边浮标后保持应用继续运行</string>
     <string name="float_handle_white_bar_title">贴边白条</string>
     <string name="float_handle_white_bar_summary">收起时显示为白色竖条</string>
@@ -269,11 +289,12 @@
     <string name="float_handle_white_bar_alpha_summary">越高越透明，100 为完全透明</string>
     <string name="float_handle_max_title">贴边数量</string>
     <string name="float_handle_max_summary">同时保留的浮标个数，最多 12 个</string>
-    <!-- 系统相关 → 贴边浮标 → 挂机管理：页内总开关，点按贴边浮标弹出收纳卡片面板（仅支持 ColorOS 17 及以上）。 -->
-    <string name="float_panel_enabled_title">挂机管理</string>
-    <string name="float_panel_enabled_summary">点按贴边浮标时弹出，显示已收纳与后台运行的应用卡片</string>
+    <!-- 系统相关 → 贴边浮标 → 后台管理：页内总开关，点按贴边浮标弹出收纳卡片面板（仅支持 ColorOS 17 及以上）。 -->
+    <string name="float_panel_enabled_title">后台管理</string>
+    <string name="float_panel_enabled_summary">点按贴边浮标时弹出收纳面板；开启后台挂机时显示实时画面并保活，未开启仅静态收纳</string>
     <string name="handle_swipe_up_to_mini_title">快速上滑</string>
     <string name="handle_swipe_up_to_mini_summary">小窗底部快速上滑，切回迷你窗</string>
+    <string name="handle_swipe_up_to_mini_disabled_by_dock">关闭小窗设为「贴边浮标」时自动关闭</string>
     <string name="external_handle_title">沉浸</string>
     <string name="external_handle_summary">隐藏全面屏手势横条与小窗横条，触摸时恢复显示</string>
     <string name="gesture_bar_title">手势横条</string>
@@ -475,7 +496,7 @@
     <string name="takeover_fullscreen_title">来电通知</string>
     <string name="takeover_fullscreen_summary">解锁状态下拦截第三方应用的全屏来电通知，使用气泡接管</string>
     <string name="bubble_skip_locked_summary">锁屏或息屏时不弹气泡、不滚状态栏，通知仍留在通知栏</string>
-    <string name="tab_home">首页</string>
+    <string name="tab_home">主页</string>
     <string name="tab_gesture">底角</string>
     <string name="tab_zoom">小窗</string>
     <string name="tab_enhance">系统</string>
@@ -485,7 +506,7 @@
     <string name="kernel_version_title">内核版本</string>
     <string name="about_entry_summary">检测更新、反馈与仓库</string>
 
-    <!-- 首页标题 → 重启所有模块作用域（无 root；不包含系统框架 system_server）。 -->
+    <!-- 主页标题 → 重启所有模块作用域（无 root；不包含系统框架 system_server）。 -->
     <string name="scope_restart_label">重启所有作用域</string>
     <string name="scope_restart_title">重启所有作用域？</string>
     <string name="scope_restart_message">将重启所有模块作用域；不包含系统框架（system_server）。</string>

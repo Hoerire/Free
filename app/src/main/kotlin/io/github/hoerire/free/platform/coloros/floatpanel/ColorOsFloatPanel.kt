@@ -5,7 +5,9 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.app.KeyguardManager
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.pm.LauncherApps
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -69,6 +71,7 @@ import io.github.hoerire.free.logic.window.FloatPanelMotionRules
 import io.github.hoerire.free.logic.window.FloatPanelRules
 import io.github.hoerire.free.logic.window.FloatPanelStyleRules
 import io.github.hoerire.free.logic.window.FloatPanelSwitchPolicy
+import io.github.hoerire.free.logic.window.FloatHandleOpenRules
 import io.github.hoerire.free.logic.window.GestureBarRules
 import io.github.hoerire.free.platform.coloros.core.ColorOsPlatform
 import io.github.hoerire.free.platform.coloros.freeform.ColorOsFreeformEnvironmentGate
@@ -105,13 +108,13 @@ import kotlin.math.roundToInt
  *
  * 数据与预览：卡片候选来自 FloatHandleController.getFloatHandleInfoList()（主来源）、
  * FloatKeepAliveState.floatingKeptRecords()（保活来源）与焦点显示任务树中不可见的浮动任务；
- * 经 [FloatPanelRules.plan] 筛选/去重/排序/截断。实时能力由 floatPanelLiveActive（面板开启即生效，
- * 不依赖贴边挂机开关或张数设置）与 [FloatPanelLiveSupport.isLiveSupported]（ColorOS 17+ 且镜像/抓帧
- * API 可用）判定：能力可用时每张 liveAllowed 卡片（含屏内/前台/自由浮窗任务与后台/贴边/挂机任务）
- * 都进入 plan.liveCards 并持续实时刷新；面板底为接近不透明的毛玻璃表面，屏内任务在卡片里只读镜像/抓帧
- * 不会与下层窗口重影。
+ * 经 [FloatPanelRules.plan] 筛选/去重/排序/截断。实时能力由 floatPanelLiveActive（需同时开启后台管理与
+ * 后台挂机，不再有实时画面用户开关或张数限制）与 [FloatPanelLiveSupport.isLiveSupported]（ColorOS 17+ 且
+ * 镜像/抓帧 API 可用）判定：能力可用时每张 liveAllowed 卡片（含屏内/前台/自由浮窗任务与后台/贴边/挂机任务）
+ * 都进入 plan.liveCards 并持续实时刷新；后台挂机关闭时全部卡片退回 plan.staticCards，仅显示静态快照
+ * 与收纳功能；面板底为接近不透明的毛玻璃表面，屏内任务在卡片里只读镜像/抓帧不会与下层窗口重影。
  *
- * 实时刷新状态机：仅面板可见期为所有 liveAllowed 卡片建立安全只读的实时预览（见 FloatPanelLiveTasks）：
+ * 实时刷新状态机：仅面板可见且实时能力生效时为所有 liveAllowed 卡片建立安全只读的实时预览（见 FloatPanelLiveTasks）：
  * 不做屏幕外 flexible KEEP/REVIVE，不改任务 bounds/可见性，不改焦点/触摸/转场；所有卡片都先尝试
  * 多源只读镜像（Task 容器 / 窗口客户端根 VRI Surface / 窗口容器），直接跟随显示刷新率；镜像全部源
  * 失败才回退 [FloatPanelLivePreviews] 高帧率抓帧（按最大刷新率轮询、丢旧帧、帧指纹去重）→ 动态快照
@@ -169,7 +172,6 @@ internal object FloatPanelRuntime {
         }
     }
 
-    fun isPanelOpenMarked(): Boolean = (openDepth.get() ?: 0) > 0
 }
 
 /** 应用图标与名称（后台线程读取后交回主线程；icon 为软件位图）。 */
@@ -244,7 +246,7 @@ internal class FloatPanelCoordinator(
     /** 关闭/清除卡片时清掉贴边待收标记（按包名 + 任务号）；未接入时为空实现。 */
     private val clearPendingDock: (String, Int) -> Unit = { _, _ -> },
     /**
-     * 关闭/清除卡片时按任务号精确解除该任务的贴边挂机/保活关系（挂机记录、pending、豁免）；
+     * 关闭/清除卡片时按任务号精确解除该任务的后台挂机/保活关系（挂机记录、pending、豁免）；
      * 只清理模块状态，不移动/暂停/结束系统任务，不影响同包其它任务。未接入时返回 false。
      */
     private val releaseKeepAlive: (Int, String) -> Boolean = { _, _ -> false },
@@ -286,7 +288,6 @@ internal class FloatPanelCoordinator(
         windowController = windowController,
         loader = loader,
         configuration = configuration,
-        environment = environment,
         taskReader = taskReader,
         mainHandler = handler,
         onLiveChanged = { scheduleLivePreviewRefresh() },
@@ -533,13 +534,15 @@ internal class FloatPanelCoordinator(
                 "_trunc" + plan.truncatedCount,
             null,
         )
-        // 实时画面：只在面板可见期为每张 liveAllowed 卡片登记只读 live 记录并重置失败退避，
-        // 再按镜像优先、抓帧兜底逐卡同步显示目标（绝不移动/复活任务或改写焦点）。
+        // 实时画面：仅在实时能力生效（后台管理 + 后台挂机 + 系统支持）时为 liveAllowed 卡片登记
+        // 只读 live 记录并重置失败退避；未开启后台挂机时 plan.liveCards 为空，只保留静态快照。
         runCatching { liveTasks.onPanelShown(plan.liveCards) }
             .onFailure { logger(Log.WARN, "FLOAT_PANEL_LIVE_PANEL_SHOW_FAILED", it) }
         reconcileLiveTargets("PANEL_SHOWN")
-        scheduleLiveTick()
-        scheduleLiveRecheck(LIVE_RECHECK_MS, "PANEL_RECHECK")
+        if (plan.liveSupported) {
+            scheduleLiveTick()
+            scheduleLiveRecheck(LIVE_RECHECK_MS, "PANEL_RECHECK")
+        }
         if (plan.cards.isEmpty()) {
             logger(Log.INFO, "FLOAT_PANEL_EMPTY", null)
         } else {
@@ -617,7 +620,9 @@ internal class FloatPanelCoordinator(
      */
     private fun reconcileLiveTargets(reason: String) {
         if (!visible) return
-        val liveCards = currentLiveCards
+        val liveSupported = isLiveSupportedNow()
+        // 后台挂机关闭/实时能力不可用：立即清空镜像与抓帧目标，卡片退回静态快照。
+        val liveCards = if (liveSupported) currentLiveCards else emptyList()
         val mirrorKeys = LinkedHashSet<String>()
         val captureKeys = LinkedHashSet<String>()
         val captureCards = ArrayList<FloatPanelCard>(liveCards.size)
@@ -630,7 +635,7 @@ internal class FloatPanelCoordinator(
             val decision =
                 FloatPanelLiveRules.targetDecision(
                     panelVisible = true,
-                    liveSupported = true,
+                    liveSupported = liveSupported,
                     liveAllowed = card.liveAllowed,
                     taskLive = taskLive,
                     mirrorUsable = mirrorUsable,
@@ -677,7 +682,7 @@ internal class FloatPanelCoordinator(
         handler.postDelayed(
             {
                 liveTickScheduled = false
-                if (!visible) return@postDelayed
+                if (!visible || !isLiveSupportedNow()) return@postDelayed
                 runCatching { liveTasks.onPanelTick() }
                     .onFailure { logger(Log.WARN, "FLOAT_PANEL_LIVE_TICK_FAILED", it) }
                 reconcileLiveTargets("TICK")
@@ -691,7 +696,7 @@ internal class FloatPanelCoordinator(
     private fun scheduleLiveRecheck(delayMs: Long, reason: String) {
         handler.postDelayed(
             {
-                if (!visible) return@postDelayed
+                if (!visible || !isLiveSupportedNow()) return@postDelayed
                 runCatching { liveTasks.onPanelTick() }
                     .onFailure { logger(Log.WARN, "FLOAT_PANEL_LIVE_TICK_FAILED", it) }
                 reconcileLiveTargets(reason)
@@ -702,9 +707,13 @@ internal class FloatPanelCoordinator(
 
     // ---- 数据源与规划 ----
 
+    /** 实时能力此刻是否生效：后台管理 + 后台挂机（floatPanelLiveActive）且系统支持镜像/抓帧。 */
+    private fun isLiveSupportedNow(): Boolean =
+        configuration.snapshot.floatPanelLiveActive && FloatPanelLiveSupport.isLiveSupported(loader)
+
     private fun buildPlan(): FloatPanelRules.Plan {
         val snapshot = configuration.snapshot
-        val liveSupported = snapshot.floatPanelLiveActive && FloatPanelLiveSupport.isLiveSupported(loader)
+        val liveSupported = isLiveSupportedNow()
         return FloatPanelRules.plan(
             candidates = buildCandidates(),
             maxTotal = snapshot.floatHandleMaxCountEffective,
@@ -1010,10 +1019,17 @@ internal class FloatPanelCoordinator(
         // 卡片集合（不重置未变化卡片的失败退避），最后按最新实时表逐卡同步镜像/抓帧目标。
         currentLiveCards = plan.liveCards
         target.update(plan.cards, visuals, snapshots)
-        runCatching { liveTasks.onPanelCardsChanged(plan.liveCards) }
-            .onFailure { logger(Log.WARN, "FLOAT_PANEL_LIVE_CARDS_CHANGED_FAILED", it) }
-        reconcileLiveTargets("CARDS_REFRESH")
-        scheduleLiveTick()
+        if (plan.liveSupported) {
+            runCatching { liveTasks.onPanelCardsChanged(plan.liveCards) }
+                .onFailure { logger(Log.WARN, "FLOAT_PANEL_LIVE_CARDS_CHANGED_FAILED", it) }
+            reconcileLiveTargets("CARDS_REFRESH")
+            scheduleLiveTick()
+        } else {
+            // 后台挂机关闭/实时能力不可用：面板打开期间也立即释放 live 记录、镜像与抓帧，仅保留静态。
+            runCatching { liveTasks.onPanelCardsChanged(emptyList()) }
+                .onFailure { logger(Log.WARN, "FLOAT_PANEL_LIVE_CARDS_CHANGED_FAILED", it) }
+            reconcileLiveTargets("CARDS_REFRESH_STATIC")
+        }
         syncBarVisibility(plan)
         logger(
             Log.INFO,
@@ -1076,10 +1092,13 @@ internal class FloatPanelCoordinator(
     // ---- 卡片动作 ----
 
     /**
-     * 点击卡片：无条件走系统打开/前置入口后自动收起面板（播放收起动画并释放实时画面）。
+     * 点击卡片：有效卡片优先走系统 FloatHandle 打开入口，随后自动收起面板（播放收起动画并释放实时画面）。
      *
-     * - 有效卡片：贴边任务走 startActivityByFloatInfo，后台任务走恢复/前置入口（已在前台的任务
-     *   也调用前置入口，不再因当前激活/已前台而 no-op 短路）；打开动作发起后立即 dismiss 收起面板；
+     * - 有效卡片且任务在贴边浮标列表或能取到 FloatHandleInfo：强制走系统浮标打开入口
+     *   startActivityByFloatInfo（先 markUnfloating 放行可见性）；迷你窗收成贴边的任务打开前按
+     *   [FloatHandleOpenRules] 归一化为普通自由浮窗（state=1、清空迷你 launchBounds，由系统按
+     *   appOrientation 重算普通 bounds），不再按迷你窗/小窗旧形态恢复；打开动作发起后立即 dismiss 收起面板；
+     * - 任务不在贴边列表且无 FloatHandleInfo：才回退现有后台恢复/前置入口并记日志；
      * - 无效卡片（卡片缺失/任务已消失/门禁拒绝 UNAVAILABLE）：只刷新卡片，不收起面板；
      * - 菜单/关闭/清除等其它动作不受影响；面板仍可由点外部/返回/再点浮标/锁屏息屏等原有方式收起。
      */
@@ -1098,12 +1117,14 @@ internal class FloatPanelCoordinator(
             refreshCards()
             return
         }
+        val floatInfo = resolveFloatHandleInfo(controller, card.taskId)
         val effective = card.copy(inFloatList = freshFloating ?: card.inFloatList)
         val action =
             FloatPanelSwitchPolicy.action(
                 taskId = card.taskId,
                 packageName = card.packageName,
                 inFloatList = effective.inFloatList,
+                hasFloatHandleInfo = floatInfo != null,
             )
         if (action == FloatPanelSwitchPolicy.SwitchAction.UNAVAILABLE) {
             logger(Log.INFO, "FLOAT_PANEL_OPEN_UNAVAILABLE_task" + card.taskId, null)
@@ -1126,9 +1147,11 @@ internal class FloatPanelCoordinator(
         val opened =
             when (action) {
                 FloatPanelSwitchPolicy.SwitchAction.FLOAT_HANDLE ->
-                    openFloatHandleCard(effective, controller)
-                FloatPanelSwitchPolicy.SwitchAction.BACKGROUND_RESUME ->
+                    openFloatHandleCard(effective, controller, task, floatInfo)
+                FloatPanelSwitchPolicy.SwitchAction.BACKGROUND_RESUME -> {
+                    logger(Log.INFO, "FLOAT_PANEL_OPEN_FALLBACK_BACKGROUND_task" + card.taskId, null)
                     openBackgroundCard(effective)
+                }
                 FloatPanelSwitchPolicy.SwitchAction.UNAVAILABLE -> false
             }
         if (opened) {
@@ -1139,29 +1162,65 @@ internal class FloatPanelCoordinator(
         dismiss("FLOAT_PANEL_DISMISS_CARD_OPEN")
     }
 
+    /** 读取任务的 FloatHandleInfo：优先 getFloatHandleInfo(taskId)，再扫描贴边浮标列表。 */
+    private fun resolveFloatHandleInfo(handle: Any?, taskId: Int): Any? {
+        val controller = handle ?: return null
+        val direct = OemReflection.call(controller, "getFloatHandleInfo", taskId)
+        if (direct != null) return direct
+        return (OemReflection.callNoArg(controller, "getFloatHandleInfoList") as? List<*>)
+            ?.filterNotNull()
+            ?.firstOrNull { readInt(it, "taskId", "getTaskId") == taskId }
+    }
+
     /**
      * 贴边列表卡片：与手指点浮标同一个系统入口 startActivityByFloatInfo(info, "onSingleTapUp")，
-     * 已提前 markUnfloating 打开可见性放行窗。
+     * 已提前 markUnfloating 打开可见性放行窗。打开前补齐缺失的 FloatHandleInfo/flexibleTaskInfo，
+     * 并把迷你窗收贴边留下的迷你形态与 launchBounds 归一化为普通自由浮窗（state=1、清空 bounds，
+     * 由系统按 appOrientation 重算）；信息不可用或系统入口失败时才回退后台恢复路径。
      */
-    private fun openFloatHandleCard(card: FloatPanelCard, controller: Any?): Boolean {
+    private fun openFloatHandleCard(
+        card: FloatPanelCard,
+        controller: Any?,
+        task: Any,
+        cachedInfo: Any?,
+    ): Boolean {
         val handle = controller ?: floatHandleController()
         if (handle == null) {
             logger(Log.WARN, "FLOAT_PANEL_OPEN_FAILED_NO_CONTROLLER", null)
             return fallbackOpenBackgroundCard(card)
         }
-        val info =
-            OemReflection.call(handle, "getFloatHandleInfo", card.taskId)
-                ?: (OemReflection.callNoArg(handle, "getFloatHandleInfoList") as? List<*>)
-                    ?.filterNotNull()
-                    ?.firstOrNull { readInt(it, "taskId", "getTaskId") == card.taskId }
+        var info = cachedInfo ?: resolveFloatHandleInfo(handle, card.taskId)
         if (info == null) {
+            val synthetic =
+                runCatching { createSyntheticFloatHandleInfo(handle, card, task) }
+                    .onFailure {
+                        logger(Log.WARN, "FLOAT_PANEL_OPEN_FLOAT_SYNTHETIC_FAILED_task" + card.taskId, it)
+                    }
+                    .getOrNull()
+            if (synthetic != null) {
+                info = synthetic
+                logger(Log.INFO, "FLOAT_PANEL_OPEN_FLOAT_SYNTHETIC_task" + card.taskId, null)
+            }
+        }
+        val targetInfo = info
+        if (targetInfo == null) {
+            logger(Log.WARN, "FLOAT_PANEL_OPEN_FAILED_NO_INFO_task" + card.taskId, null)
             return fallbackOpenBackgroundCard(card)
         }
+        val prepared =
+            runCatching { prepareFloatHandleInfo(handle, targetInfo, card, task) }
+                .onFailure {
+                    logger(Log.WARN, "FLOAT_PANEL_OPEN_FLOAT_PREP_FAILED_task" + card.taskId, it)
+                }
+                .getOrDefault(false)
+        if (!prepared) return fallbackOpenBackgroundCard(card)
         val opened = runCatching {
             val method =
                 OemReflection.findMethodByArity(handle.javaClass, "startActivityByFloatInfo", 2)
                     ?: throw NoSuchMethodException("startActivityByFloatInfo")
-            method.invoke(handle, info, PANEL_OPEN_REASON)
+            FloatPanelRuntime.withPanelOpenMark {
+                method.invoke(handle, targetInfo, PANEL_OPEN_REASON)
+            }
             true
         }.getOrElse {
             logger(Log.WARN, "FLOAT_PANEL_OPEN_FAILED_task" + card.taskId, it)
@@ -1172,6 +1231,312 @@ internal class FloatPanelCoordinator(
             return true
         }
         return fallbackOpenBackgroundCard(card)
+    }
+
+    /**
+     * 打开前补齐/归一化 FloatHandleInfo。
+     *
+     * 迷你窗收贴边时系统的 ExitFlexibleTaskToFloatStrategy 会把收窗形态写进信息：
+     * flexibleTaskInfo.flexibleState 与 info.zoomState 为 MINI(2)，launchBounds 为迷你窗 bounds；
+     * startActivityByFloatInfo 在屏幕/密度未变且 launchBounds 非空时会直接沿用该 bounds，于是
+     * 恢复成迷你窗。这里按 [FloatHandleOpenRules] 判定后把非普通形态归一化为普通自由浮窗
+     * state=1 并清空 launchBounds，让系统自己按 appOrientation 重算普通自由浮窗 bounds；
+     * 缺少 flexibleTaskInfo 时补一份普通自由浮窗信息；方向修正仍由 startActivityByFloatInfo
+     * 钩子按目标 Activity/任务方向完成。
+     *
+     * @return 信息可用并已就绪返回 true；无法补齐/归一化返回 false（调用方回退后台恢复）。
+     */
+    private fun prepareFloatHandleInfo(
+        handle: Any,
+        info: Any,
+        card: FloatPanelCard,
+        task: Any,
+    ): Boolean {
+        val infoFieldsFilled = fillFloatHandleInfoFields(info, card, task)
+        val flexibleBefore = readFlexibleTaskInfo(info)
+        val oldZoom = readInfoZoomState(info)
+        val oldFlexibleState = flexibleBefore?.let(::readFlexibleState)
+        val oldScale = flexibleBefore?.let(::readFlexibleScale)
+        val oldBounds = flexibleBefore?.let(::readFlexibleLaunchBounds)
+        val plan =
+            FloatHandleOpenRules.plan(
+                hasFlexibleTaskInfo = flexibleBefore != null,
+                zoomState = oldZoom,
+                flexibleState = oldFlexibleState,
+            )
+        var filledFlexible = false
+        val flexible =
+            flexibleBefore ?: run {
+                val built = buildBareFlexibleTaskInfo(handle.javaClass.classLoader)
+                if (built == null) {
+                    logger(
+                        Log.WARN,
+                        "FLOAT_PANEL_OPEN_FLOAT_BUILD_INFO_FAILED_task" + card.taskId,
+                        null,
+                    )
+                    return false
+                }
+                if (!writeFlexibleTaskInfo(info, built)) {
+                    logger(
+                        Log.WARN,
+                        "FLOAT_PANEL_OPEN_FLOAT_WRITE_INFO_FAILED_task" + card.taskId,
+                        null,
+                    )
+                    return false
+                }
+                filledFlexible = true
+                built
+            }
+        if (plan.normalizeToOrdinary) {
+            val boundsCleared = setFlexibleLaunchBounds(flexible, Rect())
+            val flexibleStateSet = setFlexibleState(flexible, FloatHandleOpenRules.STATE_ORDINARY)
+            val zoomStateSet = setInfoZoomState(info, FloatHandleOpenRules.STATE_ORDINARY)
+            setFlexibleResizeMode(flexible, 1)
+            clearFlexibleSkipFlags(flexible)
+            val ok = boundsCleared && flexibleStateSet && zoomStateSet
+            logger(
+                if (ok) Log.INFO else Log.WARN,
+                "FLOAT_PANEL_OPEN_FLOAT_NORMALIZE_task" + card.taskId +
+                    "_zoom" + (oldZoom ?: -1) +
+                    "_fs" + (oldFlexibleState ?: -1) +
+                    "_scale" + (oldScale ?: -1f) +
+                    "_b" + (oldBounds?.width() ?: -1) + "x" + (oldBounds?.height() ?: -1) +
+                    "_fill" + (if (filledFlexible) 1 else 0) +
+                    "_ok" + (if (ok) 1 else 0),
+                null,
+            )
+            if (!ok) return false
+        }
+        if (infoFieldsFilled || filledFlexible) {
+            logger(
+                Log.INFO,
+                "FLOAT_PANEL_OPEN_FLOAT_FILL_task" + card.taskId +
+                    "_info" + (if (infoFieldsFilled) 1 else 0) +
+                    "_flex" + (if (filledFlexible) 1 else 0),
+                null,
+            )
+        }
+        return true
+    }
+
+    /** 补齐 FloatHandleInfo 缺失的任务号/包名/用户/组件/方向字段；有改写返回 true。 */
+    private fun fillFloatHandleInfoFields(info: Any, card: FloatPanelCard, task: Any): Boolean {
+        var filled = false
+        if ((readIntOrNull(info, "taskId", "getTaskId") ?: 0) <= 0 &&
+            OemReflection.writeField(info, "taskId", card.taskId)
+        ) {
+            filled = true
+        }
+        val packageName =
+            (OemReflection.readField(info, "packageName") as? String)
+                ?: (OemReflection.callNoArg(info, "getPackageName") as? String)
+        if (packageName.isNullOrBlank() &&
+            OemReflection.writeField(info, "packageName", card.packageName)
+        ) {
+            filled = true
+        }
+        val infoUserId = OemReflection.readField(info, "userId") as? Int
+        if (infoUserId == null || (infoUserId == 0 && card.userId > 0)) {
+            val userId = taskReader.userIdOf(task).takeIf { it >= 0 } ?: card.userId
+            if (OemReflection.writeField(info, "userId", userId)) filled = true
+        }
+        if (OemReflection.readField(info, "componentName") == null) {
+            val component = componentNameForTask(task)
+            if (component != null && OemReflection.writeField(info, "componentName", component)) {
+                filled = true
+            }
+        }
+        if (OemReflection.readField(info, "appOrientation") == null) {
+            val orientation = OemReflection.callNoArg(task, "getOrientation") as? Int
+            if (orientation != null &&
+                OemReflection.writeField(info, "appOrientation", orientation)
+            ) {
+                filled = true
+            }
+        }
+        return filled
+    }
+
+    /** 任务信息完全缺失时，按系统 createFloatHandleInfo 或最小字段构造一份可用的浮标信息。 */
+    private fun createSyntheticFloatHandleInfo(
+        handle: Any,
+        card: FloatPanelCard,
+        task: Any,
+    ): Any? {
+        val loader = handle.javaClass.classLoader ?: return null
+        val flexible = buildBareFlexibleTaskInfo(loader) ?: return null
+        val bounds = taskReader.boundsOf(task)
+        val create = OemReflection.findMethodByArity(handle.javaClass, "createFloatHandleInfo", 4)
+        var info: Any? = null
+        if (create != null) {
+            info =
+                runCatching {
+                    create.invoke(handle, flexible, bounds?.centerX() ?: 0, bounds?.top ?: 0, task)
+                }.getOrNull()
+        }
+        if (info == null) {
+            val type =
+                runCatching { loader.loadClass(FLOAT_HANDLE_INFO_CLASS) }.getOrNull()
+                    ?: return null
+            info =
+                runCatching {
+                    type.getDeclaredConstructor().apply { isAccessible = true }.newInstance()
+                }.getOrNull() ?: return null
+            OemReflection.writeField(info, "taskId", card.taskId)
+            OemReflection.writeField(info, "packageName", card.packageName)
+            OemReflection.writeField(
+                info,
+                "userId",
+                taskReader.userIdOf(task).takeIf { it >= 0 } ?: card.userId,
+            )
+            componentNameForTask(task)?.let {
+                OemReflection.writeField(info, "componentName", it)
+            }
+            val orientation = OemReflection.callNoArg(task, "getOrientation") as? Int
+            if (orientation != null) {
+                OemReflection.writeField(info, "appOrientation", orientation)
+            }
+            val screenWidth = OemReflection.callNoArg(handle, "getScreenWidth") as? Int ?: 0
+            val screenHeight = OemReflection.callNoArg(handle, "getScreenHeight") as? Int ?: 0
+            if (bounds != null) {
+                OemReflection.writeField(
+                    info,
+                    "side",
+                    if (screenWidth > 0 && bounds.centerX() >= screenWidth / 2) 1 else 0,
+                )
+                if (screenHeight > 0) {
+                    OemReflection.writeField(info, "scaleY", bounds.top.toFloat() / screenHeight)
+                }
+            }
+        }
+        val result = info
+        writeFlexibleTaskInfo(result, flexible)
+        fillFloatHandleInfoFields(result, card, task)
+        return result
+    }
+
+    /** 构造空的普通自由浮窗 FlexibleTaskInfo（state=1、launchBounds 为空，由系统按方向重算）。 */
+    private fun buildBareFlexibleTaskInfo(loader: ClassLoader?): Any? {
+        val classLoader = loader ?: return null
+        val builderClass =
+            runCatching { classLoader.loadClass(FLEXIBLE_TASK_INFO_BUILDER_CLASS) }.getOrNull()
+                ?: return null
+        val builder =
+            runCatching {
+                builderClass.declaredConstructors.firstOrNull { it.parameterCount == 1 }
+                    ?.apply { isAccessible = true }
+                    ?.newInstance(null)
+            }.getOrNull() ?: return null
+        runCatching {
+            builderClass.getMethod("setLaunchBounds", Rect::class.java).invoke(builder, Rect())
+        }
+        runCatching {
+            builderClass.getMethod("setScale", Float::class.javaPrimitiveType)
+                .invoke(builder, 1.0f)
+        }
+        runCatching {
+            builderClass.getMethod("setResizeMode", Int::class.javaPrimitiveType).invoke(builder, 1)
+        }
+        runCatching {
+            builderClass.getMethod("setFlexibleState", Int::class.javaPrimitiveType)
+                .invoke(builder, FloatHandleOpenRules.STATE_ORDINARY)
+        }
+        runCatching {
+            builderClass.getMethod("setCornerRadius", Int::class.javaPrimitiveType)
+                .invoke(builder, -1)
+        }
+        val built =
+            runCatching { builderClass.getMethod("build").invoke(builder) }.getOrNull()
+                ?: return null
+        setFlexibleLaunchBounds(built, Rect())
+        setFlexibleState(built, FloatHandleOpenRules.STATE_ORDINARY)
+        setFlexibleResizeMode(built, 1)
+        return built
+    }
+
+    /** 任务顶层 Activity 的组件名，用于补齐 FloatHandleInfo.componentName。 */
+    private fun componentNameForTask(task: Any): ComponentName? {
+        runCatching {
+            val intent =
+                OemReflection.findMethodByArity(task.javaClass, "getBaseIntent", 0)
+                    ?.invoke(task) as? Intent
+            intent?.component
+        }.getOrNull()?.let { return it }
+        runCatching {
+            OemReflection.findMethodByArity(task.javaClass, "getRealActivity", 0)
+                ?.invoke(task) as? ComponentName
+        }.getOrNull()?.let { return it }
+        for (name in listOf("getTopActivity", "topRunningActivity", "getTopNonFinishingActivity")) {
+            val activity =
+                runCatching {
+                    OemReflection.findMethodByArity(task.javaClass, name, 0)?.invoke(task)
+                }.getOrNull() ?: continue
+            (OemReflection.readField(activity, "mActivityComponent") as? ComponentName)
+                ?.let { return it }
+            val intent = OemReflection.readField(activity, "intent") as? Intent
+            intent?.component?.let { return it }
+        }
+        return null
+    }
+
+    private fun readIntOrNull(instance: Any?, field: String, getter: String): Int? =
+        (OemReflection.readField(instance, field) as? Int)
+            ?: (OemReflection.callNoArg(instance, getter) as? Int)
+
+    private fun readFlexibleTaskInfo(info: Any): Any? =
+        OemReflection.readField(info, "flexibleTaskInfo")
+            ?: OemReflection.readField(info, "mFlexibleTaskInfo")
+
+    private fun writeFlexibleTaskInfo(info: Any, flexible: Any): Boolean =
+        OemReflection.writeField(info, "flexibleTaskInfo", flexible) ||
+            OemReflection.writeField(info, "mFlexibleTaskInfo", flexible)
+
+    private fun readInfoZoomState(info: Any): Int? =
+        readIntOrNull(info, "zoomState", "getFlexibleTaskState")
+
+    private fun readFlexibleState(flexible: Any): Int? =
+        (OemReflection.callNoArg(flexible, "getFlexibleState") as? Int)
+            ?: (OemReflection.readField(flexible, "mFlexibleState") as? Int)
+            ?: (OemReflection.readField(flexible, "flexibleState") as? Int)
+
+    private fun readFlexibleScale(flexible: Any): Float? =
+        (OemReflection.readField(flexible, "mScale") as? Float)
+            ?: (OemReflection.callNoArg(flexible, "getScale") as? Float)
+
+    private fun readFlexibleLaunchBounds(flexible: Any): Rect? =
+        (OemReflection.callNoArg(flexible, "getLaunchBounds") as? Rect)
+            ?: (OemReflection.readField(flexible, "mLaunchBounds") as? Rect)
+            ?: (OemReflection.readField(flexible, "launchBounds") as? Rect)
+
+    private fun setFlexibleLaunchBounds(flexible: Any, bounds: Rect): Boolean {
+        val setter = OemReflection.findMethodByArity(flexible.javaClass, "setLaunchBounds", 1)
+        if (setter != null && runCatching { setter.invoke(flexible, bounds) }.isSuccess) return true
+        return OemReflection.writeField(flexible, "mLaunchBounds", bounds) ||
+            OemReflection.writeField(flexible, "launchBounds", bounds)
+    }
+
+    private fun setFlexibleState(flexible: Any, state: Int): Boolean {
+        val setter = OemReflection.findMethodByArity(flexible.javaClass, "setFlexibleState", 1)
+        if (setter != null && runCatching { setter.invoke(flexible, state) }.isSuccess) return true
+        return OemReflection.writeField(flexible, "mFlexibleState", state) ||
+            OemReflection.writeField(flexible, "flexibleState", state)
+    }
+
+    private fun setFlexibleResizeMode(flexible: Any, mode: Int) {
+        val setter = OemReflection.findMethodByArity(flexible.javaClass, "setResizeMode", 1)
+        if (setter != null && runCatching { setter.invoke(flexible, mode) }.isSuccess) return
+        OemReflection.writeField(flexible, "mResizeMode", mode)
+    }
+
+    private fun clearFlexibleSkipFlags(flexible: Any) {
+        OemReflection.writeField(flexible, "mSkipPosInMemoryAdjust", false)
+        OemReflection.writeField(flexible, "mSkipMemoryRectToDefault", false)
+    }
+
+    private fun setInfoZoomState(info: Any, state: Int): Boolean {
+        val setter = OemReflection.findMethodByArity(info.javaClass, "setFlexibleTaskState", 1)
+        if (setter != null && runCatching { setter.invoke(info, state) }.isSuccess) return true
+        return OemReflection.writeField(info, "zoomState", state)
     }
 
     /** 贴边卡片经系统入口打开失败/缺少浮标信息时回退到后台恢复路径。 */
@@ -1278,7 +1643,7 @@ internal class FloatPanelCoordinator(
     }
 
     /**
-     * 三点菜单「静音/取消静音」：复用 ColorOsWindowGestures 的 per-uid 静音实现
+     * 三点菜单「静音/取消静音」：复用 ColorOsWindowMuteLedger 的 per-uid 静音实现
      * （AudioService setVolumeForUid 与 WindowMuteEvents 自动恢复），不另建静音状态。
      */
     private fun handleCardMute(taskKey: String) {
@@ -1364,7 +1729,7 @@ internal class FloatPanelCoordinator(
      *
      * 1. 按 [FloatPanelClosePolicy] 做安全门禁（有效任务/包名/用户、模块启用且未锁屏、
      *    非系统关键包/桌面、任务包名与用户一致）；
-     * 2. 先挂 [TaskCloseGuard]（任务号级）阻止贴边挂机拦截这次退出，
+     * 2. 先挂 [TaskCloseGuard]（任务号级）阻止后台挂机拦截这次退出，
      *    清贴边待收标记并通知贴边保活解除浮标态；
      * 3. 摘掉贴边浮标（FloatHandleController.removeFloatHandle(taskId, task, true, 2)）；
      * 4. 调系统 removeTask 结束目标任务（killProcess=true、removeFromRecents=true）；
@@ -1376,7 +1741,7 @@ internal class FloatPanelCoordinator(
         finishCardTask(card, source, FloatPanelClosePolicy.Mode.CLOSE)
 
     /**
-     * 卡片动作统一入口：门禁/解除贴边挂机保活/摘浮标/释放实时预览对「关闭」与「清除」共用；
+     * 卡片动作统一入口：门禁/解除后台挂机保活/摘浮标/释放实时预览对「关闭」与「清除」共用；
      * 只有 mode=CLOSE 才进入 removeTask / forceStopPackage / 移除复核，mode=CLEAR 摘完浮标并按任务号
      * 释放挂机保活（移除挂机记录/pending/放行窗/豁免，守卫不再拦截，交还系统正常后台生命周期）即返回，
      * 任务与进程原样保留在后台/最近任务（下次打开为热启动）。
@@ -1419,7 +1784,7 @@ internal class FloatPanelCoordinator(
             TaskCloseGuard.begin(card.taskId)
         }
         runCatching { clearPendingDock(card.packageName, card.taskId) }
-        // 先按任务号精确解除贴边挂机/保活关系：移除挂机记录、标记释放、清 pending/放行窗并在
+        // 先按任务号精确解除后台挂机/保活关系：移除挂机记录、标记释放、清 pending/放行窗并在
         // 同包无其它贴边任务时撤销省电与 Hans 豁免；只清理模块状态，不动任务/进程/其它任务。
         val keepAliveReleased =
             if (FloatPanelClosePolicy.shouldReleaseKeepAlive(mode)) {
@@ -1541,7 +1906,7 @@ internal class FloatPanelCoordinator(
     /**
      * 清除后把目标任务交还系统正常后台生命周期。
      *
-     * 贴边挂机期间守卫会拦截 pause/stop（服务端用 fake pause 补完状态，客户端从未收到 onPause/onStop），
+     * 后台挂机期间守卫会拦截 pause/stop（服务端用 fake pause 补完状态，客户端从未收到 onPause/onStop），
      * 清除仅解除挂机会让应用保持客户端 RESUMED 继续播放；这里对目标任务的顶层 ActivityRecord：
      * 1. 按 [FloatPanelBackgroundPolicy] 判定（跳过当前焦点/顶层 resumed/已停止/未附着/正在结束的任务）；
      * 2. setVisibleRequested(false) 清掉可能残留的可见请求；
@@ -2058,6 +2423,8 @@ internal class FloatPanelCoordinator(
         const val FLOAT_LISTENER_CLASS =
             "com.android.server.wm.FloatHandleController\$IHandleViewStateChangeListener"
         const val TASK_SNAPSHOT_MANAGER_CLASS = "android.window.TaskSnapshotManager"
+        const val FLOAT_HANDLE_INFO_CLASS = "com.android.server.wm.floathandle.FloatHandleInfo"
+        const val FLEXIBLE_TASK_INFO_BUILDER_CLASS = "com.android.server.wm.FlexibleTaskInfo\$Builder"
         const val PER_USER_RANGE = 100_000
         const val ICON_PX = 144
         const val MAX_SNAPSHOT_SIDE_PX = 480

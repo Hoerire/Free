@@ -428,7 +428,7 @@ internal class OutsideTapGestureEngine {
         captured: Boolean,
     ) {
         down = null
-        // 交互关闭或事件被别处吞掉时，这一下不属于窗外手势序列，配对也不能跨过去。
+        // 交互关闭或事件被别处吞掉时，这一下不属于窗外点击序列，配对也不能跨过去。
         if (mode == OutsideTapCloseMode.Disabled || !captured) {
             last = null
             return
@@ -486,7 +486,8 @@ internal class OutsideTapGestureEngine {
         return when (mode) {
             OutsideTapCloseMode.DoubleTap ->
                 confirmDoubleTap(current.task, pointerId, x, y, eventTime, doubleTapTimeout, doubleTapSlop)
-            OutsideTapCloseMode.SingleTap -> {
+            // 单击关闭与贴边浮标都只认窗外单击：按下后抬手无位移即确认动作。
+            OutsideTapCloseMode.SingleTap, OutsideTapCloseMode.Dock -> {
                 last = null
                 true
             }

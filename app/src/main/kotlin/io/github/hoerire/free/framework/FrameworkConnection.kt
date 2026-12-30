@@ -341,12 +341,6 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
     /** 超出并发上限时是否自动关掉旧窗口（默认关闭，保持系统收成贴边浮标的行为）。 */
     fun setAutoCloseWindow(enabled: Boolean) = revise { copy(autoCloseWindow = enabled) }
 
-    /** 最近任务里隐藏小窗：开启后小窗任务不再出现在最近任务卡片里。 */
-    fun setHideZoomInRecents(enabled: Boolean) = revise { copy(hideZoomInRecents = enabled) }
-
-    /** 长按迷你窗静音 / 恢复。 */
-    fun setLongPressMute(enabled: Boolean) = revise { copy(longPressMuteEnabled = enabled) }
-
     /** 侧滑手势：跟随系统 / 上滑切窗 + 下滑更多 / 上滑更多 + 下滑切窗 / 四个单向方案。 */
     fun setPredictiveBackMode(mode: PredictiveBackMode) =
         revise { copy(predictiveBackMode = mode) }
@@ -354,7 +348,7 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
     /** 侧滑方向提示：返回箭头随上滑 / 下拉倾斜。 */
     fun setPredictiveBackTilt(enabled: Boolean) = revise { copy(predictiveBackTilt = enabled) }
 
-    /** 桌面支持：系统桌面也能使用返回手势（与内部应用相同的方向动作）。 */
+    /** 桌面返回：系统桌面也能使用返回手势（与内部应用相同的方向动作）。 */
     fun setPredictiveBackDesktop(enabled: Boolean) = revise { copy(predictiveBackDesktop = enabled) }
 
     /** 侧滑的触发距离（dp）：内滑后上滑或下拉超过该距离才接管。 */
@@ -382,7 +376,7 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
         )
     }
 
-    /** 挂机管理（浮标收纳）：点按贴边浮标时弹出收纳卡片面板；仅支持 ColorOS 17+（低版本界面置灰，快照侧不生效）。 */
+    /** 后台管理（浮标收纳）：点按贴边浮标时弹出收纳卡片面板；仅支持 ColorOS 17+（低版本界面置灰，快照侧不生效）。 */
     fun setFloatPanelEnabled(enabled: Boolean) = revise { copy(floatPanelEnabled = enabled) }
 
     /**

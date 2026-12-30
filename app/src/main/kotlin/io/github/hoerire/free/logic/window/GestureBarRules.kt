@@ -73,8 +73,11 @@ internal object GestureBarRules {
      */
     const val TRIGGER_COOLDOWN_MS = 500L
 
-    /** 自由浮窗四态循环连点排队冷却（毫秒）：保持快速三连点推进全屏→小窗→迷你→贴边。 */
-    const val FREEFORM_TRIGGER_COOLDOWN_MS = 120L
+    /**
+     * 自由浮窗四态循环广播去抖（毫秒）：仅拦同一次触摸抖动/机械连击；从 120ms 降到 60ms，
+     * 避免快速连续轻击在 SystemUI 侧被吞掉广播而「点很多次才动」，连续点击由队列合并推进。
+     */
+    const val FREEFORM_TRIGGER_COOLDOWN_MS = 60L
 
     /** 轻击动作对应的触发冷却（毫秒）；跟随系统不动作，返回 0。 */
     fun triggerCooldownMs(action: GestureBarTapAction): Long =
@@ -271,34 +274,48 @@ internal object GestureBarRules {
     /** 自由浮窗循环每次形态转换的巡检间隔（毫秒）。 */
     const val FREEFORM_CYCLE_POLL_INTERVAL_MS = 60L
 
-    /** 自由浮窗循环单次转换等待上限（毫秒）。 */
+    /**
+     * 自由浮窗循环单阶段等待上限（毫秒）：请求发出前从步骤开始计时；请求发出后从请求
+     * 时刻重新计时（[freeformCycleTimeoutBase]），避免动画进行中因前期等待耗尽预算无谓 abort。
+     */
     const val FREEFORM_CYCLE_TIMEOUT_MS = 2_500L
 
     /**
-     * 形态到达目标后需要连续确认的巡检次数（间隔 [FREEFORM_CYCLE_POLL_INTERVAL_MS]）。
+     * 形态到达目标、系统转场/动画信号全部空闲后，仍需连续确认的巡检次数
+     * （间隔 [FREEFORM_CYCLE_POLL_INTERVAL_MS]）。
      *
-     * 先等系统转场/切换动画标志全部结束，再连续确认形态稳定，避免前一个动画/转场
-     * 尚未收尾就推进下一步或触发下一次 switchState 造成动画重启、闪屏。
+     * 组合 WMS TransitionController（收集/播放/等待/排队/收尾）、FlexibleTaskController
+     * switch/全屏切换动画标志、FlexibleTaskAnimationMonitor 动画场景、任务转场标记与
+     * zoomState/bounds/可见性签名，连续多帧稳定才确认完成，避免单次采样落在两次转场间隙。
      */
-    const val FREEFORM_CYCLE_STABLE_CONFIRMATIONS = 2
+    const val FREEFORM_CYCLE_STABLE_CONFIRMATIONS = 3
 
     /**
-     * 全屏→自由浮窗最短稳定等待（毫秒）：从发起切换起至少等这么久才确认完成。
+     * 发起下一步系统切换前，需要连续保持「无转场/无本任务浮窗动画场景/无切换标记/任务签名不变」
+     * 的巡检次数；避免用户快速连点触发的瞬态转场尚未收尾就叠加下一次 switchState。
+     * 只按系统状态判定，不要求用户停手等待静默：新轻击只计入队列，不重置该连续计数，
+     * 也不会推迟完成或发起下一步。
+     */
+    const val FREEFORM_CYCLE_REQUEST_QUIET_CONFIRMATIONS = 3
+
+    /**
+     * 全屏→自由浮窗最短稳定等待（毫秒）：从发起切换起至少等这么久才确认完成；
+     * 仍须同时满足系统转场完全结束 + 连续稳定确认，毫秒数只是下限。
      *
-     * 全屏→小窗的 zoomState/bounds 约 60–100ms 就变为小窗，但系统转场/缩放动画仍在播放；
-     * 不能只靠形态/宿主转场标志（标志可能缺失）立刻推进下一步，必须留足过渡。
+     * 全屏→小窗的 zoomState/bounds 约 60–100ms 就变为小窗，但系统 1106 转场/缩放动画仍在播放。
      */
     const val FREEFORM_CYCLE_FULL_SETTLE_MS = 450L
 
     /**
      * 自由浮窗→迷你窗最短稳定等待（毫秒）：系统 switchState 动画实测约 540ms，
-     * 从请求发起起至少等满 650ms 才允许确认 mini 完成（不只依赖形态/动画标志）。
+     * 从请求发起起至少等满 650ms 才允许确认 mini 完成；同时必须等动画场景移除、
+     * switch 动画标志清零、zoomState/bounds 连续稳定。
      */
     const val FREEFORM_CYCLE_MINI_SETTLE_MS = 650L
 
     /**
      * 迷你窗→贴边浮标最短稳定等待（毫秒）：系统贴边最小化动画实测约 610–690ms，
-     * 从请求发起起至少等满 700ms 才允许确认贴边完成。
+     * 从请求发起起至少等满 700ms 才允许确认贴边完成；同时等动画场景移除与转场空闲。
      */
     const val FREEFORM_CYCLE_DOCK_SETTLE_MS = 700L
 
@@ -309,13 +326,67 @@ internal object GestureBarRules {
     const val FREEFORM_CYCLE_STEP_GAP_MS = 220L
 
     /**
-     * 动画/转场标志最长保护窗口（毫秒）：超过后改用形态稳定+时间兜底，
-     * 避免宿主字段差异导致标志误报一直为 true 而卡死四态循环。
+     * 循环转换进行中最多排队的手势轻击次数（首步执行中最多再累计 3 次轻击）。
+     *
+     * 四步循环最多还需 3 次点击（全屏→小窗→迷你→贴边），队列取 3 可覆盖全部剩余步骤
+     * 且容纳快速连点；动画期间只排队不重复请求，贴边完成后剩余队列安全丢弃（BUSY_DROP）。
      */
-    const val FREEFORM_CYCLE_TRANSITION_GUARD_MS = 1_200L
+    const val FREEFORM_CYCLE_MAX_QUEUED_TAPS = 3
 
-    /** 循环转换进行中最多排队的手势轻击次数（首步执行中最多再排两步）。 */
-    const val FREEFORM_CYCLE_MAX_QUEUED_TAPS = 2
+    /**
+     * 下一步系统切换是否已越过节奏间隔并通过连续无转场/无动画稳定确认。
+     * 只看系统空闲确认次数与节奏间隔，不读取/等待「最后一次轻击」的时间。
+     */
+    fun freeformCycleRequestReady(
+        nowMs: Long,
+        notBeforeMs: Long,
+        quietConfirmations: Int,
+    ): Boolean =
+        nowMs >= notBeforeMs &&
+            quietConfirmations >= FREEFORM_CYCLE_REQUEST_QUIET_CONFIRMATIONS
+
+    /** 当前步骤是否已越过最短稳定窗口并通过连续稳定确认。 */
+    fun freeformCycleCompleteReady(
+        nowMs: Long,
+        minCompleteAtMs: Long,
+        stableConfirmations: Int,
+    ): Boolean =
+        nowMs >= minCompleteAtMs &&
+            stableConfirmations >= FREEFORM_CYCLE_STABLE_CONFIRMATIONS
+
+    /**
+     * 当前步骤超时计时起点：步骤尚未发出系统请求（attempts=0）时从步骤开始计时；
+     * 已发出请求（attempts>0 且 lastInvokeAt>0）时从请求时刻重新计时。
+     *
+     * 快速连点/系统等待期间步骤开始可能早于真正请求数百毫秒甚至数秒；若仍从步骤开始算
+     * 超时，动画刚启动就会被判 TIMEOUT（真机 08:46 日志 MINI_TO_DOCK_FAILED_TIMEOUT_docked）。
+     */
+    fun freeformCycleTimeoutBase(startedAtMs: Long, attempts: Int, lastInvokeAtMs: Long): Long =
+        if (attempts > 0 && lastInvokeAtMs > 0L) lastInvokeAtMs else startedAtMs
+
+    /** 当前步骤是否已超过单阶段等待上限（见 [freeformCycleTimeoutBase]）。 */
+    fun freeformCycleTimedOut(
+        nowMs: Long,
+        startedAtMs: Long,
+        attempts: Int,
+        lastInvokeAtMs: Long,
+    ): Boolean =
+        nowMs - freeformCycleTimeoutBase(startedAtMs, attempts, lastInvokeAtMs) >=
+            FREEFORM_CYCLE_TIMEOUT_MS
+
+    /**
+     * 超时兜底：目标形态/贴边态与任务签名已连续保持稳定的最短时间（毫秒）。
+     *
+     * 用户连续轻击会让每次按下/抬起产生短暂的桌面焦点转场（WMS 忙信号）；若在
+     * 2500ms 超时时目标形态与任务签名其实早已稳定，且没有本任务动画场景/切换标记，
+     * 仍可确认本次转换完成（或发出唯一一次下一步请求），不把已完成的切换误判超时
+     * 并丢弃排队轻击。正常路径仍以等待系统动画/转场真正结束为准。
+     */
+    const val FREEFORM_CYCLE_TIMEOUT_STABLE_MS = 300L
+
+    /** 超时兜底条件：任务签名连续稳定至少 [FREEFORM_CYCLE_TIMEOUT_STABLE_MS]。 */
+    fun freeformCycleTimeoutFallbackReady(nowMs: Long, targetStableSinceMs: Long): Boolean =
+        targetStableSinceMs > 0L && nowMs - targetStableSinceMs >= FREEFORM_CYCLE_TIMEOUT_STABLE_MS
 
     /**
      * system_server 最终门禁；返回 null 表示可继续取焦点任务并执行动作。

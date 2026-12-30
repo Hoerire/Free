@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicLong
 import io.github.hoerire.free.logic.window.FloatKeepAliveBackgroundPolicy
 import java.util.concurrent.Executors
 import io.github.hoerire.free.logic.window.FloatKeepAliveGamePolicy
+import io.github.hoerire.free.logic.window.FloatPanelBackgroundPolicy
 import io.github.libxposed.api.XposedInterface
 import io.github.hoerire.free.hook.system.TaskCloseGuard
 import android.media.AudioAttributes
@@ -63,13 +64,13 @@ import io.github.hoerire.free.platform.coloros.dock.ColorOsHomeStarter
 
 
 /**
- * 「贴边挂机」：小窗收成贴边浮标后，不把它的任务停掉。
+ * 「后台挂机」：小窗收成贴边浮标后，不把它的任务停掉。
  *
  * 宿主把窗口收成贴边浮标时会把任务移回后台（`Task.moveTaskToBack`），可见性遍历随后让
  * ActivityRecord 走 `makeInvisible()`，状态落到 STOPPED；进程变成 cached，随后即被冻结
  * 或回收，正在下载或更新的应用也就停了。
  *
- * 贴边挂机只做一件事：贴边浮标列表里的任务不参与这次可见性收尾——跳过 `makeInvisible()`、
+ * 后台挂机只做一件事：贴边浮标列表里的任务不参与这次可见性收尾——跳过 `makeInvisible()`、
  * 拒绝把 visibleRequested 改回 false、拦掉宿主那次显式的 `addToStopping`，并挡住到
  * STOPPING/STOPPED 的状态迁移。ActivityRecord 因此维持「可见但未置顶」的状态，进程
  * 留在 perceptible 档，不会被冻结。窗口本身仍由宿主隐藏，用户只看到贴边浮标。
@@ -96,9 +97,10 @@ internal class FloatKeepAliveHook(
     private val floatListSync = FloatKeepAliveFloatListSync(module, state)
     private val freezeGuard = FloatKeepAliveFreezeGuard(module, state)
     private val environmentGuard = FloatKeepAliveEnvironmentGuard(module, state)
+    private val keepAliveActive = AtomicBoolean(false)
 
     fun install(classLoader: ClassLoader) {
-        // 贴边挂机只在 ColorOS 16+ 启用：ColorOS 15 贴边不可用，旧开关配置也不接线。
+        // 后台挂机只在 ColorOS 16+ 启用：ColorOS 15 贴边不可用，旧开关配置也不接线。
         if (!ColorOsPlatform.isDockingSupported) {
             ModuleLog.info("FLOAT_KEEP_ALIVE_SKIPPED_UNSUPPORTED_ROM")
             return
@@ -132,7 +134,43 @@ internal class FloatKeepAliveHook(
         environmentGuard.installDisplayStateGuard(classLoader)
         environmentGuard.installKeyguardLockGuard(classLoader)
         state.exemption.installIdleExemption()
+        keepAliveActive.set(configuration.snapshot.floatKeepAliveEffective)
+        runCatching {
+            configuration.observe { snapshot ->
+                onKeepAliveSettingChanged(snapshot.floatKeepAliveEffective)
+            }
+        }.onFailure { ModuleLog.warn("FLOAT_KEEP_ALIVE_OBSERVE_FAILED", it) }
         ModuleLog.install("FLOAT_KEEP_ALIVE_HOOK_INSTALLED")
+    }
+
+    /** 后台挂机开关实时切换：关闭时立即释放保活记录/豁免/待收标记，并让已保活任务恢复系统后台生命周期；开启时接管既有贴边任务。 */
+    private fun onKeepAliveSettingChanged(active: Boolean) {
+        val was = keepAliveActive.getAndSet(active)
+        if (FloatKeepAlivePolicy.shouldReleaseOnSettingChange(was, active)) {
+            val records = state.snapshotKeptRecords()
+            state.releaseAll("SETTINGS_OFF")
+            relayoutGuard.releaseAll()
+            records.forEach { (taskId, record) ->
+                FloatKeepAliveBackgroundDelivery.schedule(
+                    handler = state.handler,
+                    taskId = taskId,
+                    record = record,
+                    reason = "SETTINGS_OFF",
+                )
+            }
+            ModuleLog.infoRepeatable(
+                "FLOAT_KEEP_ALIVE_RELEASE_BACKGROUND_n" + records.size + "_SETTINGS_OFF",
+            )
+            return
+        }
+        if (FloatKeepAlivePolicy.shouldInitializeOnSettingChange(was, active)) {
+            // 关闭后台挂机时收成贴边的任务可能已被系统停止/冻结；开启时立即补登记保活、补豁免并解冻，
+            // 之后从后台管理卡片点开才能正常恢复为可操作的普通自由浮窗。
+            state.handler.post {
+                runCatching { state.takeOverExistingFloatingTasks() }
+                    .onFailure { ModuleLog.warn("FLOAT_KEEP_ALIVE_ENABLE_TAKEOVER_FAILED", it) }
+            }
+        }
     }
 
     /**
@@ -174,7 +212,7 @@ internal class FloatKeepAliveHook(
     }
 
     /**
-     * 灵动窗口「清除」/「关闭」：按任务号精确解除该任务的贴边挂机/保活关系
+     * 灵动窗口「清除」/「关闭」：按任务号精确解除该任务的后台挂机/保活关系
      * （移除挂机记录、标记释放、清 pending dock/放行窗、按同包剩余任务撤销省电与 Hans 豁免）。
      * 只清理模块侧状态，不移动/暂停/结束系统任务，不影响同包其它任务与其它挂机应用。
      */
@@ -184,7 +222,7 @@ internal class FloatKeepAliveHook(
 
 
 /**
- * 贴边挂机各守卫共用的反射读取：按方法名取全部重载、从调用参数里取任务号。
+ * 后台挂机各守卫共用的反射读取：按方法名取全部重载、从调用参数里取任务号。
  *
  * 只做读取与查找，不做判断。宿主的签名随 ROM 版本变化，按方法名取全部重载再由调用方筛选，
  * 可以避免只挂一个固定签名时某台机器上守卫静默缺失。
@@ -209,10 +247,18 @@ internal object FloatKeepAliveReflection {
         return found
     }
 
-    /** 依次读取参数对象的 `mTaskId`，返回第一个大于 0 的任务号；取不到返回 -1。 */
+    /**
+     * 依次读取参数对象的任务号，返回第一个大于 0 的任务号；取不到返回 -1。
+     *
+     * ActivityRecord/Task 用 mTaskId；FloatHandleInfo 用公开字段 taskId。两条都要认，
+     * 否则 startActivityByFloatInfo 钩子拿不到对象任务号，只能退回全局放行窗，且无法按任务解冻。
+     */
     fun taskIdFromArgs(args: List<Any?>): Int {
         for (arg in args) {
-            val taskId = OemReflection.readField(arg, "mTaskId") as? Int ?: continue
+            val taskId =
+                (OemReflection.readField(arg, "mTaskId") as? Int)
+                    ?: (OemReflection.readField(arg, "taskId") as? Int)
+                    ?: continue
             if (taskId > 0) return taskId
         }
         return -1
@@ -221,7 +267,7 @@ internal object FloatKeepAliveReflection {
 
 
 /**
- * 贴边挂机的保活登记表：登记本轮接管过的贴边浮标任务，并回答「这个 ActivityRecord 现在是否接管」。
+ * 后台挂机的保活登记表：登记本轮接管过的贴边浮标任务，并回答「这个 ActivityRecord 现在是否接管」。
  *
  * 各守卫共用这一份登记：可见性守卫按它决定是否拦截，省电豁免按它维护白名单，
  * 冻结守卫与代答守卫按它识别调用方所属的保活应用。本类只读现场状态、只做登记与留痕，
@@ -256,7 +302,7 @@ internal class FloatKeepAliveState(private val configuration: ProcessConfigurati
     val keptRecords = ConcurrentHashMap<Int, WeakReference<Any>>()
 
     /**
-     * 灵动窗口「清除/关闭」按任务号明确释放的任务：释放后不再参与贴边挂机接管与保护
+     * 灵动窗口「清除/关闭」按任务号明确释放的任务：释放后不再参与后台挂机接管与保护
      * （isKeptFloat/shouldKeep 直接让路），直到任务回到前台或再次进入贴边浮标列表。
      * 只按 taskId 记，不影响同包其它任务。
      */
@@ -271,22 +317,22 @@ internal class FloatKeepAliveState(private val configuration: ProcessConfigurati
     /** 省电豁免与 Hans 白名单：任务被接管时加入，离开贴边浮标后撤销。 */
     val exemption = FloatKeepAliveExemption(this)
 
-    /** 贴边挂机当前是否生效。开关随时可改，每次读取都按当前快照判断。 */
+    /** 后台挂机当前是否生效。开关随时可改，每次读取都按当前快照判断。 */
     val effective: Boolean
         get() = configuration.snapshot.floatKeepAliveEffective
 
     /**
-     * 保活总闸：只由贴边挂机开关决定。面板实时画面已改为面板可见期的只读预览，
+     * 保活总闸：只由后台挂机开关决定。面板实时画面已改为面板可见期的只读预览，
      * 不再借用贴边保活守卫改写任务可见性/暂停/停止状态。
      */
     val protectionActive: Boolean
         get() = effective
 
-    /** 受自保守卫覆盖的任务：贴边挂机开启时仍在贴边/本轮接管过的任务。 */
+    /** 受自保守卫覆盖的任务：后台挂机开启时仍在贴边/本轮接管过的任务。 */
     fun isProtectedTask(taskId: Int): Boolean =
         taskId > 0 && effective && isKeptFloat(taskId)
 
-    /** 当前前台包名（前台观察钩子维护）：已回前台的应用不再按贴边挂机接管其旧页面。 */
+    /** 当前前台包名（前台观察钩子维护）：已回前台的应用不再按后台挂机接管其旧页面。 */
     @Volatile
     private var foregroundPackage: String? = null
 
@@ -344,7 +390,7 @@ internal class FloatKeepAliveState(private val configuration: ProcessConfigurati
     /** 任务是否已由灵动窗口清除/关闭明确释放（释放后守卫不再接管，直到回前台/再贴边）。 */
     fun isReleased(taskId: Int): Boolean = taskId > 0 && taskId in releasedTaskIds
 
-    /** 任务回到前台或再次进入贴边浮标列表：解除释放标记，恢复正常贴边挂机接管。 */
+    /** 任务回到前台或再次进入贴边浮标列表：解除释放标记，恢复正常后台挂机接管。 */
     fun clearReleased(taskId: Int) {
         if (taskId > 0) releasedTaskIds.remove(taskId)
     }
@@ -356,7 +402,7 @@ internal class FloatKeepAliveState(private val configuration: ProcessConfigurati
     }
 
     /**
-     * 按任务号精确解除该任务的贴边挂机/保活关系（灵动窗口「清除」与三点菜单「关闭」共用）：
+     * 按任务号精确解除该任务的后台挂机/保活关系（灵动窗口「清除」与三点菜单「关闭」共用）：
      * 1. 移除 keptRecords[taskId]（只动该任务，同包其它任务保留）；
      * 2. 记入 releasedTaskIds：isKeptFloat/shouldKeep 立即让路，守卫不再拦截该任务的
      *    可见性/暂停/停止/冻结/HANS 代答，让系统按正常后台生命周期处理；
@@ -379,6 +425,28 @@ internal class FloatKeepAliveState(private val configuration: ProcessConfigurati
         exemption.releaseForTask(taskId, pkg)
         ModuleLog.infoRepeatable("FLOAT_KEEP_ALIVE_RELEASE_task" + taskId + "_" + pkg)
         return true
+    }
+
+    /** 当前全部保活任务的强引用快照（用于关闭开关时让这些任务恢复系统后台生命周期）。 */
+    fun snapshotKeptRecords(): List<Pair<Int, Any>> {
+        val result = ArrayList<Pair<Int, Any>>(keptRecords.size)
+        keptRecords.forEach { (taskId, reference) ->
+            reference.get()?.let { result.add(taskId to it) }
+        }
+        return result
+    }
+
+    /**
+     * 后台挂机关闭时释放全部模块侧保活状态：登记表、放行窗、待收标记、省电/Hans 豁免与重排守卫。
+     * 守卫与代答均按 [effective] 实时判断，释放后不再接管任何任务；已保活任务由调用方补发系统后台生命周期。
+     */
+    fun releaseAll(reason: String) {
+        val count = keptRecords.size
+        keptRecords.clear()
+        permits.clearAll()
+        PendingDock.clearAll()
+        exemption.releaseAll(reason)
+        ModuleLog.infoRepeatable("FLOAT_KEEP_ALIVE_RELEASE_ALL_n" + count + "_" + reason)
     }
 
     /** 记一次「贴边应用回到前台」。 */
@@ -414,13 +482,17 @@ internal class FloatKeepAliveState(private val configuration: ProcessConfigurati
     }
 
     /**
-     * 这个 ActivityRecord 现在是否按贴边挂机接管。接管的同时登记任务并加入省电豁免。
+     * 这个 ActivityRecord 现在是否按后台挂机接管。接管的同时登记任务并加入省电豁免。
      * 判定规则见 [FloatKeepAlivePolicy]。
      */
     fun shouldKeep(record: Any?, userLeaving: Boolean = false, foregroundExempt: Boolean = false): Boolean {
         if (record == null) return false
         val task = OemReflection.readField(record, "task") ?: OemReflection.readField(record, "mTask")
         val taskId = (task?.let { OemReflection.readField(it, "mTaskId") } as? Int) ?: -1
+        if (effective && snapshotReloadDue() && isFloating(taskId)) {
+            // 广播可能丢失或迟到：保活判定节流重读一次快照，关闭后台挂机后不因旧快照继续接管。
+            maybeReloadSnapshot()
+        }
         if (!effective) {
             // 暂停时开关未生效，可能是设置广播没同步到 system_server 的快照（界面上已开、这里还是旧值）。
             // 任务仍在贴边浮标列表里时节流重读一次，手动贴边同样需要兜底。
@@ -458,7 +530,7 @@ internal class FloatKeepAliveState(private val configuration: ProcessConfigurati
         if (!isFloating(taskId)) {
             // 轻击横条「先回桌面再收窗」：贴边浮标要等回桌面转场结束才建立，
             // 应用在转场里就可能已被暂停或停止。命中待收标记时先按保活处理，
-            // 否则贴边挂机对手动轻击收窗的应用不生效（手动拖到边缘收窗时应用仍在运行，不受影响）。
+            // 否则后台挂机对手动轻击收窗的应用不生效（手动拖到边缘收窗时应用仍在运行，不受影响）。
             val pkg = recordPackage
             if (!PendingDock.matches(pkg, taskId)) return false
             if (pendingDockLogged.add(taskId)) {
@@ -472,6 +544,90 @@ internal class FloatKeepAliveState(private val configuration: ProcessConfigurati
         return true
     }
 
+    /** 贴边浮标控制器实例（不带异常）；控制器不可用时返回 null。 */
+    private fun controllerInstance(): Any? {
+        val getInstance = getInstanceMethod ?: return null
+        return runCatching { getInstance.invoke(null) }.getOrNull()
+    }
+
+    /** 当前贴边浮标列表里的全部任务号。 */
+    private fun floatingTaskIds(): List<Int> {
+        val controller = controllerInstance() ?: return emptyList()
+        val infos =
+            (runCatching { OemReflection.callNoArg(controller, "getFloatHandleInfoList") }
+                .getOrNull() as? List<*>)
+                ?: return emptyList()
+        return infos.mapNotNull { info ->
+            val taskId =
+                (OemReflection.readField(info, "taskId") as? Int)
+                    ?: (OemReflection.callNoArg(info, "getTaskId") as? Int)
+                    ?: return@mapNotNull null
+            taskId.takeIf { it > 0 }
+        }
+    }
+
+    /** 宿主任务树里按任务号取 Task；取不到返回 null。 */
+    private fun findTaskById(taskId: Int): Any? {
+        val controller = controllerInstance() ?: return null
+        return runCatching {
+            val atms = OemReflection.readField(controller, "mAtms") ?: return@runCatching null
+            val root = OemReflection.readField(atms, "mRootWindowContainer")
+                ?: return@runCatching null
+            OemReflection.call(root, "anyTaskForId", taskId, 0)
+        }.getOrNull()
+    }
+
+    /** 任务当前顶层未结束的 ActivityRecord；取不到返回 null。 */
+    private fun topRecordOfTask(task: Any?): Any? {
+        val target = task ?: return null
+        for (name in TOP_ACTIVITY_METHODS) {
+            val record =
+                runCatching {
+                    OemReflection.findMethodByArity(target.javaClass, name, 0)?.invoke(target)
+                }.getOrNull() ?: continue
+            if (OemReflection.readField(record, "finishing") != true) return record
+        }
+        return null
+    }
+
+    /**
+     * 接管一个已在贴边浮标列表里的任务：补登记保活记录、补省电与 Hans 豁免，并解除可能已生效的系统冻结。
+     *
+     * 后台挂机开启时既有贴边任务可能是在关闭期间收窗的，ActivityRecord 已 STOPPED 且进程可能已被
+     * Hans 冻结；不先接管/解冻，之后点开浮标时系统发出的恢复事务会落到冻结进程上，表现为
+     * 「浮窗出现但页面无法操作」。这里只做模块侧登记、豁免与解冻，不移动任务、不抢焦点。
+     */
+    fun takeOverFloatingTask(taskId: Int): Boolean {
+        if (!effective || taskId <= 0 || !isFloating(taskId)) return false
+        if (isReleased(taskId) || TaskCloseGuard.active(taskId)) return false
+        val record = topRecordOfTask(findTaskById(taskId)) ?: return false
+        val kept = shouldKeep(record, foregroundExempt = true)
+        if (kept) {
+            exemption.unfreezeRecord(record)
+            ModuleLog.infoRepeatable(
+                "FLOAT_KEEP_ALIVE_TAKEOVER_task" + taskId + "_" +
+                    (packageOfRecord(record) ?: "?"),
+            )
+        }
+        return kept
+    }
+
+    /** 后台挂机开启时接管全部已在贴边浮标列表里的任务；返回成功接管数。 */
+    fun takeOverExistingFloatingTasks(): Int {
+        if (!effective) return 0
+        val taskIds = floatingTaskIds()
+        var taken = 0
+        for (taskId in taskIds) {
+            if (takeOverFloatingTask(taskId)) taken++
+        }
+        if (taskIds.isNotEmpty()) {
+            ModuleLog.infoRepeatable(
+                "FLOAT_KEEP_ALIVE_ENABLE_TAKEOVER_n" + taken + "_of" + taskIds.size,
+            )
+        }
+        return taken
+    }
+
     /**
      * 可见性守卫是否生效：接管的任务保持可见，宿主做整屏重排（横竖屏切换、解锁过渡）期间放行。
      * 锁屏与息屏期间同样保持可见，否则应用会自行停止播放。
@@ -482,18 +638,18 @@ internal class FloatKeepAliveState(private val configuration: ProcessConfigurati
             relayouting = rotationGuard.get() || unlockGuard.get(),
         )
 
-    /** 任务是否由贴边挂机负责：仍在贴边浮标列表里，或本轮接管过。 */
+    /** 任务是否由后台挂机负责：开关生效、仍在贴边浮标列表里，或本轮接管过。 */
     fun isKeptFloat(taskId: Int): Boolean =
-        FloatKeepAlivePolicy.isKeptFloat(
-            taskId = taskId,
+        FloatKeepAlivePolicy.keepAliveTask(
+            keepAliveEffective = effective,
             closing = TaskCloseGuard.active(taskId),
-            floating = { isFloating(taskId) },
-            tracked = keptRecords[taskId]?.get() != null,
             released = isReleased(taskId),
+            keptFloat = isFloating(taskId) || keptRecords[taskId]?.get() != null,
         )
 
     /** 仍在贴边浮标列表里的保活任务及其 ActivityRecord；记录已被回收的任务不计入。 */
     fun floatingKeptRecords(): List<Pair<Int, Any>> {
+        if (!effective) return emptyList()
         val floating = ArrayList<Pair<Int, Any>>(4)
         keptRecords.forEach { (taskId, reference) ->
             val record = reference.get() ?: return@forEach
@@ -503,7 +659,7 @@ internal class FloatKeepAliveState(private val configuration: ProcessConfigurati
         return floating
     }
 
-    /** 受自保守卫覆盖的任务记录：贴边挂机开启时仍在贴边浮标列表里的保活任务。 */
+    /** 受自保守卫覆盖的任务记录：后台挂机开启时仍在贴边浮标列表里的保活任务。 */
     fun protectedKeptRecords(): List<Pair<Int, Any>> {
         val result = ArrayList<Pair<Int, Any>>(4)
         keptRecords.forEach { (taskId, reference) ->
@@ -546,17 +702,22 @@ internal class FloatKeepAliveState(private val configuration: ProcessConfigurati
             otherId != taskId && OemReflection.readField(record, "packageName") == packageName
         }
 
+    /** 距离上次快照重读是否已超过节流间隔。 */
+    private fun snapshotReloadDue(): Boolean =
+        SystemClock.uptimeMillis() - lastSnapshotReloadAt.get() >= SNAPSHOT_RELOAD_MIN_INTERVAL_MS
+
     /** 设置快照疑似未同步时节流重读（[SNAPSHOT_RELOAD_MIN_INTERVAL_MS] 内至多一次），避免暂停路径上反复读偏好。 */
     private fun maybeReloadSnapshot() {
         val now = SystemClock.uptimeMillis()
         val last = lastSnapshotReloadAt.get()
         if (now - last < SNAPSHOT_RELOAD_MIN_INTERVAL_MS) return
         if (!lastSnapshotReloadAt.compareAndSet(last, now)) return
+        val before = effective
         runCatching { configuration.forceReload() }
-        ModuleLog.info(
-            "FLOAT_KEEP_ALIVE_SNAPSHOT_RELOAD_effective" +
-                configuration.snapshot.floatKeepAliveEffective,
-        )
+        val after = effective
+        if (before != after) {
+            ModuleLog.info("FLOAT_KEEP_ALIVE_SNAPSHOT_RELOAD_effective" + after)
+        }
     }
 
     /** 贴边浮标任务的一类拦截首次生效时记一行，之后同类不再重复。 */
@@ -641,7 +802,7 @@ internal class FloatKeepAliveState(private val configuration: ProcessConfigurati
 
 
 /**
- * 贴边挂机的省电豁免：贴边浮标出现时给该应用加系统省电白名单（等于「允许完全后台运行」），
+ * 后台挂机的省电豁免：贴边浮标出现时给该应用加系统省电白名单（等于「允许完全后台运行」），
  * 离开贴边浮标后撤销。
  *
  * 依据：锁屏后应用仍在播放，但换集要新建连接、解析新域名，会被打盹状态下的后台网络限制卡住，
@@ -668,6 +829,8 @@ internal class FloatKeepAliveExemption(private val state: FloatKeepAliveState) {
     private var hansInstanceMethod: Method? = null
     private var hansAddMethod: Method? = null
     private var hansRemoveMethod: Method? = null
+    private var hansUnfreeze2Method: Method? = null
+    private var hansUnfreeze3Method: Method? = null
     private var hansResolved = false
 
     /** 模块启动时先扫描一次，撤销上次异常退出残留的豁免。 */
@@ -687,6 +850,8 @@ internal class FloatKeepAliveExemption(private val state: FloatKeepAliveState) {
             hansInstanceMethod = type.getDeclaredMethod("getInstance").apply { isAccessible = true }
             hansAddMethod = findHansWhiteMethod(type, "addCustomizeWhiteApp")
             hansRemoveMethod = findHansWhiteMethod(type, "removeCustomizeWhiteApp")
+            hansUnfreeze2Method = findHansUnfreezeMethod(type, "unFreezeForwl", 2)
+            hansUnfreeze3Method = findHansUnfreezeMethod(type, "unFreezeForwl", 3)
         }
         if (hansAddMethod != null && hansRemoveMethod != null) {
             ModuleLog.install("FLOAT_KEEP_ALIVE_HANS_API_READY")
@@ -695,13 +860,109 @@ internal class FloatKeepAliveExemption(private val state: FloatKeepAliveState) {
         }
     }
 
+    /**
+     * 解除保活任务可能已经生效的系统冻结。
+     *
+     * 后台挂机开启前收成贴边、或模块接管前已被系统冻结的进程，在点开浮标时只靠系统恢复事务
+     * 无法真正唤醒（进程冻结期间收不到 onStart/onResume，浮窗出现但页面无响应）。这里先让
+     * OplusHansManager 走正常解冻状态机，再兜底调用 Process.setProcessFrozen(..., false)；
+     * 两者都是系统已有的解冻入口，不抢焦点、不改变任务可见性或输入。
+     */
+    fun unfreezeRecord(record: Any?) {
+        val target = record ?: return
+        val uid = recordUid(target)
+        val pid = recordPid(target)
+        if (uid <= 0 && pid <= 0) return
+        val taskId = state.taskIdOfRecord(target)
+        val hans = unfreezeViaHans(uid)
+        val direct = if (pid > 0 && uid > 0) unfreezeProcessDirect(pid, uid) else false
+        ModuleLog.infoRepeatable(
+            "FLOAT_KEEP_ALIVE_UNFREEZE_task" + taskId +
+                "_uid" + uid +
+                "_pid" + pid +
+                "_hans" + (if (hans) 1 else 0) +
+                "_direct" + (if (direct) 1 else 0),
+        )
+    }
+
+    private fun unfreezeViaHans(uid: Int): Boolean {
+        if (uid <= 0) return false
+        resolveHans()
+        val instance =
+            hansInstanceMethod?.let { method ->
+                runCatching { method.invoke(null) }.getOrNull()
+            } ?: return false
+        return runCatching {
+            val method3 = hansUnfreeze3Method
+            if (method3 != null) {
+                method3.invoke(instance, uid, UNFREEZE_REASON, "")
+                true
+            } else {
+                val method2 = hansUnfreeze2Method ?: return@runCatching false
+                method2.invoke(instance, uid, UNFREEZE_REASON)
+                true
+            }
+        }.getOrDefault(false)
+    }
+
+    /** 底层解冻兜底：Process.setProcessFrozen(pid, uid, false)。 */
+    private fun unfreezeProcessDirect(pid: Int, uid: Int): Boolean {
+        if (pid <= 0 || uid <= 0) return false
+        return runCatching {
+            val type = Class.forName("android.os.Process")
+            val method =
+                OemReflection.findMethod(
+                    type,
+                    "setProcessFrozen",
+                    Int::class.javaPrimitiveType!!,
+                    Int::class.javaPrimitiveType!!,
+                    Boolean::class.javaPrimitiveType!!,
+                ) ?: return@runCatching false
+            method.invoke(null, pid, uid, false)
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun recordUid(record: Any): Int {
+        (OemReflection.callNoArg(record, "getUid") as? Int)?.let { if (it > 0) return it }
+        val info = OemReflection.readField(record, "info")
+        val appInfo =
+            OemReflection.readField(info, "applicationInfo")
+                ?: OemReflection.readField(info, "mApplicationInfo")
+        return (OemReflection.readField(appInfo, "uid") as? Int) ?: -1
+    }
+
+    private fun recordPid(record: Any): Int {
+        val app = OemReflection.readField(record, "app")
+        return (OemReflection.readField(app, "pid") as? Int)
+            ?: (OemReflection.readField(app, "mPid") as? Int)
+            ?: (OemReflection.callNoArg(record, "getPid") as? Int)
+            ?: -1
+    }
+
+    /** 按名字与参数形状找 Hans 解冻入口（int uid + String reason [+ String info]）。 */
+    private fun findHansUnfreezeMethod(type: Class<*>, name: String, parameterCount: Int): Method? =
+        (type.methods.asList() + type.declaredMethods.asList())
+            .filter { it.name == name && it.parameterCount == parameterCount }
+            .firstOrNull { method ->
+                val types = method.parameterTypes
+                types[0] == Int::class.javaPrimitiveType &&
+                    types.drop(1).all { it == String::class.java }
+            }
+            ?.apply { isAccessible = true }
+
     /** 贴边浮标任务被接管时加入省电白名单与 Hans 自定义白名单；同一包只加一次。 */
     fun exemptFloat(record: Any?) {
+        if (!state.effective) return
         val pkg = OemReflection.readField(record, "packageName") as? String
         if (pkg.isNullOrEmpty()) return
         val userId = (OemReflection.readField(record, "mUserId") as? Int) ?: 0
         if (exemptedPackages.putIfAbsent(pkg, userId) != null) return
         exemptExecutor.execute {
+            if (!state.effective) {
+                exemptedPackages.remove(pkg)
+                return@execute
+            }
             val ok = runCatching { deviceIdleCall("addPowerSaveWhitelistApp", pkg) }.getOrDefault(false)
             if (ok) {
                 ModuleLog.info("FLOAT_KEEP_ALIVE_EXEMPT_" + pkg)
@@ -722,6 +983,7 @@ internal class FloatKeepAliveExemption(private val state: FloatKeepAliveState) {
      * 因此白名单在 `addFloatHandle*` 上补挂、在 `removeFloatHandle*` 上撤销，不依赖状态变化。
      */
     fun onFloatHandleAdded(args: List<Any?>) {
+        if (!state.effective) return
         val taskId = FloatKeepAliveReflection.taskIdFromArgs(args)
         if (taskId <= 0) return
         val record = state.keptRecords[taskId]?.get()
@@ -740,6 +1002,10 @@ internal class FloatKeepAliveExemption(private val state: FloatKeepAliveState) {
         if (exemptedPackages.putIfAbsent(pkg, 0) == null) {
             val target = pkg
             exemptExecutor.execute {
+                if (!state.effective) {
+                    exemptedPackages.remove(target)
+                    return@execute
+                }
                 runCatching { deviceIdleCall("addPowerSaveWhitelistApp", target) }
             }
             scheduleExemptSweep()
@@ -768,6 +1034,28 @@ internal class FloatKeepAliveExemption(private val state: FloatKeepAliveState) {
         exemptedPackages.remove(pkg)
         exemptExecutor.execute { runCatching { deviceIdleCall("removePowerSaveWhitelistApp", pkg) } }
         ModuleLog.infoRepeatable("FLOAT_KEEP_ALIVE_EXEMPT_RELEASE_task" + taskId + "_" + pkg)
+    }
+
+    /** 后台挂机关闭时立即撤销全部省电与 Hans 自定义白名单，不等周期复查。 */
+    fun releaseAll(reason: String) {
+        val packages = exemptedPackages.keys.toList()
+        packages.forEach { exemptedPackages.remove(it) }
+        exemptExecutor.execute {
+            packages.forEach { pkg ->
+                val ok = runCatching { deviceIdleCall("removePowerSaveWhitelistApp", pkg) }.getOrDefault(false)
+                if (ok) {
+                    ModuleLog.info("FLOAT_KEEP_ALIVE_EXEMPT_OFF_" + pkg)
+                } else {
+                    ModuleLog.warn("FLOAT_KEEP_ALIVE_EXEMPT_OFF_FAILED_" + pkg)
+                }
+                hansCustomWhite(pkg, false)
+            }
+            if (packages.isNotEmpty()) {
+                ModuleLog.infoRepeatable("FLOAT_KEEP_ALIVE_EXEMPT_RELEASE_ALL_n" + packages.size + "_" + reason)
+            }
+            // 并发在途的添加任务即使抢在同一执行队列前，也会被这次兜底复查清掉。
+            sweepExemptions()
+        }
     }
 
     private fun scheduleExemptSweep(delayMs: Long = EXEMPT_SWEEP_MS) {
@@ -856,6 +1144,9 @@ internal class FloatKeepAliveExemption(private val state: FloatKeepAliveState) {
 
         /** ColorOS 的 Hans 冻结管理器：贴边期间要挂它的自定义白名单，息屏才不会被冻结。 */
         const val HANS_MANAGER_CLASS = "com.android.server.am.OplusHansManager"
+
+        /** 模块侧解冻原因串，便于系统日志识别；仅用于日志/场景状态。 */
+        const val UNFREEZE_REASON = "FreeKeepAlive"
     }
 }
 
@@ -982,7 +1273,7 @@ internal class FloatKeepAliveGameDetector(private val module: XposedModule) {
 
 
 /**
- * 贴边挂机的代答守卫：对正在接管的贴边浮标应用伪装成「仍在亮屏前台运行」。
+ * 后台挂机的代答守卫：对正在接管的贴边浮标应用伪装成「仍在亮屏前台运行」。
  *
  * 应用贴边成贴边浮标后，在宿主看来已是后台，省电与锁屏策略逐项生效；视频类应用在换集前
  * 会查询屏幕、锁屏、窗口可见性与电源状态，不满足即不连播。本类按调用方识别保活应用，
@@ -1013,7 +1304,7 @@ internal class FloatKeepAliveEnvironmentGuard(
      *
      * ColorOS 的音频加固（`HardeningEnforcer.blockFocusMethod`）不允许后台应用申请音频焦点
      * （AppOps 只给前台）。应用贴边成贴边浮标后就是后台，换集或换曲时重新申请焦点被拒，
-     * 播放自行停止，回到前台才恢复。贴边挂机的语义是「这个应用仍在提供服务」，因此判为不拦截。
+     * 播放自行停止，回到前台才恢复。后台挂机的语义是「这个应用仍在提供服务」，因此判为不拦截。
      */
     fun installAudioFocusGuard(classLoader: ClassLoader) {
         val enforcerClass = runCatching { classLoader.loadClass(HARDENING_ENFORCER_CLASS) }.getOrNull() ?: return
@@ -1310,7 +1601,7 @@ internal class FloatKeepAliveEnvironmentGuard(
 
 
 /**
- * 贴边挂机的移出守卫：保活期间不把贴边浮标里的任务移出贴边浮标。
+ * 后台挂机的移出守卫：保活期间不把贴边浮标里的任务移出贴边浮标。
  *
  * 贴边浮标里的应用仍在运行，它自己起新页面（短剧自动连播、换集）时宿主会把任务移回前台，
  * 锁屏期间则会把小窗任务直接放回全屏，解锁后用户看到的是一屏全屏窗口。三条路径各有一道拦截：
@@ -1536,14 +1827,14 @@ internal class FloatKeepAliveEjectGuard(
 
 
 /**
- * 贴边挂机的冻结守卫：保活的贴边浮标应用在息屏后不被冻结。
+ * 后台挂机的冻结守卫：保活的贴边浮标应用在息屏后不被冻结。
  *
  * Hans 的自定义白名单与 `secure no_frozen` 在 ColorOS 17 上不足以保证不冻结：
  * 贴边加息屏后 Hans 仍可能带着应用走 `freeze` 场景 `LcdOff`。这里在两个层面直接拦下冻结调用：
  * Hans 管理器里的 `freeze*` 方法，以及最终执行冻结的底层入口（`Process.setProcessFrozen`、
  * `CachedAppOptimizer.freezeProcess`）。参数里出现保活应用的 uid、pid 或包名即跳过这一次冻结。
  *
- * 开关关闭后不再豁免：只按「任务是否被接管过」判断，会让关闭贴边挂机后已贴边的任务继续跳过冻结。
+ * 开关关闭后不再豁免：只按「任务是否被接管过」判断，会让关闭后台挂机后已贴边的任务继续跳过冻结。
  */
 internal class FloatKeepAliveFreezeGuard(
     private val module: XposedModule,
@@ -1589,7 +1880,7 @@ internal class FloatKeepAliveFreezeGuard(
                     val kept = state.keptFloatIdentities()
                     val packages = state.keptFloatPackages().toSet()
                     val hit =
-                        hookCall.args.any { argument ->
+                        expandHansArguments(hookCall.args).any { argument ->
                             FloatKeepAliveFreezeMatch.hitsHansArgument(argument, kept, packages)
                         }
                     if (hit) {
@@ -1651,6 +1942,15 @@ internal class FloatKeepAliveFreezeGuard(
                             if (!state.protectionActive) {
                                 return@intercept hookCall.proceed()
                             }
+                            // 解冻调用（setProcessFrozen(..., false) 或 unfreeze*）必须放行：
+                            // 拦下解冻会让已冻结的保活应用永远无法恢复，浮窗出现却无法操作。
+                            if (!FloatKeepAliveFreezeMatch.isLowLevelFreezeCall(
+                                    method.name,
+                                    hookCall.args,
+                                )
+                            ) {
+                                return@intercept hookCall.proceed()
+                            }
                             val kept = state.keptFloatIdentities()
                             val hit = hookCall.args.any { argument ->
                                 FloatKeepAliveFreezeMatch.hitsLowLevelArgument(argument, kept)
@@ -1667,6 +1967,30 @@ internal class FloatKeepAliveFreezeGuard(
             }
         }
         ModuleLog.install("FLOAT_KEEP_ALIVE_LOW_FREEZE_HOOKED_" + hooked)
+    }
+
+    /**
+     * 展开 Hans 冻结参数里的 Bundle/集合/数组（如 freezeMultiWindows 的 freezeUids），
+     * 让保活应用的 uid/pid/包名在嵌套结构里也能被命中，避免多窗场景把保活任务冻结。
+     */
+    private fun expandHansArguments(args: List<Any?>): List<Any?> {
+        val out = ArrayList<Any?>(args.size + 4)
+        fun add(value: Any?, depth: Int) {
+            if (value == null || depth > 3) return
+            when (value) {
+                is android.os.Bundle -> {
+                    for (key in value.keySet()) {
+                        add(runCatching { value.get(key) }.getOrNull(), depth + 1)
+                    }
+                }
+                is Iterable<*> -> value.forEach { add(it, depth + 1) }
+                is Array<*> -> value.forEach { add(it, depth + 1) }
+                is IntArray -> value.forEach { out.add(it) }
+                else -> out.add(value)
+            }
+        }
+        args.forEach { add(it, 0) }
+        return out
     }
 
     /** 每个方法第一次被调用时打一行方法名与参数摘要，用来确认真正的冻结入口。 */
@@ -1691,7 +2015,7 @@ internal class FloatKeepAliveFreezeGuard(
 
 
 /**
- * 贴边挂机的贴边浮标列表同步：观察宿主贴边浮标列表的变化，转给可见性放行窗与省电豁免。
+ * 后台挂机的贴边浮标列表同步：观察宿主贴边浮标列表的变化，转给可见性放行窗与省电豁免。
  *
  * - 用户点开贴边浮标（`startActivityByFloatInfo`）：打开可见性放行窗，随后的展开请求才不会被拒绝；
  * - 贴边浮标被摘掉（`removeFloatHandle`）：同样打开放行窗，并同步撤销该应用的省电豁免；
@@ -1738,6 +2062,17 @@ internal class FloatKeepAliveFloatListSync(
                         // 放行窗只覆盖「刚点开贴边浮标」这几秒，短剧换集不受影响。
                         val taskId = FloatKeepAliveReflection.taskIdFromArgs(hookCall.args)
                         state.markUnfloating(taskId)
+                        if (taskId > 0) {
+                            // 后台挂机开启前收成贴边、进程可能仍被冻结的任务：打开前补接管并解冻，
+                            // 否则系统恢复事务会落到冻结进程，浮窗出现但页面无法操作。
+                            runCatching { state.takeOverFloatingTask(taskId) }
+                                .onFailure {
+                                    ModuleLog.warn(
+                                        "FLOAT_KEEP_ALIVE_UNFREEZE_OPEN_FAILED_task" + taskId,
+                                        it,
+                                    )
+                                }
+                        }
                         ModuleLog.info("FLOAT_KEEP_ALIVE_UNFLOAT_OPEN_task" + taskId)
                     }
                     hookCall.proceed()
@@ -1770,7 +2105,7 @@ internal class FloatKeepAliveFloatListSync(
             .intercept { hookCall ->
                 val taskId = hookCall.getArg(0) as? Int ?: -1
                 val flag = hookCall.getArg(3) as? Int ?: -1
-                state.markUnfloating(taskId)
+                if (state.protectionActive) state.markUnfloating(taskId)
                 logHandleRemoved(taskId, flag, "public")
                 runCatching { state.exemption.onFloatHandleRemoved(taskId) }
                 hookCall.proceed()
@@ -1789,7 +2124,7 @@ internal class FloatKeepAliveFloatListSync(
                 .intercept { hookCall ->
                     val taskId = hookCall.getArg(0) as? Int ?: -1
                     val flag = hookCall.getArg(2) as? Int ?: -1
-                    state.markUnfloating(taskId)
+                    if (state.protectionActive) state.markUnfloating(taskId)
                     logHandleRemoved(taskId, flag, "inner")
                     runCatching { state.exemption.onFloatHandleRemoved(taskId) }
                     hookCall.proceed()
@@ -1844,7 +2179,7 @@ internal class FloatKeepAliveFloatListSync(
 
 
 /**
- * 贴边挂机的重排守卫：宿主做整屏可见性重排（横竖屏切换、解锁过渡）时，贴边浮标里的窗口不能重新出现。
+ * 后台挂机的重排守卫：宿主做整屏可见性重排（横竖屏切换、解锁过渡）时，贴边浮标里的窗口不能重新出现。
  *
  * 保活为保住进程档位一直把 ActivityRecord 按成可见，宿主重排时会按「任务是否可见」重新提交浮动窗口。
  * 做法分三步：重排开始时置位守卫并主动收回贴边浮标任务的可见性（守卫期间可见性两道钩子整体放行，
@@ -2073,15 +2408,20 @@ internal class FloatKeepAliveRelayoutGuard(
         }
     }
 
-    /** 关闭贴边挂机时清空贴边浮标记录并撤掉重排挂起回调，避免继续压任务可见性。 */
-    private fun clearTrackedOnDisabled() {
-        state.keptRecords.clear()
+    /** 撤掉重排挂起回调并放下重排/解锁守卫，不再继续压任务可见性。 */
+    fun releaseAll() {
         rotationEndRunnables.forEach { state.handler.removeCallbacks(it) }
         rotationEndRunnables.clear()
         unlockEndRunnables.forEach { state.handler.removeCallbacks(it) }
         unlockEndRunnables.clear()
         state.rotationGuard.set(false)
         state.unlockGuard.set(false)
+    }
+
+    /** 关闭后台挂机时清空贴边浮标记录并撤掉重排挂起回调，避免继续压任务可见性。 */
+    private fun clearTrackedOnDisabled() {
+        state.keptRecords.clear()
+        releaseAll()
     }
 
     private fun logRotation(taskId: Int, reason: String) {
@@ -2097,7 +2437,7 @@ internal class FloatKeepAliveRelayoutGuard(
 
 
 /**
- * 贴边挂机的可见性守卫：贴边浮标任务不做可见性收尾，保持「可见但未置顶」，进程留在 perceptible 档。
+ * 后台挂机的可见性守卫：贴边浮标任务不做可见性收尾，保持「可见但未置顶」，进程留在 perceptible 档。
  *
  * 代价：锁屏、横竖屏切换、切换应用时宿主会按「任务仍可见」重排，窗口可能被重新提交出来；
  * 整屏重排期间的放行由 [FloatKeepAliveState.shouldKeepVisible] 与重排守卫处理。
@@ -3701,7 +4041,7 @@ internal class ExternalHandleHookInstaller(
         }
 
     fun install(classLoader: ClassLoader) {
-        // 手势横条（含沉浸）属于手势相关功能，仅支持 ColorOS 17+。
+        // 手势横条（含沉浸）属于系统手势功能，仅支持 ColorOS 17+。
         if (!ColorOsPlatform.isGestureFeaturesSupported) {
             ModuleLog.info("EXTERNAL_HANDLE_SKIPPED_UNSUPPORTED_ROM")
             return
@@ -4219,11 +4559,15 @@ internal class GestureBarDockHook(
         // 目标此刻仍在前台：先记下它的屏幕方向，收窗时写进贴边浮标信息，横屏应用点开才不会被算成竖屏。
         runCatching { executor?.rememberOrientation(packageName) }
             .onFailure { ModuleLog.warn("GESTURE_BAR_TAP_DOCK_ORIENT_RECORD_FAILED", it) }
-        // 转场中目标可能先被暂停/停止：先挂保活守卫的待收标记，收窗失败或放弃时清除。
-        PendingDock.arm(packageName, taskId)
-        ModuleLog.infoRepeatable(
-            "GESTURE_BAR_TAP_DOCK_KEEP_ARMED_" + packageName + "_task" + taskId,
-        )
+        // 转场中目标可能先被暂停/停止：仅后台挂机开启时挂保活待收标记，收窗失败或放弃时清除。
+        if (FloatKeepAlivePolicy.shouldArmPendingDock(configuration.snapshot.floatKeepAliveEffective)) {
+            PendingDock.arm(packageName, taskId)
+            ModuleLog.infoRepeatable(
+                "GESTURE_BAR_TAP_DOCK_KEEP_ARMED_" + packageName + "_task" + taskId,
+            )
+        } else {
+            PendingDock.clear(packageName, taskId)
+        }
         ModuleLog.infoRepeatable("GESTURE_BAR_TAP_DOCK_HOME_FIRST_" + packageName + "_task" + taskId)
         ModuleLog.infoRepeatable(
             "GESTURE_BAR_TAP_DOCK_SCHEDULE_" + packageName + "_task" + taskId +
@@ -4502,6 +4846,11 @@ internal object PendingDock {
         untilByTask.remove(Key(pkg, taskId))
     }
 
+    /** 后台挂机关闭时清除全部待收标记。 */
+    fun clearAll() {
+        untilByTask.clear()
+    }
+
     fun matches(pkg: String?, taskId: Int): Boolean {
         if (pkg == null || taskId <= 0) return false
         val key = Key(pkg, taskId)
@@ -4511,3 +4860,212 @@ internal object PendingDock {
         return false
     }
 }
+
+/**
+ * 后台挂机关闭后，把此前被保活的贴边任务交还系统正常后台生命周期。
+ *
+ * 保活期间暂停/停止被模块拦截（服务端 fake pause 完成状态，客户端仍保持 RESUMED），仅清掉登记表
+ * 不会让已贴边任务自行停止；这里对关闭瞬间仍在保活表中的任务顶层 ActivityRecord：
+ * 1. 按 [FloatPanelBackgroundPolicy] 跳过当前焦点/顶层 resumed/已停止/未附着/正在结束的任务；
+ * 2. 清掉残留的可见请求 setVisibleRequested(false)；
+ * 3. 主线程顺序投递 TaskFragment.startPausing 发起真实 pause 事务（客户端 onPause → activityPaused →
+ *    系统 completePause 在不可见时 addToStopping → stopIfPossible 下发 onStop），失败回退 stopIfPossible；
+ * 4. 短延迟复核客户端是否停止，必要时补一次 stopIfPossible。
+ * 只作用于保活表里的目标任务，不 removeTask / forceStopPackage，不触碰焦点任务。
+ */
+internal object FloatKeepAliveBackgroundDelivery {
+    private const val DISPATCH_DELAY_MS = 120L
+    private const val VERIFY_DELAY_MS = 450L
+    private const val IN_FLIGHT_TIMEOUT_MS = 3_000L
+
+    private val inFlight = ConcurrentHashMap.newKeySet<Int>()
+
+    fun schedule(handler: Handler, taskId: Int, record: Any, reason: String) {
+        if (taskId <= 0 || !inFlight.add(taskId)) return
+        handler.postDelayed(
+            {
+                runCatching { deliver(handler, taskId, record, reason) }
+                    .onFailure {
+                        inFlight.remove(taskId)
+                        ModuleLog.warn(
+                            "FLOAT_KEEP_ALIVE_BACKGROUND_FAILED_task" + taskId + "_EXCEPTION",
+                            it,
+                        )
+                    }
+                handler.postDelayed({ inFlight.remove(taskId) }, IN_FLIGHT_TIMEOUT_MS)
+            },
+            DISPATCH_DELAY_MS,
+        )
+    }
+
+    private fun deliver(handler: Handler, taskId: Int, record: Any, reason: String) {
+        val pkg = OemReflection.readField(record, "packageName") as? String ?: "-"
+        val stateName = recordStateName(record)
+        val attached =
+            runCatching {
+                (OemReflection.callNoArg(record, "attachedToProcess") as? Boolean)
+                    ?: (OemReflection.readField(record, "app") != null)
+            }.getOrDefault(false)
+        val clientStopped = OemReflection.readField(record, "mAppStopped") == true
+        val finishing = OemReflection.readField(record, "finishing") == true
+        val task = OemReflection.readField(record, "task") ?: OemReflection.readField(record, "mTask")
+        val targetFocused =
+            task?.let {
+                runCatching { (OemReflection.callNoArg(it, "isFocused") as? Boolean) ?: false }
+                    .getOrDefault(false)
+            } ?: false
+        val topResumed = topResumedTaskId(record)
+        val action =
+            FloatPanelBackgroundPolicy.decide(
+                targetTaskId = taskId,
+                targetFocused = targetFocused,
+                topResumedTaskId = topResumed,
+                recordState = stateName,
+                attachedToProcess = attached,
+                clientStopped = clientStopped,
+                finishing = finishing,
+            )
+        val skipReason =
+            FloatPanelBackgroundPolicy.skipReason(
+                targetTaskId = taskId,
+                targetFocused = targetFocused,
+                topResumedTaskId = topResumed,
+                recordState = stateName,
+                attachedToProcess = attached,
+                clientStopped = clientStopped,
+                finishing = finishing,
+            )
+        if (action != FloatPanelBackgroundPolicy.Action.DELIVER_PAUSE || skipReason != null) {
+            ModuleLog.infoRepeatable(
+                "FLOAT_KEEP_ALIVE_BACKGROUND_SKIP_task" + taskId + "_" + pkg +
+                    "_" + (skipReason ?: "SKIP") + "_" + reason,
+            )
+            return
+        }
+        runCatching { OemReflection.callBoolean(record, "setVisibleRequested", false) }
+        val taskFragment = OemReflection.callNoArg(record, "getTaskFragment")
+        val delivered = invokeStartPausing(record, taskFragment)
+        if (delivered) {
+            ModuleLog.infoRepeatable(
+                "FLOAT_KEEP_ALIVE_BACKGROUND_DELIVER_task" + taskId + "_" + pkg +
+                    "_state" + (stateName ?: "UNKNOWN") + "_" + reason,
+            )
+            scheduleVerify(handler, record, taskId, pkg, attempt = 1)
+        } else {
+            val stopped = invokeStopIfPossible(record)
+            ModuleLog.infoRepeatable(
+                "FLOAT_KEEP_ALIVE_BACKGROUND_FAILED_task" + taskId + "_" + pkg +
+                    "_state" + (stateName ?: "UNKNOWN") +
+                    (if (stopped) "_FALLBACK_STOP" else "_NO_FALLBACK") + "_" + reason,
+            )
+            if (stopped) scheduleVerify(handler, record, taskId, pkg, attempt = 2)
+        }
+    }
+
+    private fun recordStateName(record: Any): String? =
+        (OemReflection.readField(record, "mState") as? Enum<*>)?.name
+            ?: ((OemReflection.callNoArg(record, "getState") as? Enum<*>)?.name)
+
+    private fun topResumedTaskId(record: Any): Int =
+        runCatching {
+            val atms = OemReflection.readField(record, "mAtmService") ?: return@runCatching -1
+            val root = OemReflection.readField(atms, "mRootWindowContainer") ?: return@runCatching -1
+            val topRootTask =
+                OemReflection.callNoArg(root, "getTopDisplayFocusedRootTask")
+                    ?: return@runCatching -1
+            val top =
+                OemReflection.callNoArg(topRootTask, "getTopResumedActivity")
+                    ?: OemReflection.callNoArg(topRootTask, "topRunningActivity")
+                    ?: return@runCatching -1
+            val task =
+                OemReflection.readField(top, "task")
+                    ?: OemReflection.readField(top, "mTask")
+                    ?: return@runCatching -1
+            (OemReflection.readField(task, "mTaskId") as? Int) ?: -1
+        }.getOrDefault(-1)
+
+    private fun invokeStartPausing(record: Any, taskFragment: Any?): Boolean {
+        val fragment = taskFragment ?: return false
+        return runCatching {
+            val method =
+                OemReflection.findMethod(
+                    fragment.javaClass,
+                    "startPausing",
+                    java.lang.Boolean.TYPE,
+                    java.lang.Boolean.TYPE,
+                    record.javaClass,
+                    record.javaClass,
+                    String::class.java,
+                ) ?: OemReflection.findMethodByArity(fragment.javaClass, "startPausing", 5)
+                    ?: return@runCatching false
+            method.invoke(fragment, false, false, record, null, "FreeKeepAliveOff")
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun invokeStopIfPossible(record: Any): Boolean =
+        runCatching {
+            val method = OemReflection.findMethod(record.javaClass, "stopIfPossible")
+                ?: return@runCatching false
+            method.invoke(record)
+            true
+        }.getOrDefault(false)
+
+    private fun scheduleVerify(
+        handler: Handler,
+        record: Any,
+        taskId: Int,
+        pkg: String,
+        attempt: Int,
+    ) {
+        handler.postDelayed(
+            {
+                val state = recordStateName(record)
+                val clientStopped = OemReflection.readField(record, "mAppStopped") == true
+                if (clientStopped ||
+                    state == "STOPPING" ||
+                    state == "STOPPED" ||
+                    state == "DESTROYED"
+                ) {
+                    ModuleLog.infoRepeatable(
+                        "FLOAT_KEEP_ALIVE_BACKGROUND_VERIFY_task" + taskId + "_" + pkg +
+                            "_state" + (state ?: "UNKNOWN") +
+                            "_clientStopped" + (if (clientStopped) 1 else 0),
+                    )
+                    return@postDelayed
+                }
+                if (attempt == 1 && state == "PAUSING") {
+                    scheduleVerify(handler, record, taskId, pkg, attempt = 2)
+                    return@postDelayed
+                }
+                if (attempt == 1 && state == "PAUSED") {
+                    val task =
+                        OemReflection.readField(record, "task")
+                            ?: OemReflection.readField(record, "mTask")
+                    val targetFocused =
+                        task != null &&
+                            (OemReflection.callNoArg(task, "isFocused") as? Boolean) == true
+                    val finishing = OemReflection.readField(record, "finishing") == true
+                    if (!targetFocused && !finishing && topResumedTaskId(record) != taskId) {
+                        val stopped = invokeStopIfPossible(record)
+                        ModuleLog.infoRepeatable(
+                            "FLOAT_KEEP_ALIVE_BACKGROUND_STOP_task" + taskId + "_" + pkg +
+                                "_state" + state + (if (stopped) "_OK" else "_FAIL"),
+                        )
+                        if (stopped) {
+                            scheduleVerify(handler, record, taskId, pkg, attempt = 2)
+                            return@postDelayed
+                        }
+                    }
+                }
+                ModuleLog.infoRepeatable(
+                    "FLOAT_KEEP_ALIVE_BACKGROUND_VERIFY_task" + taskId + "_" + pkg +
+                        "_state" + (state ?: "UNKNOWN") +
+                        "_clientStopped" + (if (clientStopped) 1 else 0),
+                )
+            },
+            VERIFY_DELAY_MS,
+        )
+    }
+}
+

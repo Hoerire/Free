@@ -23,6 +23,7 @@ import io.github.hoerire.free.ui.component.ArrowPreference
 import io.github.hoerire.free.ui.component.FreeIcons
 import io.github.hoerire.free.ui.component.PreferenceIcon
 import io.github.hoerire.free.ui.component.SettingsGroup
+import io.github.hoerire.free.ui.component.SettingsSection
 import io.github.hoerire.free.ui.component.SwitchPreference
 import io.github.hoerire.free.ui.component.ListChoicePreference
 import io.github.hoerire.free.config.StatusIconOption
@@ -149,20 +150,21 @@ import io.github.hoerire.free.agreement.AgreementText
 /**
  * 系统相关。
  *
- * 总览页**只有一张卡片**：一功能一行，参数一律进二级页，否则页面长度会超出可浏览范围。
+ * 总览页按功能分组显示：一个功能一行，参数一律进二级页，否则页面长度会超出可浏览范围。
  * 通知相关入口（气泡通知、通知图标、息屏锁屏）集中在「通知中心」页；通知图标、隐藏图标与息屏锁屏的
  * 页面仍定义在本文件，由通知中心经独立路由进入，返回依次回通知中心/通知图标（气泡通知页在
  * ui/screen/notification/NotificationScreens.kt）：
  * 通知图标页 `SystemEnhanceStatusIconsPage`（网速刷新、图标样式、隐藏图标入口）、隐藏图标页
  * `SystemEnhanceHiddenIconsPage` 与息屏锁屏页 `SystemEnhanceLockScreenPage`（息屏通知、锁定标识、隐藏状态）。
- * 「手势横条」入口占据原沉浸直开行位置（第一行），指向二级页 `SystemEnhancePage.GestureBar`：
- * 页内只有「沉浸」（沿用 externalHandleEnabled）与「轻击」（单个单选项：跟随系统/自由浮窗/贴边浮标/迷你小窗）。
- * 贴边浮标那一组（不在「灵动小窗」页）同样收为一个入口，入口指向二级页
- * `SystemEnhancePage.FloatHandle`，**行序固定**：挂机管理 → 贴边挂机 →
+ * 「手势横条」入口已移至「系统手势」页（`SystemEnhancePage.PredictiveBack`）最底部，
+ * 指向二级页 `SystemEnhancePage.GestureBar`：页内只有「沉浸」（沿用 externalHandleEnabled）与
+ * 「轻击」（单个单选项：跟随系统/自由浮窗/贴边浮标）。
+ * 贴边浮标那一组（不在「自由浮窗」页）同样收为一个入口，入口指向二级页
+ * `SystemEnhancePage.FloatHandle`，**行序固定**：后台管理 → 后台挂机 →
  * 贴边白条 → 透明程度 → 贴边数量。
  * 这一组**不受小窗「启用交互」总闸管理**（只跟模块总开关走），所以用 `floatEnabled`，
- * 不是「灵动小窗」页那个 `sub = enabled && zoomInteractionEnabled`。
- * 贴边挂机/贴边数量只在 ColorOS 16+ 可用；挂机管理开关直接在贴边浮标页内，
+ * 不是「自由浮窗」页那个 `sub = enabled && zoomInteractionEnabled`。
+ * 后台挂机/贴边数量只在 ColorOS 16+ 可用；后台管理开关直接在贴边浮标页内，
  * 属于 17+ 功能（模块总开关 + ColorOS 17+）。
  *
  * 二级页走与顶层路由同一套滑动转场：graphicsLayer 平移，不重排页面、不产生输入阻断层。
@@ -191,17 +193,22 @@ internal fun SystemEnhanceScreen(
     onPredictiveBackSwipeDistanceDpChange: (Int) -> Unit,
     onPredictiveBackTiltChange: (Boolean) -> Unit,
     onPredictiveBackDesktopChange: (Boolean) -> Unit,
+    // 小窗手势已移入「系统手势」页底部：快速上滑与关闭小窗，不受版本门禁与启用交互管制。
+    onHandleSwipeUpToMiniEnabledChange: (Boolean) -> Unit,
+    onOutsideTapCloseModeChange: (OutsideTapCloseMode) -> Unit,
     onNavigateToPanelHidden: () -> Unit,
     // 更多面板的数据来源：系统原生 / 模块数据（默认模块数据）。
     onPanelDataSourceChange: (PanelDataSource) -> Unit,
-    // 手势相关的桌面手势：桌面下快速上滑再折返下滑打开面板。
+    // 系统手势的桌面手势：桌面下快速上滑再折返下滑打开面板。
     onDesktopSwipePanelChange: (Boolean) -> Unit,
-    // 贴边浮标整组属于本页（不在「灵动小窗」页）；它只跟模块总开关走，见下方 floatEnabled。
+    // 左右拖动已随小窗手势移入本页：把窗口左右边向外拉变全屏，仍跟「启用交互」总闸走。
+    onEdgeDragFullScreenChange: (Boolean) -> Unit,
+    // 贴边浮标整组属于本页（不在「自由浮窗」页）；它只跟模块总开关走，见下方 floatEnabled。
     onFloatKeepAliveChange: (Boolean) -> Unit,
     onFloatHandleWhiteBarChange: (Boolean) -> Unit,
     onFloatHandleWhiteBarAlphaChange: (Int) -> Unit,
     onFloatHandleMaxCountChange: (Int) -> Unit,
-    // 挂机管理：总开关（与贴边浮标同组）。
+    // 后台管理：总开关（与贴边浮标同组）。
     onFloatPanelEnabledChange: (Boolean) -> Unit,
     // 通知中心（滚动通知与流体云通知）二级页的入口；通知图标、息屏锁屏、气泡通知也在通知中心内。
     onNavigateToStatusScrollNotification: () -> Unit,
@@ -263,9 +270,12 @@ internal fun SystemEnhanceScreen(
             onPredictiveBackSwipeDistanceDpChange = onPredictiveBackSwipeDistanceDpChange,
             onPredictiveBackTiltChange = onPredictiveBackTiltChange,
             onPredictiveBackDesktopChange = onPredictiveBackDesktopChange,
+            onHandleSwipeUpToMiniEnabledChange = onHandleSwipeUpToMiniEnabledChange,
+            onOutsideTapCloseModeChange = onOutsideTapCloseModeChange,
             onNavigateToPanelHidden = onNavigateToPanelHidden,
             onPanelDataSourceChange = onPanelDataSourceChange,
             onDesktopSwipePanelChange = onDesktopSwipePanelChange,
+            onEdgeDragFullScreenChange = onEdgeDragFullScreenChange,
             onFloatKeepAliveChange = onFloatKeepAliveChange,
             onFloatHandleWhiteBarChange = onFloatHandleWhiteBarChange,
             onFloatHandleWhiteBarAlphaChange = onFloatHandleWhiteBarAlphaChange,
@@ -291,21 +301,19 @@ internal fun SystemEnhanceScreen(
 internal class SystemEnhanceGates(
     /** 模块总开关已开且设置可写。 */
     val enabled: Boolean,
-    /** 手势相关页（返回手势/桌面支持/桌面手势）「版本不支持」：非 ColorOS 17（含非 ColorOS 与 ColorOS 15/16）。 */
+    /** 系统手势页（返回手势/桌面返回/桌面手势）「版本不支持」：非 ColorOS 17（含非 ColorOS 与 ColorOS 15/16）。 */
     val predictiveBackUnsupported: Boolean,
-    /** ColorOS 17+：挂机管理与全部手势相关功能（手势相关、手势横条、更多面板等）共用这一版本线。 */
+    /** ColorOS 17+：后台管理与系统手势功能（系统手势、手势横条等）共用这一版本线。 */
     val colorOs17Supported: Boolean,
     /** 手势横条「版本不支持」：非 ColorOS 17（含非 ColorOS 与 ColorOS 15/16）。 */
     val gestureBarUnsupported: Boolean,
     /** 手势横条页控件可用：模块总开关成立且 ColorOS 17+。 */
     val gestureBarControlsEnabled: Boolean,
-    /** 挂机管理「版本不支持」：非 ColorOS 17（含非 ColorOS 与 ColorOS 15/16）。 */
+    /** 后台管理「版本不支持」：非 ColorOS 17（含非 ColorOS 与 ColorOS 15/16）。 */
     val floatPanelUnsupported: Boolean,
-    /** 挂机管理开关可用：模块总开关成立且 ColorOS 17+。 */
+    /** 后台管理开关可用：模块总开关成立且 ColorOS 17+。 */
     val floatPanelControlsEnabled: Boolean,
-    /** 更多面板「版本不支持」：非 ColorOS 17（含非 ColorOS 与 ColorOS 15/16）。 */
-    val morePanelUnsupported: Boolean,
-    /** 更多面板控件可用：模块总开关成立且 ColorOS 17+。 */
+    /** 更多面板控件可用：模块总开关成立（更多面板不属于手势功能，没有 ColorOS 版本限制）。 */
     val morePanelEnabled: Boolean,
     /** 非 ColorOS：总览的贴边浮标入口提示「系统不支持」，而不是「版本不支持」。 */
     val systemUnsupported: Boolean,
@@ -323,9 +331,9 @@ internal class SystemEnhanceGates(
     val lockScreenHideEnabled: Boolean,
     /** 返回手势各控件可用：模块总开关成立且 ColorOS 17+。 */
     val predictiveBackEnabled: Boolean,
-    /** 方向提示、滑动距离、桌面支持可用：返回手势已接管，未选「跟随系统」。 */
+    /** 方向提示、滑动距离、桌面返回可用：返回手势已接管，未选「跟随系统」。 */
     val swipeSub: Boolean,
-    /** 贴边挂机、贴边数量控件可用：模块总开关成立且 ColorOS 16+（挂机管理另受 17+ 门禁约束）。 */
+    /** 后台挂机、贴边数量控件可用：模块总开关成立且 ColorOS 16+（后台管理另受 17+ 门禁约束）。 */
     val floatDockEnabled: Boolean,
     /** 贴边白条「版本不支持」：非 ColorOS 17（含非 ColorOS 与 ColorOS 15/16）。 */
     val floatHandleWhiteBarUnsupported: Boolean,
@@ -363,7 +371,6 @@ private fun systemEnhanceGates(
     val colorOs17Supported = ColorOsSupportPolicy.gestureFeaturesSupported(colorOsSupport)
     val gestureBarUnsupported = ColorOsSupportPolicy.gestureBarVersionUnsupported(colorOsSupport)
     val floatPanelUnsupported = ColorOsSupportPolicy.floatPanelVersionUnsupported(colorOsSupport)
-    val morePanelUnsupported = ColorOsSupportPolicy.morePanelVersionUnsupported(colorOsSupport)
     // 贴边全部逻辑只在 ColorOS 16+ 可用：日志显示 ColorOS 15 贴边不可用，整组置灰并提示版本不支持。
     val dockingUnsupported = ColorOsSupportPolicy.dockingVersionUnsupported(colorOsSupport)
     // 单色通知图标（状态栏 / AOD / 滚动通知）仅 ColorOS 17+ 可用。
@@ -376,9 +383,9 @@ private fun systemEnhanceGates(
     val systemUiEnhance17Supported = colorOsSupport.isColorOs17OrNewer
     val netSpeedRefreshEnabled = enabled && systemUiEnhance17Supported
     val lockScreenHideEnabled = enabled && systemUiEnhance17Supported
-    // 「手势相关」页不单独设总开关，返回手势、桌面支持与桌面手势都只支持 ColorOS 17+：
+    // 「系统手势」页不单独设总开关，返回手势、桌面返回与桌面手势都只支持 ColorOS 17+：
     // 非 17（含非 ColorOS 与旧版 ColorOS）整组置灰并提示版本不支持。
-    // 「返回手势」选「跟随系统」时，方向提示、滑动距离、桌面支持一起置灰。
+    // 「返回手势」选「跟随系统」时，方向提示、滑动距离、桌面返回一起置灰。
     val predictiveBackEnabled =
         ColorOsSupportPolicy.predictiveBackControlsEnabled(enabled, colorOsSupport)
     val swipeSub =
@@ -386,10 +393,10 @@ private fun systemEnhanceGates(
     // 贴边浮标整组**不受小窗「启用交互」总闸管理**（只跟模块总开关走，与其它系统相关项一致）：
     // 它管理的是窗口收起为贴边浮标后的生命周期与绘制；关闭「启用交互」不影响这组开关。
     val floatEnabled = enabled
-    // 贴边非手势整组（贴边挂机 / 贴边数量 + 入口）只在 ColorOS 16+ 可用。
+    // 贴边非手势整组（后台挂机 / 贴边数量 + 入口）只在 ColorOS 16+ 可用。
     val floatDockEnabled =
         ColorOsSupportPolicy.dockingControlsEnabled(floatEnabled, colorOsSupport)
-    // 挂机管理属于 17+ 功能：在贴边组的基础上再要求 ColorOS 17+。
+    // 后台管理属于 17+ 功能：在贴边组的基础上再要求 ColorOS 17+。
     val floatPanelEnabled =
         ColorOsSupportPolicy.floatPanelControlsEnabled(floatEnabled, colorOsSupport)
     // 贴边白条只支持 ColorOS 17+：在贴边组的基础上再要求 17。
@@ -403,6 +410,7 @@ private fun systemEnhanceGates(
     val gestureBarTapEnabled =
         enabled &&
             (gestureBarTapFreeformSupported || gestureBarTapDockSupported)
+    // 更多面板没有 ColorOS 版本限制，只跟模块总开关与系统可编辑状态走。
     val morePanelEnabled =
         ColorOsSupportPolicy.morePanelControlsEnabled(enabled, colorOsSupport)
     return SystemEnhanceGates(
@@ -413,7 +421,6 @@ private fun systemEnhanceGates(
         gestureBarControlsEnabled = gestureBarControlsEnabled,
         floatPanelUnsupported = floatPanelUnsupported,
         floatPanelControlsEnabled = floatPanelEnabled,
-        morePanelUnsupported = morePanelUnsupported,
         morePanelEnabled = morePanelEnabled,
         systemUnsupported = !colorOsSupport.isColorOs,
         dockingUnsupported = dockingUnsupported,
@@ -451,9 +458,14 @@ private fun SystemEnhanceGates.SystemEnhanceRouteContent(
     onPredictiveBackSwipeDistanceDpChange: (Int) -> Unit,
     onPredictiveBackTiltChange: (Boolean) -> Unit,
     onPredictiveBackDesktopChange: (Boolean) -> Unit,
+    // 小窗手势已移入「系统手势」页底部：快速上滑与关闭小窗，不受版本门禁与启用交互管制。
+    onHandleSwipeUpToMiniEnabledChange: (Boolean) -> Unit,
+    onOutsideTapCloseModeChange: (OutsideTapCloseMode) -> Unit,
     onNavigateToPanelHidden: () -> Unit,
     onPanelDataSourceChange: (PanelDataSource) -> Unit,
     onDesktopSwipePanelChange: (Boolean) -> Unit,
+    // 左右拖动已随小窗手势移入本页：把窗口左右边向外拉变全屏，仍跟「启用交互」总闸走。
+    onEdgeDragFullScreenChange: (Boolean) -> Unit,
     onFloatKeepAliveChange: (Boolean) -> Unit,
     onFloatHandleWhiteBarChange: (Boolean) -> Unit,
     onFloatHandleWhiteBarAlphaChange: (Int) -> Unit,
@@ -499,17 +511,21 @@ private fun SystemEnhanceGates.SystemEnhanceRouteContent(
             SystemEnhancePredictiveBackPage(
                 state = state,
                 goBack = goBack,
+                navigateTo = navigateTo,
                 onPredictiveBackModeChange = onPredictiveBackModeChange,
                 onPredictiveBackSwipeDistanceDpChange = onPredictiveBackSwipeDistanceDpChange,
                 onPredictiveBackTiltChange = onPredictiveBackTiltChange,
                 onPredictiveBackDesktopChange = onPredictiveBackDesktopChange,
                 onDesktopSwipePanelChange = onDesktopSwipePanelChange,
+                onEdgeDragFullScreenChange = onEdgeDragFullScreenChange,
+                onHandleSwipeUpToMiniEnabledChange = onHandleSwipeUpToMiniEnabledChange,
+                onOutsideTapCloseModeChange = onOutsideTapCloseModeChange,
             )
     }
 }
 
 /**
- * 系统相关的总览页：只有一张无标题卡片，每个功能一行，参数一律放进二级页。
+ * 系统相关的总览页：按功能分组显示，每个功能一行，参数一律放进二级页。
  *
  * 页面长度随行数增长，参数留在总览会超出可浏览范围，因此各行只放开关或入口；
  * 可用性门禁取自扩展接收者 [SystemEnhanceGates]。
@@ -527,18 +543,9 @@ internal fun SystemEnhanceGates.SystemEnhanceOverviewPage(
         onBack = goBack,
         showBack = false,
     ) {
-        // 总览页只有一张无标题大卡：不显示分组名，行与行之间也不保留卡片间距，
-        // 否则同一张卡片内会多出空白。
-        item(key = "overview") {
-            SettingsGroup(modifier = Modifier.fillMaxWidth()) {
-                // 手势横条：原沉浸直开行位置；二级页内只有「沉浸」与「轻击」两个选项。
-                ArrowPreference(
-                    title = stringResource(R.string.gesture_bar_title),
-                    summary = gestureBarEntrySummary(state),
-                    onClick = { navigateTo(SystemEnhancePage.GestureBar) },
-                    enabled = enabled,
-                    startAction = { PreferenceIcon(FreeIcons.NavBarImmersive, enabled) },
-                )
+        // 分组一：手势交互（系统手势、内容拖拽）。
+        item(key = "gestureInteractionSection") {
+            SettingsSection(title = stringResource(R.string.system_overview_section_gesture)) {
                 ArrowPreference(
                     title = stringResource(R.string.predictive_back_title),
                     summary = gestureEnhanceSummary(state, predictiveBackUnsupported),
@@ -554,6 +561,11 @@ internal fun SystemEnhanceGates.SystemEnhanceOverviewPage(
                     enabled = enabled,
                     startAction = { PreferenceIcon(FreeIcons.LockOpen, enabled) },
                 )
+            }
+        }
+        // 分组二：后台管理（贴边浮标入口）。
+        item(key = "windowFloatSection") {
+            SettingsSection(title = stringResource(R.string.system_overview_section_window)) {
                 // 贴边浮标整组只跟模块总开关走，不受小窗「启用交互」总闸管理。
                 ArrowPreference(
                     title = stringResource(R.string.float_group_title),
@@ -571,22 +583,25 @@ internal fun SystemEnhanceGates.SystemEnhanceOverviewPage(
                         PreferenceIcon(FreeIcons.PictureInPicture, floatDockEnabled)
                     },
                 )
-                // 更多面板由手势入口打开，属于手势相关功能，仅支持 ColorOS 17+：
-                // 入口仍可进入查看说明，页内全部选项置灰并提示版本不支持。
+            }
+        }
+        // 分组三：更多面板（入口不属于手势功能，没有 ColorOS 版本限制，跟随模块总开关）。
+        item(key = "panelCardSection") {
+            SettingsSection(title = stringResource(R.string.system_overview_section_more_panel)) {
                 ArrowPreference(
                     title = stringResource(R.string.more_panel_title),
-                    summary =
-                        if (morePanelUnsupported) {
-                            stringResource(R.string.version_unsupported_title)
-                        } else {
-                            morePanelSummary(state)
-                        },
+                    summary = morePanelSummary(state),
                     onClick = { navigateTo(SystemEnhancePage.MorePanel) },
                     enabled = enabled,
                     startAction = {
                         PreferenceIcon(FreeIcons.Widgets, enabled)
                     },
                 )
+            }
+        }
+        // 分组四：通知与状态栏（通知中心入口）。
+        item(key = "notificationSection") {
+            SettingsSection(title = stringResource(R.string.system_overview_section_notification)) {
                 // 通知中心二级页：滚动通知、灵动通知、气泡通知、通知图标与息屏锁屏都在通知中心内。
                 ArrowPreference(
                     title = stringResource(R.string.status_scroll_title),
@@ -619,7 +634,7 @@ private fun statusScrollEntrySummary(state: FrameworkConnectionState): String =
 /**
  * 更多面板二级页：面板过滤、数据来源同处一张卡片。
  *
- * 可用性门禁取自扩展接收者 [SystemEnhanceGates]。
+ * 更多面板没有 ColorOS 版本限制，控件只随模块总开关与系统可编辑状态置灰。
  */
 @Composable
 internal fun SystemEnhanceGates.SystemEnhanceMorePanelPage(
@@ -634,13 +649,6 @@ internal fun SystemEnhanceGates.SystemEnhanceMorePanelPage(
     ) {
         item(key = "morePanel") {
             SettingsGroup(modifier = Modifier.fillMaxWidth()) {
-                // 更多面板只由手势入口打开，属于手势相关功能：仅支持 ColorOS 17+。
-                if (morePanelUnsupported) {
-                    SupportNoticeRow(
-                        title = stringResource(R.string.version_unsupported_title),
-                        summary = stringResource(R.string.version_unsupported_summary),
-                    )
-                }
                 // 面板过滤：配置不出现在更多面板里的应用。
                 ArrowPreference(
                     title = stringResource(R.string.panel_hidden_title),
@@ -670,7 +678,7 @@ internal fun SystemEnhanceGates.SystemEnhanceMorePanelPage(
 /**
  * 手势横条二级页：只放「沉浸」与「轻击」两个选项。
  *
- * 手势横条属于手势相关功能，仅支持 ColorOS 17+（ColorOS 16 未验证）：
+ * 手势横条属于系统手势功能，仅支持 ColorOS 17+（ColorOS 16 未验证）：
  * - 沉浸：沿用既有 externalHandleEnabled（仍统管手势横条与小窗横条），受 ColorOS 17+ 门禁约束；
  * - 轻击：单个单选项（跟随系统 / 自由浮窗 / 贴边浮标），贴边浮标动作属于手势横条功能，
  *   与自由浮窗一样在 ColorOS 17+ 才可用；非 17 整页置灰并提示版本不支持。
@@ -873,12 +881,12 @@ internal fun StatusIconOption.titleRes(): Int =
     }
 
 /**
- * 手势相关入口摘要：返回手势与桌面手势的开、关状态依次列出，桌面支持生效时在返回手势后标出；
+ * 系统手势入口摘要：返回手势与桌面手势的开、关状态依次列出，桌面返回生效时在返回手势后标出；
  * 二级页的说明不在此重复。
  *
- * 返回手势、桌面支持与桌面手势都只支持 ColorOS 17+：版本不支持时入口直接显示「版本不支持」。
+ * 返回手势、桌面返回与桌面手势都只支持 ColorOS 17+：版本不支持时入口直接显示「版本不支持」。
  *
- * @param predictiveBackUnsupported 手势相关功能（返回手势/桌面支持/桌面手势）在当前系统版本上不可用。
+ * @param predictiveBackUnsupported 系统手势功能（返回手势/桌面返回/桌面手势）在当前系统版本上不可用。
  */
 @Composable
 internal fun gestureEnhanceSummary(
@@ -906,11 +914,11 @@ private fun entryState(active: Boolean): String =
     stringResource(if (active) R.string.entry_on else R.string.entry_off)
 
 /**
- * 贴边浮标二级页：页内顶部按需显示版本提示，其后依次是挂机管理、贴边挂机、
- * 贴边白条、透明程度、贴边数量。
+ * 贴边浮标二级页：页内顶部按需显示版本提示，其后按「后台运行」（后台管理、后台挂机）与
+ * 「贴边显示」（贴边白条、透明程度、贴边数量）分组显示。
  *
  * 行序固定，不得调整；贴边整组只跟模块总开关走，不受小窗「启用交互」总闸管理。
- * 挂机管理与贴边白条仅支持 ColorOS 17+；贴边挂机、贴边数量仍按贴边非手势功能要求 ColorOS 16+。
+ * 后台管理与贴边白条仅支持 ColorOS 17+；后台挂机、贴边数量仍按贴边非手势功能要求 ColorOS 16+。
  * 可用性门禁取自扩展接收者 [SystemEnhanceGates]。
  */
 @Composable
@@ -927,11 +935,10 @@ internal fun SystemEnhanceGates.SystemEnhanceFloatHandlePage(
         title = stringResource(R.string.float_group_title),
         onBack = goBack,
     ) {
-        item(key = "floatHandle") {
-            SettingsGroup(modifier = Modifier.fillMaxWidth()) {
-                // 贴边在 ColorOS 15 与非 ColorOS 上全部不可用（仅 ColorOS 16+ 支持）：
-                // 页内顶部提示，下面的贴边项全部置灰。
-                if (dockingUnsupported) {
+        // 版本提示保留在页顶：贴边在 ColorOS 15 与非 ColorOS 上全部不可用（仅 ColorOS 16+ 支持）。
+        if (dockingUnsupported) {
+            item(key = "versionNotice") {
+                SettingsSection {
                     SupportNoticeRow(
                         title = stringResource(R.string.version_unsupported_title),
                         summary = stringResource(
@@ -939,11 +946,21 @@ internal fun SystemEnhanceGates.SystemEnhanceFloatHandlePage(
                         ),
                     )
                 }
+            }
+        }
+        // 分组一：后台运行（后台管理、后台挂机）。
+        item(key = "dockBehaviorSection") {
+            SettingsSection(title = stringResource(R.string.float_handle_section_behavior)) {
                 DockBehaviorRows(
                     state = state,
                     onFloatKeepAliveChange = onFloatKeepAliveChange,
                     onFloatPanelEnabledChange = onFloatPanelEnabledChange,
                 )
+            }
+        }
+        // 分组二：贴边显示（贴边白条、透明程度、贴边数量）。
+        item(key = "dockDisplaySection") {
+            SettingsSection(title = stringResource(R.string.float_handle_section_display)) {
                 FloatHandleDisplayRows(
                     state = state,
                     onFloatHandleWhiteBarChange = onFloatHandleWhiteBarChange,
@@ -956,10 +973,10 @@ internal fun SystemEnhanceGates.SystemEnhanceFloatHandlePage(
 }
 
 /**
- * 贴边行为：挂机管理开关、贴边挂机。
+ * 贴边行为：后台管理开关、后台挂机。
  *
- * 挂机管理属于 17+ 功能（ColorOS 16 未验证），贴边挂机仍按贴边非手势功能只要求
- * ColorOS 16+；与贴边白条一样，挂机管理在贴边组基础上再要求 17。
+ * 后台管理属于 17+ 功能（ColorOS 16 未验证），后台挂机仍按贴边非手势功能只要求
+ * ColorOS 16+；与贴边白条一样，后台管理在贴边组基础上再要求 17。
  * 卡片内容分两个函数声明，否则页面函数超过单函数 120 行的上限。
  */
 @Composable
@@ -968,7 +985,7 @@ private fun SystemEnhanceGates.DockBehaviorRows(
     onFloatKeepAliveChange: (Boolean) -> Unit,
     onFloatPanelEnabledChange: (Boolean) -> Unit,
 ) {
-        // 挂机管理：点按贴边浮标弹出收纳卡片面板；仅支持 ColorOS 17+，低版本置灰并提示。
+        // 后台管理：点按贴边浮标弹出收纳卡片面板；仅支持 ColorOS 17+，低版本置灰并提示。
         SwitchPreference(
             checked = state.settings.floatPanelEnabled && !floatPanelUnsupported,
             onCheckedChange = onFloatPanelEnabledChange,
@@ -984,7 +1001,7 @@ private fun SystemEnhanceGates.DockBehaviorRows(
                 PreferenceIcon(FreeIcons.Layers, floatPanelControlsEnabled)
             },
         )
-        // 贴边挂机：应用收起为贴边浮标后保持继续运行；贴边不支持时置灰。
+        // 后台挂机：应用收起为贴边浮标后保持继续运行；贴边不支持时置灰。
         SwitchPreference(
             checked = state.settings.floatKeepAlive,
             onCheckedChange = onFloatKeepAliveChange,
@@ -1222,33 +1239,86 @@ internal fun SystemEnhanceGates.SystemEnhanceLockScreenPage(
 }
 
 /**
- * 手势相关二级页：返回手势、方向提示、滑动距离、桌面支持、桌面手势直接放在本页，不单开二级页。
+ * 系统手势二级页：按「返回手势」「系统桌面」「小窗手势」「全面屏手势横条」四组显示。
  *
+ * 返回手势、方向提示、滑动距离位于「返回手势」组；桌面返回、桌面手势位于「系统桌面」组；
+ * 快速上滑、左右拖动、关闭小窗位于「小窗手势」组；手势横条入口位于页面最底部「全面屏手势横条」组。
+ * 手势横条/返回手势/桌面返回/桌面手势受 ColorOS 17+ 门禁约束；快速上滑与关闭小窗没有版本门禁，
+ * 也不受自由浮窗「启用交互」总闸管理，只跟模块总开关与可编辑状态走；左右拖动保持原「启用交互」语义。
  * 可用性门禁取自扩展接收者 [SystemEnhanceGates]。
  */
 @Composable
 internal fun SystemEnhanceGates.SystemEnhancePredictiveBackPage(
     state: FrameworkConnectionState,
     goBack: () -> Unit,
+    navigateTo: (SystemEnhancePage) -> Unit,
     onPredictiveBackModeChange: (PredictiveBackMode) -> Unit,
     onPredictiveBackSwipeDistanceDpChange: (Int) -> Unit,
     onPredictiveBackTiltChange: (Boolean) -> Unit,
     onPredictiveBackDesktopChange: (Boolean) -> Unit,
     onDesktopSwipePanelChange: (Boolean) -> Unit,
+    onEdgeDragFullScreenChange: (Boolean) -> Unit,
+    onHandleSwipeUpToMiniEnabledChange: (Boolean) -> Unit,
+    onOutsideTapCloseModeChange: (OutsideTapCloseMode) -> Unit,
 ) {
+    // 小窗手势（快速上滑 / 关闭小窗）：原「自由浮窗 → 小窗手势」已移入本页最下方。
+    // 这一组没有 ColorOS 17+ 版本门禁，也不受自由浮窗「启用交互」总闸管理，
+    // 只跟模块总开关与设置可编辑状态（[enabled]）走。
+    val zoomGestureEnabled = enabled
+    // 左右拖动保持原有「启用交互」语义：仍受该总闸管制（无版本门禁）。
+    val edgeDragEnabled = enabled && state.settings.zoomInteractionEnabled
+    val quickSwipeBlockedByDock = state.settings.handleSwipeUpToMiniBlockedByDock
+    val quickSwipeEnabled = zoomGestureEnabled && !quickSwipeBlockedByDock
+    val outsideTapModes = OutsideTapCloseMode.entries
+    // 文案与枚举顺序一一对应：新增档位时在这里补文案即可，不再维护第二份硬编码顺序。
+    val outsideTapItems =
+        outsideTapModes.map { mode ->
+            stringResource(
+                when (mode) {
+                    OutsideTapCloseMode.Disabled -> R.string.outside_tap_mode_disabled
+                    OutsideTapCloseMode.SingleTap -> R.string.outside_tap_mode_single
+                    OutsideTapCloseMode.DoubleTap -> R.string.outside_tap_mode_double
+                    OutsideTapCloseMode.BottomTap -> R.string.outside_tap_mode_bottom
+                    OutsideTapCloseMode.Dock -> R.string.outside_tap_mode_dock
+                },
+            )
+        }
+    // 每个选项的极短说明同样按枚举顺序对应；当前选项的说明显示在「关闭小窗」行标题下作为副标题。
+    val outsideTapSummaries =
+        outsideTapModes.map { mode ->
+            stringResource(
+                when (mode) {
+                    OutsideTapCloseMode.Disabled -> R.string.outside_tap_mode_disabled_summary
+                    OutsideTapCloseMode.SingleTap -> R.string.outside_tap_mode_single_summary
+                    OutsideTapCloseMode.DoubleTap -> R.string.outside_tap_mode_double_summary
+                    OutsideTapCloseMode.BottomTap -> R.string.outside_tap_mode_bottom_summary
+                    OutsideTapCloseMode.Dock -> R.string.outside_tap_mode_dock_summary
+                },
+            )
+        }
+    val outsideTapSelectedIndex =
+        outsideTapModes
+            .indexOf(state.settings.outsideTapCloseMode)
+            .coerceIn(0, outsideTapItems.lastIndex)
     SettingsPage(
         title = stringResource(R.string.predictive_back_title),
         onBack = goBack,
     ) {
-        item(key = "predictiveBack") {
-            SettingsGroup(modifier = Modifier.fillMaxWidth()) {
-                // 返回手势只支持 ColorOS 17+：页内顶部明确提示，下面所有选项置灰不可操作。
-                if (predictiveBackUnsupported) {
+        // 版本提示按原逻辑保留在页顶：手势横条/返回手势/桌面返回/桌面手势仅支持 ColorOS 17+；
+        // 小窗手势没有版本门禁，仍可操作。
+        if (predictiveBackUnsupported) {
+            item(key = "versionNotice") {
+                SettingsSection {
                     SupportNoticeRow(
                         title = stringResource(R.string.version_unsupported_title),
-                        summary = stringResource(R.string.version_unsupported_summary),
+                        summary = stringResource(R.string.predictive_back_version_unsupported_summary),
                     )
                 }
+            }
+        }
+        // 分组一：返回手势（返回手势、方向提示、滑动距离）。
+        item(key = "backGestureSection") {
+            SettingsSection(title = stringResource(R.string.system_gesture_section_back_desktop)) {
                 // 返回手势：模式 / 方向提示 / 滑动距离直接放在本页，不单开二级页。
                 ListChoicePreference(
                     title = stringResource(R.string.predictive_back_mode_title),
@@ -1288,7 +1358,12 @@ internal fun SystemEnhanceGates.SystemEnhancePredictiveBackPage(
                     onPreviewChange = {},
                     onCommit = onPredictiveBackSwipeDistanceDpChange,
                 )
-                // 桌面支持：桌面没有返回目标，系统不会开始返回手势；开启后由模块补上识别。
+            }
+        }
+        // 分组二：系统桌面（桌面返回、桌面手势）。
+        item(key = "desktopSection") {
+            SettingsSection(title = stringResource(R.string.system_gesture_section_desktop)) {
+                // 桌面返回：桌面没有返回目标，系统不会开始返回手势；开启后由模块补上识别。
                 // 「返回手势」跟随系统时同样置灰。
                 SwitchPreference(
                     checked = state.settings.predictiveBackDesktop,
@@ -1301,7 +1376,7 @@ internal fun SystemEnhanceGates.SystemEnhancePredictiveBackPage(
                     },
                 )
                 // 桌面手势：桌面下快速上滑再折返下滑打开更多面板。
-                // 属于手势相关功能，仅支持 ColorOS 17+；与返回手势模式无关（不用 swipeSub），
+                // 属于系统手势功能，仅支持 ColorOS 17+；与返回手势模式无关（不用 swipeSub），
                 // 但受页面统一的 ColorOS 17+ 版本门禁约束。
                 val desktopSwipeEnabled = enabled && colorOs17Supported
                 SwitchPreference(
@@ -1316,6 +1391,62 @@ internal fun SystemEnhanceGates.SystemEnhancePredictiveBackPage(
                         },
                     enabled = desktopSwipeEnabled,
                     startAction = { PreferenceIcon(FreeIcons.SwipeDown, desktopSwipeEnabled) },
+                )
+            }
+        }
+        // 分组三：小窗手势：快速上滑、左右拖动与关闭小窗；
+        // 快速上滑/关闭小窗没有版本门禁，也不受小窗「启用交互」总闸管理（只跟 [zoomGestureEnabled] 走）；
+        // 左右拖动保持原「启用交互」语义（见 [edgeDragEnabled]）。
+        item(key = "zoomGestureSection") {
+            SettingsSection(title = stringResource(R.string.system_gesture_section_zoom)) {
+                SwitchPreference(
+                    checked = state.settings.handleSwipeUpToMiniEnabled,
+                    onCheckedChange = onHandleSwipeUpToMiniEnabledChange,
+                    title = stringResource(R.string.handle_swipe_up_to_mini_title),
+                    summary =
+                        stringResource(
+                            if (quickSwipeBlockedByDock) {
+                                R.string.handle_swipe_up_to_mini_disabled_by_dock
+                            } else {
+                                R.string.handle_swipe_up_to_mini_summary
+                            },
+                        ),
+                    enabled = quickSwipeEnabled,
+                    startAction = { PreferenceIcon(FreeIcons.SwipeUp, quickSwipeEnabled) },
+                )
+                // 左右拖动：随小窗手势移入本页底部；仍跟「启用交互」总闸走。
+                SwitchPreference(
+                    checked = state.settings.edgeDragFullScreen,
+                    onCheckedChange = onEdgeDragFullScreenChange,
+                    title = stringResource(R.string.edge_drag_title),
+                    summary = stringResource(R.string.edge_drag_summary),
+                    enabled = edgeDragEnabled,
+                    startAction = { PreferenceIcon(FreeIcons.SwipeRight, edgeDragEnabled) },
+                )
+                ListChoicePreference(
+                    title = stringResource(R.string.outside_tap_close_title),
+                    icon = { PreferenceIcon(FreeIcons.TouchApp, zoomGestureEnabled) },
+                    selected = outsideTapSelectedIndex,
+                    values = outsideTapItems.indices.toList(),
+                    valueText = { outsideTapItems[it] },
+                    description = outsideTapSummaries.getOrNull(outsideTapSelectedIndex),
+                    onSelected = { index ->
+                        outsideTapModes.getOrNull(index)?.let(onOutsideTapCloseModeChange)
+                    },
+                    enabled = zoomGestureEnabled,
+                )
+            }
+        }
+        // 分组四：全面屏手势横条（页面最底部）：原「系统相关」总览页入口；
+        // 二级页内只有「沉浸」与「轻击」两个选项，仍按 ColorOS 17+ 门禁与置灰提示。
+        item(key = "gestureBarSection") {
+            SettingsSection(title = stringResource(R.string.system_gesture_section_gesture_bar)) {
+                ArrowPreference(
+                    title = stringResource(R.string.gesture_bar_title),
+                    summary = gestureBarEntrySummary(state),
+                    onClick = { navigateTo(SystemEnhancePage.GestureBar) },
+                    enabled = enabled,
+                    startAction = { PreferenceIcon(FreeIcons.NavBarImmersive, enabled) },
                 )
             }
         }
@@ -1509,7 +1640,7 @@ internal fun CornerRangePreview(
 }
 
 /**
- * 首页卡片：首页整页只有这一张卡片，模块状态、排除列表与版本信息合在同一张卡片里。
+ * 主页卡片：主页整页只有这一张卡片，模块状态、排除列表与版本信息合在同一张卡片里。
  *
  * 不拆成两张卡片：两张卡片之间的间距在浅色主题下显得突兀。
  * 连接状态在「框架服务」行内显示。
@@ -1529,7 +1660,7 @@ internal fun ControlHomeCard(
     val info = remember { versionInfo() }
     val uriHandler = LocalUriHandler.current
     SettingsGroup(modifier = Modifier.fillMaxWidth()) {
-        // 非 ColorOS 系统在首页直接提示「系统不支持」；ColorOS 不提示。
+        // 非 ColorOS 系统在主页直接提示「系统不支持」；ColorOS 不提示。
         if (systemUnsupported) {
             SupportNoticeRow(
                 title = stringResource(R.string.system_unsupported_title),
@@ -2009,9 +2140,9 @@ internal fun queryHomePackages(context: Context): Set<String> =
     }.getOrDefault(emptySet())
 
 /**
- * 首页：标题是「重启所有作用域」的入口，正文只有一张卡片。
+ * 主页：标题是「重启所有作用域」的入口，正文只有一张卡片。
  *
- * 重启流程的状态与回执通道都由本函数持有，确认弹窗与首页卡片只接收参数：
+ * 重启流程的状态与回执通道都由本函数持有，确认弹窗与主页卡片只接收参数：
  * 进行中标记、确认弹窗与标题点击因此读到同一份状态，不会各持一份而相互脱节。
  */
 @Composable
@@ -2420,7 +2551,7 @@ internal fun PackagePickerScreen(
             )
         }
         item(key = "list") {
-            SettingsGroup(modifier = Modifier.fillMaxWidth().padding(top = 4.dp), showDividers = false) {
+            SettingsGroup(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
                 if (appsLoading) {
                     // 首次扫描需为数百个应用重建图标；先给出正在加载的行，避免列表表现为无响应。
                     BasicComponent(
@@ -2602,74 +2733,9 @@ internal fun DragUnlockPickerScreen(
 }
 
 /**
- * 小窗手势二级页：快速上滑、长按静音、关闭方式。
- *
- * 一级页只保留一行入口；入口行的 summary 只列条目名，不复述本页的说明文字，
- * 依据是重复描述会让同一屏出现两份同样的信息。
- */
-@Composable
-internal fun GestureScreen(
-    state: FrameworkConnectionState,
-    onBack: () -> Unit,
-    onHandleSwipeUpToMiniEnabledChange: (Boolean) -> Unit,
-    onLongPressMuteChange: (Boolean) -> Unit,
-    onOutsideTapCloseModeChange: (OutsideTapCloseMode) -> Unit,
-) {
-    // 灵动小窗总开关关闭时整页置灰：这些项只在小窗链路上生效。
-    val enabled = state.settingsEditable && state.settings.enabled && state.settings.zoomInteractionEnabled
-    val outsideTapModes = OutsideTapCloseMode.entries
-    val outsideTapItems =
-        listOf(
-            stringResource(R.string.outside_tap_mode_disabled),
-            stringResource(R.string.outside_tap_mode_single),
-            stringResource(R.string.outside_tap_mode_double),
-            stringResource(R.string.outside_tap_mode_bottom),
-        )
-    SettingsPage(
-        title = stringResource(R.string.zoom_group_gesture_title),
-        onBack = onBack,
-    ) {
-        item(key = "gestureGroup") {
-            SettingsGroup(modifier = Modifier.fillMaxWidth()) {
-                SwitchPreference(
-                    checked = state.settings.handleSwipeUpToMiniEnabled,
-                    onCheckedChange = onHandleSwipeUpToMiniEnabledChange,
-                    title = stringResource(R.string.handle_swipe_up_to_mini_title),
-                    summary = stringResource(R.string.handle_swipe_up_to_mini_summary),
-                    enabled = enabled,
-                    startAction = { PreferenceIcon(FreeIcons.SwipeUp, enabled) },
-                )
-                SwitchPreference(
-                    checked = state.settings.longPressMuteEnabled,
-                    onCheckedChange = onLongPressMuteChange,
-                    title = stringResource(R.string.mini_long_press_title),
-                    summary = stringResource(R.string.mini_long_press_summary),
-                    enabled = enabled,
-                    startAction = { PreferenceIcon(FreeIcons.PictureInPicture, enabled) },
-                )
-                ListChoicePreference(
-                    title = stringResource(R.string.outside_tap_close_title),
-                    icon = { PreferenceIcon(FreeIcons.TouchApp, enabled) },
-                    selected =
-                        outsideTapModes
-                            .indexOf(state.settings.outsideTapCloseMode)
-                            .coerceIn(0, outsideTapItems.lastIndex),
-                    values = outsideTapItems.indices.toList(),
-                    valueText = { outsideTapItems[it] },
-                    onSelected = { index ->
-                        outsideTapModes.getOrNull(index)?.let(onOutsideTapCloseModeChange)
-                    },
-                    enabled = enabled,
-                )
-            }
-        }
-    }
-}
-
-/**
  * 关于页。
  *
- * 版本号、更新检测、诊断开关、日志导出与两个仓库地址集中在同一张卡片内；
+ * 按「应用信息」（更新/仓库/更新记录/许可）与「高级」（隐藏图标/诊断/分享日志）分组；
  * 有新版本时，更新动作插在检测结果之后。
  */
 @Composable
@@ -2697,18 +2763,24 @@ internal fun AboutScreen(
             )
         },
     ) {
-        item(key = "about") {
-            SettingsGroup(modifier = Modifier.fillMaxWidth()) {
-                AboutSettings(
+        item(key = "aboutInfo") {
+            SettingsSection(title = stringResource(R.string.about_section_info)) {
+                AboutInfoRows(
                     update = update,
-                    verboseLogEnabled = verboseLogEnabled,
-                    optionsEnabled = optionsEnabled,
-                    verboseLogEditable = verboseLogEditable,
-                    onVerboseLogChange = onVerboseLogChange,
                     onCheckUpdate = onCheckUpdate,
                     onDismissUpdate = onDismissUpdate,
                     onNavigateToLicenses = onNavigateToLicenses,
                     onNavigateToChangelog = onNavigateToChangelog,
+                )
+            }
+        }
+        item(key = "aboutAdvanced") {
+            SettingsSection(title = stringResource(R.string.about_section_advanced)) {
+                AboutAdvancedRows(
+                    verboseLogEnabled = verboseLogEnabled,
+                    optionsEnabled = optionsEnabled,
+                    verboseLogEditable = verboseLogEditable,
+                    onVerboseLogChange = onVerboseLogChange,
                 )
             }
         }
@@ -2727,22 +2799,86 @@ private fun updateSummary(update: UpdateState): String =
             stringResource(R.string.about_check_update_summary_available, update.version)
     }
 
-/** 关于页的全部设置行：首页「关于」分组与独立关于页共用同一份。 */
+/** 关于页「应用信息」分组：检查更新（含可用版本动作）、项目地址、更新记录、开源许可。 */
 @Composable
-internal fun AboutSettings(
+private fun AboutInfoRows(
     update: UpdateState,
-    verboseLogEnabled: Boolean,
-    /** 是否允许修改选项：非 ColorOS 时隐藏图标 / 日志导出置灰；诊断开关另受 [verboseLogEditable] 控制。 */
-    optionsEnabled: Boolean,
-    /** 诊断开关是否可写：需框架服务可用且必需作用域齐全。 */
-    verboseLogEditable: Boolean,
-    onVerboseLogChange: (Boolean) -> Unit,
     onCheckUpdate: () -> Unit,
     onDismissUpdate: (String) -> Unit,
     onNavigateToLicenses: () -> Unit,
     onNavigateToChangelog: () -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
+    val available = update as? UpdateState.Available
+    BasicComponent(
+        title = stringResource(R.string.about_check_update_title),
+        summary = updateSummary(update),
+        onClick = onCheckUpdate,
+        startAction = { PreferenceIcon(FreeIcons.Refresh) },
+    )
+    if (available != null) {
+        BasicComponent(
+            title = stringResource(R.string.update_available_title, available.version),
+            summary =
+                stringResource(
+                    R.string.update_available_summary,
+                    BuildConfig.VERSION_NAME,
+                ),
+            startAction = { PreferenceIcon(FreeIcons.SystemUpdate) },
+        )
+        BasicComponent(
+            title = stringResource(R.string.update_open_action),
+            summary = stringResource(R.string.update_open_summary),
+            onClick = {
+                try {
+                    uriHandler.openUri(available.pageUrl)
+                } catch (_: IllegalArgumentException) {
+                } catch (_: ActivityNotFoundException) {
+                }
+            },
+        )
+        BasicComponent(
+            title = stringResource(R.string.update_dismiss_action),
+            summary = stringResource(R.string.update_dismiss_summary),
+            onClick = { onDismissUpdate(available.version) },
+        )
+    }
+    BasicComponent(
+        title = stringResource(R.string.about_own_repo_title),
+        summary = stringResource(R.string.about_own_repo_summary),
+        onClick = {
+            try {
+                uriHandler.openUri(OWN_REPO_URL)
+            } catch (_: IllegalArgumentException) {
+            } catch (_: ActivityNotFoundException) {
+            }
+        },
+        startAction = {
+            PreferenceVectorIcon(R.drawable.ic_github)
+        },
+    )
+    ArrowPreference(
+        title = stringResource(R.string.changelog_title),
+        summary = stringResource(R.string.changelog_summary),
+        onClick = onNavigateToChangelog,
+        startAction = { PreferenceIcon(FreeIcons.Changelog) },
+    )
+    ArrowPreference(
+        title = stringResource(R.string.about_licenses_title),
+        summary = stringResource(R.string.about_licenses_summary),
+        onClick = onNavigateToLicenses,
+        startAction = { PreferenceIcon(FreeIcons.Description) },
+    )
+}
+
+/** 关于页「高级」分组：隐藏桌面图标、诊断模式与分享日志。 */
+@Composable
+private fun AboutAdvancedRows(
+    verboseLogEnabled: Boolean,
+    optionsEnabled: Boolean,
+    verboseLogEditable: Boolean,
+    onVerboseLogChange: (Boolean) -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val verboseEnabled = rememberUpdatedState(verboseLogEnabled)
@@ -2824,67 +2960,7 @@ internal fun AboutSettings(
             }
         }
     }
-    val available = update as? UpdateState.Available
-    BasicComponent(
-        title = stringResource(R.string.about_check_update_title),
-        summary = updateSummary(update),
-        onClick = onCheckUpdate,
-        startAction = { PreferenceIcon(FreeIcons.Refresh) },
-    )
-    if (available != null) {
-        BasicComponent(
-            title = stringResource(R.string.update_available_title, available.version),
-            summary =
-                stringResource(
-                    R.string.update_available_summary,
-                    BuildConfig.VERSION_NAME,
-                ),
-            startAction = { PreferenceIcon(FreeIcons.SystemUpdate) },
-        )
-        BasicComponent(
-            title = stringResource(R.string.update_open_action),
-            summary = stringResource(R.string.update_open_summary),
-            onClick = {
-                try {
-                    uriHandler.openUri(available.pageUrl)
-                } catch (_: IllegalArgumentException) {
-                } catch (_: ActivityNotFoundException) {
-                }
-            },
-        )
-        BasicComponent(
-            title = stringResource(R.string.update_dismiss_action),
-            summary = stringResource(R.string.update_dismiss_summary),
-            onClick = { onDismissUpdate(available.version) },
-        )
-    }
-    BasicComponent(
-        title = stringResource(R.string.about_own_repo_title),
-        summary = stringResource(R.string.about_own_repo_summary),
-        onClick = {
-            try {
-                uriHandler.openUri(OWN_REPO_URL)
-            } catch (_: IllegalArgumentException) {
-            } catch (_: ActivityNotFoundException) {
-            }
-        },
-        startAction = {
-            PreferenceVectorIcon(R.drawable.ic_github)
-        },
-    )
-    ArrowPreference(
-        title = stringResource(R.string.changelog_title),
-        summary = stringResource(R.string.changelog_summary),
-        onClick = onNavigateToChangelog,
-        startAction = { PreferenceIcon(FreeIcons.Changelog) },
-    )
-    ArrowPreference(
-        title = stringResource(R.string.about_licenses_title),
-        summary = stringResource(R.string.about_licenses_summary),
-        onClick = onNavigateToLicenses,
-        startAction = { PreferenceIcon(FreeIcons.Description) },
-    )
-    // 隐藏图标与诊断是排障/进阶项，固定放在关于页最下面；隐藏图标放在诊断模式上方。
+    // 隐藏图标与诊断是排障/进阶项，固定放在「高级」分组；隐藏图标放在诊断模式上方。
     var launcherHidden by remember { mutableStateOf(LauncherIcon.isHidden(context)) }
     SwitchPreference(
         checked = launcherHidden,
@@ -2993,7 +3069,7 @@ internal fun UpdateOverlay(
         },
     ) {
         // 自研弹窗的 content 插槽不带内边距（组件约定），
-        // 所以说明文字要自己左右各留 24dp（与标题/摘要的内边距对齐），
+        // 所以说明文字要自己左右各留 16dp（与标题/摘要的内边距对齐），
         // 否则文字会贴着弹窗圆角边缘。按钮条已有自己的内边距，这里只补文字与按钮之间的间距。
         val notes = pending?.notes?.takeIf { it.isNotBlank() }
         if (notes != null) {

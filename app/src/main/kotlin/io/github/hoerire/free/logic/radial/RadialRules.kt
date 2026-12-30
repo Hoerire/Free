@@ -1719,7 +1719,7 @@ internal data class FreeformSettingsPlan(
 /**
  * 设置变更联动的决策。
  *
- * 输入监视器不只服务底角手势：桌面手势、返回手势的桌面支持与迷你窗长按静音都挂在同一条
+ * 输入监视器不只服务底角手势：桌面手势与返回手势的桌面返回也挂在同一条
  * 指针流上。任一消费者需要就保持注册；底角手势关闭时不得一并拆除，
  * 否则其余消费者再也收不到事件。这里不看手势环境：环境判定分两层（角区判定与指针处理
  * 都会拒绝），按环境决定是否注销时，一次暂时的环境拒绝就会让监视器被拆掉且无人重建。
@@ -1727,7 +1727,8 @@ internal data class FreeformSettingsPlan(
 internal object FreeformSettingsPlanPolicy {
     /**
      * @param pointerRegistered 输入通道当前是否已注册。
-     * @param colorOs17OrNewer 宿主是否为 ColorOS 17 及以上：只有它能够单独支撑输入监视器。
+     * @param colorOs17OrNewer 宿主是否为 ColorOS 17 及以上：桌面手势/桌面返回等 17+ 消费者
+     *   只有它才能单独支撑输入监视器；底角手势由 cornerInteractionActive 在 ColorOS 15+ 单独支撑。
      * @param catalogMatchesSettings 当前目录快照是否与新设置一致。
      * @param catalogEmpty 目录快照里两侧分组都没有应用。
      * @param hasSidebarPins 任一分组里有需要向侧边栏进程解析的条目。
@@ -1762,8 +1763,7 @@ internal object FreeformSettingsPlanPolicy {
                 settings.systemInputMonitorActive &&
                     (colorOs17OrNewer ||
                         settings.cornerInteractionActive ||
-                        settings.desktopSwipePanelEffective ||
-                        settings.longPressMuteEffective),
+                        settings.desktopSwipePanelEffective),
             refreshSidebarEntries =
                 settings.morePanelTriggerActive && (resuming || selectionChanged) && hasSidebarPins,
             refreshCatalog =

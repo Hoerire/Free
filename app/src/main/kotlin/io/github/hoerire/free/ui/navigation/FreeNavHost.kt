@@ -54,6 +54,7 @@ import io.github.hoerire.free.ui.shell.FreeTabBar
 import androidx.compose.foundation.pager.PagerState
 import kotlinx.coroutines.Job
 import io.github.hoerire.free.logic.navigation.TabScrubRules
+import io.github.hoerire.free.logic.navigation.TabSwipeRules
 import io.github.hoerire.free.ui.screen.notification.BubbleSettingsTransform
 import androidx.compose.runtime.Stable
 import io.github.hoerire.free.ui.screen.system.AboutScreen
@@ -66,7 +67,6 @@ import io.github.hoerire.free.ui.screen.system.PanelHiddenScreen
 import io.github.hoerire.free.ui.screen.system.PanelHiddenPickerScreen
 import io.github.hoerire.free.ui.screen.system.DragUnlockScreen
 import io.github.hoerire.free.ui.screen.system.DragUnlockPickerScreen
-import io.github.hoerire.free.ui.screen.system.GestureScreen
 import io.github.hoerire.free.ui.screen.notification.StatusScrollScreen
 import io.github.hoerire.free.ui.screen.notification.BubbleNotificationScreen
 import io.github.hoerire.free.ui.screen.notification.StatusScrollFilterScreen
@@ -97,7 +97,7 @@ import android.service.quicksettings.TileService
 import io.github.hoerire.free.MainActivity
 
 /**
- * 底部四个标签的外壳（首页、底角、小窗、系统）：每个标签一条独立返回栈，内容仍由 [PageStackHost] 渲染。
+ * 底部四个标签的外壳（主页、底角、小窗、系统）：每个标签一条独立返回栈，内容仍由 [PageStackHost] 渲染。
  *
  * 标签栈底是标签根页，根页永远不弹出；返回键只弹当前标签栈里的二级页。栈在根页且没有页内二级页时，
  * 系统返回回到桌面（应用不退出，见 [TopLevelBackRules]）。切标签只换显示，四条栈原样保留。
@@ -140,7 +140,6 @@ internal fun FreeNavHost(
     onVerboseLogChange: (Boolean) -> Unit,
     onZoomMaxWindowCountChange: (Int) -> Unit,
     onZoomAllowAnyAppChange: (Boolean) -> Unit,
-    onHideZoomInRecentsChange: (Boolean) -> Unit,
     onZoomLaunchNoticeChange: (Boolean) -> Unit,
     onZoomLaunchHeadsUpChange: (Boolean) -> Unit,
     onZoomLaunchControlCenterChange: (Boolean) -> Unit,
@@ -152,7 +151,7 @@ internal fun FreeNavHost(
     onFloatHandleWhiteBarChange: (Boolean) -> Unit,
     onFloatHandleWhiteBarAlphaChange: (Int) -> Unit,
     onFloatHandleMaxCountChange: (Int) -> Unit,
-    // 挂机管理（贴边浮标页）：总开关。
+    // 后台管理（贴边浮标页）：总开关。
     onFloatPanelEnabledChange: (Boolean) -> Unit,
     onNetSpeedRefreshChange: (Boolean) -> Unit,
     // 通知图标单色（系统相关 → 通知图标）。
@@ -165,7 +164,6 @@ internal fun FreeNavHost(
     onHideKeyguardStatusBarChange: (Boolean) -> Unit,
     // 隐藏图标（系统相关 → 通知图标 → 隐藏图标）。
     onHiddenStatusIconsChange: (BubbleSettingsTransform) -> Unit,
-    onLongPressMuteChange: (Boolean) -> Unit,
     onPredictiveBackModeChange: (PredictiveBackMode) -> Unit,
     onPredictiveBackSwipeDistanceDpChange: (Int) -> Unit,
     onPredictiveBackTiltChange: (Boolean) -> Unit,
@@ -173,7 +171,7 @@ internal fun FreeNavHost(
     onZoomExcludedChange: (BubbleSettingsTransform) -> Unit,
     onPanelHiddenChange: (BubbleSettingsTransform) -> Unit,
     onPanelDataSourceChange: (PanelDataSource) -> Unit,
-    // 桌面手势（系统相关 → 手势相关）：桌面上下滑打开「更多」面板。
+    // 桌面手势（系统相关 → 系统手势）：桌面上下滑打开「更多」面板。
     onDesktopSwipePanelChange: (Boolean) -> Unit,
     onRadialInteractionEnabledChange: (Boolean) -> Unit,
     onZoomInteractionEnabledChange: (Boolean) -> Unit,
@@ -262,7 +260,7 @@ internal fun FreeNavHost(
         launch {
             snapshotFlow { pagerState.currentPage }.collect { page ->
                 // 拖动期间选中态由手指区域直接驱动，程序化翻页期间由目标驱动；
-                // 其余时候（手指在内容区滑页）currentPage 实时跟选中色。
+                // 其余时候（手指在一级标签内容区滑页）currentPage 实时跟选中色。
                 if (programmaticScrollTarget == -1 && !scrubController.scrubActive) {
                     tabBarIndex = page
                 }
@@ -271,7 +269,8 @@ internal fun FreeNavHost(
         snapshotFlow { pagerState.settledPage }.collect { page ->
             // 底栏拖动/落定期间由拖动逻辑统一提交一次 tabIndex，这里跳过，避免中间页误改当前标签。
             if (scrubController.scrubActive) return@collect
-            // 点击切页已经在切换那一刻写过 tabIndex；这里只剩「手指滑页」这一种。
+            // 点击切页已经在切换那一刻写过 tabIndex；这里处理手指在内容区滑页
+            // 以及程序化动画被打断后 settledPage 落定到实际停下的页。
             if (page != tabIndex) {
                 tabIndex = page
             }
@@ -326,7 +325,8 @@ internal fun FreeNavHost(
         }
     // 切标签：**先**把 tabIndex 写成目标页（底栏配色、页面状态立刻跟上），再让 pager 播动画。
     // 只在 settledPage 回写的话，选中色需等整段翻页动画结束才变化，表现为「更新很慢」。
-    // 点底栏滚到对应页；滑动切页由 pager 自己处理，currentPage 跟选中色、settledPage 回写 tabIndex。
+    // 点底栏滚到对应页；一级标签根页内容区滑页由 pager 自己处理（二级页上 pager 横滑关闭），
+    // currentPage 实时跟选中色、settledPage 回写 tabIndex。
     val selectTab: (FreeTab) -> Unit =
         remember(pagerScope, pagerState, launchPagerAnimation) {
             { target ->
@@ -504,7 +504,6 @@ internal fun FreeNavHost(
             onVerboseLogChange = onVerboseLogChange,
             onZoomMaxWindowCountChange = onZoomMaxWindowCountChange,
             onZoomAllowAnyAppChange = onZoomAllowAnyAppChange,
-            onHideZoomInRecentsChange = onHideZoomInRecentsChange,
             onZoomLaunchNoticeChange = onZoomLaunchNoticeChange,
             onZoomLaunchHeadsUpChange = onZoomLaunchHeadsUpChange,
             onZoomLaunchControlCenterChange = onZoomLaunchControlCenterChange,
@@ -523,7 +522,6 @@ internal fun FreeNavHost(
             onHideLockIconChange = onHideLockIconChange,
             onHideKeyguardStatusBarChange = onHideKeyguardStatusBarChange,
             onHiddenStatusIconsChange = onHiddenStatusIconsChange,
-            onLongPressMuteChange = onLongPressMuteChange,
             onPredictiveBackModeChange = onPredictiveBackModeChange,
             onPredictiveBackSwipeDistanceDpChange = onPredictiveBackSwipeDistanceDpChange,
             onPredictiveBackTiltChange = onPredictiveBackTiltChange,
@@ -559,6 +557,17 @@ internal fun FreeNavHost(
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier.fillMaxSize(),
+                // 一级标签根页保留左右滑动切换标签（与底部悬浮导航栏点击/拖动并存）。
+                // 进入二级页面（标签返回栈压入二级路由，或系统页/通知页内部压入二级页）后
+                // 关闭 pager 的用户滑动：二级页/弹层/列表页不横滑切标签；不添加全屏 pointerInput
+                // 或手势拦截，页面纵向滚动、滑块与系统左右边缘返回手势照常工作。
+                // animateScrollToPage（点击标签/底栏拖动落定）与底栏拖动用的 scrollToPage
+                // 分页位置驱动不受影响。
+                userScrollEnabled =
+                    TabSwipeRules.contentSwipeEnabled(
+                        stackSize = stack.size,
+                        internalSecondaryPage = tabBarVisibility.immersive,
+                    ),
                 // 预组合左右相邻页：开始拖动/点击时邻页已经布局好，不会在手指下才临时组合出空白帧。
                 beyondViewportPageCount = 1,
             ) { page ->
@@ -577,7 +586,7 @@ internal fun FreeNavHost(
                         forward = false,
                     )
                 }
-                // 标签过渡只交给 pager 做横向滑动，不给页面叠加缩放/透明度。
+                // 标签过渡只交给 pager 做横向滑动（内容区手滑、底栏点击/拖动与程序化切换），不给页面叠加缩放/透明度。
                 // 对每页做 0.96 缩小与 0.80 淡出会让相邻两页各自的边缘向中心收缩，
                 // 拖动时在页间露出一条透出窗口底色的竖缝/灰线；纯位移时两页边缘始终贴合，
                 // 手指跟手、无空白帧，也不需要额外的绘制层。
@@ -823,7 +832,7 @@ internal sealed interface AppRoute {
 
     object ZoomLaunchScenes : AppRoute { override val key = "zoom_launch_scenes" }
 
-    /** 「灵动小窗」的排除列表：指定场景下这些应用保持系统原有打开方式，不被改写。 */
+    /** 「自由浮窗」的排除列表：指定场景下这些应用保持系统原有打开方式，不被改写。 */
     object ZoomSceneExcluded : AppRoute { override val key = "zoom_scene_excluded" }
 
     object PanelHidden : AppRoute { override val key = "panel_hidden" }
@@ -867,10 +876,7 @@ internal sealed interface AppRoute {
     /** 「选中特效」二级页：光圈 / 流光特效 / 选中放大，流光特效的参数页再往里一层。 */
     object RadialEffect : AppRoute { override val key = "radial_effect" }
 
-    /** 「小窗手势」二级页：快速上滑 / 长按静音 / 关闭方式。 */
-    object ZoomGesture : AppRoute { override val key = "zoom_gesture" }
-
-    /** 「系统相关」标签根页：手势横条 / 手势相关 / 内容拖拽 / 贴边浮标 / 更多面板 / 通知中心。 */
+    /** 「系统相关」标签根页：系统手势 / 内容拖拽 / 贴边浮标 / 更多面板 / 通知中心。 */
     object SystemEnhance : AppRoute { override val key = "system_enhance" }
 
     /**
@@ -966,17 +972,6 @@ internal fun RadialSceneBlockRoutePage(params: FreeNavRouteContentParams, entrie
 }
 
 @Composable
-internal fun ZoomGestureRoutePage(params: FreeNavRouteContentParams, entries: FreeNavEntries) {
-    GestureScreen(
-        state = params.state,
-        onBack = entries.popBackStack,
-        onHandleSwipeUpToMiniEnabledChange = params.onHandleSwipeUpToMiniEnabledChange,
-        onLongPressMuteChange = params.onLongPressMuteChange,
-        onOutsideTapCloseModeChange = params.onOutsideTapCloseModeChange,
-    )
-}
-
-@Composable
 internal fun StatusScrollNotificationRoutePage(params: FreeNavRouteContentParams, entries: FreeNavEntries) {
     StatusScrollScreen(
         state = params.state,
@@ -1051,10 +1046,13 @@ internal fun SystemEnhanceRoutePage(params: FreeNavRouteContentParams, entries: 
         onPredictiveBackSwipeDistanceDpChange = params.onPredictiveBackSwipeDistanceDpChange,
         onPredictiveBackTiltChange = params.onPredictiveBackTiltChange,
         onPredictiveBackDesktopChange = params.onPredictiveBackDesktopChange,
+        onHandleSwipeUpToMiniEnabledChange = params.onHandleSwipeUpToMiniEnabledChange,
+        onOutsideTapCloseModeChange = params.onOutsideTapCloseModeChange,
         onNavigateToPanelHidden = entries.navigateToPanelHidden,
         onPanelDataSourceChange = params.onPanelDataSourceChange,
         onDesktopSwipePanelChange = params.onDesktopSwipePanelChange,
-        // 贴边浮标整组属于本页（不在「灵动小窗」页），回调与路由一并接续。
+        onEdgeDragFullScreenChange = params.onEdgeDragFullScreenChange,
+        // 贴边浮标整组属于本页（不在「自由浮窗」页），回调与路由一并接续。
         onFloatKeepAliveChange = params.onFloatKeepAliveChange,
         onFloatHandleWhiteBarChange = params.onFloatHandleWhiteBarChange,
         onFloatHandleWhiteBarAlphaChange = params.onFloatHandleWhiteBarAlphaChange,
@@ -1112,11 +1110,8 @@ internal fun ZoomOptionsRoutePage(params: FreeNavRouteContentParams, entries: Fr
         onAutoCloseWindowChange = params.onAutoCloseWindowChange,
         onZoomMaxWindowCountChange = params.onZoomMaxWindowCountChange,
         onZoomLandscapeSideChange = params.onZoomLandscapeSideChange,
-        onHideZoomInRecentsChange = params.onHideZoomInRecentsChange,
-        onEdgeDragFullScreenChange = params.onEdgeDragFullScreenChange,
         onNavigateToZoomExcluded = entries.navigateToZoomExcluded,
         onNavigateToZoomLaunchScenes = entries.navigateToZoomLaunchScenes,
-        onNavigateToGesture = entries.navigateToGesture,
     )
 }
 
@@ -1301,7 +1296,7 @@ internal fun PinnedAppsRoutePage(params: FreeNavRouteContentParams, entries: Fre
 internal class FreeNavEntries(
     /** 弹出当前标签栈的栈顶页；栈底的标签根页不弹出。 */
     val popBackStack: () -> Unit,
-    /** 标签根页的返回箭头：根页没有上级，落点是「首页」标签。 */
+    /** 标签根页的返回箭头：根页没有上级，落点是「主页」标签。 */
     val backToHomeTab: () -> Unit,
     val navigateToAbout: () -> Unit,
     val navigateToLicenses: () -> Unit,
@@ -1314,7 +1309,6 @@ internal class FreeNavEntries(
     val navigateToRadialSceneBlock: () -> Unit,
     val navigateToRadialSize: () -> Unit,
     val navigateToRadialEffect: () -> Unit,
-    val navigateToGesture: () -> Unit,
     val navigateToZoomLaunchScenes: () -> Unit,
     val navigateToZoomSceneExcluded: () -> Unit,
     val navigateToZoomExcluded: () -> Unit,
@@ -1345,13 +1339,13 @@ internal fun rememberFreeNavEntries(
     popBackStack: () -> Unit,
     selectTab: (FreeTab) -> Unit,
 ): FreeNavEntries {
-    // 「关于」是首页的二级页：压首页栈，返回即回首页。
+    // 「关于」是主页的二级页：压主页栈，返回即回主页。
     val navigateToAbout: () -> Unit = remember(pushRoute) { { pushRoute(AppRoute.About) } }
-    // 「开源许可」压在关于页之上：返回回到关于，再返回回首页。
+    // 「开源许可」压在关于页之上：返回回到关于，再返回回主页。
     val navigateToLicenses: () -> Unit = remember(pushRoute) { { pushRoute(AppRoute.Licenses) } }
     // 「更新记录」与「开源许可」同级，同样压在关于页之上。
     val navigateToChangelog: () -> Unit = remember(pushRoute) { { pushRoute(AppRoute.Changelog) } }
-    // 标签根页没有上级：页面自带的返回箭头指向「首页」标签。
+    // 标签根页没有上级：页面自带的返回箭头指向「主页」标签。
     // 落点只体现在 onBack 这一个回调上，各页面的签名与回调参数保持不变。
     val backToHomeTab: () -> Unit = remember(selectTab) { { selectTab(FreeTab.Home) } }
 
@@ -1370,7 +1364,6 @@ internal fun rememberFreeNavEntries(
         remember(pushRoute) { { pushRoute(AppRoute.RadialSize) } }
     val navigateToRadialEffect: () -> Unit =
         remember(pushRoute) { { pushRoute(AppRoute.RadialEffect) } }
-    val navigateToGesture: () -> Unit = remember(pushRoute) { { pushRoute(AppRoute.ZoomGesture) } }
     val navigateToZoomLaunchScenes: () -> Unit =
         remember(pushRoute) { { pushRoute(AppRoute.ZoomLaunchScenes) } }
     val navigateToZoomSceneExcluded: () -> Unit =
@@ -1416,7 +1409,6 @@ internal fun rememberFreeNavEntries(
             navigateToRadialSceneBlock = navigateToRadialSceneBlock,
             navigateToRadialSize = navigateToRadialSize,
             navigateToRadialEffect = navigateToRadialEffect,
-            navigateToGesture = navigateToGesture,
             navigateToZoomLaunchScenes = navigateToZoomLaunchScenes,
             navigateToZoomSceneExcluded = navigateToZoomSceneExcluded,
             navigateToZoomExcluded = navigateToZoomExcluded,
@@ -1477,7 +1469,6 @@ internal class FreeNavRouteContentParams(
     val onVerboseLogChange: (Boolean) -> Unit,
     val onZoomMaxWindowCountChange: (Int) -> Unit,
     val onZoomAllowAnyAppChange: (Boolean) -> Unit,
-    val onHideZoomInRecentsChange: (Boolean) -> Unit,
     val onZoomLaunchNoticeChange: (Boolean) -> Unit,
     val onZoomLaunchHeadsUpChange: (Boolean) -> Unit,
     val onZoomLaunchControlCenterChange: (Boolean) -> Unit,
@@ -1496,7 +1487,6 @@ internal class FreeNavRouteContentParams(
     val onHideLockIconChange: (Boolean) -> Unit,
     val onHideKeyguardStatusBarChange: (Boolean) -> Unit,
     val onHiddenStatusIconsChange: (BubbleSettingsTransform) -> Unit,
-    val onLongPressMuteChange: (Boolean) -> Unit,
     val onPredictiveBackModeChange: (PredictiveBackMode) -> Unit,
     val onPredictiveBackSwipeDistanceDpChange: (Int) -> Unit,
     val onPredictiveBackTiltChange: (Boolean) -> Unit,
@@ -1563,7 +1553,6 @@ internal fun rememberFreeNavRouteContentParams(
     onVerboseLogChange: (Boolean) -> Unit,
     onZoomMaxWindowCountChange: (Int) -> Unit,
     onZoomAllowAnyAppChange: (Boolean) -> Unit,
-    onHideZoomInRecentsChange: (Boolean) -> Unit,
     onZoomLaunchNoticeChange: (Boolean) -> Unit,
     onZoomLaunchHeadsUpChange: (Boolean) -> Unit,
     onZoomLaunchControlCenterChange: (Boolean) -> Unit,
@@ -1575,7 +1564,7 @@ internal fun rememberFreeNavRouteContentParams(
     onFloatHandleWhiteBarChange: (Boolean) -> Unit,
     onFloatHandleWhiteBarAlphaChange: (Int) -> Unit,
     onFloatHandleMaxCountChange: (Int) -> Unit,
-    // 挂机管理（贴边浮标页）：总开关。
+    // 后台管理（贴边浮标页）：总开关。
     onFloatPanelEnabledChange: (Boolean) -> Unit,
     onNetSpeedRefreshChange: (Boolean) -> Unit,
     onNotificationIconStyleChange: (StatusTickerIconMode) -> Unit,
@@ -1583,7 +1572,6 @@ internal fun rememberFreeNavRouteContentParams(
     onHideLockIconChange: (Boolean) -> Unit,
     onHideKeyguardStatusBarChange: (Boolean) -> Unit,
     onHiddenStatusIconsChange: (BubbleSettingsTransform) -> Unit,
-    onLongPressMuteChange: (Boolean) -> Unit,
     onPredictiveBackModeChange: (PredictiveBackMode) -> Unit,
     onPredictiveBackSwipeDistanceDpChange: (Int) -> Unit,
     onPredictiveBackTiltChange: (Boolean) -> Unit,
@@ -1644,7 +1632,6 @@ internal fun rememberFreeNavRouteContentParams(
         onVerboseLogChange,
         onZoomMaxWindowCountChange,
         onZoomAllowAnyAppChange,
-        onHideZoomInRecentsChange,
         onZoomLaunchNoticeChange,
         onZoomLaunchHeadsUpChange,
         onZoomLaunchControlCenterChange,
@@ -1663,7 +1650,6 @@ internal fun rememberFreeNavRouteContentParams(
         onHideLockIconChange,
         onHideKeyguardStatusBarChange,
         onHiddenStatusIconsChange,
-        onLongPressMuteChange,
         onPredictiveBackModeChange,
         onPredictiveBackSwipeDistanceDpChange,
         onPredictiveBackTiltChange,
@@ -1724,7 +1710,6 @@ internal fun rememberFreeNavRouteContentParams(
             onVerboseLogChange = onVerboseLogChange,
             onZoomMaxWindowCountChange = onZoomMaxWindowCountChange,
             onZoomAllowAnyAppChange = onZoomAllowAnyAppChange,
-            onHideZoomInRecentsChange = onHideZoomInRecentsChange,
             onZoomLaunchNoticeChange = onZoomLaunchNoticeChange,
             onZoomLaunchHeadsUpChange = onZoomLaunchHeadsUpChange,
             onZoomLaunchControlCenterChange = onZoomLaunchControlCenterChange,
@@ -1743,7 +1728,6 @@ internal fun rememberFreeNavRouteContentParams(
             onHideLockIconChange = onHideLockIconChange,
             onHideKeyguardStatusBarChange = onHideKeyguardStatusBarChange,
             onHiddenStatusIconsChange = onHiddenStatusIconsChange,
-            onLongPressMuteChange = onLongPressMuteChange,
             onPredictiveBackModeChange = onPredictiveBackModeChange,
             onPredictiveBackSwipeDistanceDpChange = onPredictiveBackSwipeDistanceDpChange,
             onPredictiveBackTiltChange = onPredictiveBackTiltChange,
@@ -1794,7 +1778,6 @@ internal fun FreeNavRouteContent(
         AppRoute.Changelog ->
         ChangelogScreen(onBack = entries.popBackStack)
         AppRoute.RadialSettings -> RadialSettingsRoutePage(params, entries)
-        AppRoute.ZoomGesture -> ZoomGestureRoutePage(params, entries)
         AppRoute.StatusScrollNotification -> StatusScrollNotificationRoutePage(params, entries)
         AppRoute.StatusIcons -> StatusIconsRoutePage(params, entries)
         AppRoute.HiddenIcons -> HiddenIconsRoutePage(params, entries)

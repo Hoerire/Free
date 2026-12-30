@@ -81,12 +81,48 @@ internal object Changelog {
     val ENTRIES: List<Entry> =
         listOf(
             Entry(
+                "4.3.7",
+                listOf(
+                    Group(
+                        "新增",
+                        listOf(
+                            "关闭小窗新增「贴边浮标」：单击窗外收成贴边浮标，快速上滑自动关闭并置灰",
+                            "后台管理点开卡片统一按自由浮窗打开",
+                        ),
+                    ),
+                    Group(
+                        "变更",
+                        listOf(
+                            "「挂机管理」改名「后台管理」、「贴边挂机」改名「后台挂机」、「桌面支持」改名「桌面返回」、「手势相关」改名「系统手势」、「首页」改名「主页」",
+                            "手势横条移至「系统手势」页底部；小窗手势（快速上滑、左右拖动、关闭方式）移至「系统手势」页；移除「长按静音」；关闭小窗各选项增加简短说明；界面取消装饰性分隔线",
+                            "后台管理实时画面与保活依赖后台挂机；更多面板取消版本限制；底角手势支持 ColorOS 15+",
+                            "二级页面不再支持左右滑动",
+                        ),
+                    ),
+                    Group(
+                        "优化",
+                        listOf(
+                            "手势横条连续轻击等待动画结束后再切换，四态切换更顺滑",
+                            "界面 UI 调整：优化设置页入口与分组布局",
+                        ),
+                    ),
+                    Group(
+                        "修复",
+                        listOf(
+                            "修复手势横条快速连点闪烁或需要多次点击",
+                            "修复关闭后台挂机后仍被保活、开启后台挂机后点开贴边应用无法操作",
+                            "修复后台管理预览尖角/模糊/残影，以及迷你窗收贴边后仍按迷你窗打开",
+                        ),
+                    ),
+                ),
+            ),
+            Entry(
                 "4.3.6",
                 listOf(
                     Group(
                         "新增",
                         listOf(
-                            "挂机管理（ColorOS 17+）：贴边浮标页新增「挂机管理」开关，点按收起态贴边浮标会弹出无标题的系统风格收纳面板，采用局部毛玻璃背景（不可用时自动回退磨砂）并保证预览区域清晰；实时显示后台与贴边应用画面（优先跟随屏幕刷新率，异常时自动回退），点卡片切换前台后自动收起，点面板外或返回也会收起，面板不抢桌面/输入法焦点；面板显示时自动隐藏贴边白条、收起后恢复，无内容时不显示白条；底部「清除」将应用退回后台保留热启动并停止视频/短剧后台播放，卡片三点菜单保留静音与真正关闭",
+                            "后台管理（ColorOS 17+）：贴边浮标页新增「后台管理」开关，点按收起态贴边浮标会弹出无标题的系统风格收纳面板，采用局部毛玻璃背景（不可用时自动回退磨砂）并保证预览区域清晰；实时显示后台与贴边应用画面（优先跟随屏幕刷新率，异常时自动回退），点卡片切换前台后自动收起，点面板外或返回也会收起，面板不抢桌面/输入法焦点；面板显示时自动隐藏贴边白条、收起后恢复，无内容时不显示白条；底部「清除」将应用退回后台保留热启动并停止视频/短剧后台播放，卡片三点菜单保留静音与真正关闭",
                             "手势横条（ColorOS 17+）：「系统相关」新增「手势横条」设置页，提供「沉浸」（隐藏全面屏手势横条与小窗横条，触摸时恢复）与「轻击」两个选项；轻击可选跟随系统、自由浮窗或贴边浮标，选「自由浮窗」时连续轻击可按 全屏 → 自由浮窗 → 迷你窗 → 贴边浮标 四态依次切换，选「贴边浮标」时先回到桌面再收窗；并优化了转场节奏与连续轻击排队，切换更稳定顺滑",
                         ),
                     ),
@@ -94,7 +130,7 @@ internal object Changelog {
                         "优化",
                         listOf(
                             "界面系统风格统一：设置页、二级页、开关/滑条/列表行、卡片、对话框、更新弹窗、更新记录页与协议页统一为 ColorOS 系统风格（中性表面、圆角卡片、细分隔线、紧凑字号与系统蓝强调色）",
-                            "功能精简与版本门槛：移除自动贴边，保留手势横条轻击「贴边浮标」手动贴边；移除底角手势菜单中「当前应用变自由浮窗/迷你窗」与更多面板中「当前应用变小窗」入口；挂机管理与手势相关功能（底角手势、手势横条、返回手势、桌面手势、桌面支持、更多面板）仅支持 ColorOS 17 及以上，低版本自动置灰并停用相关功能；贴边挂机、贴边白条、贴边数量等非手势能力保持原有版本门槛",
+                            "功能精简与版本门槛：移除自动贴边，保留手势横条轻击「贴边浮标」手动贴边；移除底角手势菜单中「当前应用变自由浮窗/迷你窗」与更多面板中「当前应用变小窗」入口；后台管理与系统手势功能（底角手势、手势横条、返回手势、桌面手势、桌面返回、更多面板）仅支持 ColorOS 17 及以上，低版本自动置灰并停用相关功能；后台挂机、贴边白条、贴边数量等非手势能力保持原有版本门槛",
                         ),
                     ),
                 ),
@@ -206,7 +242,7 @@ internal object Changelog {
                     Group(
                         "变更",
                         listOf(
-                            "「桌面手势」位置调整：从「更多面板」页移到「手势相关」页，位于「桌面支持」下方",
+                            "「桌面手势」位置调整：从「更多面板」页移到「系统手势」页，位于「桌面返回」下方",
                         ),
                     ),
                     Group(
@@ -313,7 +349,7 @@ internal object Changelog {
                     Group(
                         "返回手势",
                         listOf(
-                            "返回手势设置新增「桌面支持」，桌面边缘内滑可使用系统原生返回手势预览与动作",
+                            "返回手势设置新增「桌面返回」，桌面边缘内滑可使用系统原生返回手势预览与动作",
                             "优化返回手势判定与方向提示，左右两侧箭头语义与外观统一",
                             "移除旧「桌面手势」功能及相关代码",
                         ),
@@ -768,10 +804,6 @@ internal data class ModuleSettingsSnapshot(
     /** 背景滑条：负值为黑色遮罩浓度，正值为系统模糊，0 为不处理背景。 */
     val backdropLevel: Int = ModulePreferences.DEFAULT_BACKDROP_LEVEL,
     val autoCloseWindow: Boolean = ModulePreferences.DEFAULT_AUTO_CLOSE_WINDOW,
-    /** 最近任务里隐藏小窗任务；默认关闭，开启后小窗应用不再出现在最近任务卡片里。 */
-    val hideZoomInRecents: Boolean = ModulePreferences.DEFAULT_HIDE_ZOOM_IN_RECENTS,
-    /** 长按迷你窗静音，再次长按恢复；普通小窗不响应。 */
-    val longPressMuteEnabled: Boolean = ModulePreferences.DEFAULT_LONG_PRESS_MUTE,
     /** 返回手势的触发距离（dp）：内滑后上滑或下拉超过该距离才接管。 */
     val predictiveBackSwipeDistanceDp: Int =
         ModulePreferences.DEFAULT_PREDICTIVE_BACK_SWIPE_DISTANCE_DP,
@@ -779,7 +811,7 @@ internal data class ModuleSettingsSnapshot(
     val predictiveBackMode: PredictiveBackMode = ModulePreferences.DEFAULT_PREDICTIVE_BACK_MODE,
     /** 方向提示：返回箭头随上滑/下拉倾斜 45°；默认关闭。 */
     val predictiveBackTilt: Boolean = ModulePreferences.DEFAULT_PREDICTIVE_BACK_TILT,
-    /** 桌面支持：系统桌面上也识别返回手势·侧滑并触发相同方向动作；默认关闭。 */
+    /** 桌面返回：系统桌面上也识别返回手势·侧滑并触发相同方向动作；默认关闭。 */
     val predictiveBackDesktop: Boolean = ModulePreferences.DEFAULT_PREDICTIVE_BACK_DESKTOP,
     /** 桌面手势：桌面下快速上滑再折返下滑打开「更多」面板；默认关闭，沿用旧键。 */
     val desktopSwipePanel: Boolean = ModulePreferences.DEFAULT_DESKTOP_SWIPE_PANEL,
@@ -792,7 +824,7 @@ internal data class ModuleSettingsSnapshot(
     val panelHiddenPackages: List<String> = emptyList(),
     /** 「更多」面板的数据来源：系统原生 / 模块数据（默认模块数据）。 */
     val panelDataSource: PanelDataSource = ModulePreferences.DEFAULT_PANEL_DATA_SOURCE,
-    /** 贴边挂机：收成贴边浮标后保持应用继续运行。 */
+    /** 后台挂机：收成贴边浮标后保持应用继续运行。 */
     val floatKeepAlive: Boolean = ModulePreferences.DEFAULT_FLOAT_KEEP_ALIVE,
     /** 贴边白条：贴边浮标收起时显示为白色竖条；只换外观，展开与打开仍用系统逻辑。 */
     val floatHandleWhiteBar: Boolean = ModulePreferences.DEFAULT_FLOAT_HANDLE_WHITE_BAR,
@@ -902,20 +934,30 @@ internal data class ModuleSettingsSnapshot(
      * 运行期能力标记（不落盘）：当前进程所在系统是否为 ColorOS 17+。
      *
      * 由注入进程的 ProcessConfiguration 按 ColorOsPlatform 判定写入；false 时
-     * 挂机管理与全部手势相关功能（底角手势、手势横条、返回手势、桌面手势/桌面支持、更多面板）
+     * 后台管理与其它系统手势功能（手势横条、返回手势、桌面手势/桌面返回）
      * 的派生生效值强制关闭，原始开关配置在磁盘上保留不变。
+     * 底角手势按 ColorOS 15+ 单独由 [cornerGestureSupported] 控制，不随本标记关闭；
+     * 更多面板没有 ColorOS 版本限制，也不随本标记关闭。
      */
     val colorOs17FeaturesSupported: Boolean = true,
+    /**
+     * 运行期能力标记（不落盘）：当前进程所在系统是否支持底角手势（ColorOS 15+）。
+     *
+     * 由注入进程的 ProcessConfiguration 按 ColorOsPlatform 判定写入；false 时
+     * 底角手势派生生效值强制关闭，原始配置保留。ColorOS 15/16 上本标记为 true，
+     * 但 [colorOs17FeaturesSupported] 为 false，仅底角手势可用。
+     */
+    val cornerGestureSupported: Boolean = true,
 ) {
 
     /**
-     * 底角手势是否参与：ColorOS 17+ × 模块总开关 ×「启用交互」× 至少一侧角区开启。
+     * 底角手势是否参与：ColorOS 15+ 能力标记 × 模块总开关 ×「启用交互」× 至少一侧角区开启。
      *
      * 关掉「启用交互」等价于把整套底角手势关掉 —— 菜单、抢流、防穿透、
      * 桌面端上滑接管、系统手势抑制都不再介入，触摸原样交给系统。
      */
     val cornerInteractionActive: Boolean
-        get() = colorOs17FeaturesSupported && enabled && radialInteractionEnabled &&
+        get() = cornerGestureSupported && enabled && radialInteractionEnabled &&
             (leftCornerEnabled || rightCornerEnabled)
 
     /**
@@ -923,8 +965,9 @@ internal data class ModuleSettingsSnapshot(
      *
      * 下面每个布尔 xxxEffective 判定都是「总闸 && 该项开关」；数值型的
      * [zoomMaxWindowCountEffective] 仅保留配置值，使用处须自行与总闸相与。
-     * **贴边浮标整组（贴边挂机/贴边白条/贴边数量）例外**，只跟模块总开关走；
-     * 挂机管理与手势相关功能另受 ColorOS 17+ 能力标记约束。
+     * **贴边浮标整组（后台挂机/贴边白条/贴边数量）与小窗手势（快速上滑/关闭小窗）例外**，
+     * 只跟模块总开关走；后台管理与其它系统手势功能另受 ColorOS 17+ 能力标记约束；底角手势受 ColorOS 15+ 标记约束；
+     * 更多面板没有版本限制。
      * hook 一律只读这些派生值：
      * 总闸关闭时整组能力都不介入系统，而不是只把界面变灰 —— 与其它同类模块
      * 同时装时，用户关掉这一项就等于把整条小窗链路让出去。
@@ -941,10 +984,7 @@ internal data class ModuleSettingsSnapshot(
         get() = zoomInteractionActive && zoomLaunchClipboard
     val autoCloseWindowEffective: Boolean
         get() = zoomInteractionActive && autoCloseWindow
-    // 隐藏卡片 / 小窗位置都属于「灵动小窗」，因此跟着「启用交互」总闸走：
-    // 总闸关掉时，灰掉的不只是界面，行为也一起停。
-    val hideZoomInRecentsEffective: Boolean get() = zoomInteractionActive && hideZoomInRecents
-    // **贴边浮标整组（贴边挂机 / 贴边白条 / 贴边数量）不受「启用交互」总闸管理**：
+    // **贴边浮标整组（后台挂机 / 贴边白条 / 贴边数量）不受「启用交互」总闸管理**：
     // 它管的是窗口收成贴边浮标之后的生命周期与绘制，与「改写小窗行为」互不相干；
     // 只跟模块总开关走，关掉「启用交互」时这些开关照旧生效。
     val floatKeepAliveEffective: Boolean get() = enabled && floatKeepAlive
@@ -958,19 +998,18 @@ internal data class ModuleSettingsSnapshot(
     /** 白条的不透明度（0f–1f）：钩子直接写进贴边浮标容器，只在白条生效时使用。 */
     val floatHandleWhiteBarRestAlpha: Float
         get() = ModulePreferences.floatHandleWhiteBarOpacity(floatHandleWhiteBarAlphaEffective)
-    // 挂机管理（浮标收纳）只跟模块总开关走，不受小窗「启用交互」总闸管理；仅 ColorOS 17+ 生效。
+    // 后台管理（浮标收纳）只跟模块总开关走，不受小窗「启用交互」总闸管理；仅 ColorOS 17+ 生效。
     val floatPanelActive: Boolean
         get() = colorOs17FeaturesSupported && enabled && floatPanelEnabled
 
     /**
-     * 浮标收纳实时画面是否生效：面板功能开启即生效（不再有实时画面用户开关或张数限制）。
-     * 系统支持判断（ColorOS 17+ 与抓帧/镜像 API 可用）由实时运行时内部完成。
+     * 浮标收纳实时画面/动态保活是否生效：必须同时开启后台管理与后台挂机。
+     * 后台挂机关闭时面板只显示静态快照、仅做收纳；系统支持判断（ColorOS 17+ 与抓帧/镜像 API 可用）
+     * 由实时运行时内部完成。
      */
-    val floatPanelLiveActive: Boolean get() = floatPanelActive
+    val floatPanelLiveActive: Boolean get() = floatPanelActive && floatKeepAliveEffective
     val zoomLandscapeSideActive: Boolean
         get() = zoomInteractionActive && zoomLandscapeSide != LandscapeZoomSide.FollowSystem
-    /** 长按迷你窗跟灵动小窗总闸走（属于「小窗手势」页）。 */
-    val longPressMuteEffective: Boolean get() = zoomInteractionActive && longPressMuteEnabled
     /** 返回手势链路是否生效：ColorOS 17+、模块总开关成立且模式不是「跟随系统」。 */
     val predictiveBackSwipeActive: Boolean
         get() = colorOs17FeaturesSupported && enabled &&
@@ -979,14 +1018,14 @@ internal data class ModuleSettingsSnapshot(
     /** 方向提示：返回手势生效且提示开关打开。 */
     val predictiveBackTiltEffective: Boolean get() = predictiveBackSwipeActive && predictiveBackTilt
 
-    /** 桌面支持是否生效：返回手势链路已接管（非「跟随系统」），且用户打开「桌面支持」。 */
+    /** 桌面返回是否生效：返回手势链路已接管（非「跟随系统」），且用户打开「桌面返回」。 */
     val predictiveBackDesktopEffective: Boolean
         get() = predictiveBackSwipeActive && predictiveBackDesktop
 
     /**
      * 桌面手势是否生效：ColorOS 17+ 且模块总开关成立。
      *
-     * 旧版的「手势相关」页总闸（predictive_back_enabled_v1）不作为门禁；
+     * 旧版的「系统手势」页总闸（predictive_back_enabled_v1）不作为门禁；
      * 也不依赖返回手势模式——桌面手势不是返回手势的方向动作，返回手势选「跟随系统」时仍可用。
      */
     val desktopSwipePanelEffective: Boolean
@@ -995,8 +1034,9 @@ internal data class ModuleSettingsSnapshot(
     /**
      * 「更多」面板是否可能被某个入口打开。
      *
-     * 三个入口互相独立：底角菜单、桌面手势、返回手势下拉。底角只是其中一个触发器，
-     * 关掉它不该把另外两条的宿主一起关掉；需要「面板在不在用」的地方一律读这里。
+     * 三个入口互相独立：底角菜单（ColorOS 15+）、桌面手势与返回手势下拉（均 17+）。
+     * 底角只是其中一个触发器，关掉它不该把另外两条的宿主一起关掉；需要「面板在不在用」的地方一律读这里。
+     * 更多面板本身没有 ColorOS 版本限制。
      */
     val morePanelTriggerActive: Boolean
         get() = cornerInteractionActive || predictiveBackSwipeActive || desktopSwipePanelEffective
@@ -1004,20 +1044,21 @@ internal data class ModuleSettingsSnapshot(
     /**
      * 原生「更多」面板桥是否该装。
      *
-     * 只看 ColorOS 17+ 与模块总开关：桥本身不打开面板，只在面板被打开时改写列表与工具入口。
+     * 更多面板不属于手势功能，没有 ColorOS 版本限制；只看模块总开关。桥本身不打开面板，
+     * 只在面板被打开时改写列表与工具入口。
      * 若按触发器安装，「关底角 → 再开返回手势」必须重启侧边栏进程才能取得原生面板。
      */
-    val morePanelBridgeActive: Boolean get() = colorOs17FeaturesSupported && enabled
+    val morePanelBridgeActive: Boolean get() = enabled
 
     /**
      * system_server 指针监视器是否还有消费者。
      *
-     * 同一条输入流同时喂四件事：底角菜单、桌面手势、桌面返回手势、迷你窗长按静音。
+     * 同一条输入流同时喂三件事：底角菜单、桌面手势、桌面返回手势。
      * 任一需要就保持注册；只按底角判断会让其它入口在关掉底角后收不到任何事件。
      */
     val systemInputMonitorActive: Boolean
         get() = cornerInteractionActive ||
-            desktopSwipePanelEffective || predictiveBackDesktopEffective || longPressMuteEffective
+            desktopSwipePanelEffective || predictiveBackDesktopEffective
 
 
 
@@ -1025,9 +1066,22 @@ internal data class ModuleSettingsSnapshot(
     val predictiveBackSwipeDistanceDpEffective: Int
         get() =
             ModulePreferences.coercePredictiveBackSwipeDistanceDp(predictiveBackSwipeDistanceDp)
-    /** 快速上滑转迷你独立于启动场景开关，跟灵动小窗总闸走。 */
+    /**
+     * 「关闭小窗」为贴边浮标时，快速上滑让位给窗外收贴边。
+     *
+     * 只影响派生生效值与 UI 置灰，不改写用户原始偏好；切回其它关闭模式后按原设置恢复。
+     */
+    val handleSwipeUpToMiniBlockedByDock: Boolean
+        get() = outsideTapCloseMode == OutsideTapCloseMode.Dock
+
+    /**
+     * 快速上滑转迷你独立于启动场景开关，只跟模块总开关走，不受小窗「启用交互」总闸管理；
+     * 关闭小窗为贴边浮标时强制关闭（见 [handleSwipeUpToMiniBlockedByDock]）。
+     */
     val handleSwipeUpToMiniEffective: Boolean
-        get() = zoomInteractionActive && handleSwipeUpToMiniEnabled
+        get() = enabled &&
+            handleSwipeUpToMiniEnabled &&
+            !handleSwipeUpToMiniBlockedByDock
 
     /** 沉浸属于「系统相关」手势横条，只跟 ColorOS 17+ 与模块总开关走（手势横条与小窗横条共用）。 */
     val externalHandleEffective: Boolean
@@ -1660,7 +1714,7 @@ internal fun ModuleSettingsSnapshot.readPinsAndMorePanel(
     )
 }
 
-/** 读入返回手势的触发距离、模式、方向提示与桌面支持；触发距离在读取时钳位。 */
+/** 读入返回手势的触发距离、模式、方向提示与桌面返回；触发距离在读取时钳位。 */
 internal fun ModuleSettingsSnapshot.readBackGesture(
     preferences: SharedPreferences,
 ): ModuleSettingsSnapshot =
@@ -1785,7 +1839,7 @@ internal fun ModuleSettingsSnapshot.writePinsAndMorePanel(
     editor.remove(ModulePreferences.KEY_CORNER_PINS)
 }
 
-/** 写入返回手势的触发距离、模式、方向提示与桌面支持；返回手势的旧键随写入清除。 */
+/** 写入返回手势的触发距离、模式、方向提示与桌面返回；返回手势的旧键随写入清除。 */
 internal fun ModuleSettingsSnapshot.writeBackGesture(
     editor: SharedPreferences.Editor,
 ) {
@@ -1989,7 +2043,7 @@ internal fun ModuleSettingsSnapshot.writeSystemEnhance(
         .remove(ModulePreferences.KEY_DRAG_UNLOCK)
 }
 
-/** 灵动小窗与贴边浮标两组的读写：启动场景与排除名单、手势项、贴边数量、贴边挂机与贴边白条。 */
+/** 灵动小窗与贴边浮标两组的读写：启动场景与排除名单、手势项、贴边数量、后台挂机与贴边白条。 */
 
 
 /**
@@ -2063,10 +2117,6 @@ internal fun ModuleSettingsSnapshot.readZoom(
             ModulePreferences.KEY_AUTO_CLOSE_WINDOW,
             ModulePreferences.DEFAULT_AUTO_CLOSE_WINDOW,
         ),
-        hideZoomInRecents = preferences.getBoolean(
-            ModulePreferences.KEY_HIDE_ZOOM_IN_RECENTS,
-            ModulePreferences.DEFAULT_HIDE_ZOOM_IN_RECENTS,
-        ),
         zoomLandscapeSide =
             LandscapeZoomSide.fromStoredValue(
                 preferences.getInt(
@@ -2081,7 +2131,7 @@ internal fun ModuleSettingsSnapshot.readZoom(
     )
 }
 
-/** 读入灵动小窗的手势项：关闭方式、快速上滑、长按迷你窗静音与左右拖动。 */
+/** 读入灵动小窗的手势项：关闭方式、快速上滑与左右拖动。 */
 internal fun ModuleSettingsSnapshot.readZoomGestures(
     preferences: SharedPreferences,
 ): ModuleSettingsSnapshot {
@@ -2100,10 +2150,6 @@ internal fun ModuleSettingsSnapshot.readZoomGestures(
     return copy(
         outsideTapCloseMode = outsideTapCloseMode,
         handleSwipeUpToMiniEnabled = handleSwipeUpToMiniEnabled,
-        longPressMuteEnabled = preferences.getBoolean(
-            ModulePreferences.KEY_LONG_PRESS_MUTE,
-            ModulePreferences.DEFAULT_LONG_PRESS_MUTE,
-        ),
         edgeDragFullScreen = preferences.getBoolean(
             ModulePreferences.KEY_EDGE_DRAG_FULLSCREEN,
             ModulePreferences.DEFAULT_EDGE_DRAG_FULLSCREEN,
@@ -2111,7 +2157,7 @@ internal fun ModuleSettingsSnapshot.readZoomGestures(
     )
 }
 
-/** 读入贴边浮标一组：贴边数量、贴边挂机与贴边白条；数值项在读取时钳位。 */
+/** 读入贴边浮标一组：贴边数量、后台挂机与贴边白条；数值项在读取时钳位。 */
 internal fun ModuleSettingsSnapshot.readFloatHandle(
     preferences: SharedPreferences,
 ): ModuleSettingsSnapshot =
@@ -2173,11 +2219,10 @@ internal fun ModuleSettingsSnapshot.writeZoom(
         .remove(ModulePreferences.LEGACY_KEY_ZOOM_INTERACTION_ENABLED)
         .putBoolean(ModulePreferences.KEY_ZOOM_INTERACTION_ENABLED, zoomInteractionEnabled)
         .putBoolean(ModulePreferences.KEY_AUTO_CLOSE_WINDOW, autoCloseWindow)
-        .putBoolean(ModulePreferences.KEY_HIDE_ZOOM_IN_RECENTS, hideZoomInRecents)
         .putInt(ModulePreferences.KEY_ZOOM_LANDSCAPE_SIDE, zoomLandscapeSide.storedValue)
 }
 
-/** 写入灵动小窗的手势项：关闭方式、快速上滑、长按迷你窗静音与左右拖动。 */
+/** 写入灵动小窗的手势项：关闭方式、快速上滑与左右拖动。 */
 internal fun ModuleSettingsSnapshot.writeZoomGestures(
     editor: SharedPreferences.Editor,
 ) {
@@ -2190,11 +2235,10 @@ internal fun ModuleSettingsSnapshot.writeZoomGestures(
             ModulePreferences.KEY_HANDLE_SWIPE_UP_TO_MINI_ENABLED,
             handleSwipeUpToMiniEnabled,
         )
-        .putBoolean(ModulePreferences.KEY_LONG_PRESS_MUTE, longPressMuteEnabled)
         .putBoolean(ModulePreferences.KEY_EDGE_DRAG_FULLSCREEN, edgeDragFullScreen)
 }
 
-/** 写入贴边浮标一组：贴边数量、贴边挂机与贴边白条；数值项先钳位再写入。 */
+/** 写入贴边浮标一组：贴边数量、后台挂机与贴边白条；数值项先钳位再写入。 */
 internal fun ModuleSettingsSnapshot.writeFloatHandle(
     editor: SharedPreferences.Editor,
 ) {
@@ -2226,10 +2270,17 @@ internal enum class OutsideTapCloseMode(val storedValue: Int) {
     /**
      * 底部关闭：只认"点小窗底部横条"。
      *
-     * 与单击/双击三选一。这一档**不做防穿透**：触摸区保持窗口原样，
+     * 与其它档位单选。这一档**不做防穿透**：触摸区保持窗口原样，
      * 窗外点击照常落到下层应用，模块只处理横条上的那一下。
      */
     BottomTap(3),
+
+    /**
+     * 贴边浮标：窗外单击把当前自由浮窗收成贴边浮标（复用系统
+     * `ExitFlexibleTaskToFloatStrategy` 收窗路径），不关闭应用、保持后台运行；
+     * 后台挂机/白条等后续行为与手动收成贴边浮标一致。
+     */
+    Dock(4),
     ;
 
     companion object {
@@ -2241,9 +2292,9 @@ internal enum class OutsideTapCloseMode(val storedValue: Int) {
 }
 
 /**
- * 手势横条的「轻击」动作（单选）：跟随系统 / 自由浮窗 / 贴边浮标 / 迷你小窗。
+ * 手势横条的「轻击」动作（单选）：跟随系统 / 自由浮窗 / 贴边浮标。
  *
- * 手势横条属于手势相关功能，仅支持 ColorOS 17+（ColorOS 16 未验证）。
+ * 手势横条属于系统手势功能，仅支持 ColorOS 17+（ColorOS 16 未验证）。
  * 存储值属于对外配置格式（本功能尚未发布，但键与值一旦发布不得改作他用）：
  * 0 = 跟随系统（默认，不做任何动作），1 = 自由浮窗，
  * 2 = 贴边浮标（动作属于手势横条功能，同样仅 17+；旧存储值 3 已移除）。
@@ -2584,7 +2635,6 @@ internal data class RadialShimmer(
  */
 internal object ScopeRestartProtocol {
     const val MODULE_PACKAGE = KnownPackages.MODULE
-    const val SYSTEM_SCOPE = KnownPackages.SYSTEM
     const val ANDROID_PACKAGE = KnownPackages.ANDROID
     const val SYSTEM_UI_PACKAGE = KnownPackages.SYSTEM_UI
 

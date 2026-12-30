@@ -47,6 +47,7 @@ import io.github.hoerire.free.config.PinnedTarget
 import io.github.hoerire.free.config.PinnedTargetCodec
 import io.github.hoerire.free.platform.coloros.sidebar.RadialEntry
 import io.github.hoerire.free.theme.AppEntryIconShape
+import io.github.hoerire.free.theme.FreeGlass
 import io.github.hoerire.free.theme.FreeText
 import io.github.hoerire.free.theme.LocalMorePanelColors
 import kotlin.math.roundToInt
@@ -3461,9 +3462,10 @@ private fun DrawScope.drawBadge(
 }
 
 /**
- * 「更多」入口：按 ColorOS 17 工具栏溢出按钮的观感画渐变圆盘与横排三点，配色随深浅色切换。
+ * 「更多」入口：圆形近不透明磨砂玻璃按钮（与后台管理/底部弹层同源参数）+ 横排三点。
  *
- * 比例的依据是同一按钮的测量值：40dp 圆盘内放 24dp 图标，随图标直径缩放。
+ * 表面浅 93% #F5F6F8 / 深 92% #1E1E20 + 10% 磨砂补偿、顶部柔光/底部微暗、0.75dp 渐变内描边、
+ * 柔和阴影；圆盘尺寸/三点大小与间距/位置沿用原测量比例，保持与相邻圆形图标协调。
  */
 private fun DrawScope.drawMoreItem(
     centerX: Float,
@@ -3474,12 +3476,39 @@ private fun DrawScope.drawMoreItem(
 ) {
     val radius = diameter / 2f
     if (radius <= 0f) return
-    // 底板保持圆盘：扇形里其它图标都是圆的，换成圆角方形会与相邻图标割裂。
+    val glass = colors.moreGlass
+    val strokePx = FreeGlass.strokeWidth.toPx().coerceAtLeast(1f)
+    val shadowOffset = 1.dp.toPx()
+    // 柔和阴影：向下轻微偏移的柔边圆盘，让玻璃按钮从扇形图标中浮起。
+    drawCircle(
+        color = colors.moreShadow,
+        radius = radius + shadowOffset * 0.5f,
+        center = Offset(centerX, centerY + shadowOffset),
+        alpha = alpha,
+    )
+    // 近不透明磨砂玻璃底：玻璃表面 + 10% 同色磨砂补偿。
+    drawCircle(
+        color = glass.surface,
+        radius = radius,
+        center = Offset(centerX, centerY),
+        alpha = alpha,
+    )
+    if (glass.frost.alpha > 0f) {
+        drawCircle(
+            color = glass.frost,
+            radius = radius,
+            center = Offset(centerX, centerY),
+            alpha = alpha,
+        )
+    }
+    // 顶部柔光/底部微暗渐变覆盖在玻璃表面之上，模拟玻璃厚度。
     drawCircle(
         brush =
             Brush.verticalGradient(
-                0f to colors.morePlateTop,
-                1f to colors.morePlateBottom,
+                0f to glass.sheenTop,
+                0.55f to glass.sheenTop.copy(alpha = 0f),
+                0.70f to glass.sheenBottom.copy(alpha = 0f),
+                1f to glass.sheenBottom,
                 startY = centerY - radius,
                 endY = centerY + radius,
             ),
@@ -3487,6 +3516,24 @@ private fun DrawScope.drawMoreItem(
         center = Offset(centerX, centerY),
         alpha = alpha,
     )
+    // 0.75dp 渐变内描边：顶部亮、底部弱。
+    val borderRadius = (radius - strokePx / 2f).coerceAtLeast(0f)
+    if (borderRadius > 0f) {
+        drawCircle(
+            brush =
+                Brush.verticalGradient(
+                    0f to glass.strokeTop,
+                    1f to glass.strokeBottom,
+                    startY = centerY - radius,
+                    endY = centerY + radius,
+                ),
+            radius = borderRadius,
+            center = Offset(centerX, centerY),
+            alpha = alpha,
+            style = Stroke(width = strokePx),
+        )
+    }
+    // 横排三点保持原尺寸、间距与位置。
     for (offset in -1..1) {
         drawCircle(
             color = colors.moreDot,

@@ -61,6 +61,7 @@ class ModuleMain : XposedModule() {
                 preferences,
                 fluidCloudSupported = ColorOsPlatform.isFluidCloudSupported,
                 colorOs17FeaturesSupported = ColorOsPlatform.isColorOs17OrNewer,
+                cornerGestureSupported = ColorOsPlatform.isCornerGestureSupported,
             )
             configuration = processConfiguration
         } catch (caught: RuntimeException) {
@@ -97,7 +98,7 @@ class ModuleMain : XposedModule() {
                     "_scnSu" + settings.handleSwipeUpToMiniEnabled +
                     // 沉浸：手势横条与小窗横条，排查时先看这一位是否随设置变化。
                     "_exth" + settings.externalHandleEnabled +
-                    // 手势横条·轻击：生效动作（0 跟随系统 / 1 自由浮窗 / 2 贴边浮标 / 3 迷你小窗）。
+                    // 手势横条·轻击：生效动作（0 跟随系统 / 1 自由浮窗 / 2 贴边浮标）。
                     "_gbarTap" + settings.gestureBarTapEffective.storedValue +
                     // 网速刷新：接管状态栏网速的数值来源与刷新频率（SystemUI 侧每秒 ticker）。
                     "_netSpeed" + settings.netSpeedRefreshEffective +
@@ -123,9 +124,9 @@ class ModuleMain : XposedModule() {
                     "_hideIcons" + settings.hiddenStatusIcons.size +
                     // 底角手势总闸：关掉后抢流/防穿透/桌面接管都不参与，排查时先看这一位。
                     "_radial" + settings.cornerInteractionActive +
-                    // 灵动小窗总闸：关掉时整组小窗改写不参与，排查冲突先看这一位。
+                    // 自由浮窗「启用交互」总闸：关掉时整组小窗改写不参与，排查冲突先看这一位。
                     "_zoom" + settings.zoomInteractionActive +
-                    // 左右拖动：拖动小窗左右边变全屏（灵动小窗 → 左右拖动）。
+                    // 左右拖动：拖动小窗左右边变全屏（系统手势页；仍受「启用交互」总闸管制）。
                     "_edgeDrag" + settings.edgeDragFullScreenActive +
                     // 内容拖拽：只给名单里的应用补通用拖拽白名单（条数为 0 即关闭）。
                     "_drag" + settings.dragUnlockActive +
@@ -145,7 +146,7 @@ class ModuleMain : XposedModule() {
                     "_pbDp" + settings.predictiveBackSwipeDistanceDpEffective +
                     // 侧滑手势（0 上滑切窗+下滑更多 / 3 上滑更多+下滑切窗 / 4 跟随系统）。
                     "_pbMode" + settings.predictiveBackMode.storedValue +
-                    // 桌面支持：返回手势在系统桌面是否也生效。
+                    // 桌面返回：返回手势在系统桌面是否也生效。
                     "_pbDesktop" + settings.predictiveBackDesktopEffective +
                     // 桌面手势：桌面上下滑打开「更多」面板是否生效。
                     "_deskSwipe" + settings.desktopSwipePanelEffective +
@@ -161,11 +162,13 @@ class ModuleMain : XposedModule() {
                     "_fwb" + (settings.floatHandleWhiteBarActive && ColorOsPlatform.isColorOs17OrNewer) +
                     // 白条透明程度（0–100，100 完全透明）：与上面一位配合看。
                     "_fwbA" + settings.floatHandleWhiteBarAlphaEffective +
-                    // 挂机管理（浮标收纳）：仅 ColorOS 17+ 生效（快照在低版本已归零）。
+                    // 后台管理（浮标收纳）：仅 ColorOS 17+ 生效（快照在低版本已归零）。
                     "_fpanel" + settings.floatPanelActive +
+                    // 底角手势（ColorOS 15+）能力位：与 17+ 门禁分开，排查底角开关不生效先看这一位。
+                    "_corner" + ColorOsPlatform.isCornerGestureSupported +
                     // 横屏小窗位置：0 跟随系统 / 1 靠左 / 2 靠右。
                     "_zside" + settings.zoomLandscapeSide.storedValue +
-                    // ColorOS 识别结果：非 ColorOS 首页提示系统不支持；挂机管理与手势相关功能、贴边白条要求 17+。
+                    // ColorOS 识别结果：非 ColorOS 主页提示系统不支持；后台管理、其它系统手势功能与贴边白条要求 17+，底角手势要求 15+。
                     "_colorOs" + ColorOsPlatform.isColorOs +
                     "_colorOs17" + ColorOsPlatform.isColorOs17OrNewer +
                     // 贴边能力（贴边浮标整组/气泡贴边等非手势功能）仅在 ColorOS 16+ 生效。
