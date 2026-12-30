@@ -1355,7 +1355,10 @@ private fun FreeSliderBar(
                 .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
                 .pointerInput(enabled, min, max, thumbRadiusPx) {
                     if (!enabled) return@pointerInput
-                    detectTapGestures { offset -> emit(valueAt(offset.x)) }
+                    detectTapGestures { offset ->
+                        emit(valueAt(offset.x))
+                        onValueChangeFinished()
+                    }
                 }
                 .pointerInput(enabled, min, max, thumbRadiusPx) {
                     if (!enabled) return@pointerInput

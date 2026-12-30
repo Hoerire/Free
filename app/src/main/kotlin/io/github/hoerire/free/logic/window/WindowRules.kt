@@ -1327,10 +1327,33 @@ internal object OutsideTapCloseEvictionOrder {
 /** 宿主「该谁退出」裁决入口的方法名前缀：超限路径与统一裁决路径各一组。 */
 private val VERDICT_ENTRIES = arrayOf(
     "updateTaskMaxNum",
+    "handleExceedLimitFlexibleTask",
     "handleFlexibleExChange",
     "determineFlexibleTaskToExit",
     "setLastFlexibleTaskToExit",
 )
+
+/**
+ * 宿主超限裁决正在执行的线程局部标记（支持嵌套）。
+ *
+ * 数量上限驱逐的退场会从 [FlexibleTaskController.handleExceedLimitFlexibleTask] /
+ * [determineFlexibleTaskToExit] 内同步发起；仅靠调用栈方法名判定在宿主混淆或内联时可能
+ * 失效，因此驱逐挂钩在放行宿主逻辑期间置位，退场钩子据此把该系统退场识别为数量裁决。
+ */
+internal object OutsideTapCloseEvictionContext {
+    private val depth = ThreadLocal<Int>()
+
+    fun enter() {
+        depth.set((depth.get() ?: 0) + 1)
+    }
+
+    fun exit() {
+        val next = (depth.get() ?: 0) - 1
+        if (next <= 0) depth.remove() else depth.set(next)
+    }
+
+    fun active(): Boolean = (depth.get() ?: 0) > 0
+}
 
 /**
  * 退场请求是否来自宿主的「该谁退出」裁决。

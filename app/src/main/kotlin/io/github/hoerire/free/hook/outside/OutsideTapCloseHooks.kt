@@ -40,6 +40,7 @@ import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.hoerire.free.runtime.ProcessConfiguration
 import io.github.hoerire.free.runtime.ModuleEnvironmentState
+import io.github.hoerire.free.logic.window.OutsideTapCloseEvictionContext
 import io.github.hoerire.free.logic.window.OutsideTapCloseEvictionOrder
 import io.github.hoerire.free.logic.window.OutsideTapDockSwipePolicy
 import io.github.hoerire.free.platform.coloros.freeform.ColorOsFlexibleWindowState
@@ -1588,11 +1589,20 @@ internal class OutsideTapCloseEvictionHook(
             .setId(hookId)
             .intercept { hookCall ->
                 // 只服务「自动收窗」：不关窗时保持宿主原生的驱逐顺序。
-                if (configuration.snapshot.autoCloseWindowEffective) {
+                val autoClose = configuration.snapshot.autoCloseWindowEffective
+                if (autoClose) {
                     val tasks = hookCall.args.getOrNull(listArgument) as? MutableList<Any?>
                     if (tasks != null) runCatching { reorderForEviction(tasks) }
                 }
-                hookCall.proceed()
+                if (!autoClose) return@intercept hookCall.proceed()
+                // 退场钩子在同一调用栈内同步执行：标记本次退场来自宿主数量上限裁决，
+                // 不依赖易受混淆/内联影响的调用栈方法名。
+                OutsideTapCloseEvictionContext.enter()
+                try {
+                    hookCall.proceed()
+                } finally {
+                    OutsideTapCloseEvictionContext.exit()
+                }
             }
     }
 
@@ -1640,6 +1650,9 @@ internal class OutsideTapCloseEvictionHook(
 
 /** 拦截初期的配置重读配额，用完后只认内存快照。 */
 private const val CONFIG_RELOAD_BUDGET = 3
+
+/** 自动收窗把浮动退场替换成退出到后台时的来源值：与窗口关闭路径同口径（底部手势来源）。 */
+private const val REPLACE_TO_CLOSE_SOURCE_FROM = 1
 
 /**
  * 「自动收窗」的退场入口挂钩：把「因窗口超过上限被收成贴边浮标」改成「直接关闭」。
@@ -1734,7 +1747,9 @@ internal class OutsideTapCloseExitHook(
                 if (floatExit && configuration.snapshot.autoCloseWindowEffective) {
                     // 宿主的「谁该退出」有两条入口：超出数量上限与统一裁决。冷启动新窗口
                     // 走的是后者，只认前者时判据不成立，旧窗口就会被原样收成贴边浮标。
-                    val fromSystemVerdict = OutsideTapCloseExitVerdict.fromSystem(Throwable().stackTrace)
+                    val fromSystemVerdict =
+                        OutsideTapCloseEvictionContext.active() ||
+                            OutsideTapCloseExitVerdict.fromSystem(Throwable().stackTrace)
                     // 应用自己变小窗时，裁决收到的浮动条数不会超过设置值，闸门已经把它
                     // 挡在退场之前；能走到这里的都是真超限的驱逐。
                     val decision =
@@ -1789,6 +1804,13 @@ internal class OutsideTapCloseExitHook(
         val replacement =
             runCatching { constructor.newInstance(task, true) }.getOrNull()
                 ?: return null
+        // 与底部横条关闭同一来源口径：显式标注 sourceFrom=1，避免落回来源不明的强制退场分支。
+        replacement.javaClass.methods
+            .firstOrNull { it.name == "setSourceFrom" && it.parameterTypes.size == 1 }
+            ?.let { setter ->
+                setter.apply { isAccessible = true }
+                runCatching { setter.invoke(replacement, REPLACE_TO_CLOSE_SOURCE_FROM) }
+            }
         return OutsideTapCloseReplacement(task, replacement)
     }
 

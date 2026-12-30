@@ -1766,7 +1766,8 @@ internal fun RemoteDpSliderPreference(
             if (committed != confirmedValue) onCommit(committed)
         }
     val latestCommit by rememberUpdatedState(commit)
-    // Initial 阶段只观察不消费；按下才允许改值，抬手才提交。
+    // Initial 阶段只观察按压状态，不消费也不提交：点按的抬手提交由 SliderRow 的
+    // onValueChangeFinished 在子级点按/拖动回调之后统一触发，避免父级 Initial 先提交旧值。
     Box(
         modifier =
             Modifier.pointerInput(Unit) {
@@ -1778,7 +1779,6 @@ internal fun RemoteDpSliderPreference(
                         } else if (pressed && event.changes.none { it.pressed }) {
                             // 抬手或被系统手势打断都算结束，避免按下状态卡住。
                             pressed = false
-                            latestCommit()
                         }
                     }
                 }
@@ -1790,14 +1790,12 @@ internal fun RemoteDpSliderPreference(
             value = draftValue,
             valueRange = minDp.toFloat()..maxDp.toFloat(),
             onValueChange = { value ->
-                // 只认真实按下时的回调。滑条在数值同步时也会推送数值，
-                // 将那些帧误判为拖动会写入配置，导致数值持续漂移。
-                if (pressed) {
-                    draftValue = value.coerceIn(minDp.toFloat(), maxDp.toFloat())
-                    onPreviewChange(coerceDp(draftValue.roundToInt()))
-                }
+                // FreeSliderBar 只在点按/拖动手势内回调；写回草稿后由
+                // onValueChangeFinished 统一提交，避免程序化数值同步误触发。
+                draftValue = value.coerceIn(minDp.toFloat(), maxDp.toFloat())
+                onPreviewChange(coerceDp(draftValue.roundToInt()))
             },
-            onValueChangeFinished = {},
+            onValueChangeFinished = { latestCommit() },
             valueText =
                 when {
                     valueUnitRes != null ->
