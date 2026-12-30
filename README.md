@@ -160,5 +160,8 @@
 - 内容拖拽不支持自绘界面与独立窗口网页（图片需可从 ImageView 获取）；迷你窗恢复普通小窗时不关闭已有小窗，二者会重叠
 
 ## 致谢
-- [BubbleNotify](https://github.com/congree-ci/BubbleNotify)：气泡通知的视觉与动效参考；[coloros-mod](https://github.com/rikumi/coloros-mod/)：贴边白条的功能与外观参考；[ColorOS-Enhance](https://github.com/Howard-Tse/ColorOS-Enhance)：状态栏图标隐藏的下拉进度与绘制层方案参考
-- [Flyme](https://www.flyme.com/)：小窗与手势的交互语义参考；[libxposed API](https://github.com/libxposed/api)：现代 Xposed API
+- [BubbleNotify](https://github.com/congree-ci/BubbleNotify)：气泡通知的视觉与动效参考
+- [coloros-mod](https://github.com/rikumi/coloros-mod/)：贴边白条的功能与外观参考
+- [ColorOS-Enhance](https://github.com/Howard-Tse/ColorOS-Enhance)：状态栏图标隐藏的下拉进度与绘制层方案参考
+- [Flyme](https://www.flyme.com/)：小窗与手势的交互语义参考
+- [libxposed API](https://github.com/libxposed/api)：现代 Xposed API
