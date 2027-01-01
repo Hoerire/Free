@@ -64,8 +64,21 @@ internal object SystemStyleRules {
         const val MENU_SURFACE = 0xFAFFFFFF.toInt()
         const val PLACEHOLDER = 0xFFEEEFF2.toInt()
 
-        /** 搜索框放大镜、占位文字与清除按钮的中性灰（ColorOS 17 设置页约 #8A8A8F）。 */
-        const val FIELD_HINT = 0xFF8A8A8F.toInt()
+        /**
+         * 搜索框放大镜、占位文字与清除按钮的中性灰：系统设置
+         * couiColorLabelSecondary / couiColorSecondNeutral = #8A000000。
+         */
+        const val FIELD_HINT = 0x8A000000.toInt()
+
+        /** 按系统设置实际合成后的浅灰胶囊取色，下缘略亮，仍与纯白卡片区分。 */
+        const val SEARCH_FIELD = 0xFFF5F6F6.toInt()
+        const val SEARCH_FIELD_BOTTOM = 0xFFF8F9F9.toInt()
+
+        /** 搜索框输入文字：系统设置 couiColorPrimaryNeutral = #E6000000。 */
+        const val SEARCH_FIELD_TEXT = 0xE6000000.toInt()
+
+        /** 搜索框内高光的峰值色，向胶囊两侧中段渐隐。 */
+        const val SEARCH_FIELD_STROKE = 0xF2FFFFFF.toInt()
 
         /**
          * 浅色鲜艳图标色板（以系统蓝 #0080FF 为基准，统一 86%~100% 高饱和、按色相微调明度，
@@ -119,8 +132,21 @@ internal object SystemStyleRules {
         const val MENU_SURFACE = 0xFA2B2B2E.toInt()
         const val PLACEHOLDER = 0xFF2B2B2E.toInt()
 
-        /** 搜索框放大镜、占位文字与清除按钮的中性灰（深底上提亮，保证 ≥4.0 对比）。 */
-        const val FIELD_HINT = 0xFFA6A6AB.toInt()
+        /**
+         * 搜索框放大镜、占位文字与清除按钮的中性灰：系统设置
+         * couiColorLabelSecondary / couiColorSecondNeutral 深色 = #8AFFFFFF。
+         */
+        const val FIELD_HINT = 0x8AFFFFFF.toInt()
+
+        /** 深色沿用系统 coui_color_bar，底部只微微提亮。 */
+        const val SEARCH_FIELD = 0xFF1E1E1E.toInt()
+        const val SEARCH_FIELD_BOTTOM = 0xFF222224.toInt()
+
+        /** 搜索框输入文字：系统设置深色 coui_search_view_input_text_color_dark = #FFFFFFFF。 */
+        const val SEARCH_FIELD_TEXT = 0xFFFFFFFF.toInt()
+
+        /** 深色仅保留低亮度内高光，避免整圈发白。 */
+        const val SEARCH_FIELD_STROKE = 0x20FFFFFF
 
         /**
          * 深色鲜艳图标色板（#1C1C1E 卡片表面与纯黑底对比均 ≥4.0，实测约 6.2~11.6）：
@@ -182,9 +208,9 @@ internal object SystemStyleRules {
         const val BADGE_SP = 11f
         const val BADGE_LINE_SP = 13f
 
-        /** 搜索框占位与输入文字：16sp（对齐 ColorOS 17 设置页搜索框的 16–17sp）。 */
-        const val FIELD_TEXT_SP = 16f
-        const val FIELD_TEXT_LINE_SP = 22f
+        /** 搜索框占位与输入文字：系统设置 coui_search_view_input_text_size = 15sp。 */
+        const val FIELD_TEXT_SP = 15f
+        const val FIELD_TEXT_LINE_SP = 20f
     }
 
     /** 圆角（dp）。 */
@@ -301,25 +327,36 @@ internal object SystemStyleRules {
         const val TAB_INDICATOR_VERTICAL_INSET_DP = 4f
         const val TAB_INDICATOR_HORIZONTAL_INSET_DP = 4f
         /**
-         * 搜索框胶囊：高度 52dp、圆角=高度的一半（全圆角）、左右外边距由调用点留 16dp
-         * （ColorOS 17 系统设置页搜索框实测）。
+         * 搜索框外层触控容器高度 52dp（系统设置 coui_search_view_height），
+         * 内部视觉胶囊高 40dp（coui_search_bar_normal_background_height）、圆角=高度的一半。
          */
         const val FIELD_HEIGHT_DP = 52f
+        const val FIELD_CAPSULE_HEIGHT_DP = 40f
 
-        /** 胶囊内部左右内边距（无清除按钮时的尾部内边距同值）。 */
-        const val FIELD_PADDING_DP = 20f
+        /** 胶囊视觉内边距：系统图标容器 4dp + (36dp-20dp)/2 = 12dp 到 20dp 图标左缘。 */
+        const val FIELD_PADDING_DP = 12f
 
-        /** 有清除按钮时胶囊尾部内边距：40dp 触控区居中后小图标距右缘约 18dp。 */
-        const val FIELD_CLEAR_END_DP = 6f
+        /** 胶囊尾部内边距：系统 coui_search_bar_edittext_end_gap = 4dp。 */
+        const val FIELD_END_PADDING_DP = 4f
+
+        /** 清除按钮与输入区之间的间距：系统 coui_search_bar_non_instant_search_inner_gap = 4dp。 */
+        const val FIELD_CLEAR_GAP_DP = 4f
+
+        /** 胶囊渐变内高光宽度，不在外部绘制阴影。 */
+        const val FIELD_STROKE_DP = 1f
 
         /** 搜索框在页面中的上/下留白。 */
         const val FIELD_TOP_GAP_DP = 8f
         const val FIELD_BOTTOM_GAP_DP = 4f
 
-        /** 搜索框放大镜图标尺寸：用户指定 24dp（原 20dp）。 */
-        const val SEARCH_ICON_SIZE_DP = 24f
-        const val SEARCH_ICON_GAP_DP = 10f
-        const val SEARCH_CLEAR_TOUCH_DP = 40f
+        /**
+         * 搜索框放大镜：系统 coui_search_view_icon_normal 矢量 20dp，
+         * 图标容器 coui_search_bar_inner_search_icon_size = 36dp；
+         * 图标与文字间距 8dp（12dp 起点 + 20dp 图标 + 8dp = 系统 40dp 文字起点）。
+         */
+        const val SEARCH_ICON_SIZE_DP = 20f
+        const val SEARCH_ICON_GAP_DP = 8f
+        const val SEARCH_CLEAR_TOUCH_DP = 36f
         const val SEARCH_CLEAR_ICON_DP = 16f
         const val CHECK_ICON_SIZE_DP = 18f
         const val BUTTON_HEIGHT_DP = 48f

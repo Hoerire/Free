@@ -504,7 +504,7 @@ internal data class FreeColors(
     val iconPink: Color,
     /** 开关关闭态的轨道色。 */
     val switchOff: Color,
-    /** 输入框、搜索框、占位底等内嵌区域的填充色。 */
+    /** 输入框、占位底等内嵌区域的填充色。 */
     val surfaceInset: Color,
     /** 系统弹层/菜单表面（接近不透明的浅/深表面）。 */
     val menuSurface: Color,
@@ -514,8 +514,15 @@ internal data class FreeColors(
     val pressed: Color,
     /** 预览/图标占位的中性次级填充色。 */
     val placeholder: Color,
-    /** 搜索框放大镜、占位文字与清除按钮的中性灰。 */
+    /** 搜索框放大镜、占位文字与清除按钮的中性灰：系统设置 #8A000000 / #8AFFFFFF。 */
     val fieldHint: Color,
+    /** 搜索胶囊的主体与下缘填充色。 */
+    val searchField: Color,
+    val searchFieldBottom: Color,
+    /** 搜索框输入文字色：系统设置 #E6000000 浅 / #FFFFFFFF 深。 */
+    val searchFieldText: Color,
+    /** 搜索胶囊沿内缘的渐变高光峰值。 */
+    val searchFieldStroke: Color,
 ) {
     /** 按语义色相取当前主题的图标色。 */
     fun icon(tone: IconTone): Color =
@@ -598,6 +605,10 @@ internal val LightFreeColors =
         pressed = Color(SystemStyleRules.Light.PRESSED),
         placeholder = Color(SystemStyleRules.Light.PLACEHOLDER),
         fieldHint = Color(SystemStyleRules.Light.FIELD_HINT),
+        searchField = Color(SystemStyleRules.Light.SEARCH_FIELD),
+        searchFieldBottom = Color(SystemStyleRules.Light.SEARCH_FIELD_BOTTOM),
+        searchFieldText = Color(SystemStyleRules.Light.SEARCH_FIELD_TEXT),
+        searchFieldStroke = Color(SystemStyleRules.Light.SEARCH_FIELD_STROKE),
     )
 
 /** 深色配色：纯黑页面 + 深灰卡片表面（与后台管理兜底表面同色）。 */
@@ -628,6 +639,10 @@ internal val DarkFreeColors =
         pressed = Color(SystemStyleRules.Dark.PRESSED),
         placeholder = Color(SystemStyleRules.Dark.PLACEHOLDER),
         fieldHint = Color(SystemStyleRules.Dark.FIELD_HINT),
+        searchField = Color(SystemStyleRules.Dark.SEARCH_FIELD),
+        searchFieldBottom = Color(SystemStyleRules.Dark.SEARCH_FIELD_BOTTOM),
+        searchFieldText = Color(SystemStyleRules.Dark.SEARCH_FIELD_TEXT),
+        searchFieldStroke = Color(SystemStyleRules.Dark.SEARCH_FIELD_STROKE),
     )
 
 /** 默认文字样式（不区分深浅色）。 */
@@ -960,14 +975,23 @@ internal object FreeTokens {
     /** 底栏拖动高亮块的左右留白。 */
     val tabIndicatorHorizontalInset = SystemStyleRules.Metric.TAB_INDICATOR_HORIZONTAL_INSET_DP.dp
 
-    /** 搜索/输入框高度。 */
+    /** 搜索/输入框外层触控容器高度（52dp），内部视觉胶囊高 40dp。 */
     val fieldHeight = SystemStyleRules.Metric.FIELD_HEIGHT_DP.dp
 
-    /** 搜索框胶囊内部左右内边距（无清除按钮时尾部同值）。 */
+    /** 搜索框视觉胶囊高度（系统 coui_search_bar_normal_background_height = 40dp）。 */
+    val fieldCapsuleHeight = SystemStyleRules.Metric.FIELD_CAPSULE_HEIGHT_DP.dp
+
+    /** 搜索框胶囊起始内边距（系统 4dp 图标容器起点 + 8dp 居中偏移 = 12dp 到图标左缘）。 */
     val fieldPadding = SystemStyleRules.Metric.FIELD_PADDING_DP.dp
 
-    /** 搜索框有清除按钮时的胶囊尾部内边距。 */
-    val fieldClearEnd = SystemStyleRules.Metric.FIELD_CLEAR_END_DP.dp
+    /** 搜索框胶囊尾部内边距（系统 coui_search_bar_edittext_end_gap = 4dp）。 */
+    val fieldEndPadding = SystemStyleRules.Metric.FIELD_END_PADDING_DP.dp
+
+    /** 清除按钮与输入区之间的间距（系统 coui_search_bar_non_instant_search_inner_gap = 4dp）。 */
+    val fieldClearGap = SystemStyleRules.Metric.FIELD_CLEAR_GAP_DP.dp
+
+    /** 搜索框胶囊的内高光宽度。 */
+    val fieldStroke = SystemStyleRules.Metric.FIELD_STROKE_DP.dp
 
     /** 搜索框在页面中的上/下留白。 */
     val fieldTopGap = SystemStyleRules.Metric.FIELD_TOP_GAP_DP.dp
@@ -1001,7 +1025,7 @@ internal object FreeShapes {
     val sheet = SystemStyleRules.Shape.SHEET_DP.dp
     val field = SystemStyleRules.Shape.FIELD_DP.dp
 
-    /** 搜索框胶囊：全圆角（圆角=高度的一半），无描边，浮在页面浅灰底上。 */
+    /** 搜索框胶囊：全圆角（圆角=高度的一半）。 */
     val fieldCapsule = RoundedCornerShape(percent = 50)
     val button = SystemStyleRules.Shape.BUTTON_DP.dp
     val tabBar = SystemStyleRules.Shape.TAB_BAR_DP.dp

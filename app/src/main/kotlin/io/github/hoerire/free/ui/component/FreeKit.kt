@@ -1921,15 +1921,25 @@ private val SearchClearIconSpec = FreeIconSpec {
 }
 
 /**
- * 搜索 / 文本输入框：52dp 高、胶囊全圆角（圆角=高度的一半）、无描边的浮起底。
- *
- * 版式对齐 ColorOS 17 系统设置页搜索框：[leadingIcon] 非空时在胶囊左侧显示 24dp 灰图标，
- * 图标与文字间距 10dp、胶囊内左右内边距 20dp；已有输入时右侧显示 40dp 触控区的灰色清除按钮
- * （点击回传空字符串），占位与输入文字统一 16sp。
- *
- * 底色一律取主题既有色值、不自造胶囊色：浅色用 [FreeUI.colors.backgroundElevated]（纯白，
- * 与系统设置页一致），深色用同一份主题里的「输入框/搜索框填充色」
- * [FreeUI.colors.surfaceInset]（SystemStyleRules.Dark.SURFACE_INSET），不再有单独的特例色。
+ * 仅搜索框使用，避免通用搜索图标被替换成留白较大的系统菜单图标。
+ * 24 格路径按 20dp 缩放后可见约 17.2dp；圆环和圆头柄一次描画，半透明交接处不会叠黑。
+ */
+private val SearchFieldIconSpec = FreeIconSpec {
+    shape(filled = false, width = 1.66f) {
+        moveTo(9.78f, 2.51f)
+        cubicTo(13.8f, 2.51f, 17.05f, 5.76f, 17.05f, 9.78f)
+        cubicTo(17.05f, 13.8f, 13.8f, 17.05f, 9.78f, 17.05f)
+        cubicTo(5.76f, 17.05f, 2.51f, 13.8f, 2.51f, 9.78f)
+        cubicTo(2.51f, 5.76f, 5.76f, 2.51f, 9.78f, 2.51f)
+        close()
+        moveTo(14.92f, 14.92f)
+        lineTo(21.48f, 21.48f)
+    }
+}
+
+/**
+ * 设置搜索框：52dp 外层内居中放置 40dp 胶囊。保留 12dp 起点、20dp 图标和 8dp 间距，
+ * 使 15sp 占位与输入文字从 40dp 处开始。有输入时才显示清除按钮。
  */
 @Composable
 internal fun FreeTextField(
@@ -1941,9 +1951,22 @@ internal fun FreeTextField(
     leadingIcon: FreeIconSpec? = null,
 ) {
     val colors = FreeUI.colors
-    val dark = LocalFreeIsDark.current
-    // 深浅两色都来自主题既有的「输入框/搜索框填充色」：浅色纯白 surface、深色 surfaceInset。
-    val fill = if (dark) colors.surfaceInset else colors.backgroundElevated
+    // 系统材质合成后是微亮的下缘与透白内高光，而非投影或一圈深色描边。
+    val fill = remember(colors) {
+        Brush.verticalGradient(
+            0f to colors.searchField,
+            0.6f to colors.searchField,
+            1f to colors.searchFieldBottom,
+        )
+    }
+    val highlight = remember(colors) {
+        val peak = colors.searchFieldStroke
+        Brush.verticalGradient(
+            0f to peak.copy(alpha = peak.alpha * 0.8f),
+            0.5f to peak.copy(alpha = peak.alpha * 0.1f),
+            1f to peak,
+        )
+    }
     val interaction = remember { MutableInteractionSource() }
     val clearPressed by interaction.collectIsPressedAsState()
     val clearPressedColor by animateColorAsState(
@@ -1955,71 +1978,81 @@ internal fun FreeTextField(
         modifier =
             modifier
                 .fillMaxWidth()
-                .height(FreeTokens.fieldHeight)
-                .clip(FreeShapes.fieldCapsule)
-                .background(fill),
-        contentAlignment = Alignment.CenterStart,
+                .height(FreeTokens.fieldHeight),
+        contentAlignment = Alignment.Center,
     ) {
-        Row(
+        Box(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(
-                        start = FreeTokens.fieldPadding,
-                        end = if (value.isNotEmpty()) FreeTokens.fieldClearEnd else FreeTokens.fieldPadding,
-                    ),
-            verticalAlignment = Alignment.CenterVertically,
+                    .height(FreeTokens.fieldCapsuleHeight)
+                    .clip(FreeShapes.fieldCapsule)
+                    .background(fill)
+                    .border(FreeTokens.fieldStroke, highlight, FreeShapes.fieldCapsule),
+            contentAlignment = Alignment.CenterStart,
         ) {
-            if (leadingIcon != null) {
-                FreeIcon(
-                    spec = leadingIcon,
-                    contentDescription = null,
-                    modifier = Modifier.size(FreeTokens.searchIconSize),
-                    tint = colors.fieldHint,
-                )
-                Spacer(Modifier.width(FreeTokens.searchIconGap))
-            }
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                singleLine = singleLine,
-                textStyle = FreeUI.textStyles.fieldText.copy(color = colors.labelPrimary),
-                cursorBrush = SolidColor(colors.primary),
-                modifier = Modifier.weight(1f),
-                decorationBox = { innerTextField ->
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        innerTextField()
-                        if (value.isEmpty()) {
-                            FreeText(
-                                text = label,
-                                style = FreeUI.textStyles.fieldText,
-                                color = colors.fieldHint,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                },
-            )
-            if (value.isNotEmpty()) {
-                Box(
-                    modifier =
-                        Modifier
-                            .size(FreeTokens.searchClearTouch)
-                            .clip(CircleShape)
-                            .background(clearPressedColor)
-                            .clickable(
-                                interactionSource = interaction,
-                                indication = null,
-                                onClick = { onValueChange("") },
-                            ),
-                    contentAlignment = Alignment.Center,
-                ) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = FreeTokens.fieldPadding,
+                            end = FreeTokens.fieldEndPadding,
+                        ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (leadingIcon != null) {
                     FreeIcon(
-                        spec = SearchClearIconSpec,
-                        contentDescription = stringResource(R.string.search_clear_action),
-                        modifier = Modifier.size(FreeTokens.searchClearIcon),
+                        spec = leadingIcon,
+                        contentDescription = null,
+                        modifier = Modifier.size(FreeTokens.searchIconSize),
                         tint = colors.fieldHint,
                     )
+                    Spacer(Modifier.width(FreeTokens.searchIconGap))
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    singleLine = singleLine,
+                    textStyle = FreeUI.textStyles.fieldText.copy(color = colors.searchFieldText),
+                    cursorBrush = SolidColor(colors.primary),
+                    modifier = Modifier.weight(1f),
+                    decorationBox = { innerTextField ->
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            innerTextField()
+                            if (value.isEmpty()) {
+                                FreeText(
+                                    text = label,
+                                    style = FreeUI.textStyles.fieldText,
+                                    color = colors.fieldHint,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    },
+                )
+                if (value.isNotEmpty()) {
+                    Spacer(Modifier.width(FreeTokens.fieldClearGap))
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(FreeTokens.searchClearTouch)
+                                .clip(CircleShape)
+                                .background(clearPressedColor)
+                                .clickable(
+                                    interactionSource = interaction,
+                                    indication = null,
+                                    onClick = { onValueChange("") },
+                                ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        FreeIcon(
+                            spec = SearchClearIconSpec,
+                            contentDescription = stringResource(R.string.search_clear_action),
+                            modifier = Modifier.size(FreeTokens.searchClearIcon),
+                            tint = colors.fieldHint,
+                        )
+                    }
                 }
             }
         }
@@ -2057,7 +2090,7 @@ internal fun FreeSearchField(
                     bottom = FreeTokens.fieldBottomGap,
                 ),
         singleLine = true,
-        leadingIcon = FreeIcons.Search,
+        leadingIcon = SearchFieldIconSpec,
     )
 }
 
