@@ -54,8 +54,8 @@
     <string name="radial_retract_duration_title">收回时长</string>
     <string name="radial_retract_duration_summary">松手或选中目标后收起的动画时长</string>
     <string name="radial_icon_size_title">图标大小</string>
-    <string name="radial_radius_title">菜单大小</string>
-    <string name="radial_radius_summary">同时放大或缩小左右两侧菜单半径（100 为默认）</string>
+    <string name="radial_radius_title">扇形大小</string>
+    <string name="radial_radius_summary">同时放大或缩小左右两侧扇形菜单的半径与图标（100 为默认）</string>
     <string name="radial_icon_size_summary">菜单与面板内图标的基准直径</string>
     <string name="radial_hit_range_title">命中范围</string>
     <string name="radial_hit_range_summary">调整菜单中手指与图标的命中半径</string>
@@ -192,7 +192,7 @@
     <string name="radial_effect_group_title">选中特效</string>
     <string name="radial_effect_entry_summary">流光特效 · 选中放大 · 选中外顶</string>
     <string name="radial_size_page_title">外观细节</string>
-    <string name="radial_size_entry_summary">图标大小 · 菜单大小 · 背景遮罩 · 时长 · 选中特效</string>
+    <string name="radial_size_entry_summary">图标大小 · 扇形大小 · 背景遮罩 · 时长 · 选中特效</string>
     <string name="radial_shimmer_enabled_title">启用特效</string>
     <string name="radial_shimmer_enabled_summary">选中项外沿的常亮光圈、星头与运动轨迹</string>
     <string name="radial_shimmer_title">流光特效</string>
@@ -241,6 +241,8 @@
     <string name="zoom_scene_clipboard">复制链接</string>
     <string name="auto_close_window_title">自动收窗</string>
     <string name="auto_close_window_summary">超过数量限制时直接关闭旧窗口，不收成浮标</string>
+    <string name="hide_zoom_in_recents_title">隐藏卡片</string>
+    <string name="hide_zoom_in_recents_summary">隐藏小窗的多任务卡片</string>
     <string name="predictive_back_title">系统手势</string>
     <string name="system_gesture_section_back_desktop">返回手势</string>
     <string name="system_gesture_section_desktop">系统桌面</string>
@@ -291,7 +293,7 @@
     <string name="float_handle_max_summary">同时保留的浮标个数，最多 12 个</string>
     <!-- 系统相关 → 贴边浮标 → 后台管理：页内总开关，点按贴边浮标弹出收纳卡片面板（仅支持 ColorOS 17 及以上）。 -->
     <string name="float_panel_enabled_title">后台管理</string>
-    <string name="float_panel_enabled_summary">点按贴边浮标时弹出收纳面板；开启后台挂机时显示实时画面并保活，未开启仅静态收纳</string>
+    <string name="float_panel_enabled_summary">点按贴边浮标弹出收纳面板，开启后台挂机时显示实时画面并保活</string>
     <string name="handle_swipe_up_to_mini_title">快速上滑</string>
     <string name="handle_swipe_up_to_mini_summary">小窗底部快速上滑，切回迷你窗</string>
     <string name="handle_swipe_up_to_mini_disabled_by_dock">关闭小窗设为「贴边浮标」时自动关闭</string>

@@ -105,6 +105,7 @@ class MainActivity : ComponentActivity() {
                     onZoomLaunchClipboardChange = repository::setZoomLaunchClipboard,
                     onZoomSceneExcludedChange = repository::setBubbleSettings,
                     onAutoCloseWindowChange = repository::setAutoCloseWindow,
+                    onHideZoomInRecentsChange = repository::setHideZoomInRecents,
                     onFloatKeepAliveChange = repository::setFloatKeepAlive,
                     onFloatHandleWhiteBarChange = repository::setFloatHandleWhiteBar,
                     onFloatHandleWhiteBarAlphaChange = repository::setFloatHandleWhiteBarAlpha,

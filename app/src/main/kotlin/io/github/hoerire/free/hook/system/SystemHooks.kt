@@ -54,6 +54,7 @@ import io.github.hoerire.free.hook.float.EdgeDragFullScreenHook
 import io.github.hoerire.free.hook.float.ExternalHandleHookInstaller
 import io.github.hoerire.free.hook.float.HandleSwipeUpHookInstaller
 import io.github.hoerire.free.hook.float.FloatHandleWhiteBarHook
+import io.github.hoerire.free.hook.float.FloatHandleCenterHook
 import io.github.hoerire.free.hook.float.FloatKeepAliveHook
 import io.github.hoerire.free.hook.float.FloatPanelHook
 import io.github.hoerire.free.hook.float.PendingDock
@@ -97,6 +98,8 @@ import io.github.hoerire.free.config.SettingsBridge
 import android.content.pm.ApplicationInfo
 import android.view.View
 import io.github.hoerire.free.platform.coloros.launcher.ColorOsLauncherInputTarget
+import io.github.hoerire.free.platform.coloros.launcher.RecentsFilterQuery
+import io.github.hoerire.free.logic.window.RecentsCardRules
 import io.github.hoerire.free.platform.coloros.core.ColorOsPlatform
 import java.io.IOException
 import java.lang.reflect.Field
@@ -851,6 +854,10 @@ internal class SystemServerHookInstaller(
         // 贴边白条：只换贴边浮标收起态的外观，展开/点击仍走系统自己的图标列表逻辑。
         installStep("SYSTEM_FLOAT_HANDLE_WHITE_BAR_INSTALL_FAILED") {
             FloatHandleWhiteBarHook(module, configuration).install(classLoader)
+        }
+        // 贴边浮标生成时初始位置无条件垂直居中；只作用于生成/初始化，拖动改的位置保持原样。
+        installStep("SYSTEM_FLOAT_HANDLE_CENTER_INSTALL_FAILED") {
+            FloatHandleCenterHook(module).install(classLoader)
         }
         // 内容拖拽：给名单里的应用补通用拖拽白名单（名单为空即关，只改「能不能拖」）。
         installStep("SYSTEM_DRAG_UNLOCK_INSTALL_FAILED") {
@@ -3368,6 +3375,9 @@ internal class LauncherHookInstaller(
             } else {
                 ModuleLog.info("LAUNCHER_CORNER_INPUT_SKIPPED_UNSUPPORTED_ROM")
             }
+            // 最近任务卡片过滤：与底角手势互不依赖，失败只影响这个开关（非手势功能，不受 17+ 门禁）。
+            runCatching { installRecentsCardFilter(apk, classLoader) }
+                .onFailure { ModuleLog.warn("LAUNCHER_RECENTS_FILTER_FAILED", it as? RuntimeException) }
         }
         // 这里只跑这一项任务，跑完线程即退出，不留线程池也不做重试。
         executor.shutdown()
@@ -3513,6 +3523,96 @@ internal class LauncherHookInstaller(
 
     private fun fullScreenRect(view: View): List<android.graphics.Rect> =
         listOf(android.graphics.Rect(0, 0, view.width, view.height))
+
+    /**
+     * 最近任务里隐藏小窗卡片。
+     *
+     * 列表由桌面拼装，过滤点亦在桌面进程内；此处仅将「当前为小窗的任务」这一判定
+     * 接入桌面过滤器：命中返回 true（不显示该卡片），其余原样交给桌面。
+     * 只影响卡片展示，不修改任务栈、不杀进程，也不创建窗口或抢占焦点。
+     */
+    private fun installRecentsCardFilter(apk: File, classLoader: ClassLoader) {
+        try {
+            val filter = RecentsFilterQuery.resolve(classLoader, apk)
+            module
+                .hook(filter)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId("free.launcher.recents_hide")
+                .intercept { hookCall ->
+                    if (!configuration.snapshot.hideZoomInRecentsEffective) {
+                        return@intercept hookCall.proceed()
+                    }
+                    val grouped = hookCall.getArg(2)
+                    if (grouped != null && isSmallWindowGroup(grouped)) {
+                        true
+                    } else {
+                        hookCall.proceed()
+                    }
+                }
+            ModuleLog.info("LAUNCHER_RECENTS_FILTER_HOOK_INSTALLED")
+        } catch (caught: ReflectiveOperationException) {
+            ModuleLog.warn("LAUNCHER_RECENTS_FILTER_UNAVAILABLE", caught)
+        } catch (caught: IOException) {
+            ModuleLog.warn("LAUNCHER_RECENTS_FILTER_FAILED", caught)
+        } catch (caught: LinkageError) {
+            ModuleLog.warn("LAUNCHER_RECENTS_FILTER_LINKAGE_FAILED", caught)
+        } catch (caught: RuntimeException) {
+            ModuleLog.warn("LAUNCHER_RECENTS_FILTER_FAILED", caught)
+        }
+    }
+
+    /** 一组卡片里任意一个任务是「小窗」就整组不显示。 */
+    private fun isSmallWindowGroup(grouped: Any): Boolean =
+        taskInfosOf(grouped).any(::isSmallWindowTask)
+
+    /** GroupedTaskInfo 里无参、返回 TaskInfo 的方法就是组内任务（主任务与分屏副任务）。 */
+    private fun taskInfosOf(grouped: Any): List<android.app.TaskInfo> =
+        grouped.javaClass.methods.mapNotNull { method ->
+            if (method.parameterCount != 0 || method.returnType != android.app.TaskInfo::class.java) {
+                return@mapNotNull null
+            }
+            runCatching { method.invoke(grouped) as? android.app.TaskInfo }.getOrNull()
+        }
+
+    /**
+     * 从 TaskInfo 提取窗口形态证据，交给纯规则 [RecentsCardRules] 判定是否小窗。
+     *
+     * ColorOS 的小窗任务在任务栈里窗口模式仍报全屏，所以同时读取窗口边界与厂商状态位；
+     * 反射读不到的项按 0/null 传入，不会把普通全屏任务误判成小窗。
+     */
+    private fun isSmallWindowTask(taskInfo: android.app.TaskInfo): Boolean =
+        RecentsCardRules.isSmallWindowTask(taskWindowSnapshot(taskInfo))
+
+    private fun taskWindowSnapshot(taskInfo: android.app.TaskInfo): RecentsCardRules.TaskWindowSnapshot {
+        val mode = runCatching {
+            taskInfo.javaClass.getMethod("getWindowingMode").invoke(taskInfo) as? Int
+        }.getOrNull() ?: 0
+        val configuration =
+            OemReflection.readField(taskInfo, "configuration") as? android.content.res.Configuration
+        val window = OemReflection.readField(configuration, "windowConfiguration")
+        val bounds = rectOf(window, "getBounds")
+        val max = rectOf(window, "getMaxBounds")
+        return RecentsCardRules.TaskWindowSnapshot(
+            windowingMode = mode,
+            boundsWidth = bounds?.width() ?: 0,
+            boundsHeight = bounds?.height() ?: 0,
+            maxWidth = max?.width() ?: 0,
+            maxHeight = max?.height() ?: 0,
+            flexibleState = flexibleState(taskInfo),
+        )
+    }
+
+    private fun rectOf(owner: Any?, method: String): android.graphics.Rect? = runCatching {
+        val target = owner ?: return null
+        target.javaClass.getMethod(method).invoke(target) as? android.graphics.Rect
+    }.getOrNull()
+
+    /** 厂商加在 TaskInfo extras 里的窗口形态；读不到返回 null。 */
+    private fun flexibleState(taskInfo: android.app.TaskInfo): Int? = runCatching {
+        val bundle = OemReflection.readField(taskInfo, "mOplusExtraBundle") as? Bundle ?: return null
+        if (!bundle.containsKey(RecentsCardRules.KEY_FLEXIBLE_STATE)) return null
+        bundle.getInt(RecentsCardRules.KEY_FLEXIBLE_STATE)
+    }.getOrNull()
 
     private fun installResolved(target: ColorOsLauncherInputTarget) {
         try {

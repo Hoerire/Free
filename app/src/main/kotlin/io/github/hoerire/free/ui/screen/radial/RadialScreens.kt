@@ -10,6 +10,7 @@ import io.github.hoerire.free.config.RadialShimmer
 import io.github.hoerire.free.framework.FrameworkConnectionState
 import io.github.hoerire.free.platform.coloros.core.ColorOsPlatform
 import io.github.hoerire.free.ui.component.ArrowPreference
+import io.github.hoerire.free.ui.component.FreeCategoryTitle
 import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.component.SettingsSection
 import io.github.hoerire.free.ui.component.PreferenceIcon
@@ -51,8 +52,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import io.github.hoerire.free.apps.repository.SelectableEntry
@@ -74,12 +73,15 @@ import io.github.hoerire.free.config.RadialGroup
 import io.github.hoerire.free.config.RadialGroupSide
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import io.github.hoerire.free.logic.radial.PinnedAppsGroup
 import io.github.hoerire.free.ui.component.AppEntryRow
 import io.github.hoerire.free.ui.component.FreeBottomSheet
 import io.github.hoerire.free.ui.component.FreeTextField
+import io.github.hoerire.free.ui.component.rememberUiActive
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -364,9 +366,17 @@ internal fun RadialRangeScreen(
     // 命中范围的预览不经页面内叠图，改由 system_server 拉出真实菜单浮层。
     val context = LocalContext.current
     val previewBroadcaster = remember(context) { RadialPreviewBroadcaster(context) }
-    // 拖动中离开页面或返回时补发一条 END：否则浮层需等 5 秒超时才收起。
+    // 页面可见性/生命周期：页面被覆盖、切走标签或 App 退后台时暂停预览并补发 END，
+    // 避免系统菜单预览浮层继续常驻/播放流光动画；回到页面后重新拖动即可再次预览。
+    val uiActive = rememberUiActive()
     DisposableEffect(previewBroadcaster) {
         onDispose { previewBroadcaster.end() }
+    }
+    LaunchedEffect(uiActive) {
+        if (!uiActive) {
+            cornerRangePreviewDp = null
+            previewBroadcaster.end()
+        }
     }
     BackHandler(enabled = active, onBack = onBack)
     val left = state.settings.leftCornerEnabled
@@ -392,7 +402,9 @@ internal fun RadialRangeScreen(
                         minDp = ModulePreferences.MIN_CORNER_TRIGGER_RANGE_DP,
                         maxDp = ModulePreferences.MAX_CORNER_TRIGGER_RANGE_DP,
                         coerceDp = ModulePreferences::coerceCornerTriggerRangeDp,
-                        onPreviewChange = { cornerRangePreviewDp = it },
+                        onPreviewChange = { rangeDp ->
+                            cornerRangePreviewDp = if (uiActive) rangeDp else null
+                        },
                         onCommit = onCornerTriggerRangeChange,
                     )
                     // 命中范围是判定参数，与触发范围同类：两者共同决定「能否命中、命中是否生效」。
@@ -408,7 +420,9 @@ internal fun RadialRangeScreen(
                         coerceDp = ModulePreferences::coerceRadialHitRangeDp,
                         // 拖动时让模块把真实菜单浮层拉出来，并在每格图标外画命中半径。
                         onPreviewChange = { previewDp ->
-                            if (previewDp == null) {
+                            if (!uiActive) {
+                                previewBroadcaster.end()
+                            } else if (previewDp == null) {
                                 previewBroadcaster.end()
                             } else {
                                 previewBroadcaster.preview(previewDp)
@@ -422,12 +436,14 @@ internal fun RadialRangeScreen(
                 }
             }
         }
-        cornerRangePreviewDp?.let { rangeDp ->
-            CornerRangePreview(
-                rangeDp = rangeDp,
-                leftEnabled = left,
-                rightEnabled = right,
-            )
+        if (uiActive) {
+            cornerRangePreviewDp?.let { rangeDp ->
+                CornerRangePreview(
+                    rangeDp = rangeDp,
+                    leftEnabled = left,
+                    rightEnabled = right,
+                )
+            }
         }
     }
 }
@@ -706,7 +722,7 @@ private fun ShimmerSlider(
 }
 
 /**
- * 外观细节页：图标大小、菜单大小、背景遮罩、展开/收回时长五条滑杆，以及「选中特效」入口。
+ * 外观细节页：图标大小、扇形大小、背景遮罩、展开/收回时长五条滑杆，以及「选中特效」入口。
  *
  * 触发范围与命中范围属于判定参数，集中在「识别范围」页，不在这里。
  * 本页只有滑条与下级页入口，没有叠加预览：数值直接提交，行内说明写清单位即可。
@@ -740,7 +756,7 @@ internal fun RadialSizeScreen(
                 }
             }
         }
-        // 分组一：尺寸与背景（图标大小、菜单大小、背景遮罩）。
+        // 分组一：尺寸与背景（图标大小、扇形大小、背景遮罩）。
         item(key = "sizeBackdropSection") {
             SettingsSection(title = stringResource(R.string.radial_size_section_size_backdrop)) {
                 RemoteDpSliderPreference(
@@ -829,25 +845,6 @@ internal fun RadialSizeScreen(
     }
 }
 
-/** 「已添加」标题：显示当前分组的条目数与上限，条目数取当前显示的顺序。 */
-@Composable
-internal fun PinnedAppsAddedHeading(count: Int) {
-    FreeText(
-        text =
-            stringResource(
-                R.string.added_apps_title,
-                count,
-                ModulePreferences.MAX_PINNED_APPS,
-            ),
-        modifier =
-            Modifier
-                .padding(start = FreeTokens.sectionTitleStart, top = FreeTokens.sectionTitleTop, bottom = FreeTokens.sectionTitleBottom)
-                .semantics { heading() },
-        color = FreeUI.colors.labelSecondary,
-        style = FreeUI.textStyles.sectionTitle,
-    )
-}
-
 /**
  * 「已添加」列表：按顺序逐行显示当前分组的固定项，没有条目时显示空态说明。
  *
@@ -868,7 +865,7 @@ internal fun PinnedAppsAddedGroup(
     onDrag: (PinnedTarget, Float) -> Unit,
     onDragEnd: () -> Unit,
 ) {
-    SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = Modifier.fillMaxWidth()) {
         displayed.forEachIndexed { index, component ->
             key(PinnedTargetCodec.encode(component)) {
                 AddedAppRow(
@@ -917,10 +914,17 @@ private fun AddedAppRow(
     onDrag: (Float) -> Unit,
     onDragEnd: () -> Unit,
 ) {
-    // 被拖行换位时，其余行先从旧视觉位置吸附再弹簧归位，形成实时让位动画
+    // 被拖行换位时，其余行先从旧视觉位置吸附再弹簧归位，形成实时让位动画；
+    // 页面不可见/后台时暂停动画并归零位移，避免隐藏页面在后台空转动画。
+    val uiActive = rememberUiActive()
     val offsetAnim = remember { Animatable(0f) }
     var restIndex by remember { mutableIntStateOf(index) }
-    LaunchedEffect(index, dragging) {
+    LaunchedEffect(index, dragging, uiActive) {
+        if (!uiActive) {
+            restIndex = index
+            offsetAnim.snapTo(0f)
+            return@LaunchedEffect
+        }
         if (dragging || index == restIndex) {
             restIndex = index
         } else {
@@ -1074,7 +1078,13 @@ internal fun PinnedAppsIntro(group: RadialGroup) {
                     R.string.radial_apps_screen_subtitle
                 },
             ),
-        modifier = Modifier.padding(start = 32.dp, end = 16.dp, top = 2.dp, bottom = 2.dp),
+        modifier =
+            Modifier.padding(
+                start = FreeTokens.pageHeadingStart,
+                end = FreeTokens.rowHorizontal,
+                top = FreeTokens.sectionTitleTop,
+                bottom = FreeTokens.sectionTitleBottom,
+            ),
         style = FreeUI.textStyles.bodyS,
         color = FreeUI.colors.labelSecondary,
     )
@@ -1240,15 +1250,7 @@ internal fun PinnedAppsPickerSheet(
                         }
                     else -> groups.forEach { (groupTitle, entries) ->
                         item(key = "group_$groupTitle") {
-                            FreeText(
-                                text = stringResource(groupTitle),
-                                modifier =
-                                    Modifier
-                                        .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 2.dp)
-                                        .semantics { heading() },
-                                style = FreeUI.textStyles.sectionTitle,
-                                color = FreeUI.colors.labelSecondary,
-                            )
+                            FreeCategoryTitle(text = stringResource(groupTitle))
                         }
                         itemsIndexed(entries, key = { _, app -> PinnedTargetCodec.encode(app.pinned) }) { _, app ->
                             val added = app.pinned in addedSet
@@ -1370,7 +1372,7 @@ internal fun PinnedAppsScreen(
                 }
             }
             // 说明放在页面顶部而不是顶栏副标题：顶栏副标题只有单行，长文案会被截断。
-            item(key = "intro") {
+            item(key = "intro", plain = true) {
                 PinnedAppsIntro(group = group)
             }
             item(key = "radial_options") {
@@ -1391,9 +1393,6 @@ internal fun PinnedAppsScreen(
                         pickerOpen = true
                     },
                 )
-            }
-            item(key = "added_intro") {
-                PinnedAppsAddedHeading(count = displayed.size)
             }
             item(key = "added") {
                 PinnedAppsAddedGroup(

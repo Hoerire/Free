@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  冷启动启动遮罩（Android 12+ windowSplashScreenAnimatedIcon）专用图标。
+  与桌面自适应图标同源的三条平滑圆头光弧，但背景透明、独立作为普通矢量使用：
+  系统会按启动图标尺寸直接缩放本矢量，不会像自适应图标前景那样被二次放大裁切，
+  因此冷启动放大后边缘仍然平滑、无毛边；白色圆形底色由 windowSplashScreenIconBackgroundColor 提供。
+  120 单位视口 + 居中平移留出 10% 边距，即使系统再套圆形遮罩也不会切到弧线端点。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp"
+    android:height="288dp"
+    android:viewportWidth="120"
+    android:viewportHeight="120">
+    <group
+        android:translateX="6"
+        android:translateY="6">
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#FF5AC8FF"
+            android:strokeWidth="6.5"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M73.6,30.8C57.5,34.2 41.4,47.0 25.3,69.3" />
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#FF0B63F6"
+            android:strokeWidth="6.3"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M82.9,40.2C69.1,34.9 54.9,47.3 40.3,77.4" />
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#FF00D9C0"
+            android:strokeWidth="6.4"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M76.1,49.4C69.0,50.5 61.8,57.1 54.8,69.3" />
+    </group>
+</vector>

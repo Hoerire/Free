@@ -1,14 +1,16 @@
 package io.github.hoerire.free.ui.screen.zoom
 
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import io.github.hoerire.free.R
 import io.github.hoerire.free.framework.FrameworkConnectionState
 import io.github.hoerire.free.ui.component.ArrowPreference
-import io.github.hoerire.free.ui.component.SectionTitle
+import androidx.compose.foundation.layout.Column
 import io.github.hoerire.free.ui.component.SettingsGroup
+import io.github.hoerire.free.ui.component.SettingsSection
 import io.github.hoerire.free.ui.component.SwitchPreference
 import io.github.hoerire.free.ui.component.PreferenceIcon
 import io.github.hoerire.free.ui.component.FreeIcons
@@ -30,6 +32,7 @@ import io.github.hoerire.free.ui.component.AppEntryRow
 import io.github.hoerire.free.ui.component.BasicComponent
 import io.github.hoerire.free.ui.component.FreeTextField
 import io.github.hoerire.free.ui.screen.notification.BubbleSettingsTransform
+import io.github.hoerire.free.theme.FreeUI
 import io.github.hoerire.free.ui.screen.system.RemoteDpSliderPreference
 import io.github.hoerire.free.ui.navigation.SettingsPage
 
@@ -49,6 +52,8 @@ internal fun ZoomLaunchScenesScreen(
     onZoomLaunchInterAppChange: (Boolean) -> Unit,
     onZoomLaunchClipboardChange: (Boolean) -> Unit,
     onNavigateToZoomSceneExcluded: () -> Unit,
+    onZoomAllowAnyAppChange: (Boolean) -> Unit,
+    onNavigateToZoomExcluded: () -> Unit,
 ) {
     val enabled = state.settingsEditable && state.settings.enabled &&
         state.settings.zoomInteractionEnabled
@@ -59,11 +64,43 @@ internal fun ZoomLaunchScenesScreen(
         title = stringResource(R.string.zoom_interaction_title),
         onBack = onBack,
     ) {
-        item(key = "hint") {
-            SectionTitle(text = stringResource(R.string.zoom_launch_scenes_hint))
-        }
-        item(key = "launch") {
+        // 解除限制 + 禁用浮窗 + 排除列表合并为顶部第一张卡片（顺序固定，行样式/状态绑定不变）。
+        item(key = "launch_limits") {
             SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+                SwitchPreference(
+                    checked = state.settings.zoomAllowAnyApp,
+                    onCheckedChange = onZoomAllowAnyAppChange,
+                    title = stringResource(R.string.zoom_allow_any_app_title),
+                    summary = stringResource(R.string.zoom_allow_any_app_summary),
+                    enabled = sub,
+                    // 解除限制：开口挂锁（解锁）图标，语义与「允许任意应用浮窗」一致。
+                    startAction = { PreferenceIcon(FreeIcons.LockOpen, sub) },
+                )
+                ArrowPreference(
+                    title = stringResource(R.string.zoom_excluded_title),
+                    summary = stringResource(R.string.zoom_excluded_summary),
+                    onClick = onNavigateToZoomExcluded,
+                    enabled = sub,
+                    startAction = { PreferenceIcon(FreeIcons.Block, sub) },
+                )
+                // 按场景排除：只影响被选中的应用，其余应用与场景开关照旧。
+                ArrowPreference(
+                    title = stringResource(R.string.zoom_scene_excluded_title),
+                    summary =
+                        if (excludedCount == 0) {
+                            stringResource(R.string.entry_off)
+                        } else {
+                            stringResource(R.string.zoom_scene_excluded_summary_on, excludedCount)
+                        },
+                    onClick = onNavigateToZoomSceneExcluded,
+                    enabled = sub,
+                    startAction = { PreferenceIcon(FreeIcons.Block, sub) },
+                )
+            }
+        }
+        // 其余所有行（5 个场景开关）合并为第二张卡片。
+        item(key = "launch") {
+            SettingsSection(title = stringResource(R.string.zoom_launch_scenes_hint)) {
                 SwitchPreference(
                     checked = state.settings.zoomLaunchNotice,
                     onCheckedChange = onZoomLaunchNoticeChange,
@@ -76,7 +113,7 @@ internal fun ZoomLaunchScenesScreen(
                     onCheckedChange = onZoomLaunchHeadsUpChange,
                     title = stringResource(R.string.zoom_launch_heads_up_title),
                     enabled = sub,
-                    startAction = { PreferenceVectorIcon(headsUpIcon, sub) },
+                    startAction = { PreferenceVectorIcon(headsUpIcon, sub, tint = FreeUI.colors.iconOrange) },
                 )
                 SwitchPreference(
                     checked = state.settings.zoomLaunchControlCenter,
@@ -101,30 +138,14 @@ internal fun ZoomLaunchScenesScreen(
                 )
             }
         }
-        // 按场景排除：只影响被选中的应用，其余应用与场景开关照旧。
-        item(key = "scene_excluded") {
-            SettingsGroup(modifier = Modifier.fillMaxWidth()) {
-                ArrowPreference(
-                    title = stringResource(R.string.zoom_scene_excluded_title),
-                    summary =
-                        if (excludedCount == 0) {
-                            stringResource(R.string.entry_off)
-                        } else {
-                            stringResource(R.string.zoom_scene_excluded_summary_on, excludedCount)
-                        },
-                    onClick = onNavigateToZoomSceneExcluded,
-                    enabled = sub,
-                    startAction = { PreferenceIcon(FreeIcons.Block, sub) },
-                )
-            }
-        }
     }
 }
 
 /**
  * 自由浮窗。
  *
- * 本页保持未分组的单卡片列表，卡片内部只放原生偏好项（不显示分组标题）。
+ * 本页为底部导航「小窗」根页：顶栏无标题；内容列表顶部用与分组标题同样式的居中线条小标题
+ * 显示「自由浮窗」（随列表滚动），其余内容为未分组扁平列表，只放原生偏好项。
  *
  * **本页所有功能都受「启用交互」总闸控制**（总闸那一行本身除外）：置灰与生效判定一致，
  * 开关类对应的 effective 布尔判定在快照中与 zoomInteractionActive 相与；小窗数量为数值型
@@ -137,6 +158,9 @@ internal fun ZoomLaunchScenesScreen(
  * 贴边浮标整组（后台挂机 / 贴边白条 / 贴边数量）位于「系统相关」页，
  * 而且**不受本页「启用交互」总闸管理**（只跟模块总开关走）——它管理收起为贴边浮标后的生命周期，
  * 与「改写小窗行为」是两件事；不要将总闸再套用到这一组。
+ *
+ * 「隐藏卡片」开关已移至「系统相关 → 贴边浮标」页的「后台管理」下方，界面与生效判定
+ * 都只跟模块总开关走，不再受本页「启用交互」总闸管理。
  */
 
 /** 已开启的启动场景数量，用于二级入口的 summary。 */
@@ -156,11 +180,9 @@ internal fun ZoomOptionsScreen(
     state: FrameworkConnectionState,
     onBack: () -> Unit,
     onZoomInteractionEnabledChange: (Boolean) -> Unit,
-    onZoomAllowAnyAppChange: (Boolean) -> Unit,
     onAutoCloseWindowChange: (Boolean) -> Unit,
     onZoomMaxWindowCountChange: (Int) -> Unit,
     onZoomLandscapeSideChange: (LandscapeZoomSide) -> Unit,
-    onNavigateToZoomExcluded: () -> Unit,
     onNavigateToZoomLaunchScenes: () -> Unit,
 ) {
     val enabled = state.settingsEditable && state.settings.enabled
@@ -171,9 +193,9 @@ internal fun ZoomOptionsScreen(
         onBack = onBack,
         showBack = false,
     ) {
-        // 本页保持未分组的单卡片列表：条目按原顺序排列，不显示分组标题。
+        // 根页无顶栏与卡片内页面标题（仅状态栏安全区），内容直接从卡片顶部行开始。
         item(key = "window") {
-            SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 // 总闸置于最上方：与其它同类模块冲突时，关闭该项即可整体让出小窗链路。
                 SwitchPreference(
                     checked = state.settings.zoomInteractionEnabled,
@@ -181,7 +203,7 @@ internal fun ZoomOptionsScreen(
                     title = stringResource(R.string.zoom_interaction_master_title),
                     summary = stringResource(R.string.zoom_interaction_master_summary),
                     enabled = enabled,
-                    startAction = { PreferenceIcon(FreeIcons.LockOpen, enabled) },
+                    startAction = { PreferenceIcon(FreeIcons.PowerButton, enabled) },
                 )
                 ArrowPreference(
                     title = stringResource(R.string.zoom_interaction_title),
@@ -197,21 +219,6 @@ internal fun ZoomOptionsScreen(
                     onClick = onNavigateToZoomLaunchScenes,
                     enabled = sub,
                     startAction = { PreferenceIcon(FreeIcons.OpenInNew, sub) },
-                )
-                ArrowPreference(
-                    title = stringResource(R.string.zoom_excluded_title),
-                    summary = stringResource(R.string.zoom_excluded_summary),
-                    onClick = onNavigateToZoomExcluded,
-                    enabled = sub,
-                    startAction = { PreferenceIcon(FreeIcons.Block, sub) },
-                )
-                SwitchPreference(
-                    checked = state.settings.zoomAllowAnyApp,
-                    onCheckedChange = onZoomAllowAnyAppChange,
-                    title = stringResource(R.string.zoom_allow_any_app_title),
-                    summary = stringResource(R.string.zoom_allow_any_app_summary),
-                    enabled = sub,
-                    startAction = { PreferenceIcon(FreeIcons.LockOpen, sub) },
                 )
                 SwitchPreference(
                     checked = state.settings.autoCloseWindow,
@@ -295,11 +302,8 @@ internal fun ZoomSceneExcludedScreen(
         }
     key(scenario) {
         SettingsPage(title = stringResource(R.string.zoom_scene_excluded_screen_title), onBack = onBack) {
-        item(key = "hint") {
-            SectionTitle(text = stringResource(R.string.zoom_scene_excluded_hint))
-        }
         item(key = "scene") {
-            SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+            SettingsSection(title = stringResource(R.string.zoom_scene_excluded_hint)) {
                 ListChoicePreference(
                     title = stringResource(R.string.zoom_scene_title),
                     icon = { PreferenceIcon(FreeIcons.Block, enabled) },
@@ -312,68 +316,72 @@ internal fun ZoomSceneExcludedScreen(
                 )
             }
         }
-        item(key = "search") {
+        item(key = "search", plain = true) {
             FreeTextField(
                 value = query,
                 onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
                 label = stringResource(R.string.search_apps_only_placeholder),
                 singleLine = true,
                 leadingIcon = FreeIcons.Search,
             )
         }
-            item(key = "list") {
-                SettingsGroup(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                    when {
-                    appsLoading ->
-                        BasicComponent(
-                            title = stringResource(R.string.available_apps_loading),
-                            enabled = false,
-                        )
-                    candidates.isEmpty() ->
-                        BasicComponent(
-                            title = stringResource(R.string.no_matching_apps),
-                            enabled = false,
-                        )
-                    else ->
-                        candidates.forEach { entry ->
-                            val included = entry.pkg in excluded
-                            AppEntryRow(
-                                title = entry.title,
-                                packageName = entry.pkg,
-                                entry = entry,
-                                added = included,
-                                enabled = enabled,
-                                onClick = {
-                                    if (enabled) {
-                                        // 场景在点击时捕获；增删按 transform 内的最新名单判定，
-                                        // 避免组合期捕获的旧名单在快速连续勾选时丢更新。
-                                        val scene = scenario
-                                        onZoomSceneExcludedChange { snapshot ->
-                                            val current = snapshot.zoomSceneExcluded[scene].orEmpty()
-                                            val next =
-                                                if (entry.pkg in current) {
-                                                    current - entry.pkg
-                                                } else {
-                                                    current + entry.pkg
-                                                }
-                                            val cleaned =
-                                                ModulePreferences.decodePackages(
-                                                    ModulePreferences.encodePackages(next),
-                                                )
-                                            // 名单清空即移除该场景键，不在场景表里留空表。
-                                            val table = snapshot.zoomSceneExcluded.toMutableMap()
-                                            if (cleaned.isEmpty()) table.remove(scene) else table[scene] = cleaned
-                                            snapshot.copy(zoomSceneExcluded = table)
-                                        }
-                                    }
-                                },
-                            )
-                        }
-                    }
+        // 应用名单直接作为懒加载条目铺在整页卡片内：数百个应用按需组合，不塞进单个非懒加载容器。
+        when {
+            appsLoading ->
+                item(key = "list_status", plain = true) {
+                    BasicComponent(
+                        title = stringResource(R.string.available_apps_loading),
+                        enabled = false,
+                    )
                 }
-            }
+            candidates.isEmpty() ->
+                item(key = "list_status", plain = true) {
+                    BasicComponent(
+                        title = stringResource(R.string.no_matching_apps),
+                        enabled = false,
+                    )
+                }
+            else ->
+                items(candidates, key = { entry -> "scene_app:" + entry.pkg }, cardGroup = "scene_apps") { entry ->
+                    val included = entry.pkg in excluded
+                    AppEntryRow(
+                        title = entry.title,
+                        packageName = entry.pkg,
+                        entry = entry,
+                        added = included,
+                        enabled = enabled,
+                        onClick = {
+                            if (enabled) {
+                                // 场景在点击时捕获；增删按 transform 内的最新名单判定，
+                                // 避免组合期捕获的旧名单在快速连续勾选时丢更新。
+                                val scene = scenario
+                                onZoomSceneExcludedChange { snapshot ->
+                                    val current = snapshot.zoomSceneExcluded[scene].orEmpty()
+                                    val next =
+                                        if (entry.pkg in current) {
+                                            current - entry.pkg
+                                        } else {
+                                            current + entry.pkg
+                                        }
+                                    val cleaned =
+                                        ModulePreferences.decodePackages(
+                                            ModulePreferences.encodePackages(next),
+                                        )
+                                    // 名单清空即移除该场景键，不在场景表里留空表。
+                                    val table = snapshot.zoomSceneExcluded.toMutableMap()
+                                    if (cleaned.isEmpty()) table.remove(scene) else table[scene] = cleaned
+                                    snapshot.copy(zoomSceneExcluded = table)
+                                }
+                            }
+                        },
+                    )
+                }
         }
+    }
     }
 }
 

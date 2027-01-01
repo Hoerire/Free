@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="window_background">#FFF3F4F6</color>
-    <!-- 应用图标的背景层：前景是透明位图，深色模式靠这里换成黑底。 -->
-    <color name="ic_launcher_background_color">#FFFEFCFC</color>
+    <!-- 应用图标的背景层：浅深主题统一纯白，三色光弧在桌面/启动遮罩里都保持鲜亮，不再随深色模式变黑发灰。 -->
+    <color name="ic_launcher_background_color">#FFFFFFFF</color>
 </resources>

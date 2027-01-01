@@ -3182,24 +3182,30 @@ internal object StatusIconSlotMatch {
             className.contains("ModernStatusBarMobileView") ||
             className.contains("MobileStatusBarView")
 
+    /** 通知小图标的 slot 形如「包名/0x…」，归「通知图标」功能管理，不参与状态图标归属。 */
+    fun isNotificationSlot(slot: String?): Boolean = slot?.contains("/0x") == true
+
     /** slot → 选项 key。 */
     fun matchKey(slot: String): String? {
         // 通知小图标的 slot 形如「包名/0x…」，归「通知图标」功能管理。包名可能含 mobile
         // （app.dsh.mobile、com.tencent.mobileqq），不排除会把通知图标误判为「信号」而隐藏，
         // 表现为 DSH / QQ 的通知图标消失。
-        if (slot.contains("/0x")) return null
+        if (isNotificationSlot(slot)) return null
         val name = slot.lowercase()
         fun any(vararg parts: String) = parts.any { name.contains(it) }
         return when {
             // mobile / stacked_mobile 都是蜂窝图标（信号格；大号制式时同一视图内绘制）。
             any("mobile") -> StatusIconOption.Signal.key
-            // vowifi 是 Wi-Fi 通话，不应被 WiFi 匹配误伤。
+            // 实时网速：ColorOS 17 的 config_statusBarIcons 把 status_bar_network_speed
+            // 作为独立 slot 下发，字符串值为 network_speed；旧路径是 NetworkSpeedView / id network_speed。
+            any("network_speed", "netspeed", "net_speed") -> StatusIconOption.NetSpeed.key
+            // vowifi 是 Wi-Fi 通话，不应被 WiFi 匹配误伤；它归高清通话，只在勾选「高清通话」时隐藏。
             (name == "wifi" || (name.contains("wifi") && !name.contains("vowifi"))) ->
                 WIFI_KEY
-            any("blue", "bt_") -> StatusIconOption.Bluetooth.key
-            any("hd", "volte", "ims") -> StatusIconOption.Hd.key
+            name == "bt" || any("blue", "bt_", "bt-") -> StatusIconOption.Bluetooth.key
+            any("hd", "volte", "vowifi", "ims") -> StatusIconOption.Hd.key
             any("nfc") -> StatusIconOption.Nfc.key
-            any("headset", "headphone") -> StatusIconOption.Headset.key
+            any("headset", "headphone", "earphone") -> StatusIconOption.Headset.key
             any("alarm") -> StatusIconOption.Alarm.key
             name == "clock" -> StatusIconOption.Clock.key
             any("battery") -> StatusIconOption.Battery.key
@@ -3208,10 +3214,171 @@ internal object StatusIconSlotMatch {
             any("zen", "dnd") -> StatusIconOption.Zen.key
             any("vpn") -> StatusIconOption.Vpn.key
             any("location", "gps") -> StatusIconOption.Location.key
-            any("volume", "mute", "speakerphone") -> StatusIconOption.Volume.key
+            any("volume", "mute", "silent", "speakerphone") -> StatusIconOption.Volume.key
             else -> null
         }
     }
+
+    /**
+     * 图标资源名 → 选项 key（状态栏图标视图取不到或认不出 slot 时的兜底，纯逻辑）。
+     *
+     * 覆盖 ColorOS 系统设置「状态栏」页图标（Settings 的 ic_status_manager_*）、
+     * SystemUI 状态栏图标（stat_sys_* / stat_signal_*）与常见框架图标；未知资源名返回
+     * null，宁可不隐藏也不误隐藏。调用方须先排除通知小图标（通知的 iconId 也来自资源）。
+     */
+    fun matchIconResourceKey(resourceName: String?): String? {
+        if (resourceName.isNullOrEmpty()) return null
+        val name = resourceName.lowercase()
+        fun any(vararg parts: String) = parts.any { name.contains(it) }
+        return when {
+            any("network_speed", "netspeed", "net_speed") -> StatusIconOption.NetSpeed.key
+            any("bluetooth", "ic_qs_bt") || name == "bt" || name.startsWith("bt_") ->
+                StatusIconOption.Bluetooth.key
+            // 高清通话：VoLTE / VoWiFi / HD 图标。先于信号判定，避免 stat_signal_volte 被网络图标抢走。
+            any("volte", "vowifi", "hd_plus", "stat_signal_hd", "hdvoice", "hd_voice", "vo5g", "vonr") ->
+                StatusIconOption.Hd.key
+            any("nfc") -> StatusIconOption.Nfc.key
+            any("headset", "headphone", "earphone") -> StatusIconOption.Headset.key
+            any("alarm") -> StatusIconOption.Alarm.key
+            // 先于电池判定：ic_qs_battery_saver / stat_sys_data_saver 归「流量节省」。
+            any("saver") -> StatusIconOption.Saver.key
+            any("performance", "high_perf") -> StatusIconOption.Performance.key
+            any("zen", "dnd") -> StatusIconOption.Zen.key
+            any("vpn") -> StatusIconOption.Vpn.key
+            any("location", "gps") -> StatusIconOption.Location.key
+            any(
+                "ringer_silent",
+                "ringer_vibrate",
+                "status_manager_vibrate",
+                "ic_lock_silent",
+                "mute",
+                "volume",
+                "speakerphone",
+                "silent",
+            ) -> StatusIconOption.Volume.key
+            any("battery") -> StatusIconOption.Battery.key
+            any("clock") -> StatusIconOption.Clock.key
+            any("wifi") -> WIFI_KEY
+            any("signal", "mobile") -> StatusIconOption.Signal.key
+            else -> null
+        }
+    }
+}
+
+/**
+ * 「隐藏图标」列表行首图标的系统资源候选（纯逻辑，可单测）。
+ *
+ * 优先直接使用 ColorOS 系统设置「状态栏」页同款图标（Settings 的 ic_status_manager_*，
+ * 与系统设置 icon_statusicon_res / icon_statusicon_res_exp 对齐），其次使用 SystemUI
+ * 状态栏图标（stat_sys_* / stat_signal_*），最后回退框架图标；系统资源读取失败时界面
+ * 再退回自绘清晰语义图标（FreeIcons.StatusBar / Location / Bluetooth / Battery / Headset /
+ * Nfc / VolumeOff 等）。候选按顺序尝试，首个可用者生效。
+ *
+ * 「状态栏」「定位」两项不使用系统候选：状态栏的框架候选 ic_menu_view 实际是眼睛图形
+ * （错配），定位的 ic_preference_location 实际会渲染成黑球，均改由自绘清晰图标兜底。
+ */
+internal object StatusIconRowIcons {
+    data class Candidate(val packageName: String, val drawableName: String)
+
+    const val ANDROID_PACKAGE = "android"
+    const val SETTINGS_PACKAGE = "com.android.settings"
+    const val SYSTEM_UI_PACKAGE = "com.android.systemui"
+
+    private fun settings(name: String) = Candidate(SETTINGS_PACKAGE, name)
+    private fun systemUi(name: String) = Candidate(SYSTEM_UI_PACKAGE, name)
+    private fun framework(name: String) = Candidate(ANDROID_PACKAGE, name)
+
+    /** 按尝试顺序返回该系统图标选项的图标资源候选。 */
+    fun candidates(option: StatusIconOption): List<Candidate> =
+        when (option) {
+            // 状态栏：框架 ic_menu_view 实际是眼睛图形（错配），改走自绘状态栏图标（屏幕外框 + 顶部状态栏条）。
+            StatusIconOption.StatusBar -> emptyList()
+            StatusIconOption.Signal ->
+                listOf(
+                    systemUi("stat_signal_signal_lte_single_4"),
+                    systemUi("stat_sys_signal_4"),
+                    framework("ic_signal_cellular_4_5_bar"),
+                )
+            StatusIconOption.NetworkActivity ->
+                listOf(
+                    systemUi("stat_signal_activity_inout_public"),
+                    systemUi("stat_signal_activity_inout_public_os17"),
+                )
+            StatusIconOption.NetworkType ->
+                listOf(
+                    systemUi("stat_signal_connected_5g"),
+                    systemUi("stat_signal_connected_4g_lte_big"),
+                    settings("ic_signal_strength_4g"),
+                )
+            StatusIconOption.NetSpeed -> listOf(settings("ic_status_manager_network_speed"))
+            StatusIconOption.Battery ->
+                listOf(
+                    settings("ic_status_icon_battery"),
+                    systemUi("stat_battery"),
+                    framework("ic_battery_80_24dp"),
+                )
+            StatusIconOption.Clock ->
+                listOf(settings("ic_clock_black_24dp"), systemUi("ic_clock_black_24dp"))
+            StatusIconOption.Bluetooth ->
+                listOf(
+                    settings("ic_status_manager_bluetooth"),
+                    systemUi("stat_sys_data_bluetooth"),
+                    framework("ic_qs_bluetooth"),
+                )
+            StatusIconOption.Hd ->
+                listOf(
+                    settings("ic_status_manager_volte_hd"),
+                    settings("ic_status_manager_volte"),
+                    systemUi("stat_signal_volte"),
+                    systemUi("stat_signal_hd_plus_newicon"),
+                )
+            StatusIconOption.Volume ->
+                listOf(
+                    settings("ic_status_manager_vibrate"),
+                    systemUi("stat_sys_ringer_silent"),
+                    framework("ic_lock_silent_mode"),
+                )
+            StatusIconOption.Nfc ->
+                listOf(settings("ic_status_manager_nfc"), systemUi("stat_sys_nfc"))
+            StatusIconOption.Headset ->
+                listOf(
+                    settings("ic_status_manager_headset"),
+                    systemUi("stat_sys_headset"),
+                    framework("ic_bt_headset_hfp"),
+                )
+            StatusIconOption.Alarm ->
+                listOf(
+                    settings("ic_status_manager_alarm"),
+                    systemUi("stat_sys_alarm"),
+                    framework("ic_lock_idle_alarm"),
+                )
+            StatusIconOption.Saver ->
+                listOf(
+                    settings("ic_status_manager_datasaver"),
+                    systemUi("stat_sys_data_saver"),
+                    framework("ic_qs_battery_saver"),
+                )
+            StatusIconOption.Performance ->
+                listOf(
+                    settings("ic_status_manager_high_performance"),
+                    systemUi("stat_sys_high_performance"),
+                )
+            StatusIconOption.Zen ->
+                listOf(
+                    settings("ic_status_manager_zen"),
+                    systemUi("stat_sys_dnd"),
+                    framework("ic_qs_dnd"),
+                )
+            StatusIconOption.Vpn ->
+                listOf(
+                    settings("ic_status_manager_vpn"),
+                    systemUi("stat_sys_branded_vpn"),
+                    systemUi("stat_sys_vpn_ic"),
+                )
+            // 定位：Settings 的 ic_preference_location 实际不是定位图钉（会被绘成黑球），
+            // SystemUI/framework 候选名称随版本不稳定；直接返回空表，由界面回退自绘定位图钉。
+            StatusIconOption.Location -> emptyList()
+        }
 }
 
 /**

@@ -91,7 +91,14 @@ internal object FloatPanelLiveRules {
     // ---- 失败重试退避（不永久跳过） ----
 
     /** 抓帧最长边：降采样抓取，控制内存与 SurfaceFlinger 负担。 */
-    const val CAPTURE_MAX_SIDE = 900
+    /**
+     * 实时抓帧最长边上限（px）。
+     *
+     * 用户反馈卡片内容模糊：原 900 对 424×930 的预览视图几乎没有余量（1.03×），细节发糊。
+     * 改为 1400 ≈ 预览视图像素的 1.5 倍，由 View 下采样显示；抓帧像素量约为原来的 2.4×，
+     * 用内存/功耗换清晰度（用户明确接受）。
+     */
+    const val CAPTURE_MAX_SIDE = 1400
 
     /** 单个抓帧源允许的最大边长；异常巨大的 SurfaceControl 层（隐藏窗口容器等）不参与抓帧。 */
     const val CAPTURE_SOURCE_MAX_DIM = 4_096

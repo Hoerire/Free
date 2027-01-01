@@ -36,7 +36,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -47,6 +46,7 @@ import io.github.hoerire.free.theme.FreeMotion
 import io.github.hoerire.free.theme.FreeShapes
 import io.github.hoerire.free.theme.FreeTokens
 import io.github.hoerire.free.theme.FreeUI
+import io.github.hoerire.free.theme.LocalCardCornerRadius
 import kotlin.math.abs
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -159,10 +159,10 @@ internal enum class FreeTab(
     @StringRes val labelRes: Int,
     val icon: FreeIconSpec,
 ) {
-    Home(AppRoute.Settings, R.string.tab_home, FreeIcons.Home),
-    Gesture(AppRoute.RadialSettings, R.string.tab_gesture, FreeIcons.Gesture),
-    Zoom(AppRoute.ZoomOptions, R.string.tab_zoom, FreeIcons.PictureInPicture),
-    Enhance(AppRoute.SystemEnhance, R.string.tab_enhance, FreeIcons.Tune),
+    Home(AppRoute.Settings, R.string.tab_home, FreeIcons.TabHome),
+    Gesture(AppRoute.RadialSettings, R.string.tab_gesture, FreeIcons.TabGesture),
+    Zoom(AppRoute.ZoomOptions, R.string.tab_zoom, FreeIcons.TabZoom),
+    Enhance(AppRoute.SystemEnhance, R.string.tab_enhance, FreeIcons.TabSystem),
     ;
 
     companion object {
@@ -407,18 +407,15 @@ internal fun FreeTabBar(
         }
     }
 
-    val tabBarShape = RoundedCornerShape(FreeShapes.tabBar)
+    // 悬浮底栏保留卡片风格：backgroundElevated 底色 + 自适应卡片圆角（ColorOS 小窗 R 角，约 28dp）
+    // + 0.5dp 轻描边，不使用阴影/玻璃/其它底色，浅深色随主题令牌自动一致。
+    val tabBarShape = RoundedCornerShape(LocalCardCornerRadius.current)
     Box(
         modifier =
             modifier
                 .navigationBarsPadding()
                 .padding(horizontal = FreeTokens.pageHorizontal, vertical = TabBarFloatMargin)
                 .fillMaxWidth()
-                .shadow(
-                    elevation = FreeTokens.tabBarElevation,
-                    shape = tabBarShape,
-                    clip = false,
-                )
                 .clip(tabBarShape)
                 .background(FreeUI.colors.backgroundElevated)
                 .border(FreeTokens.cardStroke, FreeUI.colors.stroke, tabBarShape)
@@ -535,12 +532,13 @@ internal fun RowScope.FreeTabBarItem(
     onSelect: (FreeTab) -> Unit,
 ) {
     val active = tab == selected
-    // 选中态使用系统蓝，未选中态使用次级文字色，与系统底部导航保持一致。
+    // 图标与标签统一单色：未选中态用主文字色（浅色近黑 #111113 / 深色近白 #F7F7FA）保持默认高对比黑色观感，
+    // 选中态用主题主色系统蓝（浅色 #0080FF，与 ColorOS 通知中心图标同款蓝；深色 #0A84FF）高亮。
     val tint =
         if (active) {
             FreeUI.colors.primary
         } else {
-            FreeUI.colors.labelSecondary
+            FreeUI.colors.labelPrimary
         }
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -583,6 +581,9 @@ internal fun RowScope.FreeTabBarItem(
             contentDescription = null,
             modifier = Modifier.size(FreeTokens.tabIconSize),
             tint = tint,
+            // 底栏四个图标统一使用 FreeIcons 自绘圆头描边图标，禁止加载官方彩色系统矢量（如 #67C292 手势），
+            // 只按选中/未选中状态着色，保证四者线宽、圆头与视觉重量一致。
+            useSystemIcon = false,
         )
         Spacer(Modifier.height(FreeTokens.tabIconGap))
         FreeText(

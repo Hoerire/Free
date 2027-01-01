@@ -1980,6 +1980,21 @@ object ClosePolicy {
  * 触摸屏单指 → 底角热区（整条流让给底角手势）。
  */
 internal object DesktopSwipePanelPolicy {
+    /**
+     * 后台管理面板（灵动窗口）是否正在显示。
+     *
+     * 面板显示期间桌面上下滑动打开「更多」面板的手势整条短路：面板悬在桌面上方，
+     * 用户在面板外上下滑动时事件会落到桌面，不拦这一下就会误触「更多」面板。
+     * 由面板窗口在 [show]/[remove] 生命周期里置位与复位，其它手势（面板内滚动、点击、收起）不受影响。
+     */
+    private val floatPanelShown = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    fun setFloatPanelShown(shown: Boolean) {
+        floatPanelShown.set(shown)
+    }
+
+    fun isFloatPanelShown(): Boolean = floatPanelShown.get()
+
     fun startBlockReason(
         switchActive: Boolean,
         overlayPresent: Boolean,
@@ -1991,6 +2006,7 @@ internal object DesktopSwipePanelPolicy {
     ): String? =
         when {
             !switchActive -> "SWITCH_OFF"
+            floatPanelShown.get() -> "FLOAT_PANEL_OPEN"
             overlayPresent -> "OVERLAY_PRESENT"
             environmentBlockReason != null -> "ENV_" + environmentBlockReason
             !foregroundInLauncher -> "NOT_LAUNCHER"

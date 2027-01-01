@@ -341,6 +341,9 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
     /** 超出并发上限时是否自动关掉旧窗口（默认关闭，保持系统收成贴边浮标的行为）。 */
     fun setAutoCloseWindow(enabled: Boolean) = revise { copy(autoCloseWindow = enabled) }
 
+    /** 最近任务里隐藏小窗：开启后小窗任务不再出现在最近任务卡片里。 */
+    fun setHideZoomInRecents(enabled: Boolean) = revise { copy(hideZoomInRecents = enabled) }
+
     /** 侧滑手势：跟随系统 / 上滑切窗 + 下滑更多 / 上滑更多 + 下滑切窗 / 四个单向方案。 */
     fun setPredictiveBackMode(mode: PredictiveBackMode) =
         revise { copy(predictiveBackMode = mode) }

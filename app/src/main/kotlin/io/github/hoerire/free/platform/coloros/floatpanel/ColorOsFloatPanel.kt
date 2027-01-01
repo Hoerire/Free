@@ -2,6 +2,7 @@ package io.github.hoerire.free.platform.coloros.floatpanel
 
 import android.annotation.SuppressLint
 import android.animation.Animator
+import android.app.ActivityManager
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.app.KeyguardManager
@@ -29,6 +30,7 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
@@ -36,11 +38,13 @@ import android.os.UserHandle
 import android.text.TextUtils
 import android.util.Log
 import android.util.TypedValue
+import android.view.Choreographer
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.ViewTreeObserver
 import android.view.WindowInsets
@@ -52,7 +56,10 @@ import android.widget.ScrollView
 import android.widget.TextView
 import io.github.hoerire.free.hook.system.TaskCloseGuard
 import io.github.hoerire.free.log.ModuleLog
+import io.github.hoerire.free.logic.radial.DesktopSwipePanelPolicy
+import io.github.hoerire.free.logic.radial.FreeformOverlayGeometry
 import io.github.hoerire.free.logic.radial.FreeformZoomState
+import io.github.hoerire.free.logic.window.FloatPanelAddOrderTracker
 import io.github.hoerire.free.logic.window.FloatPanelBackgroundPolicy
 import io.github.hoerire.free.logic.window.FloatPanelBlurRegion
 import io.github.hoerire.free.logic.window.FloatPanelBlurRegionRules
@@ -69,6 +76,7 @@ import io.github.hoerire.free.logic.window.FloatPanelMaterialRules
 import io.github.hoerire.free.logic.window.FloatPanelMotionFrame
 import io.github.hoerire.free.logic.window.FloatPanelMotionRules
 import io.github.hoerire.free.logic.window.FloatPanelRules
+import io.github.hoerire.free.logic.window.FloatPanelStatsRules
 import io.github.hoerire.free.logic.window.FloatPanelStyleRules
 import io.github.hoerire.free.logic.window.FloatPanelSwitchPolicy
 import io.github.hoerire.free.logic.window.FloatHandleOpenRules
@@ -82,7 +90,9 @@ import io.github.hoerire.free.runtime.ModuleEnvironmentState
 import io.github.hoerire.free.runtime.OemClasses
 import io.github.hoerire.free.runtime.OemReflection
 import io.github.hoerire.free.runtime.ProcessConfiguration
+import io.github.hoerire.free.window.radial.CornerTouchRegionView
 import io.github.hoerire.free.window.radial.SystemMotion
+import java.io.File
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 import java.util.Random
@@ -223,6 +233,9 @@ private class FloatPanelColors(dark: Boolean) {
     val iconPlaceholder: Int = if (dark) 0x26FFFFFF else 0x14000000
     val ripple: Int = if (dark) 0x26FFFFFF else 0x14000000
     val scrollbar: Int = if (dark) 0x4DFFFFFF else 0x33000000
+    // 底部资源滑条：固定浅色配色（与系统风格一致，不随深色变化）。
+    val progressTrack: Int = FloatPanelStyleRules.STATUS_BAR_TRACK_ARGB
+    val progressFill: Int = FloatPanelStyleRules.STATUS_BAR_FILL_ARGB
     // 菜单浮层：接近不透明的系统弹层表面（与 MorePanelColors 对齐）。
     val menuSurface: Int = if (dark) 0xFA2B2B2E.toInt() else 0xFAFFFFFF.toInt()
     val menuStroke: Int = if (dark) 0x26FFFFFF else 0x14000000
@@ -328,6 +341,17 @@ internal class FloatPanelCoordinator(
      * 任务仍真实出现在贴边浮标列表（源1）才解除排除。并发回调与主线程都会访问，使用并发 Map。
      */
     private val clearedTaskIds = ConcurrentHashMap<Int, ClearedCardEntry>()
+
+    /**
+     * 卡片添加顺序登记：面板按「添加到面板」的时间倒序排列，新添加的卡片在最上面。
+     * 只影响排序，不参与预览/镜像/实时额度判定。
+     */
+    private val cardAddOrder = FloatPanelAddOrderTracker { SystemClock.elapsedRealtime() }
+
+    /** 浮标新增回调线程写入、主线程消费的待处理添加事件（taskId → 事件时间）。 */
+    private val pendingCardAddedAt = ConcurrentHashMap<Int, Long>()
+    private val cardAddEventLock = Any()
+    private var lastCardAddEventAt = Long.MIN_VALUE
 
     private data class ClearedCardEntry(
         val packageName: String,
@@ -557,8 +581,10 @@ internal class FloatPanelCoordinator(
                 val pending = closingWindow
                 if (pending != null) {
                     if (pending.isAlive()) {
-                        // 收起动画进行中：忽略重复 dismiss，等动画结束回调清掉 closingWindow。
-                        logger(Log.INFO, "FLOAT_PANEL_DISMISS_IGNORED_CLOSING", null)
+                        // 收起动画进行中再次请求收起：直接跳到收尾（不卡在动画中途），
+                        // 移除动作仍走同一套 finish 回调，避免拦截层/窗口残留。
+                        logger(Log.INFO, "FLOAT_PANEL_DISMISS_FAST_FORWARD", null)
+                        pending.finishExitNow()
                     } else {
                         closingWindow = null
                     }
@@ -874,7 +900,35 @@ internal class FloatPanelCoordinator(
                 ),
             )
         }
-        return candidates
+        return applyCardAddOrder(candidates)
+    }
+
+    /**
+     * 为候选卡片写入添加时间（enteredAt）：首次出现的任务按候选顺序分配递增时间，
+     * 已有任务保持原时间；浮标新增回调记录的明确添加事件按事件时间先后覆盖，
+     * 因此最新添加的卡片时间最大、排在最上面。排序由 FloatPanelRules.plan（RecentFirst）完成，
+     * 刷新/预览/状态变化与面板重开都不会改变既有卡片的相对顺序。
+     */
+    private fun applyCardAddOrder(candidates: List<FloatPanelCard>): List<FloatPanelCard> {
+        if (candidates.isEmpty()) return candidates
+        val addedAtByTask = cardAddOrder.resolve(candidates).toMutableMap()
+        val pendingEvents = ArrayList<Pair<FloatPanelCard, Long>>()
+        val seenPending = HashSet<Int>()
+        candidates.forEach { card ->
+            if (seenPending.add(card.taskId)) {
+                pendingCardAddedAt.remove(card.taskId)?.let { at ->
+                    pendingEvents.add(card to at)
+                }
+            }
+        }
+        pendingEvents.sortBy { it.second }
+        pendingEvents.forEach { (card, at) ->
+            addedAtByTask[card.taskId] = cardAddOrder.markAdded(card.taskId, card.instanceKey, at)
+        }
+        return candidates.map { card ->
+            val addedAt = addedAtByTask[card.taskId] ?: card.enteredAt
+            if (card.enteredAt == addedAt) card else card.copy(enteredAt = addedAt)
+        }
     }
 
     /**
@@ -949,6 +1003,23 @@ internal class FloatPanelCoordinator(
 
     // ---- 刷新与监听 ----
 
+    /** 从浮标监听回调参数中读取任务号（参数可能是 info 对象或任务号）。 */
+    private fun listenerTaskId(args: Array<out Any?>?): Int {
+        var taskId = 0
+        args?.forEach { arg ->
+            if (taskId <= 0) taskId = readInt(arg, "taskId", "getTaskId")
+        }
+        return taskId
+    }
+
+    /** 浮标新增事件时间（任意线程）：严格递增（同毫秒 +1），保证多张新卡片先后顺序确定。 */
+    private fun nextCardAddEventAt(): Long =
+        synchronized(cardAddEventLock) {
+            val at = maxOf(SystemClock.elapsedRealtime(), lastCardAddEventAt + 1)
+            lastCardAddEventAt = at
+            at
+        }
+
     private fun registerFloatListener() {
         if (floatListener != null) return
         val controller = floatHandleController() ?: return
@@ -957,19 +1028,25 @@ internal class FloatPanelCoordinator(
             val proxy = Proxy.newProxyInstance(loader, arrayOf(listenerClass)) { self, method, args ->
                 when (method.name) {
                     "onFloatHandleViewAdded" -> {
-                        // 浮标新增回调（任意线程）：用户重新 Dock/再次收成贴边浮标，解除该任务已清除排除。
-                        var taskId = 0
-                        args?.forEach { arg ->
-                            if (taskId <= 0) taskId = readInt(arg, "taskId", "getTaskId")
-                        }
+                        // 浮标新增回调（任意线程）：用户重新 Dock/再次收成贴边浮标，解除该任务已清除排除，
+                        // 并记录添加事件时间，使新添加的卡片排到面板最上面。
+                        val taskId = listenerTaskId(args)
                         if (taskId > 0) {
                             rearmClearedTask(taskId, FloatPanelClearedPolicy.RearmSource.HANDLE_ADDED)
+                            pendingCardAddedAt[taskId] = nextCardAddEventAt()
                         }
                         scheduleRefresh()
                         scheduleBarContentSync()
                         null
                     }
                     "onFloatHandleViewRemoved" -> {
+                        // 浮标移除回调（任意线程）：清理待消费添加事件与添加顺序记录，
+                        // 同一任务重新入列时按新添加排到最上面。
+                        val taskId = listenerTaskId(args)
+                        if (taskId > 0) {
+                            pendingCardAddedAt.remove(taskId)
+                            handler.post { cardAddOrder.remove(taskId) }
+                        }
                         scheduleRefresh()
                         scheduleBarContentSync()
                         null
@@ -1807,6 +1884,9 @@ internal class FloatPanelCoordinator(
         runCatching { liveTasks.prepareForClose(card.taskId) }
             .onFailure { logger(Log.WARN, livePrepFailCode + card.taskId, it) }
         val floatRemoved = removeFloatHandleForCard(card)
+        // 关闭/清除后清理添加顺序记录：同一任务重新入列时按最新添加排到卡片最上面。
+        pendingCardAddedAt.remove(card.taskId)
+        cardAddOrder.remove(card.taskId)
         ModuleLog.infoRepeatable(
             tag + "_FLOAT_" + (if (floatRemoved) "REMOVED" else "SKIP") +
                 "_task" + card.taskId,
@@ -2427,7 +2507,14 @@ internal class FloatPanelCoordinator(
         const val FLEXIBLE_TASK_INFO_BUILDER_CLASS = "com.android.server.wm.FlexibleTaskInfo\$Builder"
         const val PER_USER_RANGE = 100_000
         const val ICON_PX = 144
-        const val MAX_SNAPSHOT_SIDE_PX = 480
+        /**
+         * 静态快照最长边上限（px）。
+         *
+         * 用户反馈卡片内容模糊：原 480 会把 1272×2261 的任务快照压成 270×480，再放大到
+         * 约 424×930 的预览里（≈1.9× 上采样），细节全糊。改为 1400 ≈ 预览视图像素的 1.5 倍，
+         * 显示时做下采样，文字/细节可辨（代价：每张卡约 4.4MB ARGB_8888，用户接受）。
+         */
+        const val MAX_SNAPSHOT_SIDE_PX = 1400
         const val KEPT_ORDER_BASE = 10_000
         const val TASK_ORDER_BASE = 20_000
         const val REFRESH_DEBOUNCE_MS = 120L
@@ -2467,11 +2554,15 @@ private fun floatPanelSystemDimensionPx(context: Context, name: String): Int {
  * 屏幕尺寸与安全区一律取自 WindowManager.currentWindowMetrics 的真实显示屏度量
  * （不可用时回退 resources.displayMetrics）；绝不使用面板视图自身宽高当作屏幕尺寸。
  * 安全区 insets 为 0 时纵向回退系统状态栏/导航条高度；四边保留 16dp 基础外边距，
- * 宽度约 40% 屏宽，高度固定为屏高的约 70%（参考 ColorOS 官方侧边栏/中转站）并在安全区内垂直居中。
+ * 宽度约 40% 屏宽，高度按内容自适应（[FloatPanelEdgeLayout.adaptiveHeightPx]），上限为屏幕高度减
+ * 状态栏高度再留小边距（可长到状态栏下方）；按整屏高度垂直居中（top = (屏高 - 面板高) / 2）。
+ *
+ * @param contentHeightPx 面板内容自然高度（像素）；<= 0 表示未知（退回最小高度）。
  */
 private fun resolveFloatPanelBounds(
     context: Context,
     side: Int,
+    contentHeightPx: Int = 0,
 ): FloatPanelEdgeBounds? {
     val density = context.resources.displayMetrics.density
     if (density <= 0f) return null
@@ -2518,8 +2609,11 @@ private fun resolveFloatPanelBounds(
             safeBottomPx = bottomInset,
             side = side,
             density = density,
+            contentHeightPx = contentHeightPx,
         )
-    return if (bounds.width > 0 && bounds.height > 0) bounds else null
+    // 整屏垂直居中（忽略 safeTop/safeBottom）：top = (screenH - height) / 2。
+    val centered = bounds.copy(top = ((screenHeight - bounds.height) / 2).coerceAtLeast(0))
+    return if (centered.width > 0 && centered.height > 0) centered else null
 }
 
 /**
@@ -2580,6 +2674,14 @@ internal class FloatPanelWindow(
     private var added = false
     private var closing = false
 
+    /**
+     * 防穿透触摸拦截层：直接复用底角扇形菜单同款 [CornerTouchRegionView] 全屏透明触摸窗口，
+     * 也就是「点面板外收起」用的同一套机制（面板外触摸只消费、只收起面板，不再穿透到底层桌面/应用）。
+     * 与面板同窗口类型、先于面板添加位于其下、覆盖整屏只让出底部手势条。
+     */
+    private var touchGuard: CornerTouchRegionView? = null
+    private var touchGuardAdded = false
+
     /** 窗口视图是否仍附着（用于协调器判断收起动画是否仍在进行）。 */
     fun isAlive(): Boolean = view != null
 
@@ -2624,13 +2726,48 @@ internal class FloatPanelWindow(
         panelView.prepareEnterAnimation()
         var lastError: Throwable? = null
         for (type in types) {
+            var guard: CornerTouchRegionView? = null
+            var guardAdded = false
             try {
+                // 防穿透：先加全屏透明触摸层（与「点面板外收起」同一套 CornerTouchRegionView），
+                // 再加面板窗口（同类型后添加在上层），面板内触摸照常落在面板上。
+                val guardParams =
+                    CornerTouchRegionView.layoutParams(
+                        context = context,
+                        type = type,
+                        gestureInsetPx = touchGuardGestureInsetPx(),
+                        focusable = false,
+                    )
+                val candidateGuard =
+                    CornerTouchRegionView(
+                        context = context,
+                        onTouch = { event, _ -> onTouchGuardEvent(event) },
+                    ).apply { screenOffsetY = 0 }
+                runCatching {
+                    manager.addView(candidateGuard, guardParams)
+                    guard = candidateGuard
+                    guardAdded = true
+                }.onFailure {
+                    logger(Log.WARN, "FLOAT_PANEL_TOUCH_GUARD_FAILED_type" + type, it)
+                }
                 val params = createLayoutParams(type, bounds)
                 manager.addView(panelView, params)
                 view = panelView
                 windowParams = params
                 added = true
                 closing = false
+                touchGuard = guard
+                touchGuardAdded = guardAdded
+                // 面板显示期间短路模块自己的桌面上下滑动（打开「更多」面板）手势：
+                // 大部分触摸由拦截层吃掉，这一层兜住「拦截层未装上/手势先起手」的情况。
+                DesktopSwipePanelPolicy.setFloatPanelShown(true)
+                if (guardAdded) {
+                    logger(
+                        Log.INFO,
+                        "FLOAT_PANEL_TOUCH_GUARD_ATTACHED_type" + type + "_h" + guardParams.height,
+                        null,
+                    )
+                }
                 panelView.onWindowBoundsChanged = { updated -> updateWindowLayout(updated) }
                 panelView.onExitStarted = { updateWindowTouchable(false) }
                 panelView.currentBounds?.let { current -> updateWindowLayout(current) }
@@ -2671,19 +2808,30 @@ internal class FloatPanelWindow(
                 closing = false
                 panelView.onWindowBoundsChanged = null
                 runCatching { manager.removeViewImmediate(panelView) }
+                guard?.let { runCatching { manager.removeViewImmediate(it) } }
+                guard = null
+                guardAdded = false
+                DesktopSwipePanelPolicy.setFloatPanelShown(false)
                 logger(Log.WARN, "FLOAT_PANEL_ADD_FAILED_type" + type, caught)
             } catch (error: LinkageError) {
                 lastError = error
+                guard?.let { runCatching { manager.removeViewImmediate(it) } }
+                guard = null
+                guardAdded = false
                 logger(Log.WARN, "FLOAT_PANEL_ADD_LINKAGE_FAILED_type" + type, error)
             }
         }
         logger(Log.WARN, "FLOAT_PANEL_SHOW_WINDOW_FAILED", lastError)
+        removeTouchGuard()
+        DesktopSwipePanelPolicy.setFloatPanelShown(false)
         runCatching { panelView.dispose() }
         return false
     }
 
-    /** 立即移除窗口（不播收起动画）：取消动画、dispose 视图并从 WindowManager 摘除。 */
+    /** 立即移除窗口（不播收起动画）：取消动画、摘除防穿透拦截层、dispose 视图并从 WindowManager 摘除。 */
     fun removeImmediately() {
+        removeTouchGuard()
+        DesktopSwipePanelPolicy.setFloatPanelShown(false)
         val current = view ?: return
         view = null
         windowParams = null
@@ -2710,11 +2858,16 @@ internal class FloatPanelWindow(
     fun dismissAnimated(onRemoved: () -> Unit) {
         val current = view
         if (current == null) {
+            removeTouchGuard()
+            DesktopSwipePanelPolicy.setFloatPanelShown(false)
             onRemoved()
             return
         }
         if (closing) return
         closing = true
+        // 收起动画期间面板与拦截层继续消费触摸（CLOSING 不穿透），动画结束两者一起摘掉；
+        // 手势短路从收起这一刻起就算结束，桌面手势立即恢复正常。
+        DesktopSwipePanelPolicy.setFloatPanelShown(false)
         // 收起开始即置窗口不可触摸并同步给 WMS：动画期间第一下触摸直接落到下层/其它窗口，不被拦截。
         updateWindowTouchable(false)
         var finished = false
@@ -2738,13 +2891,27 @@ internal class FloatPanelWindow(
                         }
                         logger(Log.INFO, "FLOAT_PANEL_WINDOW_REMOVED", null)
                     }
+                    removeTouchGuard()
                 } else {
                     closing = false
+                    removeTouchGuard()
                 }
+                DesktopSwipePanelPolicy.setFloatPanelShown(false)
                 onRemoved()
             }
         }
-        current.startExitAnimation(finish)
+        // 兜底：动画回调万一没回来（窗口被系统摘除/动画器被取消），也在时长之后收尾，绝不卡住。
+        val safety = Runnable { finish() }
+        current.postDelayed(safety, EXIT_ANIMATION_SAFETY_MS)
+        current.startExitAnimation {
+            current.removeCallbacks(safety)
+            finish()
+        }
+    }
+
+    /** 收起动画期间再次请求收起：立即跳到收尾（取消动画并执行移除）。 */
+    fun finishExitNow() {
+        view?.finishExitNow()
     }
 
     fun update(
@@ -2832,6 +2999,50 @@ internal class FloatPanelWindow(
         view?.markLiveActive(taskKey, active)
     }
 
+    /** 复用底角扇形菜单的底部手势区高度：触摸拦截层只让出系统导航/手势条，其余整屏覆盖。 */
+    private fun touchGuardGestureInsetPx(): Int {
+        val resources = context.resources
+        val metrics = resources.displayMetrics
+        val identifier = resources.getIdentifier("navigation_bar_height", "dimen", "android")
+        val systemHeight =
+            if (identifier > 0) {
+                runCatching { resources.getDimensionPixelSize(identifier) }.getOrDefault(0)
+            } else {
+                0
+            }
+        return FreeformOverlayGeometry.bottomGestureInsetPx(systemHeight, metrics.density)
+    }
+
+    /**
+     * 面板外触摸（来自全屏防穿透触摸层）：与「点面板外收起」同一套处理 ——
+     * 只消费并收起面板，不穿透到底层桌面/应用，因此展开期间屏幕上下滑动不会触发桌面手势/「更多」面板。
+     */
+    private fun onTouchGuardEvent(event: MotionEvent) {
+        if (event.actionMasked != MotionEvent.ACTION_DOWN) return
+        if (closing) return
+        ModuleLog.infoRepeatable("FLOAT_PANEL_OUTSIDE_TOUCH_GUARD_DISMISS")
+        logger(Log.INFO, "FLOAT_PANEL_OUTSIDE_DISMISS", null)
+        runCatching { callbacks.onDismissRequested() }
+            .onFailure { ModuleLog.raw(Log.WARN, "FLOAT_PANEL_DISMISS_CALLBACK_ERR", it) }
+    }
+
+    /** 移除全屏防穿透触摸拦截层（面板移除/立即移除/收起结束时成对释放，避免窗口泄漏）。 */
+    private fun removeTouchGuard() {
+        val guard = touchGuard ?: return
+        touchGuard = null
+        val wasAdded = touchGuardAdded
+        touchGuardAdded = false
+        if (!wasAdded) return
+        try {
+            windowManager?.removeViewImmediate(guard)
+        } catch (_: IllegalArgumentException) {
+            // 已被系统移除。
+        } catch (caught: RuntimeException) {
+            logger(Log.WARN, "FLOAT_PANEL_TOUCH_GUARD_REMOVE_FAILED", caught)
+        }
+        logger(Log.INFO, "FLOAT_PANEL_TOUCH_GUARD_REMOVED", null)
+    }
+
     private fun createLayoutParams(type: Int, bounds: FloatPanelEdgeBounds): WindowManager.LayoutParams =
         WindowManager.LayoutParams(
             // 窗口 bounds 只覆盖最终面板矩形；不使用全屏 MATCH_PARENT 透明根。
@@ -2906,6 +3117,9 @@ internal class FloatPanelWindow(
 
         /** 置 true 时优先尝试 2012（失败再回退 2038）；默认 false 走 2038。 */
         const val PREFER_ABOVE_FLOAT = false
+
+        /** 收起动画兜底超时（毫秒）：动画回调没回来时也强制收尾，避免窗口/拦截层残留。 */
+        const val EXIT_ANIMATION_SAFETY_MS = 600L
 
         const val WINDOW_TITLE = "FreeFloatPanel"
     }
@@ -3022,15 +3236,62 @@ internal class FloatPanelView(
     /** 需要显示实时镜像（SurfaceView）的卡片 taskKey 集合；由协调器按实时表设置。 */
     private var mirrorTargets: Set<String> = emptySet()
 
+    /** 因滚出视口而被本模块临时隐藏的镜像卡（回到视口时只恢复这些）。 */
+    private val mirrorsHiddenByViewport = HashSet<String>()
+
     private val panel: LinearLayout
     private val scroll: ScrollView
     private val cardContainer: LinearLayout
     private val middleArea: FrameLayout
     private val emptyView: LinearLayout
-    private val clearDivider: View
     private val clearButton: TextView
+    private val statsContainer: LinearLayout
+    private val coreRow: StatRow
+    private val memRow: StatRow
+    private val swapRow: StatRow
+
+    /** 横屏资源滑条是否已切换为两列紧凑网格（三个条目时末项独占一行）。 */
+    private var statsLandscape = false
 
     private enum class Stage { IDLE, OPENING, OPEN, CLOSING }
+
+    /** 底部状态行逐帧刷新：后台采样器提供最近快照，帧回调按帧平滑并更新文本（不触发重排）。 */
+    private val choreographer: Choreographer = Choreographer.getInstance()
+    private var statsSampler: FloatPanelStatsSampler? = null
+    private var statsRefreshActive = false
+    private var lastStatsFrameNanos = 0L
+    private var displayCpuPercent = -1f
+    private var displayMemPercent = -1f
+    private var displaySwapPercent = -1f
+    private var shownCpuPercent = Int.MIN_VALUE
+    private var shownMemPercent = Int.MIN_VALUE
+    private var shownSwapPercent = Int.MIN_VALUE
+    private var shownMemUsedTenths = Int.MIN_VALUE
+    private var shownSwapUsedTenths = Int.MIN_VALUE
+    private var shownSwapTotalBytes = -1L
+    private var lastCoreValue = ""
+    private var lastMemValue = ""
+    private var lastSwapValue = ""
+    private var lastStatsDescription = ""
+    private val statsFrameCallback =
+        object : Choreographer.FrameCallback {
+            override fun doFrame(frameTimeNanos: Long) {
+                if (!statsRefreshActive) return
+                // 统计刷新异常绝不能让 system_server 主线程崩溃；异常时记录并停止本会话刷新。
+                try {
+                    onStatsFrame(frameTimeNanos)
+                } catch (caught: Throwable) {
+                    ModuleLog.raw(
+                        Log.WARN,
+                        "FLOAT_PANEL_STATS_FRAME_ERR_" + caught.javaClass.simpleName,
+                        caught,
+                    )
+                    stopStatsRefresh()
+                    return
+                }
+                if (statsRefreshActive) choreographer.postFrameCallback(this)
+            }
+        }
 
     private var menuScrim: MenuScrim? = null
     private var menuCard: LinearLayout? = null
@@ -3044,12 +3305,18 @@ internal class FloatPanelView(
         clipChildren = false
 
         panel =
-            LinearLayout(context).apply {
+            RoundedClipLinearLayout(
+                context,
+                FloatPanelEdgeLayout.CORNER_RADIUS_DP,
+                density,
+            ).apply {
                 orientation = LinearLayout.VERTICAL
                 background = panelBackground
                 // 窗口 bounds 紧贴面板矩形，外阴影会被窗口裁剪；改为自绘内高光/微暗/细噪点玻璃质感。
                 elevation = 0f
                 // 面板内容（卡片/预览/水波纹）严格裁剪在 28dp 圆角面板轮廓内，避免滚动时内容顶穿圆角；
+                // clipToOutline 在部分窗口/硬件组合下不生效，由 RoundedClipLinearLayout.dispatchDraw
+                // 的圆角 clipPath 兜底（子树含可见镜像 SurfaceView 时自动跳过，见该类注释）；
                 // 菜单遮罩挂在根视图（root clipChildren=false）上，不受面板裁剪影响。
                 clipChildren = true
                 outlineProvider = roundedOutlineProvider(FloatPanelEdgeLayout.CORNER_RADIUS_DP)
@@ -3067,7 +3334,12 @@ internal class FloatPanelView(
                 // ScrollView 视口整体内缩在面板圆角内，滚动时卡片/预览/镜像 SurfaceView 都在视口边界被裁剪。
                 clipChildren = true
                 clipToPadding = true
-                setOnScrollChangeListener { _, _, _, _, _ -> markPreviewRegionsDirty() }
+                setOnScrollChangeListener { _, _, _, _, _ ->
+                    markPreviewRegionsDirty()
+                    // 镜像层是独立合成层（setZOrderOnTop），滚出视口后仍会绘制：
+                    // 这里把整块滚出视口的镜像卡隐藏，避免它们盖住底部三行资源区。
+                    syncMirrorViewportClipping()
+                }
                 runCatching {
                     scrollBarSize = dp(FloatPanelStyleRules.SCROLLBAR_SIZE_DP)
                     setVerticalScrollbarThumbDrawable(
@@ -3086,6 +3358,8 @@ internal class FloatPanelView(
         cardContainer =
             LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
+                // 卡片列表自身也裁切：内容不得越出容器（父链 scroll/middleArea/panel 均 clipChildren=true）。
+                clipChildren = true
                 setPadding(
                     dp(FloatPanelEdgeLayout.HORIZONTAL_PADDING_DP),
                     0,
@@ -3118,30 +3392,17 @@ internal class FloatPanelView(
                 FrameLayout.LayoutParams.MATCH_PARENT,
             ),
         )
-        clearDivider =
-            View(context).apply {
-                setBackgroundColor(colors.divider)
-                layoutParams =
-                    LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        maxOf(1, dp(FloatPanelStyleRules.CLEAR_DIVIDER_HEIGHT_DP)),
-                    ).apply {
-                        setMargins(
-                            dp(FloatPanelStyleRules.CLEAR_DIVIDER_SIDE_MARGIN_DP),
-                            0,
-                            dp(FloatPanelStyleRules.CLEAR_DIVIDER_SIDE_MARGIN_DP),
-                            0,
-                        )
-                    }
-                visibility = View.INVISIBLE
-            }
         clearButton =
             TextView(context).apply {
                 gravity = Gravity.CENTER
                 text = FloatPanelText.CLEAR
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, FloatPanelStyleRules.CLEAR_BUTTON_TEXT_SP)
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                // 极限压缩：去掉字体额外行高与文本上下内边距，按钮高度只由 LayoutParams(28dp) 决定。
                 includeFontPadding = false
+                setPadding(0, 0, 0, 0)
+                minHeight = 0
+                minimumHeight = 0
                 setTextColor(colors.primary)
                 background = rippleDrawable(colors.ripple, 10f)
                 isClickable = true
@@ -3163,8 +3424,36 @@ internal class FloatPanelView(
                         )
                     }
             }
+        statsContainer =
+            LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                // 三条资源滑条整体作为一个无障碍节点，由 contentDescription 提供合并描述。
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                // 高度按实际三行 wrap_content 计入面板 LinearLayout（不写死像素，避免各 dp 分别取整后裁切底行）。
+                layoutParams =
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply {
+                        setMargins(
+                            dp(FloatPanelStyleRules.STATUS_ROW_SIDE_MARGIN_DP),
+                            0,
+                            dp(FloatPanelStyleRules.STATUS_ROW_SIDE_MARGIN_DP),
+                            dp(FloatPanelStyleRules.STATUS_ROW_BOTTOM_MARGIN_DP),
+                        )
+                    }
+            }
+        coreRow = createStatRow(FloatPanelStatsRules.LABEL_CORE, 0f)
+        memRow =
+            createStatRow(FloatPanelStatsRules.LABEL_MEMORY, FloatPanelStyleRules.STATUS_ITEM_GAP_DP)
+        swapRow =
+            createStatRow(FloatPanelStatsRules.LABEL_SWAP, FloatPanelStyleRules.STATUS_ITEM_GAP_DP)
+        statsContainer.addView(coreRow.root)
+        statsContainer.addView(memRow.root)
+        statsContainer.addView(swapRow.root)
+        // 底部顺序：卡片滚动区 → 资源状态区（核心负载/物理内存/交换分区三条滑条）→ 最底部「清除」按钮。
         panel.addView(middleArea)
-        panel.addView(clearDivider)
+        panel.addView(statsContainer)
         panel.addView(clearButton)
         addView(
             panel,
@@ -3185,6 +3474,156 @@ internal class FloatPanelView(
         }
     }
 
+    private fun isLandscapeScreen(): Boolean {
+        val dm = resources.displayMetrics
+        return resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE ||
+            dm.widthPixels > dm.heightPixels
+    }
+
+    /**
+     * 资源滑条排布：竖屏保持三条纵向堆叠；横屏改为两列紧凑网格（末项独占一行），
+     * 减少底部固定区高度，把更多横屏高度留给卡片预览；清除按钮仍在最下方。
+     * 只在方向变化时重建一次，不进入逐帧/刷新路径。
+     */
+    private fun configureStatsLayout(landscape: Boolean) {
+        if (statsLandscape == landscape && statsContainer.childCount > 0) return
+        statsLandscape = landscape
+        val rows = listOf(coreRow, memRow, swapRow)
+        rows.forEach { row ->
+            (row.root.parent as? ViewGroup)?.removeView(row.root)
+        }
+        statsContainer.removeAllViews()
+        statsContainer.orientation = LinearLayout.VERTICAL
+        if (!landscape) {
+            rows.forEachIndexed { index, row ->
+                row.root.layoutParams =
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply {
+                        topMargin = dp(if (index == 0) 0f else FloatPanelStyleRules.STATUS_ITEM_GAP_DP)
+                    }
+                statsContainer.addView(row.root)
+            }
+            return
+        }
+        val halfGap = dp(FloatPanelStyleRules.STATUS_GRID_GAP_DP / 2f)
+        var index = 0
+        while (index < rows.size) {
+            val start = index
+            val line =
+                LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams =
+                        LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                        ).apply {
+                            if (start > 0) topMargin = dp(FloatPanelStyleRules.STATUS_ITEM_GAP_DP)
+                        }
+                }
+            if (rows.size - index >= 2) {
+                for (column in 0 until 2) {
+                    val row = rows[index + column]
+                    row.root.layoutParams =
+                        LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                            if (column == 0) rightMargin = halfGap else leftMargin = halfGap
+                        }
+                    line.addView(row.root)
+                }
+                index += 2
+            } else {
+                val row = rows[index]
+                row.root.layoutParams =
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    )
+                line.addView(row.root)
+                index += 1
+            }
+            statsContainer.addView(line)
+        }
+    }
+
+    /** 构建单条资源显示：上方圆角进度滑条 + 下方左标签/右数值（核心负载、物理内存、交换分区共用）。 */
+    private fun createStatRow(labelText: String, topMarginDp: Float): StatRow {
+        val row =
+            LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams =
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply {
+                        topMargin = dp(topMarginDp)
+                    }
+            }
+        val bar =
+            FloatPanelProgressBar(context, colors.progressTrack, colors.progressFill).apply {
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                layoutParams =
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        dp(FloatPanelStyleRules.STATUS_BAR_HEIGHT_DP),
+                    )
+            }
+        val labelRow =
+            LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams =
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        dp(FloatPanelStyleRules.STATUS_LABEL_HEIGHT_DP),
+                    ).apply {
+                        topMargin = dp(FloatPanelStyleRules.STATUS_BAR_LABEL_GAP_DP)
+                    }
+            }
+        val label =
+            TextView(context).apply {
+                text = labelText
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, FloatPanelStyleRules.STATUS_ROW_TEXT_SP)
+                typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+                includeFontPadding = false
+                // 左侧标签使用主文字色（与右侧数值同色系、高对比），不用浅灰 secondary。
+                setTextColor(colors.onSurface)
+                gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                layoutParams =
+                    LinearLayout.LayoutParams(
+                        0,
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        1f,
+                    )
+            }
+        val value =
+            TextView(context).apply {
+                text = FloatPanelStatsRules.formatPercent(null)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, FloatPanelStyleRules.STATUS_ROW_TEXT_SP)
+                typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+                includeFontPadding = false
+                setTextColor(colors.onSurface)
+                gravity = Gravity.CENTER_VERTICAL or Gravity.END
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                fontFeatureSettings = "tnum"
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                layoutParams =
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                    )
+            }
+        labelRow.addView(label)
+        labelRow.addView(value)
+        row.addView(bar)
+        row.addView(labelRow)
+        return StatRow(row, bar, label, value)
+    }
+
     fun bind(
         side: Int,
         anchor: Rect?,
@@ -3194,6 +3633,9 @@ internal class FloatPanelView(
     ) {
         currentSide = side
         currentAnchor = anchor
+        // 方向切换只在 rebind 时重建一次资源状态区排布（竖屏三行纵向 / 横屏两列，末项独占一行）。
+        val landscapeScreen = isLandscapeScreen()
+        if (landscapeScreen != statsLandscape) configureStatsLayout(landscapeScreen)
         val sameCards =
             cards.size == this.cards.size &&
                 cards.indices.all { index ->
@@ -3798,6 +4240,7 @@ internal class FloatPanelView(
 
     fun dispose() {
         releasing = true
+        stopStatsRefresh()
         cancelPanelAnimator()
         pendingExitRemoval = null
         animStage = Stage.IDLE
@@ -3925,6 +4368,16 @@ internal class FloatPanelView(
         ModuleLog.infoRepeatable("FLOAT_PANEL_ANIM_ENTER_DONE_animated" + (if (animated) 1 else 0))
     }
 
+    /**
+     * 立即跳到收起动画终态（用户在收起动画期间再次点击/操作时调用）：
+     * 取消动画器并直接执行移除回调，避免卡在动画中途。
+     */
+    fun finishExitNow() {
+        if (animStage != Stage.CLOSING) return
+        cancelPanelAnimator()
+        finishExitAnimation()
+    }
+
     private fun finishExitAnimation() {
         if (animStage != Stage.CLOSING) return
         animStage = Stage.IDLE
@@ -3965,9 +4418,11 @@ internal class FloatPanelView(
         if (backdropBlurCapable && !backdropBlurActive && blurBackdrops.isEmpty()) {
             setupLocalizedBackdropBlur()
         }
+        startStatsRefresh()
     }
 
     override fun onDetachedFromWindow() {
+        stopStatsRefresh()
         cancelPanelAnimator()
         pendingExitRemoval = null
         animStage = Stage.IDLE
@@ -3980,6 +4435,8 @@ internal class FloatPanelView(
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
         markPreviewRegionsDirty()
+        // 布局变化（卡片增删/滚动复位/高度自适应）后同步镜像视口裁切。
+        syncMirrorViewportClipping()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -4010,6 +4467,178 @@ internal class FloatPanelView(
         ModuleLog.infoRepeatable("FLOAT_PANEL_OUTSIDE_DISMISS")
         if (menuOpen) ModuleLog.infoRepeatable("FLOAT_PANEL_MENU_CLOSED_OUTSIDE")
         callbacks.onDismissRequested()
+    }
+
+    // ---- 底部资源状态区（核心负载 / 物理内存 / 交换分区三条滑条，按帧刷新文本与进度） ----
+
+    /**
+     * 启动状态区刷新：面板附着显示期间持续运行（不引入「收起即停」门控）。
+     * 只启动采样线程与帧回调，不做任何布局/窗口操作。
+     */
+    private fun startStatsRefresh() {
+        if (statsRefreshActive || releasing) return
+        statsRefreshActive = true
+        statsSampler = FloatPanelStatsSampler(context).also { it.start() }
+        lastStatsFrameNanos = 0L
+        displayCpuPercent = -1f
+        displayMemPercent = -1f
+        displaySwapPercent = -1f
+        shownCpuPercent = Int.MIN_VALUE
+        shownMemPercent = Int.MIN_VALUE
+        shownSwapPercent = Int.MIN_VALUE
+        shownMemUsedTenths = Int.MIN_VALUE
+        shownSwapUsedTenths = Int.MIN_VALUE
+        shownSwapTotalBytes = -1L
+        lastCoreValue = ""
+        lastMemValue = ""
+        lastSwapValue = ""
+        lastStatsDescription = ""
+        choreographer.postFrameCallback(statsFrameCallback)
+    }
+
+    /** 停止状态区刷新：只停帧回调与采样线程，不动保活/浮标/预览逻辑。 */
+    private fun stopStatsRefresh() {
+        statsRefreshActive = false
+        runCatching { choreographer.removeFrameCallback(statsFrameCallback) }
+        val sampler = statsSampler
+        statsSampler = null
+        sampler?.stop()
+    }
+
+    /**
+     * 帧回调：读取后台采样器最近快照（核心负载/物理内存/交换分区）并按实际帧间隔平滑显示百分比；
+     * 仅当显示百分比或已用 GB（0.1GB 刻度）变化时才更新文本，进度滑条仅在百分比变化时 setProgress()。
+     * 这里只更新文本与进度条，绝不调用 reposition / requestLayout / setLayoutParams。
+     */
+    private fun onStatsFrame(frameTimeNanos: Long) {
+        val sampler = statsSampler ?: return
+        val snapshot = sampler.current()
+        val dtMs =
+            if (lastStatsFrameNanos > 0L && frameTimeNanos > lastStatsFrameNanos) {
+                (frameTimeNanos - lastStatsFrameNanos) / 1_000_000f
+            } else {
+                0f
+            }
+        lastStatsFrameNanos = frameTimeNanos
+        val cpuTarget = snapshot.cpuPercent
+        val cpuDisplay: Int? =
+            if (cpuTarget == null) {
+                displayCpuPercent = -1f
+                null
+            } else {
+                displayCpuPercent =
+                    if (displayCpuPercent < 0f) {
+                        cpuTarget.toFloat()
+                    } else {
+                        FloatPanelStatsRules.smoothDisplay(
+                            displayCpuPercent,
+                            cpuTarget.toFloat(),
+                            dtMs,
+                            FloatPanelStatsRules.SMOOTH_RESPONSE_MS,
+                        )
+                    }
+                displayCpuPercent.roundToInt().coerceIn(0, 100)
+            }
+        val memTarget = snapshot.memPercent
+        val memDisplay: Int? =
+            if (memTarget == null) {
+                displayMemPercent = -1f
+                null
+            } else {
+                displayMemPercent =
+                    if (displayMemPercent < 0f) {
+                        memTarget.toFloat()
+                    } else {
+                        FloatPanelStatsRules.smoothDisplay(
+                            displayMemPercent,
+                            memTarget.toFloat(),
+                            dtMs,
+                            FloatPanelStatsRules.SMOOTH_RESPONSE_MS,
+                        )
+                    }
+                displayMemPercent.roundToInt().coerceIn(0, 100)
+            }
+        val swapTarget = snapshot.swapPercent
+        val swapDisplay: Int? =
+            if (swapTarget == null) {
+                displaySwapPercent = -1f
+                null
+            } else {
+                displaySwapPercent =
+                    if (displaySwapPercent < 0f) {
+                        swapTarget.toFloat()
+                    } else {
+                        FloatPanelStatsRules.smoothDisplay(
+                            displaySwapPercent,
+                            swapTarget.toFloat(),
+                            dtMs,
+                            FloatPanelStatsRules.SMOOTH_RESPONSE_MS,
+                        )
+                    }
+                displaySwapPercent.roundToInt().coerceIn(0, 100)
+            }
+        var textChanged = false
+        val cpuEffective = cpuDisplay ?: -1
+        if (cpuEffective != shownCpuPercent) {
+            shownCpuPercent = cpuEffective
+            val value = FloatPanelStatsRules.formatPercent(cpuDisplay)
+            if (value != lastCoreValue) {
+                lastCoreValue = value
+                coreRow.value.text = value
+                textChanged = true
+            }
+            coreRow.bar.setProgress(if (cpuDisplay == null) 0f else cpuDisplay / 100f)
+        }
+        val memEffective = memDisplay ?: -1
+        val memUsedTenths = FloatPanelStatsRules.gigabyteTenths(snapshot.memUsedBytes)
+        if (memEffective != shownMemPercent || memUsedTenths != shownMemUsedTenths) {
+            shownMemPercent = memEffective
+            shownMemUsedTenths = memUsedTenths
+            val value = FloatPanelStatsRules.formatMemoryValue(memDisplay, snapshot.memUsedBytes)
+            if (value != lastMemValue) {
+                lastMemValue = value
+                memRow.value.text = value
+                textChanged = true
+            }
+            memRow.bar.setProgress(if (memDisplay == null) 0f else memDisplay / 100f)
+        }
+        val swapEffective = swapDisplay ?: -1
+        val swapUsedTenths = FloatPanelStatsRules.gigabyteTenths(snapshot.swapUsedBytes)
+        if (swapEffective != shownSwapPercent ||
+            swapUsedTenths != shownSwapUsedTenths ||
+            snapshot.swapTotalBytes != shownSwapTotalBytes
+        ) {
+            shownSwapPercent = swapEffective
+            shownSwapUsedTenths = swapUsedTenths
+            shownSwapTotalBytes = snapshot.swapTotalBytes
+            val value =
+                FloatPanelStatsRules.formatSwapValue(
+                    swapDisplay,
+                    snapshot.swapUsedBytes,
+                    snapshot.swapTotalBytes,
+                )
+            if (value != lastSwapValue) {
+                lastSwapValue = value
+                swapRow.value.text = value
+                textChanged = true
+            }
+            swapRow.bar.setProgress(if (swapDisplay == null) 0f else swapDisplay / 100f)
+        }
+        if (textChanged) {
+            val description =
+                FloatPanelStatsRules.formatFullStatus(
+                    corePercent = cpuDisplay,
+                    memPercent = memDisplay,
+                    memUsedBytes = snapshot.memUsedBytes,
+                    swapPercent = swapDisplay,
+                    swapUsedBytes = snapshot.swapUsedBytes,
+                    swapTotalBytes = snapshot.swapTotalBytes,
+                )
+            if (description != lastStatsDescription) {
+                lastStatsDescription = description
+                statsContainer.contentDescription = description
+            }
+        }
     }
 
     // ---- 构建与更新 ----
@@ -4135,13 +4764,6 @@ internal class FloatPanelView(
                 cardHolders[card.taskKey]?.root?.let { cardContainer.bringChildToFront(it) }
             }
         }
-        cards.forEachIndexed { index, card ->
-            val holder = cardHolders[card.taskKey] ?: return@forEachIndexed
-            val dividerVisibility = if (index == cards.lastIndex) View.GONE else View.VISIBLE
-            if (holder.divider.visibility != dividerVisibility) {
-                holder.divider.visibility = dividerVisibility
-            }
-        }
         applyMirrorVisibility()
         markPreviewRegionsDirty()
     }
@@ -4250,15 +4872,16 @@ internal class FloatPanelView(
                     ).apply {
                         topMargin = dp(FloatPanelStyleRules.CARD_PREVIEW_TOP_MARGIN_DP)
                     }
-                // 预览外框只负责 10dp 圆角轮廓与 0.5dp 细描边；内层内容按描边宽度内缩，
-                // 镜像位于描边环以内且圆角同心（3.5 密度下外 35px、内 33px），描边始终可见。
+                // 预览外框只负责 10dp 圆角轮廓（用户要求卡片不要边框，已去掉 0.5dp 描边）；
+                // 内层内容仍按半个描边宽度内缩，镜像与外框圆角同心。
                 outlineProvider = roundedOutlineProvider(FloatPanelEdgeLayout.PREVIEW_CORNER_RADIUS_DP)
                 clipToOutline = true
                 foreground =
+                    // 用户要求：卡片不要边框 —— 预览外框只保留 10dp 圆角轮廓，不再描边。
                     roundedDrawable(
                         Color.TRANSPARENT,
                         FloatPanelEdgeLayout.PREVIEW_CORNER_RADIUS_DP,
-                        colors.previewStroke,
+                        null,
                     )
             }
         val previewContent =
@@ -4402,17 +5025,6 @@ internal class FloatPanelView(
                 }
             },
         )
-        val divider =
-            View(context).apply {
-                setBackgroundColor(colors.divider)
-                layoutParams =
-                    LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        maxOf(1, dp(FloatPanelStyleRules.CARD_DIVIDER_HEIGHT_DP)),
-                    ).apply {
-                        topMargin = dp(FloatPanelStyleRules.CARD_DIVIDER_TOP_MARGIN_DP)
-                    }
-            }
         placeholder.addView(previewIcon)
         previewContent.addView(snapshotView)
         previewContent.addView(placeholder)
@@ -4421,7 +5033,6 @@ internal class FloatPanelView(
         preview.addView(previewContent)
         root.addView(header)
         root.addView(preview)
-        root.addView(divider)
         updatePreviewHeight(preview, card.taskKey)
         return CardHolder(
             root = root,
@@ -4434,7 +5045,6 @@ internal class FloatPanelView(
             previewIcon = previewIcon,
             liveView = liveView,
             mirror = mirrorView,
-            divider = divider,
         )
     }
 
@@ -4474,7 +5084,6 @@ internal class FloatPanelView(
         clearButton.isEnabled = enabled
         clearButton.isClickable = enabled
         clearButton.setTextColor(if (enabled) colors.primary else colors.labelTertiary)
-        clearDivider.visibility = if (enabled) View.VISIBLE else View.INVISIBLE
     }
 
     /**
@@ -4515,16 +5124,85 @@ internal class FloatPanelView(
     // ---- 几何 ----
 
     /**
-     * 系统风格悬浮面板：四边与屏幕边缘/安全区留 16dp 基础边距；宽度约 40% 屏宽，高度固定为
-     * 屏高约 70%（参考 ColorOS 官方侧边栏，不随卡片数量缩小），在安全区内垂直居中；
-     * 四角统一 28dp 圆角；窗口 bounds 与面板布局共用同一矩形，尺寸/位置变化同步 updateViewLayout。
+     * 滚动/布局时把**整块滚出滚动视口**的镜像卡临时隐藏。
+     *
+     * 镜像层是独立合成层（setZOrderOnTop），即使视图已被 ScrollView 裁掉，它的 surface 仍会在
+     * 原窗口位置合成输出 —— 多张卡片上下滚动时就会盖住底部三行资源区。这里只处理镜像目标卡，
+     * 回到视口内时按 mirrorTargets 恢复；不影响非镜像卡与任何由镜像逻辑自身设置的可见性。
+     */
+    private fun syncMirrorViewportClipping() {
+        if (mirrorTargets.isEmpty() && mirrorsHiddenByViewport.isEmpty()) return
+        if (scroll.height <= 0) return
+        val scrollLocation = IntArray(2)
+        scroll.getLocationInWindow(scrollLocation)
+        val viewportTop = scrollLocation[1]
+        val viewportBottom = viewportTop + scroll.height
+        cardHolders.forEach { (taskKey, holder) ->
+            val mirror = holder.mirror
+            if (mirror.width <= 0 || holder.preview.height <= 0) return@forEach
+            val location = IntArray(2)
+            holder.preview.getLocationInWindow(location)
+            val top = location[1]
+            val bottom = top + holder.preview.height
+            val fullyOutside = bottom <= viewportTop || top >= viewportBottom
+            if (fullyOutside) {
+                if (mirror.visibility == View.VISIBLE) {
+                    mirror.visibility = View.INVISIBLE
+                    mirrorsHiddenByViewport.add(taskKey)
+                }
+            } else if (mirrorsHiddenByViewport.remove(taskKey)) {
+                if (taskKey in mirrorTargets) mirror.visibility = View.VISIBLE
+            }
+        }
+    }
+
+    /**
+     * 面板内容自然高度（像素）：卡片区（顶部留白 + 卡片列表自然高 + 底部留白）+ 底部资源区 + 清除按钮。
+     *
+     * 只在卡片集合/方向/安全区变化后的 [reposition] 里计算（统计刷新与预览回调都不调用），
+     * 用 UNSPECIFIED 高度测量各容器得到自然高度，供面板高度自适应使用。
+     */
+    private fun contentHeightPx(): Int {
+        val width = panelWidth
+        if (width <= 0) return 0
+        val exactWidth = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY)
+        val unspecified = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        var total = 0
+        if (scroll.visibility != View.GONE && cardContainer.childCount > 0) {
+            cardContainer.measure(exactWidth, unspecified)
+            total += cardContainer.measuredHeight
+            total += dp(FloatPanelStyleRules.CARD_LIST_TOP_PADDING_DP)
+            total += dp(FloatPanelStyleRules.CARD_LIST_BOTTOM_PADDING_DP)
+        }
+        statsContainer.measure(exactWidth, unspecified)
+        total += statsContainer.measuredHeight
+        (statsContainer.layoutParams as? LinearLayout.LayoutParams)?.let { total += it.bottomMargin }
+        val clearParams = clearButton.layoutParams as? LinearLayout.LayoutParams
+        // 固定高度（28dp）按 LayoutParams 计：UNSPECIFIED 手动测量只会量到文字高度，会漏算。
+        clearButton.measure(exactWidth, unspecified)
+        total += clearParams?.height?.takeIf { it > 0 } ?: clearButton.measuredHeight
+        clearParams?.let { total += it.bottomMargin }
+        return total
+    }
+
+    /**
+     * 系统风格悬浮面板：四边与屏幕边缘/安全区留 16dp 基础边距；宽度约 40% 屏宽；
+     * 高度按内容自适应，上限为屏幕高度减状态栏高度再留小边距（可长到状态栏下方），
+     * 按整屏高度垂直居中；四角统一 28dp 圆角；窗口 bounds 与面板布局共用同一矩形，
+     * 尺寸/位置变化同步 updateViewLayout。
+     *
+     * 只在卡片集合/方向/安全区变化时调用；统计刷新与预览回调不触发本方法里的高度计算。
      */
     private fun reposition() {
-        val bounds = resolveFloatPanelBounds(context, currentSide) ?: return
-        panelWidth = bounds.width
+        // 两段式：先按真实显示屏度量取宽度（卡片预览高度依赖宽度），
+        // 再按内容自然高度决定面板高度（内容少则变矮，多则长到上限后由面板内滚动承接）。
+        val base = resolveFloatPanelBounds(context, currentSide) ?: return
+        panelWidth = base.width
         cardHolders.forEach { (taskKey, holder) ->
             updatePreviewHeight(holder.preview, taskKey)
         }
+        val bounds = resolveFloatPanelBounds(context, currentSide, contentHeightPx())
+            ?: return
         val boundsChanged = bounds != windowBounds
         windowBounds = bounds
         val lp = panel.layoutParams as? FrameLayout.LayoutParams
@@ -4544,6 +5222,7 @@ internal class FloatPanelView(
         // 背景（局部模糊区域 + 玻璃）bounds 与面板矩形同步，避免首帧模糊区域延迟/错位。
         panelBackground.setBounds(0, 0, bounds.width, bounds.height)
         markPreviewRegionsDirty()
+        syncMirrorViewportClipping()
         if (boundsChanged) {
             logger(
                 Log.INFO,
@@ -4996,9 +5675,15 @@ internal class FloatPanelView(
         val previewIcon: ImageView,
         val liveView: ImageView,
         val mirror: SurfaceView,
-        val divider: View,
     )
 
+    /** 一条资源状态行：上方进度滑条 + 下方左标签/右数值。 */
+    private class StatRow(
+        val root: LinearLayout,
+        val bar: FloatPanelProgressBar,
+        val label: TextView,
+        val value: TextView,
+    )
 }
 
 /**
@@ -5053,6 +5738,225 @@ private object MirrorSurfaceAlpha {
     }
 }
 
+/**
+ * 底部资源滑条：圆角浅灰半透明滑轨 + 圆角半透明白进度填充，固定浅色主题；自绘，无图标/按钮。
+ * 仅当进度的 0..1 数值真正变化时才 invalidate()，避免逐帧无谓重绘。
+ */
+private class FloatPanelProgressBar(
+    context: Context,
+    trackColor: Int,
+    fillColor: Int,
+) : View(context) {
+    private val trackPaint =
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = trackColor
+            style = Paint.Style.FILL
+        }
+    private val fillPaint =
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = fillColor
+            style = Paint.Style.FILL
+        }
+    private var progress = 0f
+
+    init {
+        setWillNotDraw(false)
+    }
+
+    /** 0..1 进度；与当前值相同则直接返回、不触发 invalidate()。 */
+    fun setProgress(fraction: Float) {
+        val clamped = if (fraction.isFinite()) fraction.coerceIn(0f, 1f) else 0f
+        if (clamped == progress) return
+        progress = clamped
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+        val radius = h / 2f
+        canvas.drawRoundRect(0f, 0f, w, h, radius, radius, trackPaint)
+        val fillWidth = w * progress
+        if (fillWidth > 0f) {
+            val fillRadius = minOf(radius, fillWidth / 2f)
+            canvas.drawRoundRect(0f, 0f, fillWidth, h, fillRadius, fillRadius, fillPaint)
+        }
+    }
+}
+
+/**
+ * 面板底部资源状态区采样器：独立后台线程每 [FloatPanelStatsRules.SAMPLE_INTERVAL_MS] 读一次
+ * /proc/stat（各 cpuN 核心占用百分比求算术平均）与 /proc/meminfo（物理内存 MemTotal/MemAvailable +
+ * 交换分区 SwapTotal/SwapFree；读取失败回退 ActivityManager.MemoryInfo，此时 Swap 不可用显示 N/A），
+ * 将不可变 [FloatPanelStatsRules.Snapshot] 发布给主线程帧回调逐帧平滑展示。
+ */
+private class FloatPanelStatsSampler(
+    private val context: Context,
+) {
+    @Volatile
+    private var snapshot: FloatPanelStatsRules.Snapshot = FloatPanelStatsRules.Snapshot()
+
+    @Volatile
+    private var running = false
+
+    private var thread: HandlerThread? = null
+
+    @Volatile
+    private var handler: Handler? = null
+    private var previousCpu: List<FloatPanelStatsRules.CpuCore>? = null
+    private var memInfo: ActivityManager.MemoryInfo? = null
+    private var activityManager: ActivityManager? = null
+
+    private val tick =
+        object : Runnable {
+            override fun run() {
+                // 停止后绝不再采样或重新投递定时任务；异常不得杀死采样线程/system_server。
+                if (!running) return
+                val h = handler ?: return
+                try {
+                    sampleOnce()
+                } catch (caught: Throwable) {
+                    ModuleLog.raw(
+                        Log.WARN,
+                        "FLOAT_PANEL_STATS_SAMPLE_ERR_" + caught.javaClass.simpleName,
+                        caught,
+                    )
+                }
+                if (running && handler === h) {
+                    h.postDelayed(this, FloatPanelStatsRules.SAMPLE_INTERVAL_MS)
+                }
+            }
+        }
+
+    fun current(): FloatPanelStatsRules.Snapshot = snapshot
+
+    fun start() {
+        if (running) return
+        running = true
+        previousCpu = null
+        // 重新展开第一帧即显示正常数据：复用最近一次关闭前的快照（短 TTL 内）。
+        val now = SystemClock.uptimeMillis()
+        val cached = lastSnapshot
+        snapshot =
+            if (cached != null && now - lastSnapshotAtMs in 0L..LAST_SNAPSHOT_TTL_MS) {
+                cached
+            } else {
+                FloatPanelStatsRules.Snapshot()
+            }
+        val worker = HandlerThread("FloatPanelStats")
+        worker.start()
+        thread = worker
+        val h = Handler(worker.looper)
+        handler = h
+        h.post(tick)
+    }
+
+    fun stop() {
+        // 完整停止后台统计：置 running=false、移除全部定时消息、quitSafely 退出 HandlerThread；
+        // 不触碰后台管理/后台挂机/贴边浮标/保活逻辑。
+        running = false
+        val h = handler
+        handler = null
+        h?.removeCallbacksAndMessages(null)
+        val worker = thread
+        thread = null
+        previousCpu = null
+        snapshot = FloatPanelStatsRules.Snapshot()
+        if (worker != null) runCatching { worker.quitSafely() }
+    }
+
+    private fun sampleOnce() {
+        if (!running) return
+        val hadCpuBaseline = previousCpu != null
+        val cpuPercent = sampleCpu()
+        if (!running) return
+        val memory = sampleMemory()
+        val memPercent =
+            memory?.let { FloatPanelStatsRules.memPercent(it.usedBytes, it.totalBytes) }
+        val swap = memory?.swap
+        val swapPercent =
+            swap?.let { FloatPanelStatsRules.swapPercent(it.usedBytes, it.totalBytes) }
+        // 首个 CPU 采样（无差值基线）沿用缓存快照里的 CPU 值（若有），避免重开首帧闪 N/A；
+        // 拿到差值后始终用新值，读取失败/计数回退则显示 N/A。
+        val displayCpuPercent =
+            when {
+                cpuPercent != null -> cpuPercent
+                !hadCpuBaseline -> snapshot.cpuPercent
+                else -> null
+            }
+        val next =
+            FloatPanelStatsRules.Snapshot(
+                cpuPercent = displayCpuPercent,
+                memPercent = memPercent,
+                memUsedBytes = memory?.usedBytes ?: 0L,
+                memTotalBytes = memory?.totalBytes ?: 0L,
+                swapPercent = swapPercent,
+                swapUsedBytes = swap?.usedBytes ?: 0L,
+                swapTotalBytes = swap?.totalBytes ?: 0L,
+            )
+        snapshot = next
+        lastSnapshot = next
+        lastSnapshotAtMs = SystemClock.uptimeMillis()
+    }
+
+    private fun sampleCpu(): Int? {
+        val times =
+            runCatching { File("/proc/stat").readText() }
+                .getOrNull()
+                ?.let(FloatPanelStatsRules::parseProcStat)
+        if (times == null) {
+            previousCpu = null
+            return null
+        }
+        // 首帧 previousCpu 为空 → cpuPercent 返回 null（界面显示 N/A），下一采样起有差值。
+        val percent = FloatPanelStatsRules.cpuPercent(previousCpu, times)
+        previousCpu = times
+        return percent
+    }
+
+    private companion object {
+        /** 仅复用最近 15 秒内的最后快照填充重开首帧，过期则等待新采样。 */
+        const val LAST_SNAPSHOT_TTL_MS = 15_000L
+
+        @Volatile
+        private var lastSnapshot: FloatPanelStatsRules.Snapshot? = null
+
+        @Volatile
+        private var lastSnapshotAtMs: Long = 0L
+    }
+
+    private fun sampleMemory(): FloatPanelStatsRules.MemInfo? {
+        runCatching { File("/proc/meminfo").readText() }
+            .getOrNull()
+            ?.let(FloatPanelStatsRules::parseMemInfo)
+            ?.let { return it }
+        return memoryInfoFallback()
+    }
+
+    private fun memoryInfoFallback(): FloatPanelStatsRules.MemInfo? {
+        val manager =
+            activityManager
+                ?: runCatching { context.getSystemService(ActivityManager::class.java) }
+                    .getOrNull()
+                    ?.also { activityManager = it }
+                ?: return null
+        val info = memInfo ?: ActivityManager.MemoryInfo().also { memInfo = it }
+        return runCatching {
+            manager.getMemoryInfo(info)
+            if (info.totalMem <= 0L) {
+                null
+            } else {
+                FloatPanelStatsRules.MemInfo(
+                    usedBytes = (info.totalMem - info.availMem).coerceIn(0L, info.totalMem),
+                    totalBytes = info.totalMem,
+                )
+            }
+        }.getOrNull()
+    }
+}
+
 /** 空态使用的系统风格「窗口」线性图标（圆角窗口轮廓 + 标题栏分隔线）。 */
 private class WindowGlyphDrawable(private val glyphColor: Int) : Drawable() {
     private val paint =
@@ -5090,4 +5994,83 @@ private class WindowGlyphDrawable(private val glyphColor: Int) : Drawable() {
 
     @Deprecated("Deprecated in Java")
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+}
+
+/**
+ * 圆角裁剪 LinearLayout（面板内容容器）：在 dispatchDraw 中按面板 28dp 圆角路径裁剪全部子视图内容，
+ * 让滚动列表（含滚动回弹拉伸、滚动条）在面板顶部/底部始终沿圆角外轮廓裁切，不依赖 clipToOutline
+ * 在不同硬件/窗口组合下的表现；面板背景仍在 draw 阶段按自身圆角绘制，不受影响。
+ *
+ * SurfaceView 守卫（收窄后）：只有**可见 SurfaceView 压到圆角裁剪带**（顶/底 radius 区间）时才跳过
+ * clipPath，改用面板自身的 clipToOutline 轮廓裁剪，避免裁到镜像；其余情况（绝大多数滚动场景，
+ * 以及镜像位于面板中部时）面板级裁切始终生效，滚动内容不会越过面板边界盖住底部资源区。
+ * 预览容器自身不设置任何 clipPath。
+ */
+private class RoundedClipLinearLayout(
+    context: Context,
+    private val radiusDp: Float,
+    private val density: Float,
+) : LinearLayout(context) {
+    private val clipPath = Path()
+    private val clipRect = RectF()
+
+    /**
+     * 子树里是否有**可见 SurfaceView 落在圆角裁剪带**内（顶/底 radius 高度区间，或已经越出面板）。
+     *
+     * 只有这种情形才跳过面板级 clipPath：默认镜像层是 setZOrderOnTop 独立合成层，
+     * 不受窗口内容裁切影响；真正会被裁到的只有压在圆角带上的镜像。其它情况下
+     * 面板级裁切必须始终生效，否则滚动内容会越过面板下边界盖到底部资源区。
+     */
+    private fun surfaceViewInCornerBand(radius: Float): Boolean {
+        if (radius <= 0f || height <= 0) return false
+        val h = height.toFloat()
+        return scanSurfaceViewInBand(this, 0f, radius, h - radius)
+    }
+
+    private fun scanSurfaceViewInBand(
+        group: ViewGroup,
+        baseY: Float,
+        topBandEnd: Float,
+        bottomBandStart: Float,
+    ): Boolean {
+        for (index in 0 until group.childCount) {
+            val child = group.getChildAt(index)
+            if (child.visibility != View.VISIBLE) continue
+            val childTop = baseY + child.top + child.translationY
+            val childBottom = childTop + child.height
+            // 与顶部/底部裁剪带相交，或整块越出面板边界。
+            val clipped = childTop < topBandEnd || childBottom > bottomBandStart
+            if (child is SurfaceView) {
+                if (clipped) return true
+                continue
+            }
+            if (child is ViewGroup && scanSurfaceViewInBand(child, childTop, topBandEnd, bottomBandStart)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) {
+            super.dispatchDraw(canvas)
+            return
+        }
+        val radius = (radiusDp * density).coerceAtLeast(0f)
+        // 面板级圆角裁切始终生效（滚动内容不得越过面板边界/底部资源区）；
+        // 只有镜像层压到圆角带时才退回 clipToOutline，避免裁到镜像。
+        if (surfaceViewInCornerBand(radius)) {
+            super.dispatchDraw(canvas)
+            return
+        }
+        val save = canvas.save()
+        clipPath.reset()
+        clipRect.set(0f, 0f, w, h)
+        clipPath.addRoundRect(clipRect, radius, radius, Path.Direction.CW)
+        canvas.clipPath(clipPath)
+        super.dispatchDraw(canvas)
+        canvas.restoreToCount(save)
+    }
 }

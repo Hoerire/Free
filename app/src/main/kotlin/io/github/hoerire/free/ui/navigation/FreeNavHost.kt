@@ -24,6 +24,9 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import io.github.hoerire.free.ui.component.LocalAppUiActive
+import io.github.hoerire.free.ui.component.LocalPageVisible
+import io.github.hoerire.free.ui.component.rememberLifecycleWindowActive
 import io.github.hoerire.free.config.StatusTickerIconMode
 import io.github.hoerire.free.apps.repository.SelectableEntry
 import io.github.hoerire.free.config.OutsideTapCloseMode
@@ -89,7 +92,6 @@ import io.github.hoerire.free.apps.repository.SidebarCatalogState
 import io.github.hoerire.free.bubble.clone.CloneApp
 import io.github.hoerire.free.ui.screen.system.ChangelogScreen
 import io.github.hoerire.free.ui.screen.system.LicensesScreen
-import androidx.compose.foundation.lazy.LazyListScope
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
@@ -147,6 +149,7 @@ internal fun FreeNavHost(
     onZoomLaunchClipboardChange: (Boolean) -> Unit,
     onZoomSceneExcludedChange: (BubbleSettingsTransform) -> Unit,
     onAutoCloseWindowChange: (Boolean) -> Unit,
+    onHideZoomInRecentsChange: (Boolean) -> Unit,
     onFloatKeepAliveChange: (Boolean) -> Unit,
     onFloatHandleWhiteBarChange: (Boolean) -> Unit,
     onFloatHandleWhiteBarAlphaChange: (Int) -> Unit,
@@ -256,7 +259,11 @@ internal fun FreeNavHost(
     var programmaticScrollTarget by remember { mutableIntStateOf(-1) }
     // 底栏拖动切换的会话状态（代数、驱动协程、拖动中标记）。
     val scrubController = remember { TabScrubController() }
-    LaunchedEffect(pagerState) {
+    // 生命周期/窗口可见状态只在宿主顶层观察一次；页面可见性另由 LocalPageVisible 提供。
+    val appUiActive = rememberLifecycleWindowActive()
+    // 页面/窗口不可见或退后台时暂停 pager 状态收集循环，回前台恢复。
+    LaunchedEffect(pagerState, appUiActive) {
+        if (!appUiActive) return@LaunchedEffect
         launch {
             snapshotFlow { pagerState.currentPage }.collect { page ->
                 // 拖动期间选中态由手指区域直接驱动，程序化翻页期间由目标驱动；
@@ -511,6 +518,7 @@ internal fun FreeNavHost(
             onZoomLaunchClipboardChange = onZoomLaunchClipboardChange,
             onZoomSceneExcludedChange = onZoomSceneExcludedChange,
             onAutoCloseWindowChange = onAutoCloseWindowChange,
+            onHideZoomInRecentsChange = onHideZoomInRecentsChange,
             onFloatKeepAliveChange = onFloatKeepAliveChange,
             onFloatHandleWhiteBarChange = onFloatHandleWhiteBarChange,
             onFloatHandleWhiteBarAlphaChange = onFloatHandleWhiteBarAlphaChange,
@@ -552,7 +560,10 @@ internal fun FreeNavHost(
             onDismissUpdate = onDismissUpdate,
         )
 
-    CompositionLocalProvider(LocalFreeTabBarVisibility provides tabBarVisibility) {
+    CompositionLocalProvider(
+        LocalFreeTabBarVisibility provides tabBarVisibility,
+        LocalAppUiActive provides appUiActive,
+    ) {
         Box(modifier = Modifier.fillMaxSize()) {
             HorizontalPager(
                 state = pagerState,
@@ -591,21 +602,26 @@ internal fun FreeNavHost(
                 // 拖动时在页间露出一条透出窗口底色的竖缝/灰线；纯位移时两页边缘始终贴合，
                 // 手指跟手、无空白帧，也不需要额外的绘制层。
                 val pageTransitionModifier = Modifier.fillMaxSize()
-                FreeTabContent(tab = pageTab, states = tabStates, modifier = pageTransitionModifier) {
-                PageStackHost(
-                    stack = stacks[page],
-                    state = transitions[page],
-                    modifier = Modifier.fillMaxSize(),
-                    // 每一页常驻组合，按路由 key 区分状态；返回时上级页的滚动位置天然保留。
-                    stateKey = { keyedRoute -> keyedRoute.key },
-                ) { pageRoute ->
-                    FreeNavRouteContent(
-                        route = pageRoute,
-                        params = routeContent,
-                        entries = entries,
-                    )
+                // 标签页已落定且未在翻页时才视为可见：预组合的相邻标签页/翻页中的页面暂停动态刷新。
+                val tabPageVisible =
+                    !pagerState.isScrollInProgress && page == pagerState.settledPage
+                CompositionLocalProvider(LocalPageVisible provides tabPageVisible) {
+                    FreeTabContent(tab = pageTab, states = tabStates, modifier = pageTransitionModifier) {
+                        PageStackHost(
+                            stack = stacks[page],
+                            state = transitions[page],
+                            modifier = Modifier.fillMaxSize(),
+                            // 每一页常驻组合，按路由 key 区分状态；返回时上级页的滚动位置天然保留。
+                            stateKey = { keyedRoute -> keyedRoute.key },
+                        ) { pageRoute ->
+                            FreeNavRouteContent(
+                                route = pageRoute,
+                                params = routeContent,
+                                entries = entries,
+                            )
+                        }
+                    }
                 }
-            }
             }
             FreeNavTabBarOverlay(
                 visible =
@@ -644,6 +660,7 @@ internal fun <T> PageStackHost(
     content: @Composable (T) -> Unit,
 ) {
     val pageStates = rememberSaveableStateHolder()
+    val parentPageVisible = LocalPageVisible.current
     // key 用 generation：切页当帧就换成从 0 起步的新 Animatable，
     // 不会出现「先画在终点、下一帧又跳回起点」的闪动。
     val progress =
@@ -678,7 +695,11 @@ internal fun <T> PageStackHost(
                                 }
                         },
             ) {
-                pageStates.SaveableStateProvider(stateKey(page)) { content(page) }
+                pageStates.SaveableStateProvider(stateKey(page)) {
+                    CompositionLocalProvider(LocalPageVisible provides (parentPageVisible && top)) {
+                        content(page)
+                    }
+                }
             }
         }
         // 返回时，被弹出栈的页已经不在 stack 里：单独渲染在最上层做退场动画。
@@ -692,7 +713,9 @@ internal fun <T> PageStackHost(
                             translationX = size.width * progress.value
                         },
             ) {
-                pageStates.SaveableStateProvider(stateKey(leaving)) { content(leaving) }
+                pageStates.SaveableStateProvider(stateKey(leaving)) {
+                    CompositionLocalProvider(LocalPageVisible provides false) { content(leaving) }
+                }
             }
         }
     }
@@ -870,7 +893,7 @@ internal sealed interface AppRoute {
     /** 「场景屏蔽」页：横屏模式 / 游戏模式 / 拉起键盘。 */
     object RadialSceneBlock : AppRoute { override val key = "radial_scene_block" }
 
-    /** 「外观细节」页：图标大小 / 菜单大小 / 背景遮罩 / 时长 / 选中特效。 */
+    /** 「外观细节」页：图标大小 / 扇形大小 / 背景遮罩 / 时长 / 选中特效。 */
     object RadialSize : AppRoute { override val key = "radial_size" }
 
     /** 「选中特效」二级页：光圈 / 流光特效 / 选中放大，流光特效的参数页再往里一层。 */
@@ -1058,6 +1081,8 @@ internal fun SystemEnhanceRoutePage(params: FreeNavRouteContentParams, entries: 
         onFloatHandleWhiteBarAlphaChange = params.onFloatHandleWhiteBarAlphaChange,
         onFloatHandleMaxCountChange = params.onFloatHandleMaxCountChange,
         onFloatPanelEnabledChange = params.onFloatPanelEnabledChange,
+        // 隐藏卡片：已移到系统相关 → 贴边浮标 → 后台管理下方。
+        onHideZoomInRecentsChange = params.onHideZoomInRecentsChange,
         onNavigateToStatusScrollNotification = entries.navigateToStatusScrollNotification,
         onBubbleSettingsChange = params.onBubbleSettingsChange,
     )
@@ -1106,11 +1131,9 @@ internal fun ZoomOptionsRoutePage(params: FreeNavRouteContentParams, entries: Fr
         state = params.state,
         onBack = entries.backToHomeTab,
         onZoomInteractionEnabledChange = params.onZoomInteractionEnabledChange,
-        onZoomAllowAnyAppChange = params.onZoomAllowAnyAppChange,
         onAutoCloseWindowChange = params.onAutoCloseWindowChange,
         onZoomMaxWindowCountChange = params.onZoomMaxWindowCountChange,
         onZoomLandscapeSideChange = params.onZoomLandscapeSideChange,
-        onNavigateToZoomExcluded = entries.navigateToZoomExcluded,
         onNavigateToZoomLaunchScenes = entries.navigateToZoomLaunchScenes,
     )
 }
@@ -1126,6 +1149,8 @@ internal fun ZoomLaunchScenesRoutePage(params: FreeNavRouteContentParams, entrie
         onZoomLaunchInterAppChange = params.onZoomLaunchInterAppChange,
         onZoomLaunchClipboardChange = params.onZoomLaunchClipboardChange,
         onNavigateToZoomSceneExcluded = entries.navigateToZoomSceneExcluded,
+        onZoomAllowAnyAppChange = params.onZoomAllowAnyAppChange,
+        onNavigateToZoomExcluded = entries.navigateToZoomExcluded,
     )
 }
 
@@ -1476,6 +1501,7 @@ internal class FreeNavRouteContentParams(
     val onZoomLaunchClipboardChange: (Boolean) -> Unit,
     val onZoomSceneExcludedChange: (BubbleSettingsTransform) -> Unit,
     val onAutoCloseWindowChange: (Boolean) -> Unit,
+    val onHideZoomInRecentsChange: (Boolean) -> Unit,
     val onFloatKeepAliveChange: (Boolean) -> Unit,
     val onFloatHandleWhiteBarChange: (Boolean) -> Unit,
     val onFloatHandleWhiteBarAlphaChange: (Int) -> Unit,
@@ -1560,6 +1586,7 @@ internal fun rememberFreeNavRouteContentParams(
     onZoomLaunchClipboardChange: (Boolean) -> Unit,
     onZoomSceneExcludedChange: (BubbleSettingsTransform) -> Unit,
     onAutoCloseWindowChange: (Boolean) -> Unit,
+    onHideZoomInRecentsChange: (Boolean) -> Unit,
     onFloatKeepAliveChange: (Boolean) -> Unit,
     onFloatHandleWhiteBarChange: (Boolean) -> Unit,
     onFloatHandleWhiteBarAlphaChange: (Int) -> Unit,
@@ -1639,6 +1666,7 @@ internal fun rememberFreeNavRouteContentParams(
         onZoomLaunchClipboardChange,
         onZoomSceneExcludedChange,
         onAutoCloseWindowChange,
+        onHideZoomInRecentsChange,
         onFloatKeepAliveChange,
         onFloatHandleWhiteBarChange,
         onFloatHandleWhiteBarAlphaChange,
@@ -1717,6 +1745,7 @@ internal fun rememberFreeNavRouteContentParams(
             onZoomLaunchClipboardChange = onZoomLaunchClipboardChange,
             onZoomSceneExcludedChange = onZoomSceneExcludedChange,
             onAutoCloseWindowChange = onAutoCloseWindowChange,
+            onHideZoomInRecentsChange = onHideZoomInRecentsChange,
             onFloatKeepAliveChange = onFloatKeepAliveChange,
             onFloatHandleWhiteBarChange = onFloatHandleWhiteBarChange,
             onFloatHandleWhiteBarAlphaChange = onFloatHandleWhiteBarAlphaChange,
@@ -1818,7 +1847,7 @@ internal fun SettingsPage(
     onBack: () -> Unit,
     showBack: Boolean = true,
     subtitle: String? = null,
-    content: LazyListScope.() -> Unit,
+    content: io.github.hoerire.free.ui.component.PageCardListScope.() -> Unit,
 ) {
     io.github.hoerire.free.ui.component.SettingsPage(
         title = title,

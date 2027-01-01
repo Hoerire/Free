@@ -222,6 +222,10 @@ internal object ModulePreferences {
 
     /** 窗口超过数量限制时，自动关闭旧窗口而不是收成贴边浮标。 */
     const val KEY_AUTO_CLOSE_WINDOW = "auto_close_window_v1"
+
+    /** 最近任务：把当前处于小窗状态的任务从最近任务卡片里隐藏。 */
+    const val KEY_HIDE_ZOOM_IN_RECENTS = "hide_zoom_in_recents_v1"
+    const val DEFAULT_HIDE_ZOOM_IN_RECENTS = false
     const val DEFAULT_AUTO_CLOSE_WINDOW = false
 
     /**

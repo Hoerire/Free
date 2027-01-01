@@ -2,6 +2,7 @@ package io.github.hoerire.free.logic.window
 
 import io.github.hoerire.free.config.KnownPackages
 import io.github.hoerire.free.logic.radial.FreeformZoomState
+import kotlin.math.roundToInt
 
 /**
  * 浮标收纳的一张候选卡片：注入侧从贴边浮标列表、贴边保活记录与任务表读出的原始信息。
@@ -19,7 +20,8 @@ import io.github.hoerire.free.logic.radial.FreeformZoomState
  * @property zoomState 任务此刻的形态，取值见 [FreeformZoomState]（0 全屏、1 普通小窗、2 迷你窗、8 贴边悬挂）。
  * @property inFloatList 是否在系统贴边浮标列表（FloatHandleController.getFloatHandleInfoList）。
  * @property keptAlive 是否被后台挂机接管（FloatKeepAliveState.floatingKeptRecords）。
- * @property enteredAt 进入贴边/后台运行的时间戳（毫秒）；只用于排序与实时额度，未知时为 0。
+ * @property enteredAt 添加到后台管理面板的时间戳（毫秒，由 [FloatPanelAddOrderTracker] 登记）；
+ *   面板按它倒序排列（最新添加在最上），只用于排序，未知时为 0。
  * @property order 在来源列表中的序号，越小越靠前；未知时为 [Int.MAX_VALUE]。
  * @property liveAllowed 本卡片是否允许实时画面（由调用方按实时能力、任务状态、安全内容等判定）。
  * @property pinned 是否固定在面板最前；固定只影响显示位置，不改变实时额度归属。
@@ -289,6 +291,71 @@ internal object FloatPanelRules {
             val byPinnedAt = a.pinnedAt.compareTo(b.pinnedAt)
             if (byPinnedAt != 0) byPinnedAt else compareBase(a, b, sortOrder)
         }
+}
+
+/**
+ * 后台管理面板卡片的添加顺序登记（纯逻辑，不依赖 Android）。
+ *
+ * 面板按 [FloatPanelRules.SortOrder.RecentFirst]（`enteredAt` 降序）排列卡片，本类为每个任务记录
+ * 「添加到面板」的时间：
+ * - 新任务的时间戳严格大于此前所有记录，因此最新添加的卡片排在最上面；
+ * - 同一批首次出现的卡片按候选顺序从后往前分配递增时间，保持候选原有先后（靠前的仍在上面）；
+ * - 同一毫秒内的多次添加以 +1 递增序号兜底，避免并列，排序结果稳定确定；
+ * - 已登记任务保持原时间，刷新/预览/状态变化不会改变既有卡片的相对顺序；
+ * - 任务关闭/清除/摘浮标后移除记录，再次添加按新时间排到最上面。
+ */
+internal class FloatPanelAddOrderTracker(private val clock: () -> Long) {
+    private data class Entry(val instanceKey: String, val addedAt: Long)
+
+    private val entries = HashMap<Int, Entry>()
+    private var lastAddedAt = Long.MIN_VALUE
+
+    /** 当前已登记的任务数（测试/诊断）。 */
+    val trackedCount: Int get() = entries.size
+
+    /**
+     * 登记一次明确的新增事件（如贴边浮标新增回调），返回该任务新的添加时间。
+     * 已有任务再次添加时覆盖为最新时间，从而排到最上面；时间严格大于此前所有记录。
+     */
+    fun markAdded(taskId: Int, instanceKey: String, atMs: Long = clock()): Long {
+        val addedAt = maxOf(atMs, nextFloor())
+        entries[taskId] = Entry(instanceKey, addedAt)
+        lastAddedAt = addedAt
+        return addedAt
+    }
+
+    /**
+     * 为本次候选补齐添加时间并返回 taskId → 添加时间。
+     * 已登记且应用实例身份一致的任务保持原时间；首次出现（或任务号被其它实例复用）的任务
+     * 按候选逆序分配严格递增时间，保持候选顺序不变且都排在旧卡片上面。
+     */
+    fun resolve(cards: List<FloatPanelCard>): Map<Int, Long> {
+        val unique = LinkedHashMap<Int, FloatPanelCard>()
+        for (card in cards) {
+            if (card.taskId <= 0) continue
+            unique.putIfAbsent(card.taskId, card)
+        }
+        val fresh = unique.values.filter { entries[it.taskId]?.instanceKey != it.instanceKey }
+        if (fresh.isNotEmpty()) {
+            var cursor = maxOf(clock(), nextFloor())
+            for (card in fresh.asReversed()) {
+                entries[card.taskId] = Entry(card.instanceKey, cursor)
+                lastAddedAt = cursor
+                cursor += 1
+            }
+        }
+        val result = HashMap<Int, Long>(unique.size)
+        for (taskId in unique.keys) {
+            entries[taskId]?.let { result[taskId] = it.addedAt }
+        }
+        return result
+    }
+
+    /** 移除任务记录：关闭/清除/摘浮标后再次添加时按新时间排到最上面。 */
+    fun remove(taskId: Int): Boolean = entries.remove(taskId) != null
+
+    private fun nextFloor(): Long =
+        if (lastAddedAt == Long.MIN_VALUE) Long.MIN_VALUE else lastAddedAt + 1
 }
 
 /**
@@ -573,9 +640,9 @@ internal data class FloatPanelEdgeRadii(
  * 面板按 ColorOS 智能侧边栏/中转站参考图实测重做：四边都与屏幕边缘/安全区留出自然间距，
  * 左右上下各留 [OUTER_MARGIN_DP] 作为基础外边距；宽度按竖屏 40% 屏宽（参考图 508/1272px≈40%）、
  * 横屏 24% + 10dp 并收口到 132–196dp（本机 1272px 宽 @3.5 下约 508px≈145dp），
- * 且不超过去掉左右边距后的可用宽度。高度参考官方悬浮面板约屏高 70%：固定取
- * min(屏幕高度 × [PANEL_HEIGHT_FRACTION], 安全区可用高度去掉上下边距)，夹取到
- * 240dp..可用高；不随卡片数量缩小，垂直居中在安全区内。四角统一 28dp 圆角（参考图约 95px），
+ * 且不超过去掉左右边距后的可用宽度。高度按内容自适应：卡片少时随内容变矮，上限为
+ * 屏幕高度减状态栏高度再留 [topClearancePx] 间隙（= 同一个量到的状态栏高度，1:1），夹取到
+ * 240dp..上限；按整屏高度垂直居中（忽略底部安全区）。四角统一 28dp 圆角（参考图约 95px），
  * 面板内水平留白 10dp、卡片内边距 6dp，两者相加 16dp 对齐官方卡片左右内缩。卡片多时由面板内滚动。
  */
 internal object FloatPanelEdgeLayout {
@@ -585,7 +652,24 @@ internal object FloatPanelEdgeLayout {
     const val MIN_WIDTH_DP = 132f
     const val MAX_WIDTH_DP = 196f
     const val OUTER_MARGIN_DP = 16f
-    const val PANEL_HEIGHT_FRACTION = 0.70f
+    /** 高度上限在状态栏下方保留的小边距（dp）：上限 = 屏高 - 状态栏高度 - 本值。 */
+    /**
+     * **异常兜底**值（dp）：只有 WindowInsets 与 status_bar_height 资源都拿不到状态栏高度时才用。
+     * 这不是设计值 —— 正常路径的上下边界完全由量到的状态栏高度决定（1:1，见 [topClearancePx]）。
+     */
+    const val BOUNDARY_FALLBACK_DP = 12f
+
+    /**
+     * 面板上下边界的间隙（像素）：**等于量到的状态栏高度**（1:1，不夹取、不换算 dp）。
+     *
+     * 面板按整屏高度垂直居中，因此上下各留同样的量，最高时面板顶边正好落在状态栏下沿；
+     * 只有状态栏高度测量失败（<=0）时才退回 [BOUNDARY_FALLBACK_DP] 的异常兜底值。
+     */
+    fun topClearancePx(statusBarPx: Int, density: Float): Int {
+        if (statusBarPx > 0) return statusBarPx
+        if (density <= 0f) return 0
+        return dpToPx(BOUNDARY_FALLBACK_DP, density)
+    }
     const val MIN_PANEL_HEIGHT_DP = 240f
     const val CORNER_RADIUS_DP = 28f
     const val HORIZONTAL_PADDING_DP = 10f
@@ -594,7 +678,12 @@ internal object FloatPanelEdgeLayout {
     const val PREVIEW_CORNER_RADIUS_DP = 10f
     /** 预览 0.5dp 细描边；预览内层（镜像/快照/占位）按描边宽度内缩并保持圆角同心。 */
     const val PREVIEW_STROKE_DP = 0.5f
-    const val CARD_SPACING_DP = 8f
+    /** 卡片之间只留 2dp 净留白（卡片底部内边距，无分隔线、无额外 margin）。 */
+    /**
+     * 卡片之间的视觉留白：卡片 root 的**底部内边距**（用户要求压到极限）。
+     * 改前 4dp → 2dp → 1dp；卡间没有其它 margin/padding/分隔线。
+     */
+    const val CARD_SPACING_DP = 1f
     /** 预览高宽比下限：横屏任务（如 2800x1272）允许横向宽幅卡片，不再强行方形/竖屏裁切。 */
     const val PREVIEW_MIN_ASPECT = 0.4f
     const val PREVIEW_MAX_ASPECT = 2.2f
@@ -634,29 +723,34 @@ internal object FloatPanelEdgeLayout {
         return clamped.coerceAtMost(edgeLimit)
     }
 
-    /** 安全区内去掉上下外边距后的面板最大高度（像素）。 */
+    /**
+     * 面板最大高度（像素）：屏幕高度 − 量到的状态栏高度 − 上下边界间隙
+     * （[topClearancePx] 正常就是同一个状态栏高度，因此等价于 屏高 − 状态栏高度 × 2）。
+     *
+     * 不再按屏高比例（原 70%）卡住：内容多时面板可以一直长到状态栏下方；
+     * 按用户口径忽略底部导航栏安全区（垂直居中同样用整屏高度计算）。
+     */
     fun maxHeightPx(
         screenHeightPx: Int,
         safeTopPx: Int,
-        safeBottomPx: Int,
         density: Float,
     ): Int {
         if (screenHeightPx <= 0 || density <= 0f) return 0
         val top = safeTopPx.coerceAtLeast(0)
-        val bottom = safeBottomPx.coerceAtLeast(0)
-        val margin = dpToPx(OUTER_MARGIN_DP, density)
-        return maxOf(0, screenHeightPx - top - bottom - margin * 2)
+        val clearance = topClearancePx(top, density)
+        return maxOf(0, screenHeightPx - top - clearance)
     }
 
     /**
-     * 固定高度（像素）：取屏幕高度 × [PANEL_HEIGHT_FRACTION]（约 70%，参考官方 2020/2800px≈72%），
-     * 夹取到 [最小高度, 安全区可用最大高度]；不随卡片数量/内容变化。
+     * 内容自适应高度（像素）：取内容自然高度，下限抬到 [MIN_PANEL_HEIGHT_DP]、上限为 maxHeightPx。
+     *
+     * 卡片少时面板随内容变矮，卡片多时一直长到 [maxHeightPx]（状态栏下方）后由面板内滚动承接；
+     * 内容高度未知（<= 0）时退回最小高度。
      */
-    fun heightPx(screenHeightPx: Int, maxHeightPx: Int, density: Float): Int {
-        if (screenHeightPx <= 0 || maxHeightPx <= 0 || density <= 0f) return 0
+    fun adaptiveHeightPx(contentHeightPx: Int, maxHeightPx: Int, density: Float): Int {
+        if (maxHeightPx <= 0 || density <= 0f) return 0
         val minPx = minOf(dpToPx(MIN_PANEL_HEIGHT_DP, density), maxHeightPx)
-        val target = (screenHeightPx * PANEL_HEIGHT_FRACTION + 0.5f).toInt()
-        return target.coerceIn(minPx, maxHeightPx)
+        return contentHeightPx.coerceAtLeast(0).coerceIn(minPx, maxHeightPx)
     }
 
     /** 把真实任务 bounds / live 帧 / 镜像源的宽高归一成预览高宽比（0.4..2.2，支持横屏宽幅），非法尺寸返回 null。 */
@@ -667,9 +761,10 @@ internal object FloatPanelEdgeLayout {
     }
 
     /**
-     * 悬浮面板矩形：四边留 [OUTER_MARGIN_DP] 基础边距且整体在安全区内垂直居中；
+     * 悬浮面板矩形：四边留 [OUTER_MARGIN_DP] 基础边距，宽度不超过安全区可用宽减左右边距；
      * side=0 停靠左侧（left=safeLeft+margin），其余停靠右侧（right=screenWidth-safeRight-margin）；
-     * 高度固定为 [heightPx] 的结果，不随内容变化；宽度不超过安全区可用宽减左右边距。
+     * 高度按内容自适应（[adaptiveHeightPx]，上限为状态栏下方）；
+     * 垂直居中按整屏计算：top = (屏高 - 面板高) / 2（忽略底部安全区）。
      */
     fun bounds(
         screenWidthPx: Int,
@@ -680,6 +775,7 @@ internal object FloatPanelEdgeLayout {
         safeBottomPx: Int,
         side: Int,
         density: Float,
+        contentHeightPx: Int,
     ): FloatPanelEdgeBounds {
         val safeLeft = safeLeftPx.coerceAtLeast(0)
         val safeRight = safeRightPx.coerceAtLeast(0)
@@ -695,10 +791,9 @@ internal object FloatPanelEdgeLayout {
             } else {
                 screenWidthPx - safeRight - margin - width
             }
-        val maxHeight = maxHeightPx(screenHeightPx, safeTop, safeBottom, density)
-        val height = heightPx(screenHeightPx, maxHeight, density)
-        val safeHeight = maxOf(0, screenHeightPx - safeTop - safeBottom)
-        val top = safeTop + ((safeHeight - height).coerceAtLeast(0) / 2)
+        val maxHeight = maxHeightPx(screenHeightPx, safeTop, density)
+        val height = adaptiveHeightPx(contentHeightPx, maxHeight, density)
+        val top = ((screenHeightPx - height).coerceAtLeast(0)) / 2
         return FloatPanelEdgeBounds(
             left = left.coerceAtLeast(0),
             top = top.coerceAtMost(maxOf(0, screenHeightPx)),
@@ -722,22 +817,23 @@ internal object FloatPanelEdgeLayout {
  *
  * 按 ColorOS 智能侧边栏/中转站参考图实测校准（1272×2800 @3.5）：
  * - 官方应用标签墨迹高度约 35px（中文）/32px（拉丁），折合 12sp 系统常规字体（不是大号粗体）；
- * - 应用图标为约 44dp 大圆角方形；面板内条目压紧为「30dp 头部 + 22dp 图标 + 12sp 应用名 +
- *   30dp 三点按钮」，预览 10dp 圆角，条目之间用 0.5dp 细分隔线而不是厚重白卡片；
+ * - 应用图标为约 44dp 大圆角方形；面板内条目压紧为「26dp 头部 + 16dp 图标 + 12sp 应用名 +
+ *   26dp 三点按钮」，预览 10dp 圆角，条目之间只留 4dp 留白（不再画分隔线）；
  * - 底部「清除」14sp medium 系统蓝、40dp 高；底部菜单 14sp、44dp 行高；空态 13sp/11sp。
  */
 internal object FloatPanelStyleRules {
     const val CARD_LIST_TOP_PADDING_DP = 8f
     /** 底部至少 8dp：保证滚动到底时预览（16dp 左右内缩）不会进入面板 28dp 圆角缺口区域。 */
     const val CARD_LIST_BOTTOM_PADDING_DP = 8f
-    const val CARD_HEADER_HEIGHT_DP = 30f
-    const val CARD_ICON_SIZE_DP = 22f
+    const val CARD_HEADER_HEIGHT_DP = 26f
+    const val CARD_ICON_SIZE_DP = 16f
     const val CARD_ICON_CORNER_RADIUS_DP = 6f
-    const val CARD_MORE_SIZE_DP = 30f
+    const val CARD_MORE_SIZE_DP = 26f
     const val CARD_NAME_TEXT_SP = 12f
     const val CARD_NAME_MARGIN_START_DP = 6f
     const val CARD_NAME_MARGIN_END_DP = 2f
-    const val CARD_PREVIEW_TOP_MARGIN_DP = 4f
+    /** 卡片头部与预览之间的间距（用户要求最小区间）：4dp → 2dp → 1dp。 */
+    const val CARD_PREVIEW_TOP_MARGIN_DP = 1f
     const val CARD_DIVIDER_TOP_MARGIN_DP = 8f
     const val CARD_DIVIDER_HEIGHT_DP = 0.5f
     const val PREVIEW_PLACEHOLDER_ICON_DP = 42f
@@ -747,12 +843,37 @@ internal object FloatPanelStyleRules {
     const val EMPTY_ICON_SIZE_DP = 22f
     const val EMPTY_TITLE_TEXT_SP = 13f
     const val EMPTY_SUMMARY_TEXT_SP = 11f
-    const val CLEAR_DIVIDER_HEIGHT_DP = 0.5f
-    const val CLEAR_DIVIDER_SIDE_MARGIN_DP = 16f
     const val CLEAR_BUTTON_TEXT_SP = 14f
-    const val CLEAR_BUTTON_HEIGHT_DP = 40f
+    /** 清除按钮高度：用户要求极限压缩，按 12sp 文字高度留出最小可点区域（32dp 总占用内）。 */
+    const val CLEAR_BUTTON_HEIGHT_DP = 28f
     const val CLEAR_BUTTON_SIDE_MARGIN_DP = 12f
-    const val CLEAR_BUTTON_BOTTOM_MARGIN_DP = 6f
+    /** 按钮下方留白：用户要求极限压缩，直接贴到面板底边（0dp）。 */
+    const val CLEAR_BUTTON_BOTTOM_MARGIN_DP = 0f
+    /**
+     * 底部资源状态区（位于卡片滚动区下方、最底部「清除」按钮上方）：三条圆角进度滑条
+     * （核心负载 / 物理内存 / 交换分区）+ 左标签右数值小字，10sp、6dp 滑轨、标签行高 14dp、
+     * 条目间距 8dp；左右 16dp 安全边距，底部 6dp 间距与下方清除按钮分隔。
+     */
+    const val STATUS_ROW_TEXT_SP = 10f
+    const val STATUS_BAR_HEIGHT_DP = 6f
+    const val STATUS_BAR_CORNER_RADIUS_DP = 3f
+    const val STATUS_BAR_LABEL_GAP_DP = 4f
+    const val STATUS_LABEL_HEIGHT_DP = 14f
+    const val STATUS_ITEM_GAP_DP = 8f
+    /** 横屏两列资源滑条网格列间距（dp）。 */
+    const val STATUS_GRID_GAP_DP = 8f
+    /** 三条纵向堆叠时的状态区总高（dp）。 */
+    const val STATUS_ROW_HEIGHT_DP =
+        STATUS_BAR_HEIGHT_DP * 3f + STATUS_BAR_LABEL_GAP_DP * 3f +
+            STATUS_LABEL_HEIGHT_DP * 3f + STATUS_ITEM_GAP_DP * 2f
+    const val STATUS_ROW_SIDE_MARGIN_DP = 16f
+    /** 资源区与下方清除区之间的留白（压到最小可用值 2dp；按钮自身高度不变）。 */
+    const val STATUS_ROW_BOTTOM_MARGIN_DP = 2f
+    /**
+     * 资源滑条固定浅色配色：半透明白进度填充 + 浅灰半透明滑轨；不随系统深色变化。
+     */
+    const val STATUS_BAR_FILL_ARGB = -0x3F000001
+    const val STATUS_BAR_TRACK_ARGB = 0x1F000000
     const val MENU_ITEM_HEIGHT_DP = 44f
     const val MENU_TEXT_SP = 14f
     const val MENU_CORNER_RADIUS_DP = 12f
@@ -1277,22 +1398,23 @@ internal data class FloatPanelMotionFrame(
 /**
  * 悬浮面板开合动画规则（纯逻辑，对齐 ColorOS 系统侧边栏的轻快过渡）。
  *
- * - 展开：220ms，cubic-bezier(0.22, 1, 0.36, 1) 轻快减速滑入，从对应侧轻微位移（面板宽度的 14%）+
+ * - 展开：200ms，cubic-bezier(0.22, 1, 0.36, 1) 轻快减速滑入，从对应侧轻微位移（面板宽度的 14%）+
  *   淡入（0→1）+ 轻微放大（0.97→1），背景模糊半径同步从 0 渐入到目标值；
- * - 收起：180ms，cubic-bezier(0.4, 0, 1, 1) 加速反向收束（位移 12% + 淡出到 0 + 缩到 0.98），
- *   模糊同步渐出到 0，窗口保持不可触摸不吞点击；
+ * - 收起：200ms，**同一条减速曲线** cubic-bezier(0.22, 1, 0.36, 1)（与展开对称）反向收束：
+ *   向浮标所在侧位移 12% + 淡出到 0 + 缩到 0.96，模糊同步渐出到 0，窗口保持不可触摸不吞点击；
  * - 侧别：side=0（左边缘）向 -X 位移，其它（右边缘）向 +X 位移；
  * - 实际时长由调用方乘以系统动画时长缩放；系统关闭动画时直接跳到终态（不调用本帧计算）。
  */
 internal object FloatPanelMotionRules {
-    const val ENTER_DURATION_MS = 220L
-    const val EXIT_DURATION_MS = 180L
+    /** 展开/收起时长一致（200ms，处于用户要求的 150–200ms 区间），保证开合对称。 */
+    const val ENTER_DURATION_MS = 200L
+    const val EXIT_DURATION_MS = 200L
     const val ENTER_TRANSLATION_FRACTION = 0.14f
     const val EXIT_TRANSLATION_FRACTION = 0.12f
     const val ENTER_ALPHA_START = 0f
     const val EXIT_ALPHA_END = 0f
     const val ENTER_SCALE_START = 0.97f
-    const val EXIT_SCALE_END = 0.98f
+    const val EXIT_SCALE_END = 0.96f
 
     private const val BISECTION_PASSES = 10
 
@@ -1300,9 +1422,9 @@ internal object FloatPanelMotionRules {
     fun enterEase(progress: Float): Float =
         cubicBezier(progress.coerceIn(0f, 1f), 0.22f, 1f, 0.36f, 1f)
 
-    /** 收起进度（0..1）：cubic-bezier(0.4, 0, 1, 1) 加速曲线。 */
+    /** 收起进度（0..1）：与展开同一条**减速**曲线 cubic-bezier(0.22, 1, 0.36, 1)（开合对称）。 */
     fun exitEase(progress: Float): Float =
-        cubicBezier(progress.coerceIn(0f, 1f), 0.4f, 0f, 1f, 1f)
+        cubicBezier(progress.coerceIn(0f, 1f), 0.22f, 1f, 0.36f, 1f)
 
     /** 展开帧：progress 0 = 向侧边偏移且透明缩小，1 = 悬浮就位且完全不透明。 */
     fun enterFrame(progress: Float, side: Int): FloatPanelMotionFrame {
@@ -1358,4 +1480,253 @@ internal object FloatPanelMotionRules {
             at * at * at
     }
 }
+
+/**
+ * 面板底部系统资源区（核心负载 / 物理内存 / 交换分区）纯规则：采样解析、百分比计算、逐帧平滑与格式化。
+ *
+ * CPU：读 /proc/stat 的每个 `cpuN` 核心行，分别按相邻两次采样计算各核
+ * busy 增量 / total 增量 × 100%，再对所有实际核心求算术平均（平均负载，不是合计 busy/total）；
+ * 无 `cpuN` 核心行时回退聚合 `cpu` 行（单核口径）。首帧无差值、读取失败或时间未推进时返回 null
+ * （界面显示 N/A），只显示平均后的一个总百分比，不逐核心展示。界面标签为「核心负载」。
+ * 物理内存：解析 /proc/meminfo（MemTotal / MemAvailable，缺失 MemAvailable 时回退 MemFree），
+ * 或由 ActivityManager.MemoryInfo 兜底得到已用/总量与占用百分比；显示「物理内存」+「xx% (已用GB)」。
+ * 交换分区：解析 /proc/meminfo 的 SwapTotal / SwapFree 计算已用/总量与百分比；总量为 0（无 Swap）
+ * 显示 0% (0.0GB) 且不除零；/proc 读取失败回退 ActivityManager.MemoryInfo 时 Swap 不可用显示 N/A。
+ * 每帧显示值由 [smoothDisplay] 按实际帧间隔平滑逼近最近采样，供帧回调逐帧刷新。
+ */
+internal object FloatPanelStatsRules {
+    /** 后台采样间隔（毫秒）：状态行数值低延迟更新，同时避免高刷新率下每帧读 proc。 */
+    const val SAMPLE_INTERVAL_MS = 200L
+
+    /** 逐帧平滑响应时间（毫秒）：按实际帧间隔收敛，60/120/165Hz 观感一致。 */
+    const val SMOOTH_RESPONSE_MS = 140f
+
+    private val WHITESPACE = Regex("\\s+")
+    private val GB_BYTES = 1024.0 * 1024.0 * 1024.0
+
+    /** /proc/stat 单核（聚合回退行 id=-1）一次采样的 CPU jiffies 累计。 */
+    data class CpuCore(val id: Int, val busy: Long, val total: Long)
+
+    /** 交换分区采样：已用/总字节数（总字节数可为 0，表示设备无 Swap）。 */
+    data class SwapInfo(val usedBytes: Long, val totalBytes: Long)
+
+    /** 内存采样：已用/总字节数 + 交换分区采样（null 表示该来源未提供 Swap）。 */
+    data class MemInfo(
+        val usedBytes: Long,
+        val totalBytes: Long,
+        val swap: SwapInfo? = null,
+    )
+
+    /** 面板状态区使用的不可变快照；null 表示该项不可用（显示 N/A）。 */
+    data class Snapshot(
+        val cpuPercent: Int? = null,
+        val memPercent: Int? = null,
+        val memUsedBytes: Long = 0L,
+        val memTotalBytes: Long = 0L,
+        val swapPercent: Int? = null,
+        val swapUsedBytes: Long = 0L,
+        val swapTotalBytes: Long = 0L,
+    )
+
+    /**
+     * 解析 /proc/stat：每个 `cpuN` 核心行各产生一个 [CpuCore]（id=N），不把聚合 `cpu` 行重复叠加；
+     * 若没有任何有效核心行则回退聚合 `cpu` 行（id=-1）。guest/guest_nice 已计入 user/nice，不重复累加。
+     * 无有效 CPU 行或总 jiffies 非正时返回 null。
+     */
+    fun parseProcStat(content: String): List<CpuCore>? {
+        val cores = ArrayList<CpuCore>()
+        var aggregate: CpuCore? = null
+        for (raw in content.lineSequence()) {
+            val line = raw.trim()
+            if (!line.startsWith("cpu")) continue
+            val parts = line.split(WHITESPACE)
+            if (parts.isEmpty()) continue
+            val label = parts[0]
+            if (label == "cpu") {
+                parseCpuLine(parts)?.let { aggregate = it }
+            } else if (label.length > 3 && label.startsWith("cpu")) {
+                val id = label.substring(3).toIntOrNull() ?: continue
+                val core = parseCpuLine(parts) ?: continue
+                cores.add(CpuCore(id = id, busy = core.busy, total = core.total))
+            }
+        }
+        if (cores.isNotEmpty()) return cores
+        return aggregate?.let { listOf(it) }
+    }
+
+    private fun parseCpuLine(parts: List<String>): CpuCore? {
+        // label + user nice system idle 至少 5 项；iowait/irq/softirq/steal 缺省按 0。
+        if (parts.size < 5) return null
+        fun field(index: Int): Long =
+            parts.getOrNull(index)?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+        val user = field(1)
+        val nice = field(2)
+        val system = field(3)
+        val idle = field(4)
+        val iowait = field(5)
+        val irq = field(6)
+        val softirq = field(7)
+        val steal = field(8)
+        val total = user + nice + system + idle + iowait + irq + softirq + steal
+        if (total <= 0L) return null
+        val idleAll = idle + iowait
+        return CpuCore(id = -1, busy = (total - idleAll).coerceAtLeast(0L), total = total)
+    }
+
+    /**
+     * 各核平均 CPU 占用百分比（0..100）：对每个核心分别计算相邻两次采样的
+     * busy 增量 / total 增量 × 100%，再对所有有效核心求算术平均（核心数以实际 `cpuN` 行为准）。
+     * 首帧（previous 为 null）、无有效增量或计数回退返回 null；本时段无增量的离线核心不计入。
+     */
+    fun cpuPercent(previous: List<CpuCore>?, current: List<CpuCore>?): Int? {
+        if (previous.isNullOrEmpty() || current.isNullOrEmpty()) return null
+        val previousById = HashMap<Int, CpuCore>(previous.size)
+        previous.forEach { previousById[it.id] = it }
+        var percentSum = 0.0
+        var counted = 0
+        for (core in current) {
+            val before = previousById[core.id] ?: continue
+            val totalDelta = core.total - before.total
+            if (totalDelta <= 0L) continue
+            val busyDelta = (core.busy - before.busy).coerceIn(0L, totalDelta)
+            percentSum += (busyDelta.toDouble() / totalDelta.toDouble()) * 100.0
+            counted += 1
+        }
+        if (counted == 0) return null
+        return (percentSum / counted.toDouble()).roundToInt().coerceIn(0, 100)
+    }
+
+    /**
+     * 解析 /proc/meminfo：MemTotal 与 MemAvailable（kB→字节；缺失 MemAvailable 时回退 MemFree），
+     * 同时解析 SwapTotal / SwapFree 计算交换分区已用/总量（两者齐全才产出 [SwapInfo]，可为 0 总量）。
+     */
+    fun parseMemInfo(content: String): MemInfo? {
+        var totalKb = -1L
+        var availableKb = -1L
+        var freeKb = -1L
+        var swapTotalKb = -1L
+        var swapFreeKb = -1L
+        for (raw in content.lineSequence()) {
+            val line = raw.trim()
+            val colon = line.indexOf(':')
+            if (colon <= 0) continue
+            val key = line.substring(0, colon).trim()
+            val value =
+                line.substring(colon + 1).trim().split(WHITESPACE).firstOrNull()
+                    ?.toLongOrNull() ?: continue
+            when (key) {
+                "MemTotal" -> totalKb = value
+                "MemAvailable" -> availableKb = value
+                "MemFree" -> freeKb = value
+                "SwapTotal" -> swapTotalKb = value
+                "SwapFree" -> swapFreeKb = value
+            }
+        }
+        if (totalKb <= 0L) return null
+        val available = if (availableKb >= 0L) availableKb else freeKb
+        if (available < 0L) return null
+        val totalBytes = totalKb * 1024L
+        val availableBytes = (available * 1024L).coerceIn(0L, totalBytes)
+        val swap =
+            if (swapTotalKb >= 0L && swapFreeKb >= 0L) {
+                val swapTotalBytes = swapTotalKb * 1024L
+                val swapFreeBytes = (swapFreeKb * 1024L).coerceIn(0L, swapTotalBytes)
+                SwapInfo(usedBytes = swapTotalBytes - swapFreeBytes, totalBytes = swapTotalBytes)
+            } else {
+                null
+            }
+        return MemInfo(
+            usedBytes = totalBytes - availableBytes,
+            totalBytes = totalBytes,
+            swap = swap,
+        )
+    }
+
+    /** 内存占用百分比（0..100）：已用/总量 × 100；总量非正或已用为负返回 null。 */
+    fun memPercent(usedBytes: Long, totalBytes: Long): Int? {
+        if (totalBytes <= 0L || usedBytes < 0L) return null
+        val used = usedBytes.coerceAtMost(totalBytes)
+        return ((used.toDouble() / totalBytes.toDouble()) * 100.0)
+            .roundToInt()
+            .coerceIn(0, 100)
+    }
+
+    /**
+     * 交换分区占用百分比（0..100）：总量为 0（设备无 Swap）直接返回 0，绝不除零；
+     * 总量/已用非法返回 null；有总量时按已用/总量 × 100 计算并夹取 0..100。
+     */
+    fun swapPercent(usedBytes: Long, totalBytes: Long): Int? {
+        if (totalBytes < 0L || usedBytes < 0L) return null
+        if (totalBytes == 0L) return 0
+        return memPercent(usedBytes, totalBytes)
+    }
+
+    /**
+     * 逐帧显示平滑：在 [elapsedMs] 帧间隔内按 [responseMs] 响应时间向目标百分比线性逼近，
+     * 结果恒落在 0..100；previous 非法时直接取目标，目标非法时保持 previous。
+     */
+    fun smoothDisplay(previous: Float, target: Float, elapsedMs: Float, responseMs: Float): Float {
+        if (!target.isFinite()) return if (previous.isFinite()) previous.coerceIn(0f, 100f) else 0f
+        val goal = target.coerceIn(0f, 100f)
+        if (!previous.isFinite()) return goal
+        val from = previous.coerceIn(0f, 100f)
+        if (responseMs <= 0f || !responseMs.isFinite()) return goal
+        val dt = if (elapsedMs.isFinite()) elapsedMs.coerceIn(0f, 1000f) else 0f
+        if (dt <= 0f) return from
+        val alpha = (dt / responseMs).coerceIn(0f, 1f)
+        return (from + (goal - from) * alpha).coerceIn(0f, 100f)
+    }
+
+    const val LABEL_CORE = "核心负载"
+    const val LABEL_MEMORY = "物理内存"
+    const val LABEL_SWAP = "交换分区"
+
+    /** 百分比文本：如「23%」；不可用显示 N/A，数值夹取到 0..100。 */
+    fun formatPercent(percent: Int?): String =
+        percent?.coerceIn(0, 100)?.let { "$it%" } ?: "N/A"
+
+    /** 物理内存右侧数值：如「68% (10.9GB)」；百分比不可用显示 N/A。 */
+    fun formatMemoryValue(memPercent: Int?, usedBytes: Long): String {
+        if (memPercent == null) return "N/A"
+        return formatPercent(memPercent) + " (" + formatGigabytes(usedBytes) + ")"
+    }
+
+    /** 交换分区右侧数值：有 Swap 如「12% (0.8GB)」，无 Swap（总量 0）「0% (0.0GB)」，不可用 N/A。 */
+    fun formatSwapValue(swapPercent: Int?, usedBytes: Long, totalBytes: Long): String {
+        if (swapPercent == null) return "N/A"
+        if (totalBytes <= 0L) return "0% (0.0GB)"
+        return formatPercent(swapPercent) + " (" + formatGigabytes(usedBytes) + ")"
+    }
+
+    /** 字节数转保留一位小数的 GB（1024^3 进制）：如「10.9GB」「0.0GB」。 */
+    fun formatGigabytes(bytes: Long): String {
+        if (bytes <= 0L) return "0.0GB"
+        return tenthsText(gigabyteTenths(bytes)) + "GB"
+    }
+
+    /** 已用字节对应的 0.1GB 刻度，供逐帧刷新门控：仅刻度/百分比变化时才重新格式化并更新文本。 */
+    fun gigabyteTenths(bytes: Long): Int {
+        if (bytes <= 0L) return 0
+        return ((bytes.toDouble() / GB_BYTES) * 10.0).roundToInt().coerceAtLeast(0)
+    }
+
+    /**
+     * 无障碍合并描述：如「核心负载：23%，物理内存：68% (10.9GB)，交换分区：12% (0.8GB)」。
+     */
+    fun formatFullStatus(
+        corePercent: Int?,
+        memPercent: Int?,
+        memUsedBytes: Long,
+        swapPercent: Int?,
+        swapUsedBytes: Long,
+        swapTotalBytes: Long,
+    ): String {
+        return LABEL_CORE + "：" + formatPercent(corePercent) + "，" +
+            LABEL_MEMORY + "：" + formatMemoryValue(memPercent, memUsedBytes) + "，" +
+            LABEL_SWAP + "：" + formatSwapValue(swapPercent, swapUsedBytes, swapTotalBytes)
+    }
+
+    private fun tenthsText(tenths: Int): String = (tenths / 10).toString() + "." + (tenths % 10)
+}
+
 

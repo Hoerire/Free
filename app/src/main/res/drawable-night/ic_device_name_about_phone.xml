@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 官方「关于本机」图标（深色）：提取自 ColorOS 系统设置 com.android.settings（Settings.apk）
+     res/drawable-night-v8/settings_about_device_ic.xml：浅灰描边 + 12% 白色填充 + 底部 Home 指示线。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillAlpha="0.12"
+        android:pathData="M7.7902,2.3906H16.2122A1.3,1.3 0,0 1,17.5122,3.6906V20.3015A1.3,1.3 0,0 1,16.2122,21.6015H7.7902A1.3,1.3 0,0 1,6.4902,20.3015V3.6906A1.3,1.3 0,0 1,7.7902,2.3906Z" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M8.4,2H15.6A2.4,2.4 0,0 1,18,4.4V19.6A2.4,2.4 0,0 1,15.6,22H8.4A2.4,2.4 0,0 1,6,19.6V4.4A2.4,2.4 0,0 1,8.4,2Z"
+        android:strokeColor="#FFAAAAAA"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.7" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M10,19H14"
+        android:strokeColor="#FFAAAAAA"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.7" />
+</vector>

@@ -81,6 +81,19 @@ internal object Changelog {
     val ENTRIES: List<Entry> =
         listOf(
             Entry(
+                "5.0",
+                listOf(
+                    Group(
+                        "优化",
+                        listOf(
+                            "新年新气象，祝大家新年快乐",
+                            "UI 焕新，采用 ColorOS 17 系统设置风格",
+                            "优化后台管理面板显示效果，新增后台占用信息展示",
+                        ),
+                    ),
+                ),
+            ),
+            Entry(
                 "4.3.7",
                 listOf(
                     Group(
@@ -805,6 +818,8 @@ internal data class ModuleSettingsSnapshot(
     /** 背景滑条：负值为黑色遮罩浓度，正值为系统模糊，0 为不处理背景。 */
     val backdropLevel: Int = ModulePreferences.DEFAULT_BACKDROP_LEVEL,
     val autoCloseWindow: Boolean = ModulePreferences.DEFAULT_AUTO_CLOSE_WINDOW,
+    /** 最近任务里隐藏小窗任务；默认关闭，开启后小窗应用不再出现在最近任务卡片里。 */
+    val hideZoomInRecents: Boolean = ModulePreferences.DEFAULT_HIDE_ZOOM_IN_RECENTS,
     /** 返回手势的触发距离（dp）：内滑后上滑或下拉超过该距离才接管。 */
     val predictiveBackSwipeDistanceDp: Int =
         ModulePreferences.DEFAULT_PREDICTIVE_BACK_SWIPE_DISTANCE_DP,
@@ -983,6 +998,9 @@ internal data class ModuleSettingsSnapshot(
     val zoomLaunchInterAppEffective: Boolean get() = zoomInteractionActive && zoomLaunchInterApp
     val zoomLaunchClipboardEffective: Boolean
         get() = zoomInteractionActive && zoomLaunchClipboard
+    /** 隐藏卡片：开关放在「系统相关 → 贴边浮标」页，只跟模块总开关走，不受「启用交互」总闸管理。 */
+    val hideZoomInRecentsEffective: Boolean get() = enabled && hideZoomInRecents
+
     val autoCloseWindowEffective: Boolean
         get() = zoomInteractionActive && autoCloseWindow
     // **贴边浮标整组（后台挂机 / 贴边白条 / 贴边数量）不受「启用交互」总闸管理**：
@@ -2118,6 +2136,10 @@ internal fun ModuleSettingsSnapshot.readZoom(
             ModulePreferences.KEY_AUTO_CLOSE_WINDOW,
             ModulePreferences.DEFAULT_AUTO_CLOSE_WINDOW,
         ),
+        hideZoomInRecents = preferences.getBoolean(
+            ModulePreferences.KEY_HIDE_ZOOM_IN_RECENTS,
+            ModulePreferences.DEFAULT_HIDE_ZOOM_IN_RECENTS,
+        ),
         zoomLandscapeSide =
             LandscapeZoomSide.fromStoredValue(
                 preferences.getInt(
@@ -2220,6 +2242,7 @@ internal fun ModuleSettingsSnapshot.writeZoom(
         .remove(ModulePreferences.LEGACY_KEY_ZOOM_INTERACTION_ENABLED)
         .putBoolean(ModulePreferences.KEY_ZOOM_INTERACTION_ENABLED, zoomInteractionEnabled)
         .putBoolean(ModulePreferences.KEY_AUTO_CLOSE_WINDOW, autoCloseWindow)
+        .putBoolean(ModulePreferences.KEY_HIDE_ZOOM_IN_RECENTS, hideZoomInRecents)
         .putInt(ModulePreferences.KEY_ZOOM_LANDSCAPE_SIDE, zoomLandscapeSide.storedValue)
 }
 

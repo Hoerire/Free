@@ -6,8 +6,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.hoerire.free.R
 import io.github.hoerire.free.apps.repository.SelectableEntry
@@ -36,9 +34,14 @@ import androidx.compose.ui.graphics.asImageBitmap
 import io.github.hoerire.free.theme.AppEntryIconShape
 import io.github.hoerire.free.ui.component.AppEntryRemoveButton
 import io.github.hoerire.free.ui.component.BasicComponent
+import io.github.hoerire.free.ui.component.FreeCategoryTitle
+import io.github.hoerire.free.ui.component.PageCardListScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import io.github.hoerire.free.ui.component.AppEntryRow
 import io.github.hoerire.free.ui.component.FreeBottomSheet
@@ -103,16 +106,6 @@ internal fun BubbleAppsPage(
     // 分身行带角标区分。新增应用只在页尾增长，不会挤走上方开关。
     val total = settings.bubbleWhitelist.size + settings.bubbleCloneWhitelist.size
     SettingsPage(title = stringResource(R.string.bubble_group_apps), onBack = onBack) {
-        item(key = "skip_intro") {
-            FreeText(
-                text = stringResource(R.string.bubble_skip_title),
-                modifier =
-                    Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp)
-                        .semantics { heading() },
-                color = FreeUI.colors.labelSecondary,
-                style = FreeUI.textStyles.bodyS,
-            )
-        }
         item(key = "skip") {
             BubbleScreenSkipGroup(
                 state = state,
@@ -120,38 +113,17 @@ internal fun BubbleAppsPage(
                 onSettingsChange = onSettingsChange,
             )
         }
-        item(key = "apps_intro") {
-            FreeText(
-                text =
-                    if (settings.bubbleCloneWhitelist.isEmpty()) {
-                        stringResource(R.string.bubble_apps_title, total)
-                    } else {
-                        stringResource(
-                            R.string.bubble_apps_count_with_clones,
-                            total,
-                            settings.bubbleCloneWhitelist.size,
-                        )
-                    },
-                modifier =
-                    Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp)
-                        .semantics { heading() },
-                color = FreeUI.colors.labelSecondary,
-                style = FreeUI.textStyles.bodyS,
-            )
-        }
-        item(key = "apps") {
-            BubbleScreenAppsGroup(
-                state = state,
-                appByPackage = appByPackage,
-                cloneByKey = cloneByKey,
-                cloneIndexByKey = cloneIndexByKey,
-                clones = clones,
-                total = total,
-                bubbleEditable = bubbleEditable,
-                onAdd = onAdd,
-                onSettingsChange = onSettingsChange,
-            )
-        }
+        bubbleScreenAppsItems(
+            state = state,
+            appByPackage = appByPackage,
+            cloneByKey = cloneByKey,
+            cloneIndexByKey = cloneIndexByKey,
+            clones = clones,
+            total = total,
+            bubbleEditable = bubbleEditable,
+            onAdd = onAdd,
+            onSettingsChange = onSettingsChange,
+        )
     }
 }
 
@@ -343,7 +315,7 @@ internal fun BubbleScreenSkipGroup(
     onSettingsChange: (transform: BubbleSettingsTransform) -> Unit,
 ) {
     val settings = state.settings
-    SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = Modifier.fillMaxWidth()) {
         SwitchPreference(
             checked = settings.bubbleSkipForeground,
             onCheckedChange = { value ->
@@ -377,9 +349,12 @@ internal fun BubbleScreenSkipGroup(
     }
 }
 
-/** 「应用范围」页的应用名单分组：「添加应用」、主应用名单、分身名单与空态。 */
-@Composable
-internal fun BubbleScreenAppsGroup(
+/**
+ * 「应用范围」页的应用名单分组：「添加应用」、主应用名单、分身名单与空态。
+ *
+ * 直接作为 LazyColumn 条目输出，数百个白名单应用按需组合，不塞进单个非懒加载容器。
+ */
+private fun PageCardListScope.bubbleScreenAppsItems(
     state: FrameworkConnectionState,
     appByPackage: Map<String, SelectableEntry>,
     cloneByKey: Map<String, CloneApp>,
@@ -391,8 +366,8 @@ internal fun BubbleScreenAppsGroup(
     onSettingsChange: (transform: BubbleSettingsTransform) -> Unit,
 ) {
     val settings = state.settings
-    SettingsGroup(modifier = Modifier.fillMaxWidth()) {
-        // 「添加应用」固定排在最上面：名单再长也不必滚到底部查找。
+    // 「添加应用」固定排在最上面：名单再长也不必滚到底部查找。
+    item(key = "bubble_add_app", cardGroup = "bubble_apps") {
         BasicComponent(
             title = stringResource(R.string.bubble_add_app),
             summary =
@@ -405,47 +380,49 @@ internal fun BubbleScreenAppsGroup(
             onClick = onAdd,
             enabled = bubbleEditable,
         )
-        settings.bubbleWhitelist.forEach { packageName ->
-            val app = appByPackage[packageName]
-            BubbleAddedRow(
-                title = app?.title ?: packageName,
-                summary = packageName,
-                icon = app?.glyph,
-                cloneNumber = 0,
-                enabled = bubbleEditable,
-                onRemove = {
-                    // 名单按 transform 内的最新快照计算：组合期捕获的旧名单在快速连续移除时会丢更新。
-                    onSettingsChange {
-                        it.copy(bubbleWhitelist = it.bubbleWhitelist - packageName)
-                    }
-                },
-            )
-        }
-        settings.bubbleCloneWhitelist.forEach { key ->
-            val clone = cloneByKey[key]
-            BubbleAddedRow(
-                title =
-                    clone?.label?.let { label ->
-                        stringResource(
-                            R.string.bubble_clone_label,
-                            label,
-                            cloneIndexByKey[key] ?: 1,
-                        )
-                    } ?: key,
-                summary = key,
-                icon = clone?.icon,
-                cloneNumber = cloneIndexByKey[key] ?: 0,
-                enabled = bubbleEditable,
-                onRemove = {
-                    onSettingsChange {
-                        it.copy(
-                            bubbleCloneWhitelist = it.bubbleCloneWhitelist - key,
-                        )
-                    }
-                },
-            )
-        }
-        if (total == 0) {
+    }
+    items(settings.bubbleWhitelist, key = { packageName -> "bubble_main_" + packageName }, cardGroup = "bubble_apps") { packageName ->
+        val app = appByPackage[packageName]
+        BubbleAddedRow(
+            title = app?.title ?: packageName,
+            summary = packageName,
+            icon = app?.glyph,
+            cloneNumber = 0,
+            enabled = bubbleEditable,
+            onRemove = {
+                // 名单按 transform 内的最新快照计算：组合期捕获的旧名单在快速连续移除时会丢更新。
+                onSettingsChange {
+                    it.copy(bubbleWhitelist = it.bubbleWhitelist - packageName)
+                }
+            },
+        )
+    }
+    items(settings.bubbleCloneWhitelist, key = { key -> "bubble_clone_" + key }, cardGroup = "bubble_apps") { key ->
+        val clone = cloneByKey[key]
+        BubbleAddedRow(
+            title =
+                clone?.label?.let { label ->
+                    stringResource(
+                        R.string.bubble_clone_label,
+                        label,
+                        cloneIndexByKey[key] ?: 1,
+                    )
+                } ?: key,
+            summary = key,
+            icon = clone?.icon,
+            cloneNumber = cloneIndexByKey[key] ?: 0,
+            enabled = bubbleEditable,
+            onRemove = {
+                onSettingsChange {
+                    it.copy(
+                        bubbleCloneWhitelist = it.bubbleCloneWhitelist - key,
+                    )
+                }
+            },
+        )
+    }
+    if (total == 0) {
+        item(key = "bubble_apps_empty", cardGroup = "bubble_apps") {
             BasicComponent(
                 title = stringResource(R.string.bubble_apps_empty),
                 summary = stringResource(R.string.bubble_apps_empty_summary),
@@ -610,14 +587,7 @@ internal fun BubblePickerSheet(
                 }
                 if (cloneCandidates.isNotEmpty()) {
                     item(key = "clone-divider") {
-                        FreeText(
-                            text = stringResource(R.string.bubble_clones_section),
-                            modifier =
-                                Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 2.dp)
-                                    .semantics { heading() },
-                            color = FreeUI.colors.labelSecondary,
-                            style = FreeUI.textStyles.sectionTitle,
-                        )
+                        FreeCategoryTitle(text = stringResource(R.string.bubble_clones_section))
                     }
                     itemsIndexed(cloneCandidates, key = { _, clone -> "clone-pick:" + clone.key }) { _, clone ->
                         AppEntryRow(
@@ -1083,7 +1053,7 @@ internal fun NotificationOverviewScreen(
                                     enabled = masterEditable && (scrollOn || !scrollTakenOver),
                                     startAction = {
                                         PreferenceIcon(
-                                            FreeIcons.Notifications,
+                                            FreeIcons.Banner,
                                             masterEditable && (scrollOn || !scrollTakenOver),
                                         )
                                     },
@@ -1529,42 +1499,41 @@ internal fun StatusScrollFilterScreen(
                 )
             }
         }
-        item(key = "list") {
-            SettingsGroup(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                if (excluded.isEmpty()) {
-                    BasicComponent(
-                        title = stringResource(R.string.status_scroll_filter_empty_title),
-                        summary = stringResource(R.string.status_scroll_filter_empty_summary),
-                        enabled = false,
-                    )
-                } else {
-                    excluded.forEach { key ->
-                        val clone = cloneByKey[key]
-                        AppEntryRow(
-                            title = rowTitle(key, appByPackage, cloneByKey, cloneIndexByKey),
-                            packageName = key,
-                            entry = if (clone == null) appByPackage[key.substringBefore('#')] else null,
-                            icon = clone?.let { { AppEntryBitmapIcon(it.icon) } },
+        // 名单直接作为懒加载条目：条目再多也按需组合。
+        if (excluded.isEmpty()) {
+            item(key = "empty", cardGroup = "filtered_rows") {
+                BasicComponent(
+                    title = stringResource(R.string.status_scroll_filter_empty_title),
+                    summary = stringResource(R.string.status_scroll_filter_empty_summary),
+                    enabled = false,
+                )
+            }
+        } else {
+            items(excluded, key = { key -> "filtered:" + key }, cardGroup = "filtered_rows") { key ->
+                val clone = cloneByKey[key]
+                AppEntryRow(
+                    title = rowTitle(key, appByPackage, cloneByKey, cloneIndexByKey),
+                    packageName = key,
+                    entry = if (clone == null) appByPackage[key.substringBefore('#')] else null,
+                    icon = clone?.let { { AppEntryBitmapIcon(it.icon) } },
+                    enabled = enabled,
+                    trailing = {
+                        AppEntryRemoveButton(
+                            contentDescription = stringResource(R.string.blacklist_remove_action),
                             enabled = enabled,
-                            trailing = {
-                                AppEntryRemoveButton(
-                                    contentDescription = stringResource(R.string.blacklist_remove_action),
-                                    enabled = enabled,
-                                    onClick = {
-                                        onStatusScrollExcludedChange { snapshot ->
-                                            snapshot.copy(
-                                                statusScrollExcluded =
-                                                    ModulePreferences.decodeBubbleKeys(
-                                                        ModulePreferences.encodeBubbleKeys(snapshot.statusScrollExcluded - key),
-                                                    ),
-                                            )
-                                        }
-                                    },
-                                )
+                            onClick = {
+                                onStatusScrollExcludedChange { snapshot ->
+                                    snapshot.copy(
+                                        statusScrollExcluded =
+                                            ModulePreferences.decodeBubbleKeys(
+                                                ModulePreferences.encodeBubbleKeys(snapshot.statusScrollExcluded - key),
+                                            ),
+                                    )
+                                }
                             },
                         )
-                    }
-                }
+                    },
+                )
             }
         }
     }
@@ -1627,58 +1596,49 @@ internal fun StatusScrollFilterPickerScreen(
         title = stringResource(R.string.status_scroll_filter_add_action),
         onBack = onBack,
     ) {
-        item(key = "search") {
+        item(key = "search", plain = true) {
             FreeTextField(
                 value = query,
                 onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
                 label = stringResource(R.string.search_apps_only_placeholder),
                 singleLine = true,
                 leadingIcon = FreeIcons.Search,
             )
         }
-        item(key = "list") {
-            SettingsGroup(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                when {
-                    appsLoading ->
-                        // 首次扫描需为数百个应用重建图标；先给出占位行，避免列表表现为无响应。
-                        BasicComponent(
-                            title = stringResource(R.string.available_apps_loading),
-                            enabled = false,
-                        )
-                    mainCandidates.isEmpty() && cloneCandidates.isEmpty() ->
-                        BasicComponent(
-                            title = stringResource(R.string.no_matching_apps),
-                            enabled = false,
-                        )
-                    else ->
-                        mainCandidates.forEach { entry ->
-                            AppEntryRow(
-                                title = entry.title,
-                                packageName = entry.pkg,
-                                entry = entry,
-                                added = entry.pkg in excluded,
-                                enabled = enabled,
-                                onClick = { if (enabled) toggle(entry.pkg) },
-                            )
-                        }
+        // 主应用与分身名单都直接作为懒加载条目：数百个应用按需组合。
+        when {
+            appsLoading ->
+                // 首次扫描需为数百个应用重建图标；先给出占位行，避免列表表现为无响应。
+                item(key = "list_status", plain = true) {
+                    BasicComponent(
+                        title = stringResource(R.string.available_apps_loading),
+                        enabled = false,
+                    )
                 }
-            }
-        }
-        if (cloneCandidates.isNotEmpty() && !appsLoading) {
-            item(key = "clone_intro") {
-                FreeText(
-                    text = stringResource(R.string.bubble_clones_section),
-                    modifier =
-                        Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp)
-                            .semantics { heading() },
-                    color = FreeUI.colors.labelSecondary,
-                    style = FreeUI.textStyles.bodyS,
-                )
-            }
-            item(key = "clones") {
-                SettingsGroup(modifier = Modifier.fillMaxWidth()) {
-                    cloneCandidates.forEach { clone ->
+            mainCandidates.isEmpty() && cloneCandidates.isEmpty() ->
+                item(key = "list_status", plain = true) {
+                    BasicComponent(
+                        title = stringResource(R.string.no_matching_apps),
+                        enabled = false,
+                    )
+                }
+            else -> {
+                items(mainCandidates, key = { entry -> "scroll_pick:" + entry.pkg }, cardGroup = "scroll_pick_apps") { entry ->
+                    AppEntryRow(
+                        title = entry.title,
+                        packageName = entry.pkg,
+                        entry = entry,
+                        added = entry.pkg in excluded,
+                        enabled = enabled,
+                        onClick = { if (enabled) toggle(entry.pkg) },
+                    )
+                }
+                if (cloneCandidates.isNotEmpty()) {
+                    items(cloneCandidates, key = { clone -> "scroll_clone_pick:" + clone.key }, cardGroup = "scroll_pick_apps") { clone ->
                         AppEntryRow(
                             title =
                                 stringResource(

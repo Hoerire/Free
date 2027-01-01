@@ -23,23 +23,33 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.hoerire.free.R
 import io.github.hoerire.free.ui.shell.LocalFreeTabBarVisibility
+import io.github.hoerire.free.logic.theme.IconTone
 import io.github.hoerire.free.logic.theme.SystemStyleRules
 import io.github.hoerire.free.theme.FreeGlass
 import io.github.hoerire.free.theme.FreeGlassColors
@@ -48,6 +58,8 @@ import io.github.hoerire.free.theme.FreeShapes
 import io.github.hoerire.free.theme.FreeTokens
 import io.github.hoerire.free.theme.FreeUI
 import io.github.hoerire.free.theme.FreeText
+import io.github.hoerire.free.theme.LocalCardCornerRadius
+import io.github.hoerire.free.theme.LocalFreeIsDark
 import io.github.hoerire.free.theme.FreeIconSpec
 import io.github.hoerire.free.theme.FreeIcon
 import io.github.hoerire.free.theme.FreeVectorIcon
@@ -56,18 +68,24 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.remember
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import io.github.hoerire.free.apps.repository.SelectableEntry
 import io.github.hoerire.free.theme.AppEntryIconShape
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.RowScope
@@ -125,10 +143,15 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.window.DialogWindowProvider
+import android.content.Context
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
+import android.graphics.Canvas
 import android.graphics.Shader
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /**
@@ -137,27 +160,29 @@ import kotlinx.coroutines.launch
  * 页面骨架、分组、行与控件在这里一次性定义，各页面只组合这些部件；
  * 换外观或调间距时不必逐页修改。
  *
- * 设置分组采用 ColorOS 系统设置风格：分组用 [FreeCard] 圆角卡片承载，
+ * 设置界面采用 ColorOS 系统设置风格：每个页面用一张随内容高度伸缩的卡片承载全部内容，
+ * 分组标题居中显示主文字色并配两侧低对比短线、不绘制装饰性分隔线；
  * 页面底色、卡片表面、字号、圆角与按压反馈全部取自主题令牌。
  */
 
 /**
- * 页面顶栏：不透明、不参与模糊。
- *
- * 内容在它下面滚动，所以列表用 contentPadding 让出「状态栏 + 顶栏」的高度，
- * 顶栏自身占位由 [statusBarsPadding] 补偿。
+ * 页面顶栏：
+ * - 二级页（有返回按钮）：悬浮磨砂玻璃胶囊（圆形磨砂返回按钮 + 页面标题），悬浮于滚动内容之上；
+ * - 首页：60dp 居中大标题「Free」（pageTitle 26sp/主文字色，可点击重启所有作用域）；
+ * - 其它一级根页不组合本顶栏，仅保留状态栏安全区。
  */
 @Composable
 private fun PageTopBar(
-    title: String,
-    subtitle: String?,
     onBack: (() -> Unit)?,
+    title: String?,
     onTitleClick: (() -> Unit)?,
     titleClickLabel: String?,
-    large: Boolean,
 ) {
-    val height = if (large) FreeTokens.topBarLarge else FreeTokens.topBarSmall
-    // 标题点击（仅主页大标题传入）：无按压态，保留无障碍动作标签与按钮角色。
+    if (onBack != null) {
+        FloatingGlassTopBar(onBack = onBack, title = title)
+        return
+    }
+    if (title.isNullOrEmpty()) return
     val titleClickModifier =
         if (onTitleClick != null) {
             Modifier.clickable(
@@ -170,63 +195,214 @@ private fun PageTopBar(
         } else {
             Modifier
         }
-    Box(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .background(FreeUI.colors.background)
-                .statusBarsPadding()
-                .height(height),
-    ) {
-        // 标题整行居中（产品要求）：返回按钮单独贴左边，标题按整屏宽度居中，
-        // 有返回键时给两侧留出同样的空间，避免长标题压到按钮上。
-        val sideInset = if (onBack != null) 56.dp else 16.dp
-        Column(
-            modifier = Modifier.fillMaxSize().then(titleClickModifier).padding(horizontal = sideInset),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally,
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    Box(modifier = Modifier.fillMaxWidth()) {
+        // 全宽顶部磨砂渐变遮罩：首页大标题浮在遮罩上，内容可从遮罩下方滚过，无胶囊/块状边界。
+        TopFrostMask(
+            maskBarHeight = statusTop + FreeTokens.topBarLarge,
+            baseColor = FreeUI.colors.backgroundElevated,
+            fadeGap = FreeTokens.homePageTopGap,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .height(FreeTokens.topBarLarge),
         ) {
-            FreeText(
-                text = title,
-                modifier = Modifier.fillMaxWidth(),
-                style = if (large) FreeUI.textStyles.pageTitle else FreeUI.textStyles.barTitle,
-                color = FreeUI.colors.labelPrimary,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-            )
-            if (!subtitle.isNullOrEmpty()) {
+            Column(
+                modifier = Modifier.fillMaxSize().then(titleClickModifier).padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 FreeText(
-                    text = subtitle,
+                    text = title,
                     modifier = Modifier.fillMaxWidth(),
-                    style = FreeUI.textStyles.secondary,
-                    color = FreeUI.colors.labelSecondary,
+                    style = FreeUI.textStyles.pageTitle,
+                    color = FreeUI.colors.labelPrimary,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                 )
             }
         }
-        if (onBack != null) {
-            Box(modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp)) {
+    }
+}
+
+/**
+ * 全宽顶部磨砂渐变遮罩：从状态栏顶部贯穿整屏宽度，覆盖状态栏 + 顶栏区域后向下柔和淡出。
+ * 不透明度约 0.95/0.93（浅/深）维持到顶栏区域，随后降到 0.70 并在页面顶部留白（pageTopGap）内平滑过渡到 0；
+ * 叠加轻细噪点模拟磨砂颗粒，无胶囊/块状边界、不拦截触摸。
+ * Compose 无真实 backdrop blur（Modifier.blur/RenderEffect 只作用于自身图层），以高不透明度+噪点做最接近的磨砂近似。
+ */
+@Composable
+private fun TopFrostMask(
+    maskBarHeight: Dp,
+    baseColor: Color,
+    modifier: Modifier = Modifier,
+    fadeGap: Dp = FreeTokens.pageTopGap,
+) {
+    val colors = FreeUI.colors
+    val dark = LocalFreeIsDark.current
+    val noise = rememberFrostNoiseBrush()
+    val fadeHeight = maskBarHeight + fadeGap
+    val density = LocalDensity.current
+    val fadeHeightPx = with(density) { fadeHeight.toPx() }
+    val barEndFraction =
+        if (fadeHeightPx > 0f) {
+            (with(density) { maskBarHeight.toPx() } / fadeHeightPx).coerceIn(0.55f, 0.88f)
+        } else {
+            0.75f
+        }
+    val topAlpha = if (dark) 0.93f else 0.95f
+    val midAlpha = if (dark) 0.88f else 0.90f
+    Box(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .height(fadeHeight)
+                .drawWithCache {
+                    val gradient =
+                        Brush.verticalGradient(
+                            colorStops =
+                                arrayOf(
+                                    0f to baseColor.copy(alpha = topAlpha),
+                                    0.45f to baseColor.copy(alpha = midAlpha),
+                                    barEndFraction to baseColor.copy(alpha = 0.70f),
+                                    1f to baseColor.copy(alpha = 0f),
+                                ),
+                            startY = 0f,
+                            endY = size.height,
+                        )
+                    onDrawBehind {
+                        drawRect(brush = gradient, size = size)
+                        val noiseBrush = noise
+                        if (noiseBrush != null) {
+                            val clipHeight = (size.height * barEndFraction).coerceAtLeast(0f)
+                            clipRect(right = size.width, bottom = clipHeight) {
+                                drawRect(brush = noiseBrush, size = Size(size.width, clipHeight), alpha = 0.12f)
+                            }
+                        }
+                    }
+                },
+    )
+}
+
+/**
+ * 二级页浮层顶栏：仅左上角圆形磨砂玻璃返回按钮 + 圆盘右侧页面标题文字，
+ * 不再绘制整条胶囊容器背景/描边/圆角；顶部使用全宽高不透明度磨砂渐变遮罩（无可见胶囊边界），
+ * 列表内容可正常从按钮/标题下方滚过并被顶部磨砂弱化。
+ */
+@Composable
+internal fun FloatingGlassTopBar(
+    onBack: () -> Unit,
+    title: String?,
+    modifier: Modifier = Modifier,
+) {
+    val colors = FreeUI.colors
+    val hasTitle = !title.isNullOrEmpty()
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    Box(modifier = modifier.fillMaxWidth()) {
+        // 全宽顶部磨砂渐变遮罩（覆盖状态栏+顶栏区域并向下淡出，无胶囊边界）。
+        TopFrostMask(
+            maskBarHeight = statusTop + FreeTokens.topBarFloatingTop + FreeTokens.topBarFloatingHeight,
+            baseColor = colors.background,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(
+                        start = FreeTokens.topBarFloatingHorizontal,
+                        end = FreeTokens.topBarFloatingHorizontal,
+                        top = FreeTokens.topBarFloatingTop,
+                    ),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Row(
+                modifier = Modifier.height(FreeTokens.topBarFloatingHeight),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 BackButton(onBack)
+                if (hasTitle) {
+                    Spacer(Modifier.width(10.dp))
+                    FreeText(
+                        text = title.orEmpty(),
+                        style = FreeUI.textStyles.pageTitle.copy(fontSize = 20.sp, lineHeight = 26.sp),
+                        color = colors.labelPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
 }
 
-/** 所有设置页共用的骨架：不透明页面 + 铺满的列表 + 浮在顶部的标题栏。 */
+/** 圆形磨砂玻璃返回按钮底：半透明表面 + 磨砂补偿 + 顶部柔光 + 细噪点 + 渐变细描边。 */
+private fun Modifier.glassCircleSurface(
+    glass: FreeGlassColors,
+    surface: Color,
+    frost: Color,
+    noise: Brush?,
+): Modifier =
+    drawWithCache {
+        val radius = size.minDimension / 2f
+        val center = Offset(size.width / 2f, size.height / 2f)
+        val strokePx = FreeGlass.strokeWidth.toPx().coerceAtLeast(1f)
+        val inset = strokePx / 2f
+        val borderBrush = Brush.verticalGradient(listOf(glass.strokeTop, glass.strokeBottom), 0f, size.height)
+        val topSheen = Brush.verticalGradient(listOf(glass.sheenTop, glass.sheenTop.copy(alpha = 0f)), 0f, size.height * 0.55f)
+        val noiseAlpha = glass.noiseAlpha / 255f * SystemStyleRules.Glass.SHEET_NOISE_SCALE
+        val circleClip =
+            Path().apply {
+                addOval(Rect(center.x - radius, center.y - radius, center.x + radius, center.y + radius))
+            }
+        onDrawBehind {
+            drawCircle(surface, radius, center)
+            drawCircle(frost, radius, center)
+            clipPath(circleClip) {
+                drawRect(brush = topSheen, size = size)
+                if (noise != null) {
+                    drawRect(brush = noise, size = size, alpha = noiseAlpha)
+                }
+            }
+            drawCircle(
+                brush = borderBrush,
+                radius = (radius - inset).coerceAtLeast(0f),
+                center = center,
+                style = Stroke(width = strokePx),
+            )
+        }
+    }
+
+/** 所有设置页共用的骨架：不透明页面 + 随内容高度伸缩的整页单张卡片（分段绘制）+ 首页大标题/二级页悬浮磨砂胶囊顶栏（其它根页不组合顶栏）。 */
 @Composable
 private fun PageScaffold(
-    title: String,
-    subtitle: String?,
     onBack: (() -> Unit)?,
-    large: Boolean,
+    title: String? = null,
     onTitleClick: (() -> Unit)? = null,
     titleClickLabel: String? = null,
     overlay: @Composable () -> Unit,
-    content: LazyListScope.() -> Unit,
+    content: PageCardListScope.() -> Unit,
 ) {
-    val barHeight = if (large) FreeTokens.topBarLarge else FreeTokens.topBarSmall
+    val isSecondary = onBack != null
+    val hasHomeTitle = !isSecondary && !title.isNullOrEmpty()
+    val showTopBar = isSecondary || hasHomeTitle
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    // 根页（含首页）内容视口从屏幕顶部开始，滚动时可穿过顶部磨砂遮罩；二级页内容视口从状态栏下方开始。
+    val contentTopInset = if (isSecondary) statusTop else 0.dp
+    val listTopInset =
+        when {
+            isSecondary -> FreeTokens.topBarFloatingTop + FreeTokens.topBarFloatingHeight + FreeTokens.pageTopGap
+            hasHomeTitle -> statusTop + FreeTokens.topBarLarge + FreeTokens.homePageTopGap
+            else -> statusTop + FreeTokens.pageTopGap
+        }
+    val homePlainPage = hasHomeTitle
+    val pageBackground = if (homePlainPage) FreeUI.colors.backgroundElevated else FreeUI.colors.background
+    val listHorizontalPadding = if (homePlainPage) 0.dp else FreeTokens.rowHorizontal
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     // 列表滚动位置用显式保存键：不随页面骨架的源码位置变化，后续拆分页面文件也能恢复。
     // 每个页面各自处在独立的 SaveableStateProvider 作用域内，该键不会跨页冲突；
@@ -235,134 +411,361 @@ private fun PageScaffold(
         rememberSaveable(key = "page_list_state", saver = LazyListState.Saver) {
             LazyListState()
         }
-    AutoHideTabBarOnScroll(listState)
-    Box(modifier = Modifier.fillMaxSize().background(FreeUI.colors.background)) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding =
-                PaddingValues(
-                    top = statusTop + barHeight,
-                    bottom =
-                        FreeTokens.tabBarHeight +
-                            FreeTokens.pageHorizontal * 2 +
-                            FreeTokens.bottomPadding +
-                            navBottom,
-                ),
-            verticalArrangement = Arrangement.spacedBy(FreeTokens.itemGap),
-        ) {
-            content()
-        }
-        PageTopBar(
-            title = title,
-            subtitle = subtitle,
-            onBack = onBack,
-            onTitleClick = onTitleClick,
-            titleClickLabel = titleClickLabel,
-            large = large,
-        )
-        overlay()
+    val bounce = rememberVerticalBounceState()
+    val uiActive = rememberUiActive()
+    // 页面不可见/退后台时取消尚未完成的回弹动画并归零，避免隐藏页面继续逐帧动画。
+    LaunchedEffect(uiActive) {
+        if (!uiActive) bounce.settleNow()
     }
-}
-
-/** 滚动多少距离才切换一次底栏显隐：太小会被手指的细微抖动来回触发。 */
-private val TabBarScrollThreshold = 8.dp
-
-/**
- * 列表往上滚时收起悬浮底栏，往回滚或回到顶部时放出。
- *
- * 只看第一个可见项的位置变化：手指拖动和惯性滑动都落到同一份 [LazyListState] 上，
- * 不依赖嵌套滚动的正负号约定；位置没变的帧（到顶/到底、布局重排）不算方向，
- * 避免底栏来回闪。累计到 [TabBarScrollThreshold] 才切换，防止轻微抖动反复开关。
- */
-@Composable
-private fun AutoHideTabBarOnScroll(listState: LazyListState) {
-    val tabBar = LocalFreeTabBarVisibility.current ?: return
-    val threshold = with(LocalDensity.current) { TabBarScrollThreshold.toPx() }
-    LaunchedEffect(listState, tabBar) {
-        var lastIndex = listState.firstVisibleItemIndex
-        var lastOffset = listState.firstVisibleItemScrollOffset
-        var accumulated = 0f
-        snapshotFlow {
-            Triple(
-                listState.firstVisibleItemIndex,
-                listState.firstVisibleItemScrollOffset,
-                listState.isScrollInProgress,
-            )
-        }.collect { (index, offset, scrolling) ->
-            if (scrolling) {
-                // 跨越一项时 offset 会重置，直接将方向视为一次完整阈值，不参考具体数值。
-                val step =
-                    when {
-                        index > lastIndex -> threshold
-                        index < lastIndex -> -threshold
-                        else -> (offset - lastOffset).toFloat()
-                    }
-                when {
-                    // 回到顶部：后面没有被遮挡的内容，底栏必须回来。
-                    index == 0 && offset == 0 -> {
-                        accumulated = 0f
-                        tabBar.show()
-                    }
-                    step > 0f -> {
-                        accumulated = (accumulated + step).coerceAtMost(threshold)
-                        if (accumulated >= threshold) {
-                            accumulated = 0f
-                            tabBar.hide()
+    AutoHideTabBarOnScroll(listState, bounce, uiActive)
+    Box(modifier = Modifier.fillMaxSize().background(pageBackground)) {
+        // 根页内容视口从屏幕顶部开始，滚动时穿过顶部全宽磨砂渐变遮罩；二级页从状态栏下方开始，
+        // 内容可滚动穿过悬浮顶栏下方；纵向回弹位移被视口裁剪，不遮挡状态栏/顶栏。
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(top = contentTopInset)
+                    .nestedScroll(bounce.connection)
+                    .then(bounce.releaseModifier)
+                    .clipToBounds(),
+        ) {
+            // 非首页按原分组拆成多张随内容高度自适应卡片（每个分组一段/一卡，卡片之间留 12dp 间距）；
+            // 首页（§14.137）不使用卡片，行内容直接铺在 backgroundElevated 亮底色上；长列表继续按需懒加载。
+            CompositionLocalProvider(
+                LocalPageContent provides true,
+                LocalCompactRowSpacing provides homePlainPage,
+            ) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize().then(bounce.offsetModifier),
+                    // 禁用默认拉伸/光晕，只保留纵向回弹连接，避免叠加。
+                    overscrollEffect = null,
+                    contentPadding =
+                        PaddingValues(
+                            start = listHorizontalPadding,
+                            end = listHorizontalPadding,
+                            top = listTopInset,
+                            bottom =
+                                FreeTokens.tabBarHeight +
+                                    FreeTokens.pageHorizontal * 2 +
+                                    FreeTokens.bottomPadding +
+                                    navBottom,
+                        ),
+                    verticalArrangement = Arrangement.Top,
+                ) {
+                    val pageScope = PageCardListScope()
+                    pageScope.content()
+                    val entries = pageScope.entries
+                    if (homePlainPage) {
+                        entries.forEach { entry ->
+                            item(key = entry.key, contentType = entry.contentType) {
+                                entry.content.invoke(this)
+                            }
                         }
-                    }
-                    step < 0f -> {
-                        accumulated = (accumulated + step).coerceAtLeast(-threshold)
-                        if (accumulated <= -threshold) {
-                            accumulated = 0f
-                            tabBar.show()
+                    } else {
+                        var index = 0
+                        while (index < entries.size) {
+                            val entry = entries[index]
+                            if (entry.plain) {
+                                item(key = entry.key, contentType = entry.contentType) {
+                                    entry.content.invoke(this)
+                                }
+                                index += 1
+                            } else {
+                                val groupKey = entry.cardGroup
+                                var end = index
+                                if (groupKey != null) {
+                                    while (end + 1 < entries.size &&
+                                        !entries[end + 1].plain &&
+                                        entries[end + 1].cardGroup == groupKey
+                                    ) {
+                                        end += 1
+                                    }
+                                }
+                                // 捕获不可变局部值：LazyColumn 的 item lambda 在构建阶段结束后才组合，
+                                // 不能直接捕获 while/for 中会被后续修改的 index/end，否则所有卡片 isFirst=false、
+                                // 顶部圆角会丢失（只剩末段底部圆角）。
+                                val groupStart = index
+                                val groupEnd = end
+                                for (i in groupStart..groupEnd) {
+                                    val current = entries[i]
+                                    val firstInGroup = i == groupStart
+                                    val lastInGroup = i == groupEnd
+                                    item(key = current.key, contentType = current.contentType) {
+                                        val itemScope = this
+                                        CompositionLocalProvider(LocalPageCardFirstItem provides firstInGroup) {
+                                            PageCardSegment(
+                                                isFirst = firstInGroup,
+                                                isLast = lastInGroup,
+                                            ) {
+                                                current.content.invoke(itemScope)
+                                            }
+                                        }
+                                    }
+                                }
+                                index = groupEnd + 1
+                            }
                         }
                     }
                 }
             }
-            lastIndex = index
-            lastOffset = offset
+        }
+        if (showTopBar) {
+            PageTopBar(
+                onBack = onBack,
+                title = title,
+                onTitleClick = onTitleClick,
+                titleClickLabel = titleClickLabel,
+            )
+        } else {
+            // 一级根页无标题：同样绘制全宽顶部磨砂渐变遮罩（无返回按钮/无标题）。
+            TopFrostMask(
+                maskBarHeight = statusTop,
+                baseColor = FreeUI.colors.background,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        overlay()
+    }
+}
+
+/**
+ * 整页卡片列表的条目 DSL：先把页面条目收集起来，统一包上卡片分段背景后再交给 LazyColumn。
+ *
+ * 只有 item/items(List) 两种登记方式；与 LazyListScope 同名同参，页面内容写法保持不变。
+ * 收集后才知道条目总数，从而让首条目绘制卡片顶部圆角、末条目绘制底部圆角，卡片随内容高度伸缩。
+ */
+internal class PageCardListScope internal constructor() {
+    internal class Entry(
+        val key: Any?,
+        val contentType: Any?,
+        /** true 表示不包卡片（搜索框、占位/空态、说明文字、间距等），直接铺在页面底色上。 */
+        val plain: Boolean,
+        /** 非空时连续相同值的条目共用同一张分段卡片（长列表/应用行流）；null 表示本条目单独一张卡。 */
+        val cardGroup: Any?,
+        val content: @Composable LazyItemScope.() -> Unit,
+    )
+
+    internal val entries = ArrayList<Entry>()
+
+    fun item(
+        key: Any? = null,
+        contentType: Any? = null,
+        plain: Boolean = false,
+        cardGroup: Any? = null,
+        content: @Composable LazyItemScope.() -> Unit,
+    ) {
+        entries.add(Entry(key = key, contentType = contentType, plain = plain, cardGroup = cardGroup, content = content))
+    }
+
+    fun <T> items(
+        items: List<T>,
+        key: ((item: T) -> Any)? = null,
+        contentType: (item: T) -> Any? = { null },
+        plain: Boolean = false,
+        cardGroup: Any? = null,
+        itemContent: @Composable LazyItemScope.(item: T) -> Unit,
+    ) {
+        items.forEach { item ->
+            entries.add(
+                Entry(
+                    key = key?.invoke(item),
+                    contentType = contentType(item),
+                    plain = plain,
+                    cardGroup = cardGroup,
+                    content = { itemContent(item) },
+                ),
+            )
         }
     }
 }
 
-/** 设置页骨架：小标题顶栏 + 返回按钮 + 列表页面。 */
+/** 整页大卡片的一段：按首/末条目决定圆角，条目相邻处不绘制横线，只保留左右细描边。 */
+@Composable
+private fun PageCardSegment(
+    isFirst: Boolean,
+    isLast: Boolean,
+    content: @Composable () -> Unit,
+) {
+    val colors = FreeUI.colors
+    val corner = LocalCardCornerRadius.current
+    val shape =
+        RoundedCornerShape(
+            topStart = if (isFirst) corner else 0.dp,
+            topEnd = if (isFirst) corner else 0.dp,
+            bottomStart = if (isLast) corner else 0.dp,
+            bottomEnd = if (isLast) corner else 0.dp,
+        )
+    val clipModifier = if (isFirst || isLast) Modifier.clip(shape) else Modifier
+    Box(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(bottom = if (isLast) FreeTokens.cardGroupGap else 0.dp),
+    ) {
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .then(clipModifier)
+                    .background(colors.backgroundElevated, shape)
+                    .drawBehind { drawPageCardBorder(isFirst, isLast, colors.stroke, corner) },
+        ) {
+            content()
+        }
+    }
+}
+
+/** 绘制整页卡片分段描边：首段带上圆角与顶边，末段带下圆角与底边，中间段仅左右边线。 */
+private fun DrawScope.drawPageCardBorder(
+    isFirst: Boolean,
+    isLast: Boolean,
+    color: Color,
+    corner: Dp,
+) {
+    val strokeWidth = FreeTokens.cardStroke.toPx()
+    val radius = corner.toPx()
+    val inset = strokeWidth / 2f
+    val stroke = Stroke(width = strokeWidth)
+    when {
+        isFirst && isLast ->
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(inset, inset),
+                size =
+                    Size(
+                        (size.width - strokeWidth).coerceAtLeast(0f),
+                        (size.height - strokeWidth).coerceAtLeast(0f),
+                    ),
+                cornerRadius = CornerRadius(radius, radius),
+                style = stroke,
+            )
+        isFirst -> {
+            drawLine(color, Offset(inset, size.height), Offset(inset, inset + radius), strokeWidth)
+            drawArc(
+                color = color,
+                startAngle = 180f,
+                sweepAngle = 90f,
+                useCenter = false,
+                topLeft = Offset(inset, inset),
+                size = Size(radius * 2f, radius * 2f),
+                style = stroke,
+            )
+            drawLine(color, Offset(inset + radius, inset), Offset(size.width - inset - radius, inset), strokeWidth)
+            drawArc(
+                color = color,
+                startAngle = 270f,
+                sweepAngle = 90f,
+                useCenter = false,
+                topLeft = Offset(size.width - inset - radius * 2f, inset),
+                size = Size(radius * 2f, radius * 2f),
+                style = stroke,
+            )
+            drawLine(color, Offset(size.width - inset, inset + radius), Offset(size.width - inset, size.height), strokeWidth)
+        }
+        isLast -> {
+            drawLine(color, Offset(inset, 0f), Offset(inset, size.height - inset - radius), strokeWidth)
+            drawArc(
+                color = color,
+                startAngle = 90f,
+                sweepAngle = 90f,
+                useCenter = false,
+                topLeft = Offset(inset, size.height - inset - radius * 2f),
+                size = Size(radius * 2f, radius * 2f),
+                style = stroke,
+            )
+            drawLine(color, Offset(inset + radius, size.height - inset), Offset(size.width - inset - radius, size.height - inset), strokeWidth)
+            drawArc(
+                color = color,
+                startAngle = 0f,
+                sweepAngle = 90f,
+                useCenter = false,
+                topLeft = Offset(size.width - inset - radius * 2f, size.height - inset - radius * 2f),
+                size = Size(radius * 2f, radius * 2f),
+                style = stroke,
+            )
+            drawLine(color, Offset(size.width - inset, 0f), Offset(size.width - inset, size.height - inset - radius), strokeWidth)
+        }
+        else -> {
+            drawLine(color, Offset(inset, 0f), Offset(inset, size.height), strokeWidth)
+            drawLine(color, Offset(size.width - inset, 0f), Offset(size.width - inset, size.height), strokeWidth)
+        }
+    }
+}
+
+/** 松手后底栏恢复防抖：极短 80ms 内恢复，不等待回弹 spring 归零。 */
+private const val TabBarRestoreDebounceMs = 80L
+
+/**
+ * 页面上下拖动期间收起悬浮底栏：
+ * - 列表拖动（[collectIsDraggedAsState]）或短内容页纵向越界拖动（bounce.isDragging）时隐藏；
+ * - 手指松开（拖拽结束）后最多 80ms 防抖即恢复显示，不等待回弹 spring 归零；
+ * - 回弹即使异常卡住也不影响底栏恢复（无需 900ms 兜底强制归零）；
+ * - 横向分页/点击/横拖标签不产生列表拖拽/纵向越界拖动状态，不受影响。
+ */
+@Composable
+private fun AutoHideTabBarOnScroll(
+    listState: LazyListState,
+    bounce: VerticalBounceState,
+    uiActive: Boolean,
+) {
+    val tabBar = LocalFreeTabBarVisibility.current ?: return
+    val draggedState = listState.interactionSource.collectIsDraggedAsState()
+    // 页面不可见/后台时暂停观察，避免保留页面的常驻 snapshotFlow 收集在后台空转；重新可见后恢复。
+    LaunchedEffect(listState, bounce, tabBar, uiActive) {
+        if (!uiActive) return@LaunchedEffect
+        snapshotFlow { draggedState.value || bounce.isDragging }
+            .collectLatest { dragging ->
+                if (dragging) {
+                    tabBar.hide()
+                } else {
+                    delay(TabBarRestoreDebounceMs)
+                    tabBar.show()
+                }
+            }
+    }
+}
+
+/**
+ * 设置页骨架：二级页显示悬浮磨砂胶囊顶栏（圆形返回按钮 + 页面标题），根页仅状态栏安全区。
+ *
+ * [title] 用于二级页磨砂顶栏标题；根页（[showBack] = false）不显示标题，
+ * 「自由浮窗」等页面标题仍使用页面内容列表内的居中线条小标题。
+ */
+@Suppress("UNUSED_PARAMETER")
 @Composable
 internal fun SettingsPage(
     title: String,
     onBack: () -> Unit,
-    /** 是否显示返回箭头：只有一级标签的根页传 false（根页没有上级）；二级页保持默认值，箭头统一由骨架绘制。 */
+    /** 是否显示返回箭头：只有一级标签的根页传 false（根页没有上级）；二级页保持默认值，返回按钮与标题由骨架绘制。 */
     showBack: Boolean = true,
     subtitle: String? = null,
     /** 压在列表上方的浮层（例如主页的更新提示）：默认没有。 */
     overlay: @Composable () -> Unit = {},
-    content: LazyListScope.() -> Unit,
+    content: PageCardListScope.() -> Unit,
 ) {
     PageScaffold(
-        title = title,
-        subtitle = subtitle,
         onBack = if (showBack) onBack else null,
-        large = false,
+        title = if (showBack) title else null,
         overlay = overlay,
         content = content,
     )
 }
 
-/** 主页骨架：大标题顶栏（无返回按钮）+ 列表页面。 */
+/** 主页骨架：60dp 居中大标题「Free」（可点击重启所有作用域）+ 随内容伸缩的页面卡片列表。 */
 @Composable
 internal fun HomeScaffold(
     title: String,
     overlay: @Composable () -> Unit = {},
-    /** 主页标题点击（仅主页传入）：用于打开重启系统界面确认弹窗。 */
+    /** 主页大标题点击：打开重启所有作用域确认弹窗。 */
     onTitleClick: (() -> Unit)? = null,
     titleClickLabel: String? = null,
-    content: LazyListScope.() -> Unit,
+    content: PageCardListScope.() -> Unit,
 ) {
     PageScaffold(
-        title = title,
-        subtitle = null,
         onBack = null,
-        large = true,
+        title = title,
         onTitleClick = onTitleClick,
         titleClickLabel = titleClickLabel,
         overlay = overlay,
@@ -370,7 +773,21 @@ internal fun HomeScaffold(
     )
 }
 
-/** 分组容器：一页里的若干行共用一个圆角底板。 */
+/** 页面内容是否处于页面卡片内容上下文：分组容器不再重复绘制卡片，标题改为卡片内居中组头。 */
+internal val LocalPageContent = staticCompositionLocalOf { false }
+
+/** 首页专属紧凑行距上下文：仅首页为 true，其它页面保持系统风格行垂直间距。 */
+internal val LocalCompactRowSpacing = staticCompositionLocalOf { false }
+
+/** 当前条目是否为页面卡片的首个条目：首组标题补一份行 padding，保持卡片内上下留白一致。 */
+internal val LocalPageCardFirstItem = staticCompositionLocalOf { false }
+
+/**
+ * 分组容器：页面大卡片内的若干行直接铺在同一张卡片上；独立使用（弹窗等）时仍绘制自己的圆角底板。
+ *
+ * 页面卡片内不再嵌套第二层卡片，仅通过组间留白与行内按压反馈区分分组；
+ * `framed = false` 语义保持不变（始终不绘制卡片底色，供已有独立表面的弹层/对话框使用）。
+ */
 @Composable
 internal fun SettingsGroup(
     modifier: Modifier = Modifier,
@@ -378,85 +795,345 @@ internal fun SettingsGroup(
     framed: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    if (framed) {
-        FreeCard(
-            modifier = modifier.fillMaxWidth().padding(horizontal = FreeTokens.pageHorizontal),
-            content = content,
-        )
-    } else {
-        Column(modifier = modifier.fillMaxWidth(), content = content)
+    val insidePageContent = LocalPageContent.current
+    when {
+        framed && !insidePageContent ->
+            FreeCard(
+                modifier = modifier.fillMaxWidth().padding(horizontal = FreeTokens.pageHorizontal),
+                content = content,
+            )
+        framed ->
+            Column(
+                modifier =
+                    modifier
+                        .fillMaxWidth()
+                        .padding(top = if (LocalPageCardFirstItem.current) 0.dp else FreeTokens.groupGap),
+                content = content,
+            )
+        else -> Column(modifier = modifier.fillMaxWidth(), content = content)
     }
 }
 
 /**
- * 一片分组 = 分组小标题 + 一张系统风格卡片，整体作为列表的一条。
+ * 一片分组 = 该组行内容（不再渲染分组标题）。
  *
- * 标题与卡片绑定在同一条目内，滚动时不会出现标题留在上一屏、卡片已滑到下一屏的错位；
- * 片与片之间由列表骨架的 itemGap 拉开，片内行间不再绘制分隔线。
+ * 页面内分组间用现有 GROUP_GAP 留白区分，不绘制分隔线；首组不再额外加组间距，
+ * 使卡片顶部与底部行留白协调。非页面列表场景保留独立卡片包裹。
+ * [title] 参数仅为兼容现有页面调用保留，不再渲染。
  */
+@Suppress("UNUSED_PARAMETER")
 @Composable
 internal fun SettingsSection(
     title: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        if (title != null) {
-            SectionTitle(text = title)
-            Spacer(Modifier.height(FreeTokens.itemGap))
+    if (LocalPageContent.current) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            if (!LocalPageCardFirstItem.current) {
+                Spacer(Modifier.height(FreeTokens.groupGap))
+            }
+            Column(modifier = Modifier.fillMaxWidth(), content = content)
         }
-        SettingsGroup(modifier = Modifier.fillMaxWidth(), content = content)
+    } else {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Spacer(Modifier.height(FreeTokens.groupGap))
+            SettingsGroup(modifier = Modifier.fillMaxWidth(), content = content)
+        }
     }
 }
 
-/** 分组标题。 */
+/** 文档/说明型分组标题：左边界与正文文字对齐（页面内容 16dp 起点）。 */
 @Composable
 internal fun SectionTitle(text: String) {
-    FreeCategoryTitle(text = text)
+    FreeCategoryTitle(text = text, start = FreeTokens.pageHeadingStart)
 }
 
-/** 行首图标：用模块自己的矢量图，不依赖第三方图标字体。 */
+/**
+ * 行首图标的语义色相映射：同类/成对图标（Lock/LockOpen、ContentCopy/ContentPaste、
+ * UnfoldMore/UnfoldLess、Opacity/BlurCircular、CropPortrait/FloatHandle 等）同色；
+ * 主页面相邻行尽量错开色相，整体像系统设置一样有色彩但不花哨。
+ * 返回 null 表示特殊图标不走语义色（GitHub 保持黑白剪影）。
+ */
+private fun iconToneFor(icon: FreeIconSpec): IconTone? =
+    when (icon) {
+        // 特殊：GitHub 黑白 Octocat 剪影。
+        FreeIcons.GitHub -> null
+        // 天蓝（主色）：主页/导航/搜索/通知/信息文档/分享外链/键盘/锁与解锁/蓝牙/NFC/状态栏。
+        FreeIcons.Home,
+        FreeIcons.ArrowBack,
+        FreeIcons.ChevronRight,
+        FreeIcons.Search,
+        FreeIcons.Notifications,
+        FreeIcons.Info,
+        FreeIcons.Description,
+        FreeIcons.Share,
+        FreeIcons.OpenInNew,
+        FreeIcons.Keyboard,
+        FreeIcons.Lock,
+        FreeIcons.LockOpen,
+        FreeIcons.PredictiveBack,
+        FreeIcons.NavBarImmersive,
+        FreeIcons.Bluetooth,
+        FreeIcons.Nfc,
+        FreeIcons.StatusBar,
+        FreeIcons.SpaceBar,
+        // 软件版本改用蓝色版本卡片图标，避开“马桶”造型与绿色。
+        FreeIcons.Inventory2 -> IconTone.BLUE
+        // 薄荷绿（主色）：电源/启动、添加/勾选/刷新、电话/设备、蜂窝信号、缩放聚焦、SwipeUp、电池、标尺。
+        FreeIcons.PowerSettingsNew,
+        FreeIcons.PowerButton,
+        FreeIcons.Add,
+        FreeIcons.Check,
+        FreeIcons.Refresh,
+        FreeIcons.Phone,
+        FreeIcons.PhoneAndroid,
+        FreeIcons.SignalCellularAlt,
+        FreeIcons.CenterFocusStrong,
+        FreeIcons.ZoomIn,
+        FreeIcons.ZoomOutMap,
+        FreeIcons.SwipeUp,
+        FreeIcons.ElectricalServices,
+        FreeIcons.Battery,
+        FreeIcons.Straighten -> IconTone.GREEN
+        // 杏橙（暖色点缀）：显示/对比/手电、灯泡/光晕、更新、展开收起、SwipeRight。
+        FreeIcons.LightMode,
+        FreeIcons.Contrast,
+        FreeIcons.Flashlight,
+        FreeIcons.Lightbulb,
+        FreeIcons.Flare,
+        FreeIcons.SystemUpdate,
+        FreeIcons.UnfoldMore,
+        FreeIcons.UnfoldLess,
+        FreeIcons.SwipeRight -> IconTone.ORANGE
+        // 珊瑚红（暖色点缀）：阻止/免打扰/删除、定位图钉、移除。
+        FreeIcons.Block,
+        FreeIcons.DoNotDisturbOn,
+        FreeIcons.DeleteSweep,
+        FreeIcons.Location,
+        FreeIcons.Remove -> IconTone.RED
+        // 薰衣草紫（少量点缀）：扩展、智能、隐藏、游戏。
+        FreeIcons.Extension,
+        FreeIcons.AutoAwesome,
+        FreeIcons.VisibilityOff,
+        FreeIcons.SportsEsports -> IconTone.PURPLE
+        // 青绿（主色）：小组件、点击/手势、贴边白条与浮标（同族）、小窗/全屏、更新记录、旋转/诊断、交换/特效/静音、计时/速度。
+        FreeIcons.Widgets,
+        FreeIcons.TouchApp,
+        FreeIcons.Gesture,
+        FreeIcons.CropPortrait,
+        FreeIcons.FloatHandle,
+        FreeIcons.PictureInPicture,
+        FreeIcons.OpenInFull,
+        FreeIcons.Changelog,
+        FreeIcons.ScreenRotation,
+        FreeIcons.Diagnostics,
+        FreeIcons.SwapVert,
+        FreeIcons.Opacity,
+        FreeIcons.BlurCircular,
+        FreeIcons.VolumeOff,
+        FreeIcons.Timer,
+        FreeIcons.Speed -> IconTone.TEAL
+        // 靛蓝（主色）：调节、图层、应用、横幅、作用域、调节环、SwipeDown、内存。
+        FreeIcons.Tune,
+        FreeIcons.Layers,
+        FreeIcons.Apps,
+        FreeIcons.Banner,
+        FreeIcons.AccountTree,
+        FreeIcons.Adjust,
+        FreeIcons.SwipeDown,
+        FreeIcons.Memory -> IconTone.INDIGO
+        // 玫瑰粉（少量点缀）：图钉、图片、复制/粘贴成对、论坛/气泡、耳机。
+        FreeIcons.PushPin,
+        FreeIcons.Image,
+        FreeIcons.ContentCopy,
+        FreeIcons.ContentPaste,
+        FreeIcons.Forum,
+        FreeIcons.Headset -> IconTone.PINK
+        else -> IconTone.BLUE
+    }
+
+/**
+ * 行首图标：按语义色相使用高饱和鲜艳色板（浅/深主题各一套），成对/家族同色、相邻行尽量不同色；
+ * 禁用态统一灰化为 disabledNeutral。
+ * GitHub 保持黑白 Octocat 剪影（浅色黑 / 深色白）。
+ * 系统资源图标：官方自带固定语义色/透明度的（ColorOS 通知铃铛、锁、亮度、应用管理、手势、壁纸、
+ * 文档、信号等）保留官方原色原透明度，不再 tint；单色系统矢量按该语义色板 tint；系统或自绘矢量统一走 FreeIcon。
+ * 官方应用/系统图标资源（QQ 应用图标、「关于本机」图标）走 [PreferenceOfficialIcon]，保持原色。
+ */
 @Composable
 internal fun PreferenceIcon(icon: FreeIconSpec, enabled: Boolean = true) {
+    val colors = FreeUI.colors
+    val tone = iconToneFor(icon)
+    val tint =
+        when {
+            !enabled -> colors.disabledNeutral
+            tone != null -> colors.icon(tone)
+            else -> colors.labelPrimary
+        }
     FreeIcon(
         spec = icon,
         contentDescription = null,
-        modifier = Modifier.size(22.dp),
-        tint =
-            if (enabled) {
-                FreeUI.colors.primary
-            } else {
-                FreeUI.colors.labelTertiary
-            },
+        modifier = Modifier.size(24.dp),
+        tint = tint,
+        forceColor = if (enabled) null else colors.disabledNeutral,
     )
 }
 
-/** 行首图标：随包分发的 drawable 版本。 */
+/**
+ * 行首官方图标：随包分发的官方应用/系统图标资源（QQ 应用图标、「关于本机」图标），
+ * 保持官方原色与多色细节，不做语义 tint；禁用态由 [FreeRow] 统一降低透明度。
+ */
 @Composable
-internal fun PreferenceVectorIcon(@androidx.annotation.DrawableRes resId: Int, enabled: Boolean = true) {
+internal fun PreferenceOfficialIcon(
+    @androidx.annotation.DrawableRes resId: Int,
+    modifier: Modifier = Modifier,
+) {
+    Image(
+        painter = painterResource(id = resId),
+        contentDescription = null,
+        modifier = Modifier.size(FreeTokens.iconSize).then(modifier),
+    )
+}
+
+/**
+ * 行首图标：随包分发的 drawable 版本（默认系统蓝语义色，可由调用方指定语义色；禁用态灰化）。
+ */
+@Composable
+internal fun PreferenceVectorIcon(
+    @androidx.annotation.DrawableRes resId: Int,
+    enabled: Boolean = true,
+    tint: Color? = null,
+) {
+    val colors = FreeUI.colors
     FreeVectorIcon(
         resId = resId,
         contentDescription = null,
-        modifier = Modifier.size(22.dp),
+        modifier = Modifier.size(24.dp),
         tint =
             if (enabled) {
-                FreeUI.colors.primary
+                tint ?: colors.iconBlue
             } else {
-                FreeUI.colors.labelTertiary
+                colors.disabledNeutral
             },
     )
 }
 
-/** 返回按钮。 */
+/** 圆形磨砂玻璃返回按钮：玻璃圆底 + 细渐变边框 + 主题色返回箭头。 */
 @Composable
 internal fun BackButton(onBack: () -> Unit) {
-    FreeIconButton(onClick = onBack) {
-        FreeIcon(
-            spec = FreeIcons.ArrowBack,
-            contentDescription = stringResource(R.string.back_action),
-            modifier = Modifier.size(22.dp),
-            tint = FreeUI.colors.labelPrimary,
+    val colors = FreeUI.colors
+    val glass = FreeGlass.colors
+    val dark = LocalFreeIsDark.current
+    val surface = Color(SystemStyleRules.Glass.topBarSurfaceArgb(dark))
+    val frost = Color(SystemStyleRules.Glass.topBarFrostArgb(dark))
+    val noise = rememberFrostNoiseBrush()
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressedColor by animateColorAsState(
+        targetValue = if (pressed) colors.pressed else Color.Transparent,
+        animationSpec = tween(FreeMotion.pressMs),
+        label = "glass-back-press",
+    )
+    val label = stringResource(R.string.back_action)
+    Box(
+        modifier =
+            Modifier
+                .size(FreeTokens.topBarBack)
+                .clip(CircleShape)
+                .then(Modifier.glassCircleSurface(glass, surface, frost, noise))
+                .background(pressedColor)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    role = Role.Button,
+                    onClickLabel = label,
+                    onClick = onBack,
+                ),
+        contentAlignment = Alignment.Center,
+    ) {
+        SystemBackArrowIcon(
+            contentDescription = label,
+            modifier = Modifier.size(24.dp),
+            tint = colors.labelPrimary,
         )
     }
+}
+
+/**
+ * 圆形返回按钮内的系统返回箭头：优先运行时读取本机 ColorOS 设置/框架返回图标资源并着色，
+ * 读取失败时回退到与系统同轮廓的细线条矢量 [FreeIcons.ArrowBack]（圆盘底/尺寸/触控热区不变）。
+ */
+@Composable
+private fun SystemBackArrowIcon(
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    tint: Color,
+) {
+    val context = LocalContext.current
+    val bitmap = remember(context) { loadSystemBackArrowBitmap(context) }
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap.asImageBitmap(),
+            contentDescription = contentDescription,
+            modifier = modifier,
+            colorFilter = ColorFilter.tint(tint),
+        )
+    } else {
+        FreeIcon(
+            spec = FreeIcons.ArrowBack,
+            contentDescription = contentDescription,
+            modifier = modifier,
+            tint = tint,
+        )
+    }
+}
+
+/** 读取系统/ColorOS 返回箭头矢量并渲染为 128px 清晰位图；找不到或空白时返回 null 走矢量回退。 */
+private fun loadSystemBackArrowBitmap(context: Context): Bitmap? {
+    val candidates =
+        listOf(
+            Triple("com.android.settings", "settings_coui_back_arrow_normal", "drawable"),
+            Triple("com.android.settings", "coui_back_arrow_normal", "drawable"),
+            Triple("android", "ic_ab_back_material", "drawable"),
+            Triple("android", "ic_arrow_back", "drawable"),
+        )
+    for ((pkg, name, type) in candidates) {
+        val resources =
+            runCatching {
+                if (pkg == "android") {
+                    Resources.getSystem()
+                } else {
+                    context.packageManager.getResourcesForApplication(pkg)
+                }
+            }.getOrNull() ?: continue
+        val id = resources.getIdentifier(name, type, pkg)
+        if (id == 0) continue
+        val bitmap =
+            runCatching {
+                val drawable = resources.getDrawable(id, null) ?: return@runCatching null
+                val size = 128
+                val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(bmp)
+                drawable.setBounds(0, 0, size, size)
+                drawable.draw(canvas)
+                var hasPixel = false
+                var y = 0
+                while (y < size && !hasPixel) {
+                    var x = 0
+                    while (x < size) {
+                        if (android.graphics.Color.alpha(bmp.getPixel(x, y)) > 0) {
+                            hasPixel = true
+                            break
+                        }
+                        x += 2
+                    }
+                    y += 2
+                }
+                if (hasPixel) bmp else null
+            }.getOrNull()
+        if (bitmap != null) return bitmap
+    }
+    return null
 }
 
 /** 开关行。 */
@@ -663,14 +1340,14 @@ internal fun AppEntryBitmapIcon(bitmap: android.graphics.Bitmap?) {
     )
 }
 
-/** 已经加入名单的标记：蓝色对勾，所有选择列表共用。 */
+/** 已经加入名单的标记：单色主文字色对勾，所有选择列表共用。 */
 @Composable
 internal fun AppEntryAddedMark() {
     FreeIcon(
         spec = FreeIcons.Check,
         contentDescription = null,
         modifier = Modifier.size(FreeTokens.checkIconSize),
-        tint = FreeUI.colors.primary,
+        tint = FreeUI.colors.labelPrimary,
     )
 }
 
@@ -725,18 +1402,19 @@ internal fun SupportNoticeRow(
     summary: String,
     modifier: Modifier = Modifier,
 ) {
+    val rowVertical = if (LocalCompactRowSpacing.current) FreeTokens.homeRowVertical else FreeTokens.rowVertical
     Row(
         modifier =
             modifier
                 .fillMaxWidth()
-                .padding(horizontal = FreeTokens.rowHorizontal, vertical = FreeTokens.rowVertical),
+                .padding(horizontal = FreeTokens.rowHorizontal, vertical = rowVertical),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         FreeIcon(
             spec = FreeIcons.Info,
             contentDescription = null,
             modifier = Modifier.size(FreeTokens.iconSize),
-            tint = FreeUI.colors.error,
+            tint = FreeUI.colors.labelPrimary,
         )
         Spacer(Modifier.width(FreeTokens.rowIconGap))
         Column(modifier = Modifier.weight(1f)) {
@@ -756,7 +1434,7 @@ internal fun SupportNoticeRow(
  *
  * 组件集不依赖任何第三方 UI 库，图标在 `FreeIcons.kt`，其余组件都集中在 `FreeKit.kt`。
  * 颜色、字号、圆角与间距全部取自 [FreeUI]/[FreeShapes]/[FreeTokens]，组件自身只负责布局与交互。
- * 设置分组采用系统设置风格：浅灰/纯黑页面上的 12dp 圆角卡片表面，行与行之间不绘制装饰性分隔线。
+ * 页面内容列表直接铺在浅灰/纯黑页面底色上；[FreeCard] 保留为独立表面组件，行与行之间不绘制装饰性分隔线。
  */
 
 /**
@@ -772,7 +1450,7 @@ internal fun FreeCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = FreeUI.colors
-    val shape = RoundedCornerShape(FreeShapes.card)
+    val shape = RoundedCornerShape(LocalCardCornerRadius.current)
     Layout(
         modifier =
             modifier
@@ -856,21 +1534,105 @@ private object FreeCardColumnScope : ColumnScope {
     override fun Modifier.alignBy(alignmentLineBlock: (Measured) -> Int): Modifier = this
 }
 
-/** 分组小标题：贴在卡片上方的一行说明，左边界与卡片内行文字对齐。 */
+/**
+ * 分组标题：页面内容列表内居中显示（无两侧细线装饰，主文字色）；
+ * 弹窗/底部弹层等非页面内容（[LocalPageContent] 为 false）保持左对齐。
+ * 标题均保留 heading 无障碍语义，不绘制任何装饰线。
+ */
 @Composable
-internal fun FreeCategoryTitle(text: String) {
+internal fun FreeCategoryTitle(
+    text: String,
+    modifier: Modifier = Modifier,
+    start: Dp = FreeTokens.sectionTitleStart,
+    onClick: (() -> Unit)? = null,
+    onClickLabel: String? = null,
+) {
+    if (LocalPageContent.current) {
+        CenteredCategoryTitle(
+            text = text,
+            modifier = modifier,
+            onClick = onClick,
+            onClickLabel = onClickLabel,
+        )
+    } else {
+        val clickModifier =
+            if (onClick != null) {
+                Modifier.clickable(
+                    interactionSource = null,
+                    indication = null,
+                    role = Role.Button,
+                    onClickLabel = onClickLabel,
+                    onClick = onClick,
+                )
+            } else {
+                Modifier
+            }
+        FreeText(
+            text = text,
+            style = FreeUI.textStyles.sectionTitle,
+            color = FreeUI.colors.labelSecondary,
+            modifier =
+                modifier
+                    .fillMaxWidth()
+                    .padding(
+                        start = start,
+                        end = FreeTokens.rowHorizontal,
+                        top = FreeTokens.sectionTitleTop,
+                        bottom = FreeTokens.sectionTitleBottom,
+                    )
+                    .semantics { heading() }
+                    .then(clickModifier),
+        )
+    }
+}
+
+/**
+ * 页面单卡内的居中分组标题：不再绘制两侧细线装饰，仅保留居中标题文字（主文字色、现有字号）。
+ * 上下留白按实际间距平衡：标题块 top/bottom padding 对称（8dp），叠加行自身上下 padding（16dp）后
+ * 上下视觉留白一致；首条目补一份行 padding（24dp）保持首组上下一致。
+ */
+@Composable
+private fun CenteredCategoryTitle(
+    text: String,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    onClickLabel: String? = null,
+) {
+    val colors = FreeUI.colors
+    val topPadding =
+        if (LocalPageCardFirstItem.current) {
+            FreeTokens.sectionTitleFirstTop
+        } else {
+            FreeTokens.sectionTitleTop
+        }
+    val clickModifier =
+        if (onClick != null) {
+            Modifier.clickable(
+                interactionSource = null,
+                indication = null,
+                role = Role.Button,
+                onClickLabel = onClickLabel,
+                onClick = onClick,
+            )
+        } else {
+            Modifier
+        }
     FreeText(
         text = text,
         style = FreeUI.textStyles.sectionTitle,
-        color = FreeUI.colors.labelSecondary,
+        color = colors.labelPrimary,
+        textAlign = TextAlign.Center,
         modifier =
-            Modifier
+            modifier
                 .fillMaxWidth()
                 .padding(
-                    start = FreeTokens.sectionTitleStart,
-                    top = FreeTokens.sectionTitleTop,
+                    start = FreeTokens.rowHorizontal,
+                    end = FreeTokens.rowHorizontal,
+                    top = topPadding,
                     bottom = FreeTokens.sectionTitleBottom,
-                ),
+                )
+                .semantics { heading() }
+                .then(clickModifier),
     )
 }
 
@@ -896,6 +1658,13 @@ internal fun FreeRow(
     verticalPadding: Dp = FreeTokens.rowVertical,
 ) {
     val colors = FreeUI.colors
+    val compactRowSpacing = LocalCompactRowSpacing.current
+    val effectiveVerticalPadding =
+        if (compactRowSpacing && verticalPadding == FreeTokens.rowVertical) {
+            FreeTokens.homeRowVertical
+        } else {
+            verticalPadding
+        }
     val titleColor = if (enabled) colors.labelPrimary else colors.disabledNeutral
     val summaryColor = if (enabled) colors.labelSecondary else colors.disabledNeutral
     val interaction = remember { MutableInteractionSource() }
@@ -922,7 +1691,7 @@ internal fun FreeRow(
                         Modifier
                     },
                 )
-                .padding(horizontal = FreeTokens.rowHorizontal, vertical = verticalPadding),
+                .padding(horizontal = FreeTokens.rowHorizontal, vertical = effectiveVerticalPadding),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (startAction != null) {
@@ -965,7 +1734,7 @@ internal fun FreeRow(
                 spec = FreeIcons.ChevronRight,
                 contentDescription = null,
                 modifier = Modifier.padding(start = 4.dp).size(18.dp),
-                tint = colors.labelTertiary,
+                tint = if (enabled) colors.chevron else colors.disabledNeutral,
             )
         }
     }
@@ -1059,7 +1828,7 @@ internal fun FreeListChoiceRow(
                                 spec = FreeIcons.Check,
                                 contentDescription = null,
                                 modifier = Modifier.size(FreeTokens.checkIconSize),
-                                tint = colors.primary,
+                                tint = colors.labelPrimary,
                             )
                         }
                     },
@@ -1301,10 +2070,11 @@ internal fun FreeSliderRow(
 }
 
 /**
- * 自绘滑条：8dp 细轨道 + 16dp 白色圆钮，填充长度代表当前值。
+ * 自绘滑条：8dp 细轨道 + 已填充进度（无白色圆形滑块），填充长度代表当前值。
  *
- * 不直接用 Material3 的 Slider：自研轨道与圆钮能严格套用系统蓝/中性色令牌。
- * 触控区高 [FreeTokens.sliderTouch]，点按与拖动都能改值，禁用态整条转灰且不响应触摸。
+ * 不直接用 Material3 的 Slider：自研轨道能严格套用系统蓝/中性色令牌。
+ * 触控区高 [FreeTokens.sliderTouch]，点按与拖动都能改值，禁用态整条转灰且不响应触摸；
+ * 轨道宽度/高度与左右位置保持原参数不变。
  */
 @Composable
 private fun FreeSliderBar(
@@ -1402,26 +2172,7 @@ private fun FreeSliderBar(
                 cornerRadius = CornerRadius(trackHeight / 2f),
             )
         }
-        val thumbX = trackStart + trackWidth * fraction
-        val shadowOffset = 1.dp.toPx() * 0.5f
-        drawCircle(
-            color = Color.Black.copy(alpha = 0.18f),
-            radius = radius + 1.dp.toPx() * 0.5f,
-            center = Offset(thumbX, centerY + shadowOffset),
-        )
-        drawCircle(
-            color = Color.White,
-            radius = radius,
-            center = Offset(thumbX, centerY),
-        )
-        // 细描边让白色圆钮在浅色卡片上也有清晰轮廓（与系统滑条一致）。
-        val ringWidth = 0.75.dp.toPx()
-        drawCircle(
-            color = colors.stroke,
-            radius = (radius - ringWidth / 2f).coerceAtLeast(0f),
-            center = Offset(thumbX, centerY),
-            style = Stroke(width = ringWidth),
-        )
+        // 去掉白色圆形滑块：仅保留滑轨与已填充进度；轨道宽度/高度/左右位置与触控映射保持不变。
     }
 }
 
@@ -1469,7 +2220,9 @@ internal fun FreeAlertDialog(
                 )
                 Spacer(Modifier.height(10.dp))
             }
-            content()
+            CompositionLocalProvider(LocalPageContent provides false) {
+                content()
+            }
         }
     }
 }
@@ -1942,7 +2695,9 @@ internal fun FreeBottomSheet(
                                 ),
                     )
                 }
-                content()
+                CompositionLocalProvider(LocalPageContent provides false) {
+                    content()
+                }
                 Spacer(Modifier.height(FreeTokens.sheetBottomSpacing))
             }
         }

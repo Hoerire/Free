@@ -2,9 +2,11 @@ package io.github.hoerire.free.theme
 
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.isSystemInDarkTheme
+import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.annotation.DrawableRes
@@ -17,6 +19,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.StrokeCap
@@ -29,11 +33,16 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.ReadOnlyComposable
+import io.github.hoerire.free.logic.theme.IconTone
 import io.github.hoerire.free.logic.theme.SystemStyleRules
+import io.github.hoerire.free.ui.component.SystemIconLoader
 
 /**
  * 应用/工具图标统一圆角：按边长 22% 取圆角，与系统图标观感一致。
@@ -194,20 +203,45 @@ internal fun FreeText(
  * 坐标系固定 24x24，实际绘制时按控件尺寸等比缩放；线条默认 2 单位宽、圆头圆角。
  */
 @Immutable
-internal class FreeIconSpec(val draw: IconCanvas.() -> Unit)
+internal class FreeIconSpec(
+    val draw: IconCanvas.() -> Unit,
+)
+
+/** 24 网格路径构建器：坐标自动换算为像素，支持三次贝塞尔，用于绘制平滑清晰的扁平轮廓。 */
+internal class IconPath(private val path: Path, private val scale: Float) {
+    fun moveTo(x: Float, y: Float) {
+        path.moveTo(x * scale, y * scale)
+    }
+
+    fun lineTo(x: Float, y: Float) {
+        path.lineTo(x * scale, y * scale)
+    }
+
+    fun cubicTo(x1: Float, y1: Float, x2: Float, y2: Float, x3: Float, y3: Float) {
+        path.cubicTo(x1 * scale, y1 * scale, x2 * scale, y2 * scale, x3 * scale, y3 * scale)
+    }
+
+    fun close() {
+        path.close()
+    }
+}
 
 /** 图标绘制上下文：把 24 网格坐标换算成像素的高层画笔。 */
 internal class IconCanvas(
     private val scope: DrawScope,
-    private val color: Color,
+    private val tintColor: Color,
     private val scale: Float,
+    private val forceColor: Color? = null,
 ) {
     private fun px(v: Float): Float = v * scale
 
+    /** 本次绘制颜色：禁用强制单色优先，其次图标显式颜色，最后取主题传入 tint。 */
+    private fun paintColor(color: Color?): Color = forceColor ?: color ?: tintColor
+
     /** 直线。 */
-    fun line(x1: Float, y1: Float, x2: Float, y2: Float, width: Float = 2f) {
+    fun line(x1: Float, y1: Float, x2: Float, y2: Float, width: Float = 2f, color: Color? = null) {
         scope.drawLine(
-            color = color,
+            color = paintColor(color),
             start = Offset(px(x1), px(y1)),
             end = Offset(px(x2), px(y2)),
             strokeWidth = px(width),
@@ -216,11 +250,30 @@ internal class IconCanvas(
     }
 
     /** 圆：默认描边，[filled] 为实心。 */
-    fun circle(cx: Float, cy: Float, r: Float, filled: Boolean = false, width: Float = 2f) {
+    fun circle(cx: Float, cy: Float, r: Float, filled: Boolean = false, width: Float = 2f, color: Color? = null) {
         scope.drawCircle(
-            color = color,
+            color = paintColor(color),
             radius = px(r),
             center = Offset(px(cx), px(cy)),
+            style = if (filled) Fill else Stroke(width = px(width)),
+        )
+    }
+
+    /** 椭圆：默认描边，[filled] 为实心（多色图标的眼睛/嘴/脚等）。 */
+    fun ellipse(
+        cx: Float,
+        cy: Float,
+        rx: Float,
+        ry: Float,
+        filled: Boolean = false,
+        width: Float = 2f,
+        color: Color? = null,
+    ) {
+        val paint = paintColor(color)
+        scope.drawOval(
+            color = paint,
+            topLeft = Offset(px(cx - rx), px(cy - ry)),
+            size = Size(px(rx * 2), px(ry * 2)),
             style = if (filled) Fill else Stroke(width = px(width)),
         )
     }
@@ -234,9 +287,10 @@ internal class IconCanvas(
         radius: Float = 2f,
         filled: Boolean = false,
         width: Float = 2f,
+        color: Color? = null,
     ) {
         scope.drawRoundRect(
-            color = color,
+            color = paintColor(color),
             topLeft = Offset(px(left), px(top)),
             size = Size(px(right - left), px(bottom - top)),
             cornerRadius = CornerRadius(px(radius)),
@@ -250,6 +304,7 @@ internal class IconCanvas(
         closed: Boolean = false,
         filled: Boolean = false,
         width: Float = 2f,
+        color: Color? = null,
     ) {
         if (points.isEmpty()) return
         val p = Path()
@@ -259,15 +314,50 @@ internal class IconCanvas(
         if (closed) p.close()
         scope.drawPath(
             path = p,
-            color = color,
+            color = paintColor(color),
             style = if (filled) Fill else Stroke(width = px(width), cap = StrokeCap.Round, join = StrokeJoin.Round),
         )
     }
 
+    /**
+     * 平滑路径：坐标在 24 网格上，可直接写三次贝塞尔曲线。
+     * [filled] 为 true 时实心填充；[width] > 0 时再叠加同色圆头描边包边，
+     * 用于圆润折角或直接绘制线形图标，单路径绘制可避免碎片拼接产生接缝与毛刺。
+     */
+    fun shape(filled: Boolean = true, width: Float = 0f, color: Color? = null, build: IconPath.() -> Unit) {
+        val paint = paintColor(color)
+        val path = Path()
+        val builder = IconPath(path, scale)
+        build.invoke(builder)
+        if (filled) {
+            scope.drawPath(path = path, color = paint, style = Fill)
+        }
+        val strokeWidth = if (width > 0f) width else if (!filled) 2f else 0f
+        if (strokeWidth > 0f) {
+            scope.drawPath(
+                path = path,
+                color = paint,
+                style = Stroke(
+                    width = px(strokeWidth),
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round,
+                ),
+            )
+        }
+    }
+
     /** 圆弧：角度单位是度，0 度指向右侧，顺时针。 */
-    fun arc(cx: Float, cy: Float, r: Float, startAngle: Float, sweepAngle: Float, width: Float = 2f) {
+    fun arc(
+        cx: Float,
+        cy: Float,
+        r: Float,
+        startAngle: Float,
+        sweepAngle: Float,
+        width: Float = 2f,
+        color: Color? = null,
+    ) {
         scope.drawArc(
-            color = color,
+            color = paintColor(color),
             startAngle = startAngle,
             sweepAngle = sweepAngle,
             useCenter = false,
@@ -287,16 +377,75 @@ internal fun FreeIcon(
     contentDescription: String? = null,
     modifier: Modifier = Modifier,
     tint: Color = FreeUI.colors.labelPrimary,
+    /** 非空时强制所有图形使用同一颜色（禁用态灰化图标），优先于图标显式颜色。 */
+    forceColor: Color? = null,
+    /** false 时强制使用 FreeIcons 自绘矢量，不加载官方系统图标（底栏等需要统一描边风格/纯主题着色的场景）。 */
+    useSystemIcon: Boolean = true,
 ) {
+    val context = LocalContext.current
+    val systemIcon =
+        remember(spec, useSystemIcon) {
+            // 有系统同款矢量时优先复用；官方原色图标保留原色，单色矢量按主题语义色 tint；
+            // 找不到可用系统资源时回退 FreeIcons 自绘矢量。useSystemIcon=false 时始终走自绘。
+            if (useSystemIcon) SystemIconLoader.load(context, spec) else null
+        }
     Canvas(modifier = if (modifier == Modifier) Modifier.size(24.dp) else modifier) {
-        val scale = size.minDimension / 24f
-        val paint: IconCanvas.() -> Unit = spec.draw
-        with(IconCanvas(this, tint, scale)) { paint() }
+        var systemDrawn = false
+        if (systemIcon != null) {
+            val drawable = systemIcon.drawable
+            // 直接绘制系统矢量 Drawable 到目标像素尺寸，保持矢量清晰不预栅格化。
+            systemDrawn =
+                try {
+                    val forcedTint =
+                        forceColor ?: if (systemIcon.keepOfficialColors) null else tint
+                    if (forcedTint != null) {
+                        drawable.setTint(forcedTint.toArgb())
+                    } else {
+                        // 官方原色图标（如 ColorOS 通知铃铛 #0080FF + 40% 浅蓝圆点）：清除 tint，
+                        // 保留官方配色与 fillAlpha，不再被语义色板统一压灰。
+                        drawable.setTintList(null)
+                    }
+                    val width = size.width
+                    val height = size.height
+                    val intrinsicWidth = drawable.intrinsicWidth
+                    val intrinsicHeight = drawable.intrinsicHeight
+                    if (intrinsicWidth > 0 && intrinsicHeight > 0 && intrinsicWidth != intrinsicHeight) {
+                        // 非正方形系统矢量按固有比例居中绘制，避免被强行拉成正方形导致变形发糊。
+                        val fitScale = minOf(width / intrinsicWidth, height / intrinsicHeight)
+                        val drawnWidth = intrinsicWidth * fitScale
+                        val drawnHeight = intrinsicHeight * fitScale
+                        val left = ((width - drawnWidth) / 2f).toInt()
+                        val top = ((height - drawnHeight) / 2f).toInt()
+                        drawable.setBounds(
+                            left,
+                            top,
+                            (left + drawnWidth + 0.5f).toInt().coerceAtLeast(left + 1),
+                            (top + drawnHeight + 0.5f).toInt().coerceAtLeast(top + 1),
+                        )
+                    } else {
+                        drawable.setBounds(
+                            0,
+                            0,
+                            (width + 0.5f).toInt().coerceAtLeast(1),
+                            (height + 0.5f).toInt().coerceAtLeast(1),
+                        )
+                    }
+                    drawable.draw(drawContext.canvas.nativeCanvas)
+                    true
+                } catch (_: Throwable) {
+                    false
+                }
+        }
+        if (!systemDrawn) {
+            val scale = size.minDimension / 24f
+            val paint: IconCanvas.() -> Unit = spec.draw
+            with(IconCanvas(this, tint, scale, forceColor)) { paint() }
+        }
     }
 }
 
 /**
- * 位图/矢量资源图标：给少数随包分发的 drawable（GitHub 标、诊断日志图标等）用。
+ * 位图/矢量资源图标：给少数随包分发的 drawable（诊断日志图标等）用。
  *
  * 与 [FreeIcon] 的区别只在于图像来源，着色同样走 tint。
  */
@@ -336,12 +485,23 @@ internal data class FreeColors(
     val labelPrimary: Color,
     /** 二级文字：说明、副标题、未选中图标。 */
     val labelSecondary: Color,
-    /** 三级文字：占位、箭头、极弱的提示。 */
+    /** 三级文字：占位、极弱的提示。 */
     val labelTertiary: Color,
+    /** 列表行右侧 chevron 中性灰（不跟随主色）。 */
+    val chevron: Color,
     /** 禁用态的灰。 */
     val disabledNeutral: Color,
     /** 错误色。 */
     val error: Color,
+    /** 行首功能图标语义色板（扁平彩色，浅/深两套均满足对比度门槛）。 */
+    val iconBlue: Color,
+    val iconGreen: Color,
+    val iconOrange: Color,
+    val iconRed: Color,
+    val iconPurple: Color,
+    val iconTeal: Color,
+    val iconIndigo: Color,
+    val iconPink: Color,
     /** 开关关闭态的轨道色。 */
     val switchOff: Color,
     /** 输入框、搜索框、占位底等内嵌区域的填充色。 */
@@ -354,7 +514,20 @@ internal data class FreeColors(
     val pressed: Color,
     /** 预览/图标占位的中性次级填充色。 */
     val placeholder: Color,
-)
+) {
+    /** 按语义色相取当前主题的图标色。 */
+    fun icon(tone: IconTone): Color =
+        when (tone) {
+            IconTone.BLUE -> iconBlue
+            IconTone.GREEN -> iconGreen
+            IconTone.ORANGE -> iconOrange
+            IconTone.RED -> iconRed
+            IconTone.PURPLE -> iconPurple
+            IconTone.TEAL -> iconTeal
+            IconTone.INDIGO -> iconIndigo
+            IconTone.PINK -> iconPink
+        }
+}
 
 /**
  * 文字样式令牌。
@@ -403,8 +576,17 @@ internal val LightFreeColors =
         labelPrimary = Color(SystemStyleRules.Light.LABEL_PRIMARY),
         labelSecondary = Color(SystemStyleRules.Light.LABEL_SECONDARY),
         labelTertiary = Color(SystemStyleRules.Light.LABEL_TERTIARY),
+        chevron = Color(SystemStyleRules.Light.CHEVRON),
         disabledNeutral = Color(SystemStyleRules.Light.DISABLED),
         error = Color(SystemStyleRules.Light.ERROR),
+        iconBlue = Color(SystemStyleRules.Light.ICON_BLUE),
+        iconGreen = Color(SystemStyleRules.Light.ICON_GREEN),
+        iconOrange = Color(SystemStyleRules.Light.ICON_ORANGE),
+        iconRed = Color(SystemStyleRules.Light.ICON_RED),
+        iconPurple = Color(SystemStyleRules.Light.ICON_PURPLE),
+        iconTeal = Color(SystemStyleRules.Light.ICON_TEAL),
+        iconIndigo = Color(SystemStyleRules.Light.ICON_INDIGO),
+        iconPink = Color(SystemStyleRules.Light.ICON_PINK),
         switchOff = Color(SystemStyleRules.Light.SWITCH_OFF),
         surfaceInset = Color(SystemStyleRules.Light.SURFACE_INSET),
         menuSurface = Color(SystemStyleRules.Light.MENU_SURFACE),
@@ -423,8 +605,17 @@ internal val DarkFreeColors =
         labelPrimary = Color(SystemStyleRules.Dark.LABEL_PRIMARY),
         labelSecondary = Color(SystemStyleRules.Dark.LABEL_SECONDARY),
         labelTertiary = Color(SystemStyleRules.Dark.LABEL_TERTIARY),
+        chevron = Color(SystemStyleRules.Dark.CHEVRON),
         disabledNeutral = Color(SystemStyleRules.Dark.DISABLED),
         error = Color(SystemStyleRules.Dark.ERROR),
+        iconBlue = Color(SystemStyleRules.Dark.ICON_BLUE),
+        iconGreen = Color(SystemStyleRules.Dark.ICON_GREEN),
+        iconOrange = Color(SystemStyleRules.Dark.ICON_ORANGE),
+        iconRed = Color(SystemStyleRules.Dark.ICON_RED),
+        iconPurple = Color(SystemStyleRules.Dark.ICON_PURPLE),
+        iconTeal = Color(SystemStyleRules.Dark.ICON_TEAL),
+        iconIndigo = Color(SystemStyleRules.Dark.ICON_INDIGO),
+        iconPink = Color(SystemStyleRules.Dark.ICON_PINK),
         switchOff = Color(SystemStyleRules.Dark.SWITCH_OFF),
         surfaceInset = Color(SystemStyleRules.Dark.SURFACE_INSET),
         menuSurface = Color(SystemStyleRules.Dark.MENU_SURFACE),
@@ -512,6 +703,9 @@ internal val LocalFreeTextStyles = staticCompositionLocalOf { DefaultFreeTextSty
 /** 当前是否为深色模式。 */
 internal val LocalFreeIsDark = staticCompositionLocalOf { false }
 
+/** 页面单卡/悬浮底栏/共用卡片当前圆角（默认回退 ColorOS 小窗圆角参考值）。 */
+internal val LocalCardCornerRadius = staticCompositionLocalOf { FreeShapes.card }
+
 /** 主题令牌的统一入口。 */
 internal object FreeUI {
     /** 当前配色。 */
@@ -535,14 +729,54 @@ internal object FreeUI {
  *
  * @param content 主题作用域内的界面内容。
  */
+/**
+ * 系统大圆角资源：framework 的 `config_shapeCornerRadiusXlarge`（ColorOS 17 / 本机实测为 28dp，
+ * 与截图实测小窗圆角（约 90px@3.5x≈26dp，ColorOS 大圆角令牌 28dp）一致）。
+ * 读取失败（资源缺失/非法）时返回 null，由规则回退到 28dp 参考常量。
+ */
+private const val SYSTEM_LARGE_CORNER_DIMEN = "config_shapeCornerRadiusXlarge"
+
+private fun readSystemLargeCornerPx(context: Context): Pair<Float, Float>? =
+    runCatching {
+        val resources = context.resources
+        val id = resources.getIdentifier(SYSTEM_LARGE_CORNER_DIMEN, "dimen", "android")
+        if (id == 0) return@runCatching null
+        val px = resources.getDimension(id)
+        val density = resources.displayMetrics.density
+        if (px.isFinite() && px > 0f && density.isFinite() && density > 0f) px to density else null
+    }.getOrNull()
+
+@Composable
+private fun rememberSystemCardCornerRadius(): Dp {
+    val context = LocalContext.current
+    val density = LocalDensity.current.density
+    return remember(context, density) {
+        val measured = readSystemLargeCornerPx(context)
+        val radiusDp =
+            if (measured != null) {
+                SystemStyleRules.adaptiveCardCornerRadiusDp(measured.first, measured.second)
+            } else {
+                SystemStyleRules.adaptiveCardCornerRadiusDp(SystemStyleRules.Shape.FREEFORM_CARD_DP)
+            }
+        radiusDp.dp
+    }
+}
+
+/**
+ * 应用主题：跟随系统深浅色，向下提供配色、文字样式、深色标记与卡片圆角。
+ *
+ * @param content 主题作用域内的界面内容。
+ */
 @Composable
 internal fun FreeTheme(content: @Composable () -> Unit) {
     val isDark = isSystemInDarkTheme()
     val colors = if (isDark) DarkFreeColors else LightFreeColors
+    val cardCornerRadius = rememberSystemCardCornerRadius()
     CompositionLocalProvider(
         LocalFreeColors provides colors,
         LocalFreeTextStyles provides DefaultFreeTextStyles,
         LocalFreeIsDark provides isDark,
+        LocalCardCornerRadius provides cardCornerRadius,
         content = content,
     )
 }
@@ -566,11 +800,19 @@ internal object FreeTokens {
     /** 底栏高度（含导航栏 inset 由调用方处理）。 */
     val tabBarHeight = SystemStyleRules.Metric.TAB_BAR_HEIGHT_DP.dp
 
-    /** 小标题栏高度。 */
-    val topBarSmall = SystemStyleRules.Metric.TOP_BAR_SMALL_DP.dp
+    /** 子页面顶栏高度（仅返回按钮，顶栏不再显示标题）。 */
+    val topBarBack = SystemStyleRules.Metric.TOP_BAR_BACK_DP.dp
 
-    /** 主页大标题栏高度。 */
+    /** 一级根页顶栏高度（无返回按钮、无标题，不组合顶栏，仅状态栏安全区）。 */
+    val topBarRoot = SystemStyleRules.Metric.TOP_BAR_ROOT_DP.dp
+
+    /** 首页居中大标题顶栏高度（首页专用，其它根页无顶栏）。 */
     val topBarLarge = SystemStyleRules.Metric.TOP_BAR_LARGE_DP.dp
+
+    /** 二级页悬浮磨砂胶囊顶栏高度/距状态栏顶部/左右边距。 */
+    val topBarFloatingHeight = SystemStyleRules.Metric.TOP_BAR_FLOATING_HEIGHT_DP.dp
+    val topBarFloatingTop = SystemStyleRules.Metric.TOP_BAR_FLOATING_TOP_DP.dp
+    val topBarFloatingHorizontal = SystemStyleRules.Metric.TOP_BAR_FLOATING_HORIZONTAL_DP.dp
 
     /** 设置行左右内边距。 */
     val rowHorizontal = SystemStyleRules.Metric.ROW_HORIZONTAL_DP.dp
@@ -587,14 +829,36 @@ internal object FreeTokens {
     /** 卡片/弹窗轻描边宽度。 */
     val cardStroke = SystemStyleRules.Metric.CARD_STROKE_DP.dp
 
-    /** 分组小标题左侧起点：与卡片内行文字左边界对齐。 */
+    /** 页面内容列表内无标题分组之间的留白。 */
+    val groupGap = SystemStyleRules.Metric.GROUP_GAP_DP.dp
+
+    /** 页面卡片距顶栏/状态栏的起始留白。 */
+    val pageTopGap = SystemStyleRules.Metric.PAGE_TOP_GAP_DP.dp
+
+    /** 多卡片布局中相邻分组卡片之间的垂直间距。 */
+    val cardGroupGap = SystemStyleRules.Metric.CARD_GROUP_GAP_DP.dp
+
+    /** 首页专属紧凑间距（仅首页使用）。 */
+    val homePageTopGap = SystemStyleRules.Metric.HOME_PAGE_TOP_GAP_DP.dp
+    val homeRowVertical = SystemStyleRules.Metric.HOME_ROW_VERTICAL_DP.dp
+
+    /** 分组标题左侧起点：与页面内容左边界对齐。 */
     val sectionTitleStart = SystemStyleRules.Metric.SECTION_TITLE_START_DP.dp
 
-    /** 分组小标题上边距。 */
+    /** 文档/说明型标题左侧起点：与页面正文左边界对齐。 */
+    val pageHeadingStart = SystemStyleRules.Metric.PAGE_HEADING_START_DP.dp
+
+    /** 分组小标题上边距（与下边距对称，叠加行 padding 后视觉上下留白一致）。 */
     val sectionTitleTop = SystemStyleRules.Metric.SECTION_TITLE_TOP_DP.dp
 
     /** 分组小标题下边距。 */
     val sectionTitleBottom = SystemStyleRules.Metric.SECTION_TITLE_BOTTOM_DP.dp
+
+    /** 卡片首条目分组标题上边距（补一份行 padding，保持卡片内首组上下留白一致）。 */
+    val sectionTitleFirstTop = SystemStyleRules.Metric.SECTION_TITLE_FIRST_TOP_DP.dp
+
+    /** 文档正文段落上下留白。 */
+    val paragraphVertical = SystemStyleRules.Metric.PARAGRAPH_VERTICAL_DP.dp
 
     /** 设置行首图标尺寸。 */
     val iconSize = SystemStyleRules.Metric.ICON_SIZE_DP.dp
@@ -710,7 +974,8 @@ internal object FreeTokens {
  * 仍由 [SystemStyleRules.Shape] 与后台管理保持同一组数值。
  */
 internal object FreeShapes {
-    val card = SystemStyleRules.Shape.CARD_DP.dp
+    /** 卡片/底栏默认圆角：ColorOS 小窗圆角参考值 28dp（运行时由 [LocalCardCornerRadius] 覆盖）。 */
+    val card = SystemStyleRules.Shape.FREEFORM_CARD_DP.dp
     val dialog = SystemStyleRules.Shape.DIALOG_DP.dp
     val sheet = SystemStyleRules.Shape.SHEET_DP.dp
     val field = SystemStyleRules.Shape.FIELD_DP.dp

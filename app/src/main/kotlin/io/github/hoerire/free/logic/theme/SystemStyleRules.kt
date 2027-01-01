@@ -1,6 +1,21 @@
 package io.github.hoerire.free.logic.theme
 
 /**
+ * 行首彩色图标的语义色相： PreferenceIcon / PreferenceVectorIcon 按图标语义映射到同一色相，
+ * 具体色值取 [SystemStyleRules.Light]/[SystemStyleRules.Dark] 的 ICON_* 色板，禁用态统一灰化。
+ */
+internal enum class IconTone {
+    BLUE,
+    GREEN,
+    ORANGE,
+    RED,
+    PURPLE,
+    TEAL,
+    INDIGO,
+    PINK,
+}
+
+/**
  * 模块界面统一的系统风格设计令牌（纯逻辑，不依赖 Compose 与 Android 资源）。
  *
  * 色值、字号、圆角与尺寸以后台管理（`ColorOsFloatPanel.kt` / `FloatPanelRules.kt`）已验证的
@@ -11,12 +26,21 @@ package io.github.hoerire.free.logic.theme
  * - 浅色：中性浅灰页面底（#F3F4F6）+ 纯白卡片/弹层表面；深色：纯黑页面底 + #1C1C1E 卡片表面，
  *   与后台管理毛玻璃兜底表面保持同一组中性色，不跟随壁纸取色。
  * - 强调色统一为系统蓝（浅 #0080FF / 深 #0A84FF），错误色为系统红；不再使用装饰性分隔线。
+ * - 行首功能图标统一为清新鲜艳色板（8 个语义色相：天蓝/薄荷绿/青绿/靛蓝为主，薰衣草紫/玫瑰粉/
+ *   珊瑚红/杏橙少量点缀，不再使用显旧的黄/棕色）：浅色以系统蓝 #0080FF 为基准、饱和度 86%~100%，
+ *   对比度 ≥3.0（对白色卡片与浅灰页面底均达标）；深色同色相提亮增艳、对比度 ≥4.0；禁用态统一灰化。
+ *   系统资源图标：官方自带固定语义色/透明度的（如 ColorOS 通知铃铛 #0080FF + 40% 浅蓝圆点、
+ *   锁、亮度、应用管理、手势、壁纸、文档、信号等）直接保留官方原色，不再 tint；单色系统矢量按语义
+ *   色板着色；自绘图标同色。官方应用/系统图标资源（QQ 应用图标、「关于本机」图标）保持官方原色。
  * - 字体恢复到舒适系统尺度：页面大标题 28sp medium、栏/弹窗标题 18sp medium、底部弹层标题 16sp medium、
  *   设置行标题 16sp medium、正文 15sp、摘要/正文小号 13sp、次级说明 12sp、弹层选项 15sp、应用名 14sp；
  *   保持 medium 字重而非大号粗体。
  * - 圆角沿用后台管理的 28dp 面板 / 12dp 卡片与菜单 / 10dp 预览与菜单项，弹层与输入框各自收口。
  */
 internal object SystemStyleRules {
+
+    /** 按深浅色与语义色相取图标色值。 */
+    fun icon(tone: IconTone, dark: Boolean): Int = if (dark) Dark.icon(tone) else Light.icon(tone)
 
     /** 浅色主题令牌（ARGB）。 */
     object Light {
@@ -25,9 +49,13 @@ internal object SystemStyleRules {
         const val BACKGROUND = 0xFFF3F4F6.toInt()
         const val SURFACE = 0xFFFFFFFF.toInt()
         const val SURFACE_INSET = 0xFFEEEFF2.toInt()
-        const val LABEL_PRIMARY = 0xFF1F1F21.toInt()
-        const val LABEL_SECONDARY = 0xFF78787D.toInt()
+        const val LABEL_PRIMARY = 0xFF111113.toInt()
+        const val LABEL_SECONDARY = 0xFF5F5F65.toInt()
         const val LABEL_TERTIARY = 0xFFB6B6BB.toInt()
+
+        /** 列表行右侧 chevron 中性灰（约 54% 灰，不跟随主色）。 */
+        const val CHEVRON = 0xFF8A8A8F.toInt()
+
         const val DISABLED = 0xFFB6B6BB.toInt()
         const val ERROR = 0xFFFF3B30.toInt()
         const val SWITCH_OFF = 0xFFE5E5EA.toInt()
@@ -35,6 +63,35 @@ internal object SystemStyleRules {
         const val STROKE = 0x14000000
         const val MENU_SURFACE = 0xFAFFFFFF.toInt()
         const val PLACEHOLDER = 0xFFEEEFF2.toInt()
+
+        /**
+         * 浅色鲜艳图标色板（以系统蓝 #0080FF 为基准，统一 86%~100% 高饱和、按色相微调明度，
+         * 白底对比度约 3.0~4.3、浅灰页面底约 2.8~3.9）：
+         * 天蓝/翡翠薄荷绿/青绿/靛蓝为主色，薰衣草紫/玫瑰粉/珊瑚红/杏橙作少量点缀。
+         * 绿色取明亮清爽的翡翠薄荷绿 #00A878（白底对比约 3.05），不再用偏沉的 #009E63、
+         * 也不再用 #67C292 浅绿；整体保持统一清新且不再发灰发闷。
+         */
+        const val ICON_BLUE = 0xFF0080FF.toInt()
+        const val ICON_GREEN = 0xFF00A878.toInt()
+        const val ICON_ORANGE = 0xFFEA580C.toInt()
+        const val ICON_RED = 0xFFF04438.toInt()
+        const val ICON_PURPLE = 0xFF8B5CF6.toInt()
+        const val ICON_TEAL = 0xFF009BA8.toInt()
+        const val ICON_INDIGO = 0xFF3F6FFF.toInt()
+        const val ICON_PINK = 0xFFF43F7E.toInt()
+
+        /** 按语义色相取浅色图标色值。 */
+        fun icon(tone: IconTone): Int =
+            when (tone) {
+                IconTone.BLUE -> ICON_BLUE
+                IconTone.GREEN -> ICON_GREEN
+                IconTone.ORANGE -> ICON_ORANGE
+                IconTone.RED -> ICON_RED
+                IconTone.PURPLE -> ICON_PURPLE
+                IconTone.TEAL -> ICON_TEAL
+                IconTone.INDIGO -> ICON_INDIGO
+                IconTone.PINK -> ICON_PINK
+            }
     }
 
     /** 深色主题令牌（ARGB）。 */
@@ -44,9 +101,13 @@ internal object SystemStyleRules {
         const val BACKGROUND = 0xFF000000.toInt()
         const val SURFACE = 0xFF1C1C1E.toInt()
         const val SURFACE_INSET = 0xFF2B2B2E.toInt()
-        const val LABEL_PRIMARY = 0xFFF2F2F4.toInt()
-        const val LABEL_SECONDARY = 0xFF9A9AA0.toInt()
+        const val LABEL_PRIMARY = 0xFFF7F7FA.toInt()
+        const val LABEL_SECONDARY = 0xFFB4B4BA.toInt()
         const val LABEL_TERTIARY = 0xFF5C5C61.toInt()
+
+        /** 深色主题列表行右侧 chevron 中性灰白（对应灰白，不跟随主色）。 */
+        const val CHEVRON = 0xFFA6A6AB.toInt()
+
         const val DISABLED = 0xFF5C5C61.toInt()
         const val ERROR = 0xFFFF453A.toInt()
         const val SWITCH_OFF = 0xFF39393D.toInt()
@@ -54,36 +115,66 @@ internal object SystemStyleRules {
         const val STROKE = 0x26FFFFFF
         const val MENU_SURFACE = 0xFA2B2B2E.toInt()
         const val PLACEHOLDER = 0xFF2B2B2E.toInt()
+
+        /**
+         * 深色鲜艳图标色板（#1C1C1E 卡片表面与纯黑底对比均 ≥4.0，实测约 6.2~11.6）：
+         * 与浅色同色相、统一提高明度与饱和度，深底上明亮鲜艳、不发灰发脏；
+         * 绿色改为柔和清爽的薄荷绿 #3FD9A0（对比约 9.4），避免 #2EE6A0 的荧光感。
+         */
+        const val ICON_BLUE = 0xFF4DA3FF.toInt()
+        const val ICON_GREEN = 0xFF3FD9A0.toInt()
+        const val ICON_ORANGE = 0xFFFB923C.toInt()
+        const val ICON_RED = 0xFFF87171.toInt()
+        const val ICON_PURPLE = 0xFFA78BFA.toInt()
+        const val ICON_TEAL = 0xFF22D3EE.toInt()
+        const val ICON_INDIGO = 0xFF7A9BFF.toInt()
+        const val ICON_PINK = 0xFFF472B6.toInt()
+
+        /** 按语义色相取深色图标色值。 */
+        fun icon(tone: IconTone): Int =
+            when (tone) {
+                IconTone.BLUE -> ICON_BLUE
+                IconTone.GREEN -> ICON_GREEN
+                IconTone.ORANGE -> ICON_ORANGE
+                IconTone.RED -> ICON_RED
+                IconTone.PURPLE -> ICON_PURPLE
+                IconTone.TEAL -> ICON_TEAL
+                IconTone.INDIGO -> ICON_INDIGO
+                IconTone.PINK -> ICON_PINK
+            }
     }
 
-    /** 字号（sp）与行高（sp）：恢复 4.3.6 之前的舒适可读系统尺度，卡片结构不变。 */
+    /**
+     * 字号（sp）与行高（sp）：在舒适系统尺度上整体缩减 1–2sp（约 7–11%），保持层级比例与行高协调，
+     * 最小字号不低于 11sp，点击区与行高匹配。
+     */
     object Type {
-        const val PAGE_TITLE_SP = 28f
-        const val PAGE_TITLE_LINE_SP = 34f
-        const val BAR_TITLE_SP = 18f
-        const val BAR_TITLE_LINE_SP = 24f
-        const val DIALOG_TITLE_SP = 18f
-        const val DIALOG_TITLE_LINE_SP = 24f
-        const val SHEET_TITLE_SP = 16f
-        const val SHEET_TITLE_LINE_SP = 22f
-        const val ROW_TITLE_SP = 16f
-        const val ROW_TITLE_LINE_SP = 22f
-        const val BODY_M_SP = 15f
-        const val BODY_M_LINE_SP = 21f
-        const val BODY_S_SP = 13f
-        const val BODY_S_LINE_SP = 18f
-        const val SECONDARY_SP = 12f
-        const val SECONDARY_LINE_SP = 16f
-        const val SECTION_TITLE_SP = 13f
-        const val SECTION_TITLE_LINE_SP = 18f
-        const val MENU_ITEM_SP = 15f
-        const val MENU_ITEM_LINE_SP = 21f
-        const val APP_NAME_SP = 14f
-        const val APP_NAME_LINE_SP = 20f
+        const val PAGE_TITLE_SP = 26f
+        const val PAGE_TITLE_LINE_SP = 32f
+        const val BAR_TITLE_SP = 16f
+        const val BAR_TITLE_LINE_SP = 22f
+        const val DIALOG_TITLE_SP = 16f
+        const val DIALOG_TITLE_LINE_SP = 22f
+        const val SHEET_TITLE_SP = 15f
+        const val SHEET_TITLE_LINE_SP = 20f
+        const val ROW_TITLE_SP = 15f
+        const val ROW_TITLE_LINE_SP = 20f
+        const val BODY_M_SP = 14f
+        const val BODY_M_LINE_SP = 19f
+        const val BODY_S_SP = 12f
+        const val BODY_S_LINE_SP = 17f
+        const val SECONDARY_SP = 11f
+        const val SECONDARY_LINE_SP = 15f
+        const val SECTION_TITLE_SP = 12f
+        const val SECTION_TITLE_LINE_SP = 17f
+        const val MENU_ITEM_SP = 14f
+        const val MENU_ITEM_LINE_SP = 19f
+        const val APP_NAME_SP = 13f
+        const val APP_NAME_LINE_SP = 18f
         const val TAB_LABEL_SP = 11f
-        const val TAB_LABEL_LINE_SP = 14f
-        const val BADGE_SP = 10f
-        const val BADGE_LINE_SP = 12f
+        const val TAB_LABEL_LINE_SP = 13f
+        const val BADGE_SP = 11f
+        const val BADGE_LINE_SP = 13f
     }
 
     /** 圆角（dp）。 */
@@ -97,7 +188,20 @@ internal object SystemStyleRules {
         const val SHEET_DP = 24f
         const val FIELD_DP = 12f
         const val BUTTON_DP = 12f
-        const val TAB_BAR_DP = 28f
+
+        /**
+         * ColorOS 自由浮窗/小窗圆角参考值：本机实测截图约 90px（560dpi≈3.5x）≈26dp，
+         * ColorOS/Android 大圆角令牌（config_shapeCornerRadiusXlarge / config_dialogCornerRadius /
+         * coui_round_corner_xxxl / coui_panel_os_16_1_radius_28_dp）均为 28dp；运行时读取失败时作为回退。
+         */
+        const val FREEFORM_CARD_DP = 28f
+
+        /** 卡片/底栏自适应小窗圆角的上下限（放宽到 12–36dp，避免截断真实小窗圆角）。 */
+        const val ADAPTIVE_CARD_MIN_DP = 12f
+        const val ADAPTIVE_CARD_MAX_DP = 36f
+
+        /** 底栏与卡片同圆角，保持整页单卡风格一致。 */
+        const val TAB_BAR_DP = FREEFORM_CARD_DP
         const val TAB_ITEM_DP = 14f
     }
 
@@ -107,21 +211,59 @@ internal object SystemStyleRules {
         const val ITEM_GAP_DP = 12f
         const val BOTTOM_PADDING_DP = 24f
         const val TAB_BAR_HEIGHT_DP = 56f
-        const val TOP_BAR_SMALL_DP = 52f
-        const val TOP_BAR_LARGE_DP = 60f
+
+        /** 二级页圆形返回按钮触控热区（48dp）；无返回按钮的一级根页不组合顶栏、收缩到 0。 */
+        const val TOP_BAR_BACK_DP = 48f
+        const val TOP_BAR_ROOT_DP = 0f
+
+        /** 首页居中大标题顶栏高度（pageTitle 26sp/主文字色，点击重启所有作用域；由 60dp 缩减 10dp）；其余根页不组合顶栏。 */
+        const val TOP_BAR_LARGE_DP = 50f
+
+        /** 二级页悬浮磨砂胶囊顶栏：高 56dp、距状态栏下方 8dp、左右页面边距 16dp、28dp 胶囊圆角。 */
+        const val TOP_BAR_FLOATING_HEIGHT_DP = 56f
+        const val TOP_BAR_FLOATING_TOP_DP = 8f
+        const val TOP_BAR_FLOATING_HORIZONTAL_DP = 16f
         const val ROW_HORIZONTAL_DP = 16f
-        const val ROW_VERTICAL_DP = 10f
-        const val APP_ROW_VERTICAL_DP = 8f
-        const val ROW_MIN_HEIGHT_DP = 48f
+        const val ROW_VERTICAL_DP = 16f
+        const val APP_ROW_VERTICAL_DP = 12f
+        const val ROW_MIN_HEIGHT_DP = 56f
         const val CARD_STROKE_DP = 0.5f
-        const val SECTION_TITLE_START_DP = 32f
-        const val SECTION_TITLE_TOP_DP = 8f
-        const val SECTION_TITLE_BOTTOM_DP = 4f
-        const val ICON_SIZE_DP = 22f
+        const val ICON_SIZE_DP = 24f
         const val ROW_ICON_BOX_HEIGHT_DP = 32f
         const val ROW_ICON_GAP_DP = 12f
         const val APP_ICON_SIZE_DP = 32f
         const val APP_ICON_BADGE_DP = 14f
+
+        /** 页面内容列表内无标题分组之间的留白：无分隔线，只用间距区分分组。 */
+        const val GROUP_GAP_DP = 6f
+
+        /** 页面卡片外顶部留白（状态栏/顶栏与卡片上沿之间；根页 20dp，二级页在磨砂顶栏下方同样保留 20dp）。 */
+        const val PAGE_TOP_GAP_DP = 20f
+
+        /** 多卡片布局中相邻分组卡片之间的垂直间距。 */
+        const val CARD_GROUP_GAP_DP = 12f
+
+        /** 首页专属紧凑间距：首页顶部卡片/行距更紧凑，其它页面保持系统风格间距。 */
+        const val HOME_PAGE_TOP_GAP_DP = 12f
+        const val HOME_ROW_VERTICAL_DP = 12f
+
+        /** 卡片内分组标题起点：与卡片内容左边界（行首图标/正文起点）对齐。 */
+        const val SECTION_TITLE_START_DP = ROW_HORIZONTAL_DP
+
+        /** 文档/说明型标题起点：与卡片内正文左边界对齐。 */
+        const val PAGE_HEADING_START_DP = ROW_HORIZONTAL_DP
+
+        /**
+         * 分组标题上下留白：标题块 top/bottom padding 相等（8dp），叠加行自身上下 padding（12dp）后
+         * 视觉上下留白均为 20dp；卡片首条目补一份行 padding（FIRST_TOP=8+12=20dp），
+         * 保持卡片内首组标题上下留白也一致。
+         */
+        const val SECTION_TITLE_TOP_DP = 8f
+        const val SECTION_TITLE_BOTTOM_DP = 8f
+        const val SECTION_TITLE_FIRST_TOP_DP = SECTION_TITLE_TOP_DP + ROW_VERTICAL_DP
+
+        /** 文档正文段落上下留白（许可页等）。 */
+        const val PARAGRAPH_VERTICAL_DP = 5f
         const val SWITCH_WIDTH_DP = 44f
         const val SWITCH_HEIGHT_DP = 24f
         const val SWITCH_KNOB_DP = 20f
@@ -135,7 +277,7 @@ internal object SystemStyleRules {
         const val SLIDER_THUMB_DP = 16f
         const val SLIDER_TOUCH_DP = 36f
         const val SLIDER_VALUE_WIDTH_DP = 56f
-        const val SLIDER_VERTICAL_DP = 8f
+        const val SLIDER_VERTICAL_DP = 14f
         const val SHEET_HANDLE_TOP_DP = 6f
         const val SHEET_HANDLE_WIDTH_DP = 32f
         const val SHEET_HANDLE_HEIGHT_DP = 4f
@@ -143,7 +285,7 @@ internal object SystemStyleRules {
         const val SHEET_TITLE_BOTTOM_DP = 8f
         const val SHEET_BOTTOM_SPACING_DP = 16f
         const val SHEET_ELEVATION_DP = 4f
-        const val TAB_BAR_ELEVATION_DP = 4f
+        const val TAB_BAR_ELEVATION_DP = 0f
         const val TAB_ICON_SIZE_DP = 22f
         const val TAB_ICON_GAP_DP = 2f
         const val TAB_INDICATOR_VERTICAL_INSET_DP = 4f
@@ -232,6 +374,28 @@ internal object SystemStyleRules {
             return 1f - (1f - base) * (1f - SHEET_FROST_ALPHA)
         }
 
+        /**
+         * 二级页悬浮磨砂胶囊顶栏：白色半透明玻璃（浅色 74% / 深色 70%），
+         * 叠加 12% 磨砂补偿、顶部柔光/底部微暗、细噪点与 0.75dp 渐变描边；
+         * Compose 不提供真实 backdrop blur，以高透明度磨砂近似并让内容透过滚动。
+         */
+        const val TOP_BAR_ALPHA_LIGHT = 0.74f
+        const val TOP_BAR_ALPHA_DARK = 0.70f
+        const val TOP_BAR_FROST_ALPHA = 0.12f
+        private const val TOP_BAR_RGB_LIGHT = 0xFFFFFF
+        private const val TOP_BAR_RGB_DARK = 0x2C2C2E
+
+        fun topBarSurfaceArgb(dark: Boolean): Int {
+            val alpha = if (dark) TOP_BAR_ALPHA_DARK else TOP_BAR_ALPHA_LIGHT
+            val rgb = if (dark) TOP_BAR_RGB_DARK else TOP_BAR_RGB_LIGHT
+            return (alphaByte(alpha) shl 24) or rgb
+        }
+
+        fun topBarFrostArgb(dark: Boolean): Int {
+            val rgb = if (dark) TOP_BAR_RGB_DARK else TOP_BAR_RGB_LIGHT
+            return (alphaByte(TOP_BAR_FROST_ALPHA) shl 24) or rgb
+        }
+
         private fun alphaByte(alpha: Float): Int =
             (alpha.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
     }
@@ -244,5 +408,38 @@ internal object SystemStyleRules {
     /** 动画时长（毫秒）。 */
     object Motion {
         const val PRESS_FEEDBACK_MS = 120
+
+        /**
+         * 纵向越界回弹参数：最大位移 56dp、跟手阻尼系数 0.5、松手弹簧 dampingRatio 0.8 / stiffness 400。
+         * 与横向分页（HorizontalPager 平台拉伸回弹）的阻尼跟手、弹簧回位手感保持一致。
+         */
+        const val OVERSCROLL_MAX_DP = 56f
+        const val OVERSCROLL_PULL_FACTOR = 0.5f
+        /**
+         * 纵向回弹 spring 默认参数：对齐 ColorOS 设置列表 SpringOverScroller.springBack
+         * （origami friction=12.19 → 37.57，origami tension=16.0×0.82=13.12 → 132.8944，
+         * 等效 dampingRatio=37.57/(2√132.8944)≈1.6295，过阻尼平滑回弹不抖动）；
+         * 运行时优先读取系统/设置资源覆盖，读不到时使用该平台等效默认值。
+         */
+        const val OVERSCROLL_SPRING_DAMPING_RATIO = 1.6295f
+        const val OVERSCROLL_SPRING_STIFFNESS = 132.8944f
+    }
+
+    /**
+     * 把 ColorOS 小窗圆角 px 换算为页面单卡/悬浮底栏圆角 dp。
+     *
+     * 非法输入（非有限值、<=0、密度非法）回退到 [Shape.FREEFORM_CARD_DP]；
+     * 合法值按 [Shape.ADAPTIVE_CARD_MIN_DP]..[Shape.ADAPTIVE_CARD_MAX_DP] 收敛，避免过小或过大。
+     */
+    fun adaptiveCardCornerRadiusDp(freeformCornerPx: Float, density: Float): Float {
+        if (!density.isFinite() || density <= 0f) return Shape.FREEFORM_CARD_DP
+        if (!freeformCornerPx.isFinite() || freeformCornerPx <= 0f) return Shape.FREEFORM_CARD_DP
+        return adaptiveCardCornerRadiusDp(freeformCornerPx / density)
+    }
+
+    /** 已换算为 dp 的小窗圆角收敛到页面卡片/底栏圆角范围；非法输入回退参考值。 */
+    fun adaptiveCardCornerRadiusDp(freeformCornerDp: Float): Float {
+        if (!freeformCornerDp.isFinite() || freeformCornerDp <= 0f) return Shape.FREEFORM_CARD_DP
+        return freeformCornerDp.coerceIn(Shape.ADAPTIVE_CARD_MIN_DP, Shape.ADAPTIVE_CARD_MAX_DP)
     }
 }

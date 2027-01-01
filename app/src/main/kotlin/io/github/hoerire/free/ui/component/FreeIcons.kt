@@ -1,391 +1,177 @@
 package io.github.hoerire.free.ui.component
 
 import io.github.hoerire.free.theme.FreeIconSpec
+import io.github.hoerire.free.theme.IconPath
 
 /**
- * 自研图标集（扁平实心风格）。
+ * 自研图标集（统一扁平风）。
  *
- * 统一按 24x24 网格绘制：主体一律用 filled 的 path / roundRect / circle 组成实心块面，
- * 细节靠块面之间的留白（负空间）表达，不使用细描边。
- * 造型规则：主要块面厚度 2.4~3.8，圆头圆角收边，图形主体留 1.2~3 单位边距且不小于 2 单位，
- * 相邻块面之间保留清楚的负空间（主要间隙 1.2 单位以上），保证 20~24dp 下并排时视觉重量一致、轮廓清晰。
- * 新增图标：PredictiveBack（返回手势·侧滑，屏幕左缘 + 返回箭头）、
- * NavBarImmersive（沉浸，被斜向留白切开的手势指示条）。
+ * 统一按 24×24 网格绘制：坐标规整对齐、主体留 2~3 单位边距；实心块面只用圆角矩形/圆/
+ * 平滑贝塞尔轮廓，线形图标统一 2.0~2.6 单位圆头圆角线宽；不使用渐变、纹理、半透明叠加、
+ * 细碎拼片或小于 1.2 单位的缝隙。曲线统一走单条 Path（三次贝塞尔）并让同色形状自然并合，
+ * 避免碎片拼接接缝与低密度描边毛刺，保证 24dp 与各屏幕密度下清晰锐利。
+ *
+ * 行首图标由 PreferenceIcon 按语义色相 tint 为高饱和鲜艳彩色（禁用态灰化）；GitHub 保持黑白
+ * Octocat 剪影（透明底、无白色圆底/描边）。官方应用/系统图标使用官方资源（ColorOS 设置/SystemUI/
+ * framework 矢量或随包内置 PNG），官方自带固定语义色的直接保留原色，不在此绘制。
  */
 internal object FreeIcons {
-    /** 主页：实心屋顶折带 + 两侧墙柱与门楣，中间留出屋门 */
+    /** 主页：实心圆角屋顶（三角包边）+ 门楣与两侧墙柱，中间留出清晰贯通门洞 */
     val Home = FreeIconSpec {
-        path(
-            listOf(
-                10.9f to 3.2f, 11.4f to 2.9f, 12f to 2.8f, 12.6f to 2.9f,
-                13.2f to 3.3f, 13.5f to 3.8f, 13.6f to 4.4f, 13.5f to 5f,
-                13.1f to 5.6f, 5.1f to 13.2f, 4.6f to 13.5f, 4f to 13.6f,
-                3.4f to 13.5f, 2.8f to 13.1f, 2.5f to 12.6f, 2.4f to 12f,
-                2.5f to 11.4f, 2.9f to 10.8f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        path(
-            listOf(
-                21.1f to 10.8f, 21.5f to 11.4f, 21.6f to 12f, 21.5f to 12.6f,
-                21.2f to 13.1f, 20.6f to 13.5f, 20f to 13.6f, 19.4f to 13.5f,
-                18.9f to 13.2f, 10.9f to 5.6f, 10.5f to 5f, 10.4f to 4.4f,
-                10.5f to 3.8f, 10.8f to 3.3f, 11.4f to 2.9f, 12f to 2.8f,
-                12.6f to 2.9f, 13.1f to 3.2f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        circle(12f, 4.4f, 1.6f, filled = true)
-        roundRect(4.8f, 10.8f, 9.8f, 20.8f, 1.6f, filled = true)
-        roundRect(14.2f, 10.8f, 19.2f, 20.8f, 1.6f, filled = true)
-        roundRect(4.8f, 10.8f, 19.2f, 15.2f, 1.6f, filled = true)
+        shape(filled = true, width = 1.8f) {
+            moveTo(12.0f, 3.0f)
+            lineTo(21.2f, 11.2f)
+            lineTo(2.8f, 11.2f)
+            close()
+        }
+        roundRect(5.0f, 11.0f, 19.0f, 15.0f, 1.6f, filled = true)
+        roundRect(5.0f, 11.0f, 8.8f, 21.2f, 1.6f, filled = true)
+        roundRect(15.2f, 11.0f, 19.0f, 21.2f, 1.6f, filled = true)
     }
 
-    /** 返回：实心三角箭头 + 粗圆角箭杆 */
+    /** 返回：圆头线宽统一的左箭头（与系统设置返回箭头同构） */
     val ArrowBack = FreeIconSpec {
-        roundRect(9.4f, 10.2f, 20.8f, 13.8f, 1.8f, filled = true)
-        path(
-            listOf(
-                3.6f to 12.6f, 3.4f to 12.3f, 3.3f to 12.1f, 3.3f to 11.9f,
-                3.4f to 11.7f, 3.6f to 11.4f, 9.1f to 6.3f, 9.5f to 5.9f,
-                9.9f to 5.8f, 10.2f to 5.9f, 10.3f to 6.2f, 10.4f to 6.9f,
-                10.4f to 17.1f, 10.3f to 17.8f, 10.2f to 18.1f, 9.9f to 18.2f,
-                9.5f to 18.1f, 9.1f to 17.7f,
-            ),
-            closed = true,
-            filled = true,
-        )
+        shape(filled = false, width = 2.2f) {
+            moveTo(20.0f, 12.0f)
+            lineTo(4.8f, 12.0f)
+            moveTo(10.2f, 6.6f)
+            lineTo(4.8f, 12.0f)
+            lineTo(10.2f, 17.4f)
+        }
     }
 
-    /** 右折角：实心圆头折带，折角圆润 */
+    /** 右箭头：圆头细线条 chevron（>），无圆形底与多余装饰 */
     val ChevronRight = FreeIconSpec {
-        path(
-            listOf(
-                16.7f to 10.8f, 17.1f to 11.3f, 17.2f to 11.9f, 17.1f to 12.6f,
-                16.8f to 13.1f, 16.3f to 13.5f, 15.7f to 13.6f, 15f to 13.5f,
-                14.5f to 13.2f, 8.3f to 7.4f, 7.9f to 6.9f, 7.8f to 6.3f,
-                7.9f to 5.6f, 8.2f to 5.1f, 8.7f to 4.7f, 9.3f to 4.6f,
-                10f to 4.7f, 10.5f to 5f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        path(
-            listOf(
-                10.5f to 19f, 10f to 19.3f, 9.3f to 19.4f, 8.7f to 19.3f,
-                8.2f to 18.9f, 7.9f to 18.4f, 7.8f to 17.7f, 7.9f to 17.1f,
-                8.3f to 16.6f, 14.5f to 10.8f, 15f to 10.5f, 15.7f to 10.4f,
-                16.3f to 10.5f, 16.8f to 10.9f, 17.1f to 11.4f, 17.2f to 12.1f,
-                17.1f to 12.7f, 16.7f to 13.2f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        circle(15.6f, 12f, 1.6f, filled = true)
+        shape(filled = false, width = 2.2f) {
+            moveTo(8.8f, 5.4f)
+            lineTo(15.4f, 12.0f)
+            lineTo(8.8f, 18.6f)
+        }
     }
 
-    /** 加号：两段实心圆角粗块交叉 */
+    /** 加号：两段圆角实心粗块十字交叉 */
     val Add = FreeIconSpec {
-        roundRect(3.6f, 10.1f, 20.4f, 13.9f, 1.9f, filled = true)
-        roundRect(10.1f, 3.6f, 13.9f, 20.4f, 1.9f, filled = true)
+        roundRect(3.8f, 10.2f, 20.2f, 13.8f, 1.8f, filled = true)
+        roundRect(10.2f, 3.8f, 13.8f, 20.2f, 1.8f, filled = true)
     }
 
-    /** 减号：一段实心圆角粗块 */
+    /** 减号：一段圆角实心粗块 */
     val Remove = FreeIconSpec {
-        roundRect(3.6f, 10.1f, 20.4f, 13.9f, 1.9f, filled = true)
+        roundRect(3.8f, 10.2f, 20.2f, 13.8f, 1.8f, filled = true)
     }
 
-    /** 对勾：圆头折带，折角与两端都收圆 */
+    /** 对勾：圆头折线，折角与两端都由圆头收边 */
     val Check = FreeIconSpec {
-        path(
-            listOf(
-                10.8f to 16.1f, 11.2f to 16.7f, 11.3f to 17.4f, 11.2f to 18.1f,
-                10.8f to 18.7f, 10.2f to 19.1f, 9.5f to 19.2f, 8.8f to 19.1f,
-                8.2f to 18.7f, 3.6f to 14.1f, 3.2f to 13.5f, 3.1f to 12.8f,
-                3.2f to 12.1f, 3.6f to 11.5f, 4.2f to 11.1f, 4.9f to 11f,
-                5.6f to 11.1f, 6.2f to 11.5f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        path(
-            listOf(
-                17.9f to 5.8f, 18.5f to 5.4f, 19.1f to 5.2f, 19.8f to 5.3f,
-                20.4f to 5.7f, 20.8f to 6.3f, 21f to 6.9f, 20.9f to 7.6f,
-                20.5f to 8.2f, 10.8f to 18.6f, 10.2f to 19f, 9.6f to 19.2f,
-                8.9f to 19.1f, 8.3f to 18.7f, 7.9f to 18.1f, 7.7f to 17.5f,
-                7.8f to 16.8f, 8.2f to 16.2f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        circle(9.5f, 17.4f, 1.8f, filled = true)
+        shape(filled = false, width = 2.6f) {
+            moveTo(4.8f, 12.4f)
+            lineTo(9.6f, 17.2f)
+            lineTo(19.2f, 6.8f)
+        }
     }
 
-    /** 搜索：厚圆环 + 粗圆头手柄，手柄与圆环之间留白 */
+    /** 搜索：均匀厚圆环 + 圆头手柄 */
     val Search = FreeIconSpec {
-        path(
-            listOf(
-                17f to 10f, 16.8f to 11.5f, 16.4f to 12.8f, 15.7f to 14.1f,
-                14.7f to 15.2f, 13.5f to 16.1f, 12.2f to 16.7f, 10.7f to 17f,
-                9.3f to 17f, 7.8f to 16.7f, 6.5f to 16.1f, 5.3f to 15.2f,
-                4.3f to 14.1f, 3.6f to 12.8f, 3.2f to 11.5f, 3f to 10f,
-                3.2f to 8.5f, 3.6f to 7.2f, 4.3f to 5.9f, 5.3f to 4.8f,
-                6.5f to 3.9f, 7.8f to 3.3f, 9.3f to 3f, 10.7f to 3f,
-                12.2f to 3.3f, 13.5f to 3.9f, 14.7f to 4.8f, 15.7f to 5.9f,
-                16.4f to 7.2f, 16.8f to 8.5f, 17f to 10f, 14.2f to 10f,
-                14.1f to 9.1f, 13.8f to 8.3f, 13.4f to 7.5f, 12.8f to 6.9f,
-                12.1f to 6.4f, 11.3f to 6f, 10.4f to 5.8f, 9.6f to 5.8f,
-                8.7f to 6f, 7.9f to 6.4f, 7.2f to 6.9f, 6.6f to 7.5f,
-                6.2f to 8.3f, 5.9f to 9.1f, 5.8f to 10f, 5.9f to 10.9f,
-                6.2f to 11.7f, 6.6f to 12.5f, 7.2f to 13.1f, 7.9f to 13.6f,
-                8.7f to 14f, 9.6f to 14.2f, 10.4f to 14.2f, 11.3f to 14f,
-                12.1f to 13.6f, 12.8f to 13.1f, 13.4f to 12.5f, 13.8f to 11.7f,
-                14.1f to 10.9f, 14.2f to 10f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        path(
-            listOf(
-                20.9f to 18.9f, 21.2f to 19.4f, 21.3f to 19.9f, 21.2f to 20.4f,
-                20.9f to 20.9f, 20.4f to 21.2f, 19.9f to 21.3f, 19.4f to 21.2f,
-                18.9f to 20.9f, 15.9f to 17.9f, 15.6f to 17.4f, 15.5f to 16.9f,
-                15.6f to 16.4f, 15.9f to 15.9f, 16.4f to 15.6f, 16.9f to 15.5f,
-                17.4f to 15.6f, 17.9f to 15.9f,
-            ),
-            closed = true,
-            filled = true,
-        )
+        circle(10.4f, 10.4f, 6.6f, filled = false, width = 2.4f)
+        line(15.8f, 15.8f, 20.4f, 20.4f, width = 2.6f)
     }
 
-    /** 通知：实心铃铛（圆顶 + 外扩钟沿）+ 底部圆头铃舌 */
+    /** 通知：实心铃铛（圆顶 + 外扩钟沿）+ 底部圆铃舌，中间留白 */
     val Notifications = FreeIconSpec {
-        path(
-            listOf(
-                7f to 9.4f, 7.1f to 8.4f, 7.4f to 7.4f, 8f to 6.5f,
-                8.7f to 5.7f, 9.5f to 5.1f, 10.5f to 4.6f, 11.5f to 4.4f,
-                12.5f to 4.4f, 13.5f to 4.6f, 14.5f to 5.1f, 15.3f to 5.7f,
-                16f to 6.5f, 16.6f to 7.4f, 16.9f to 8.4f, 17f to 9.4f,
-                17.1f to 10.6f, 17.4f to 11.6f, 17.8f to 12.5f, 18.3f to 13.4f,
-                18.9f to 14.2f, 19.4f to 14.8f, 19.4f to 16.4f, 4.6f to 16.4f,
-                4.6f to 14.8f, 5.1f to 14.2f, 5.7f to 13.4f, 6.2f to 12.6f,
-                6.6f to 11.6f, 6.9f to 10.6f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        roundRect(3.2f, 14.8f, 20.8f, 17.6f, 1.4f, filled = true)
-        roundRect(10.2f, 18.6f, 13.8f, 20.8f, 1.1f, filled = true)
+        shape(filled = true, width = 0.8f) {
+            moveTo(12.0f, 3.4f)
+            cubicTo(8.7f, 3.4f, 6.2f, 5.9f, 6.2f, 9.2f)
+            lineTo(6.2f, 11.4f)
+            cubicTo(6.2f, 13.2f, 5.2f, 14.6f, 3.8f, 15.2f)
+            cubicTo(3.2f, 15.6f, 3.5f, 16.2f, 4.4f, 16.2f)
+            lineTo(19.6f, 16.2f)
+            cubicTo(20.5f, 16.2f, 20.8f, 15.6f, 20.2f, 15.2f)
+            cubicTo(18.8f, 14.6f, 17.8f, 13.2f, 17.8f, 11.4f)
+            lineTo(17.8f, 9.2f)
+            cubicTo(17.8f, 5.9f, 15.3f, 3.4f, 12.0f, 3.4f)
+            close()
+        }
+        circle(12.0f, 19.4f, 1.6f, filled = true)
     }
 
-    /** 禁止：实心圆被一条斜向留白切成两块 */
+    /** 禁止：均匀圆环 + 45° 圆头斜杠 */
     val Block = FreeIconSpec {
-        path(
-            listOf(
-                4.8f to 17f, 4.4f to 16.4f, 3.7f to 15f, 3.3f to 13.5f,
-                3.2f to 12f, 3.3f to 10.5f, 3.7f to 9f, 4.4f to 7.6f,
-                5.3f to 6.3f, 6.3f to 5.3f, 7.6f to 4.4f, 9f to 3.7f,
-                10.5f to 3.3f, 12f to 3.2f, 13.5f to 3.3f, 15f to 3.7f,
-                16.4f to 4.4f, 17f to 4.8f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        path(
-            listOf(
-                20.8f to 12f, 20.7f to 13.5f, 20.3f to 15f, 19.6f to 16.4f,
-                18.7f to 17.7f, 17.7f to 18.7f, 16.4f to 19.6f, 15f to 20.3f,
-                13.5f to 20.7f, 12f to 20.8f, 10.5f to 20.7f, 9f to 20.3f,
-                7.6f to 19.6f, 7f to 19.2f, 19.2f to 7f, 19.6f to 7.6f,
-                20.3f to 9f, 20.7f to 10.5f,
-            ),
-            closed = true,
-            filled = true,
-        )
+        circle(12.0f, 12.0f, 8.2f, filled = false, width = 2.6f)
+        line(6.2f, 6.2f, 17.8f, 17.8f, width = 2.6f)
     }
 
-    /** 免打扰：实心圆被一条横向留白切成上下两块，留白即减号 */
+    /** 免打扰：均匀圆环 + 居中圆头横杠 */
     val DoNotDisturbOn = FreeIconSpec {
-        path(
-            listOf(
-                3.4f to 10.4f, 3.7f to 9f, 4.4f to 7.6f, 5.3f to 6.3f,
-                6.3f to 5.3f, 7.6f to 4.4f, 9f to 3.7f, 10.5f to 3.3f,
-                12f to 3.2f, 13.5f to 3.3f, 15f to 3.7f, 16.4f to 4.4f,
-                17.7f to 5.3f, 18.7f to 6.3f, 19.6f to 7.6f, 20.3f to 9f,
-                20.6f to 10.4f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        path(
-            listOf(
-                20.6f to 13.6f, 20.3f to 15f, 19.6f to 16.4f, 18.7f to 17.7f,
-                17.7f to 18.7f, 16.4f to 19.6f, 15f to 20.3f, 13.5f to 20.7f,
-                12f to 20.8f, 10.5f to 20.7f, 9f to 20.3f, 7.6f to 19.6f,
-                6.3f to 18.7f, 5.3f to 17.7f, 4.4f to 16.4f, 3.7f to 15f,
-                3.4f to 13.6f,
-            ),
-            closed = true,
-            filled = true,
-        )
+        circle(12.0f, 12.0f, 8.2f, filled = false, width = 2.6f)
+        line(7.6f, 12.0f, 16.4f, 12.0f, width = 2.6f)
     }
 
-    /** 信息：厚圆环 + 圆点与圆角竖块组成 i */
+    /** 信息：均匀圆环 + 圆点与圆角竖块组成 i */
     val Info = FreeIconSpec {
-        path(
-            listOf(
-                20.8f to 12f, 20.6f to 13.8f, 20f to 15.6f, 19.1f to 17.2f,
-                17.9f to 18.5f, 16.4f to 19.6f, 14.7f to 20.4f, 12.9f to 20.8f,
-                11.1f to 20.8f, 9.3f to 20.4f, 7.6f to 19.6f, 6.1f to 18.5f,
-                4.9f to 17.2f, 4f to 15.6f, 3.4f to 13.8f, 3.2f to 12f,
-                3.4f to 10.2f, 4f to 8.4f, 4.9f to 6.8f, 6.1f to 5.5f,
-                7.6f to 4.4f, 9.3f to 3.6f, 11.1f to 3.2f, 12.9f to 3.2f,
-                14.7f to 3.6f, 16.4f to 4.4f, 17.9f to 5.5f, 19.1f to 6.8f,
-                20f to 8.4f, 20.6f to 10.2f, 20.8f to 12f, 17.8f to 12f,
-                17.7f to 10.8f, 17.3f to 9.6f, 16.7f to 8.6f, 15.9f to 7.7f,
-                14.9f to 7f, 13.8f to 6.5f, 12.6f to 6.2f, 11.4f to 6.2f,
-                10.2f to 6.5f, 9.1f to 7f, 8.1f to 7.7f, 7.3f to 8.6f,
-                6.7f to 9.6f, 6.3f to 10.8f, 6.2f to 12f, 6.3f to 13.2f,
-                6.7f to 14.4f, 7.3f to 15.4f, 8.1f to 16.3f, 9.1f to 17f,
-                10.2f to 17.5f, 11.4f to 17.8f, 12.6f to 17.8f, 13.8f to 17.5f,
-                14.9f to 17f, 15.9f to 16.3f, 16.7f to 15.4f, 17.3f to 14.4f,
-                17.7f to 13.2f, 17.8f to 12f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        circle(12f, 7.6f, 1.5f, filled = true)
-        roundRect(10.8f, 10.2f, 13.2f, 16.6f, 1.2f, filled = true)
+        circle(12.0f, 12.0f, 8.2f, filled = false, width = 2.4f)
+        circle(12.0f, 7.8f, 1.3f, filled = true)
+        roundRect(10.8f, 10.4f, 13.2f, 16.8f, 1.2f, filled = true)
     }
 
-    /** 电源：顶部开口的厚圆环 + 穿过缺口的圆头竖块 */
+    /** 电源：顶部开口圆环 + 穿过缺口的圆头竖线 */
     val PowerSettingsNew = FreeIconSpec {
-        path(
-            listOf(
-                17.3f to 5.6f, 18.6f to 6.9f, 19.6f to 8.3f, 20.2f to 10f,
-                20.6f to 11.7f, 20.5f to 13.5f, 20.1f to 15.2f, 19.4f to 16.8f,
-                18.3f to 18.2f, 17f to 19.4f, 15.5f to 20.3f, 13.8f to 20.8f,
-                12f to 21f, 10.2f to 20.8f, 8.5f to 20.3f, 7f to 19.4f,
-                5.7f to 18.2f, 4.6f to 16.8f, 3.9f to 15.2f, 3.5f to 13.5f,
-                3.4f to 11.7f, 3.8f to 10f, 4.4f to 8.3f, 5.4f to 6.9f,
-                6.7f to 5.6f, 8.6f to 8f, 7.7f to 8.8f, 7.1f to 9.7f,
-                6.6f to 10.8f, 6.4f to 11.9f, 6.4f to 13.1f, 6.7f to 14.2f,
-                7.2f to 15.3f, 7.9f to 16.2f, 8.7f to 17f, 9.8f to 17.5f,
-                10.9f to 17.9f, 12f to 18f, 13.1f to 17.9f, 14.2f to 17.5f,
-                15.3f to 17f, 16.1f to 16.2f, 16.8f to 15.3f, 17.3f to 14.2f,
-                17.6f to 13.1f, 17.6f to 11.9f, 17.4f to 10.8f, 16.9f to 9.7f,
-                16.3f to 8.8f, 15.4f to 8f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        circle(16.4f, 6.8f, 1.5f, filled = true)
-        circle(7.6f, 6.8f, 1.5f, filled = true)
-        roundRect(10.6f, 2.6f, 13.4f, 11.8f, 1.4f, filled = true)
+        arc(cx = 12.0f, cy = 13.0f, r = 7.8f, startAngle = 300f, sweepAngle = 300f, width = 3.0f)
+        line(12.0f, 3.6f, 12.0f, 11.8f, width = 3.2f)
     }
 
-    /** 扩展：实心拼图块，顶部与右侧各一个圆凸起，左侧半圆缺口 */
+    /** 扩展：单轮廓拼图块（顶部、右侧圆凸起，左侧半圆缺口），圆角统一 */
     val Extension = FreeIconSpec {
-        path(
-            listOf(
-                5.2f to 7.8f, 16.8f to 7.8f, 17.7f to 7.9f, 18.3f to 8.3f,
-                18.7f to 8.9f, 18.8f to 9.8f, 18.8f to 19f, 18.7f to 19.9f,
-                18.3f to 20.5f, 17.7f to 20.9f, 16.8f to 21f, 5.2f to 21f,
-                4.3f to 20.9f, 3.7f to 20.5f, 3.3f to 19.9f, 3.2f to 19f,
-                3.2f to 16.2f, 3.9f to 16.1f, 4.5f to 15.8f, 5f to 15.3f,
-                5.3f to 14.7f, 5.4f to 14f, 5.3f to 13.3f, 5f to 12.7f,
-                4.5f to 12.2f, 3.9f to 11.9f, 3.2f to 11.8f, 3.2f to 9.8f,
-                3.3f to 8.9f, 3.7f to 8.3f, 4.3f to 7.9f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        circle(12f, 5.8f, 2.8f, filled = true)
-        circle(18.8f, 14f, 2.4f, filled = true)
+        shape(filled = true, width = 1.2f) {
+            moveTo(6.0f, 7.4f)
+            lineTo(9.3f, 7.4f)
+            cubicTo(9.3f, 3.2f, 13.5f, 3.2f, 13.5f, 7.4f)
+            lineTo(17.0f, 7.4f)
+            cubicTo(18.0f, 7.4f, 18.8f, 8.2f, 18.8f, 9.2f)
+            lineTo(18.8f, 12.0f)
+            cubicTo(22.4f, 12.0f, 22.4f, 16.0f, 18.8f, 16.0f)
+            lineTo(18.8f, 19.4f)
+            cubicTo(18.8f, 20.4f, 18.0f, 21.2f, 17.0f, 21.2f)
+            lineTo(6.0f, 21.2f)
+            cubicTo(5.0f, 21.2f, 4.2f, 20.4f, 4.2f, 19.4f)
+            lineTo(4.2f, 16.2f)
+            cubicTo(8.2f, 16.2f, 8.2f, 11.8f, 4.2f, 11.8f)
+            lineTo(4.2f, 9.2f)
+            cubicTo(4.2f, 8.2f, 5.0f, 7.4f, 6.0f, 7.4f)
+            close()
+        }
     }
 
     /** 作用域：树状层级，顶部根节点 + 横梁 + 两个子节点 */
     val AccountTree = FreeIconSpec {
-        circle(12f, 4.8f, 2.2f, filled = true)
-        roundRect(10.8f, 4.8f, 13.2f, 13f, 1.2f, filled = true)
-        roundRect(5f, 11.2f, 19f, 13.2f, 1f, filled = true)
-        roundRect(4.8f, 12f, 7.2f, 16.2f, 1.2f, filled = true)
-        roundRect(16.8f, 12f, 19.2f, 16.2f, 1.2f, filled = true)
-        circle(6f, 18.2f, 2.2f, filled = true)
-        circle(18f, 18.2f, 2.2f, filled = true)
+        circle(12.0f, 4.2f, 2.6f, filled = true)
+        roundRect(10.2f, 4.2f, 13.8f, 13.4f, 1.8f, filled = true)
+        roundRect(4.0f, 11.2f, 20.0f, 14.0f, 1.4f, filled = true)
+        roundRect(4.0f, 13.4f, 7.6f, 17.6f, 1.8f, filled = true)
+        roundRect(16.4f, 13.4f, 20.0f, 17.6f, 1.8f, filled = true)
+        circle(5.8f, 19.2f, 2.8f, filled = true)
+        circle(18.2f, 19.2f, 2.8f, filled = true)
     }
 
-    /** 调节：两条实心圆角横杆 + 两个实心圆点卡在杆上 */
+    /** 调节：两条圆角实心横杆 + 两个实心圆钮 */
     val Tune = FreeIconSpec {
-        roundRect(3.4f, 7f, 20.6f, 9.4f, 1.2f, filled = true)
-        circle(8.6f, 8.2f, 3f, filled = true)
-        roundRect(3.4f, 14.6f, 20.6f, 17f, 1.2f, filled = true)
-        circle(15.4f, 15.8f, 3f, filled = true)
+        roundRect(2.8f, 6.4f, 21.2f, 9.6f, 1.6f, filled = true)
+        circle(8.0f, 8.0f, 3.4f, filled = true)
+        roundRect(2.8f, 14.4f, 21.2f, 17.6f, 1.6f, filled = true)
+        circle(16.0f, 16.0f, 3.4f, filled = true)
     }
 
-    /** 计时：厚表圈 + 顶部表冠 + 圆头指针 */
+    /** 计时：均匀表圈 + 顶部表冠 + 圆头指针 */
     val Timer = FreeIconSpec {
-        path(
-            listOf(
-                20.4f to 12.8f, 20.2f to 14.5f, 19.7f to 16.2f, 18.8f to 17.7f,
-                17.6f to 19f, 16.2f to 20.1f, 14.6f to 20.8f, 12.9f to 21.2f,
-                11.1f to 21.2f, 9.4f to 20.8f, 7.8f to 20.1f, 6.4f to 19f,
-                5.2f to 17.7f, 4.3f to 16.2f, 3.8f to 14.5f, 3.6f to 12.8f,
-                3.8f to 11.1f, 4.3f to 9.4f, 5.2f to 7.9f, 6.4f to 6.6f,
-                7.8f to 5.5f, 9.4f to 4.8f, 11.1f to 4.4f, 12.9f to 4.4f,
-                14.6f to 4.8f, 16.2f to 5.5f, 17.6f to 6.6f, 18.8f to 7.9f,
-                19.7f to 9.4f, 20.2f to 11.1f, 20.4f to 12.8f, 17.4f to 12.8f,
-                17.3f to 11.7f, 16.9f to 10.6f, 16.4f to 9.6f, 15.6f to 8.8f,
-                14.7f to 8.1f, 13.7f to 7.7f, 12.6f to 7.4f, 11.4f to 7.4f,
-                10.3f to 7.7f, 9.3f to 8.1f, 8.4f to 8.8f, 7.6f to 9.6f,
-                7.1f to 10.6f, 6.7f to 11.7f, 6.6f to 12.8f, 6.7f to 13.9f,
-                7.1f to 15f, 7.6f to 16f, 8.4f to 16.8f, 9.3f to 17.5f,
-                10.3f to 17.9f, 11.4f to 18.2f, 12.6f to 18.2f, 13.7f to 17.9f,
-                14.7f to 17.5f, 15.6f to 16.8f, 16.4f to 16f, 16.9f to 15f,
-                17.3f to 13.9f, 17.4f to 12.8f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        roundRect(9.8f, 2.6f, 14.2f, 4.8f, 1.1f, filled = true)
-        roundRect(11.2f, 4.4f, 12.8f, 7.2f, 0.8f, filled = true)
-        roundRect(10.8f, 8.4f, 13.2f, 14.6f, 1.2f, filled = true)
-        roundRect(12f, 11.6f, 16.2f, 14f, 1.2f, filled = true)
+        circle(12.0f, 13.4f, 8.0f, filled = false, width = 2.4f)
+        roundRect(10.0f, 2.8f, 14.0f, 5.0f, 1.0f, filled = true)
+        line(12.0f, 13.4f, 12.0f, 9.4f, width = 2.2f)
+        line(12.0f, 13.4f, 15.8f, 13.4f, width = 2.2f)
     }
 
-    /** 速度：上半厚圆弧表盘 + 斜出指针与圆心轴 */
+    /** 速度：均匀速度表弧 + 圆头指针 + 圆心轴 */
     val Speed = FreeIconSpec {
-        path(
-            listOf(
-                2.8f to 15.4f, 3f to 13.5f, 3.6f to 11.7f, 4.6f to 10f,
-                5.8f to 8.6f, 7.4f to 7.4f, 9.2f to 6.7f, 11f to 6.3f,
-                13f to 6.3f, 14.8f to 6.7f, 16.6f to 7.4f, 18.2f to 8.6f,
-                19.4f to 10f, 20.4f to 11.7f, 21f to 13.5f, 21.2f to 15.4f,
-                18.4f to 15.4f, 18.3f to 14.1f, 17.8f to 12.8f, 17.2f to 11.6f,
-                16.3f to 10.6f, 15.2f to 9.9f, 14f to 9.3f, 12.7f to 9f,
-                11.3f to 9f, 10f to 9.3f, 8.8f to 9.9f, 7.7f to 10.6f,
-                6.8f to 11.6f, 6.2f to 12.8f, 5.7f to 14.1f, 5.6f to 15.4f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        circle(4.2f, 15.4f, 1.4f, filled = true)
-        circle(19.8f, 15.4f, 1.4f, filled = true)
-        path(
-            listOf(
-                14.7f to 8.5f, 15.1f to 8.1f, 15.5f to 7.9f, 16f to 7.9f,
-                16.5f to 8.1f, 16.9f to 8.5f, 17.1f to 8.9f, 17.1f to 9.4f,
-                16.9f to 9.9f, 13.1f to 15.7f, 12.7f to 16.1f, 12.3f to 16.3f,
-                11.8f to 16.3f, 11.3f to 16.1f, 10.9f to 15.7f, 10.7f to 15.3f,
-                10.7f to 14.8f, 10.9f to 14.3f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        circle(12f, 15.4f, 2.2f, filled = true)
+        arc(cx = 12.0f, cy = 13.8f, r = 8.4f, startAngle = 150f, sweepAngle = 240f, width = 2.4f)
+        line(12.0f, 13.8f, 16.6f, 9.0f, width = 2.4f)
+        circle(12.0f, 13.8f, 2.2f, filled = true)
     }
 
     /** 小组件：四个实心圆角块按网格排布 */
@@ -399,76 +185,33 @@ internal object FreeIcons {
     /** 应用：九宫格实心圆点 */
     val Apps = FreeIconSpec {
         circle(5.6f, 5.6f, 2.2f, filled = true)
-        circle(12f, 5.6f, 2.2f, filled = true)
+        circle(12.0f, 5.6f, 2.2f, filled = true)
         circle(18.4f, 5.6f, 2.2f, filled = true)
-        circle(5.6f, 12f, 2.2f, filled = true)
-        circle(12f, 12f, 2.2f, filled = true)
-        circle(18.4f, 12f, 2.2f, filled = true)
+        circle(5.6f, 12.0f, 2.2f, filled = true)
+        circle(12.0f, 12.0f, 2.2f, filled = true)
+        circle(18.4f, 12.0f, 2.2f, filled = true)
         circle(5.6f, 18.4f, 2.2f, filled = true)
-        circle(12f, 18.4f, 2.2f, filled = true)
+        circle(12.0f, 18.4f, 2.2f, filled = true)
         circle(18.4f, 18.4f, 2.2f, filled = true)
     }
 
     /** 图层：顶部实心菱形 + 下方两道圆头折带，层间留白 */
     val Layers = FreeIconSpec {
-        path(
-            listOf(
-                11.7f to 2.9f, 11.8f to 2.9f, 11.9f to 2.9f, 12.1f to 2.9f,
-                12.2f to 2.9f, 12.3f to 2.9f, 20.2f to 7.1f, 20.5f to 7.3f,
-                20.7f to 7.5f, 20.7f to 7.7f, 20.5f to 7.9f, 20.2f to 8.1f,
-                12.3f to 12.3f, 12.2f to 12.3f, 12.1f to 12.3f, 11.9f to 12.3f,
-                11.8f to 12.3f, 11.7f to 12.3f, 3.8f to 8.1f, 3.5f to 7.9f,
-                3.3f to 7.7f, 3.3f to 7.5f, 3.5f to 7.3f, 3.8f to 7.1f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        path(
-            listOf(
-                12.6f to 14.6f, 13f to 14.9f, 13.2f to 15.4f, 13.3f to 15.9f,
-                13.2f to 16.4f, 12.9f to 16.8f, 12.4f to 17f, 11.9f to 17.1f,
-                11.4f to 17f, 3.4f to 13f, 3f to 12.7f, 2.8f to 12.2f,
-                2.7f to 11.7f, 2.8f to 11.2f, 3.1f to 10.8f, 3.6f to 10.6f,
-                4.1f to 10.5f, 4.6f to 10.6f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        path(
-            listOf(
-                19.4f to 10.6f, 19.9f to 10.5f, 20.4f to 10.6f, 20.9f to 10.8f,
-                21.2f to 11.2f, 21.3f to 11.7f, 21.2f to 12.2f, 21f to 12.7f,
-                20.6f to 13f, 12.6f to 17f, 12.1f to 17.1f, 11.6f to 17f,
-                11.1f to 16.8f, 10.8f to 16.4f, 10.7f to 15.9f, 10.8f to 15.4f,
-                11f to 14.9f, 11.4f to 14.6f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        circle(12f, 15.8f, 1.3f, filled = true)
-        path(
-            listOf(
-                12.5f to 18.9f, 12.9f to 19.2f, 13.1f to 19.6f, 13.2f to 20.1f,
-                13.1f to 20.5f, 12.8f to 20.9f, 12.4f to 21.1f, 11.9f to 21.2f,
-                11.5f to 21.1f, 3.5f to 17.1f, 3.1f to 16.8f, 2.9f to 16.4f,
-                2.8f to 15.9f, 2.9f to 15.5f, 3.2f to 15.1f, 3.6f to 14.9f,
-                4.1f to 14.8f, 4.5f to 14.9f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        path(
-            listOf(
-                19.5f to 14.9f, 19.9f to 14.8f, 20.4f to 14.9f, 20.8f to 15.1f,
-                21.1f to 15.5f, 21.2f to 15.9f, 21.1f to 16.4f, 20.9f to 16.8f,
-                20.5f to 17.1f, 12.5f to 21.1f, 12.1f to 21.2f, 11.6f to 21.1f,
-                11.2f to 20.9f, 10.9f to 20.5f, 10.8f to 20.1f, 10.9f to 19.6f,
-                11.1f to 19.2f, 11.5f to 18.9f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        circle(12f, 20f, 1.2f, filled = true)
+        shape(filled = true, width = 1.2f) {
+            moveTo(12.0f, 2.8f)
+            lineTo(21.2f, 7.8f)
+            lineTo(12.0f, 12.8f)
+            lineTo(2.8f, 7.8f)
+            close()
+        }
+        shape(filled = false, width = 2.8f) {
+            moveTo(3.8f, 12.2f)
+            lineTo(12.0f, 16.4f)
+            lineTo(20.2f, 12.2f)
+            moveTo(3.8f, 16.6f)
+            lineTo(12.0f, 20.8f)
+            lineTo(20.2f, 16.6f)
+        }
     }
 
     /** 复制：右下实心圆角页 + 左上 L 形页边，靠留白分出前后两页 */
@@ -480,1034 +223,777 @@ internal object FreeIcons {
 
     /** 粘贴：圆角外框夹板 + 顶部实心夹子 + 两条内容行 */
     val ContentPaste = FreeIconSpec {
-        roundRect(4.4f, 4.8f, 19.6f, 7.2f, 1.2f, filled = true)
-        roundRect(4.4f, 18.4f, 19.6f, 20.8f, 1.2f, filled = true)
-        roundRect(4.4f, 4.8f, 6.8f, 20.8f, 1.2f, filled = true)
-        roundRect(17.2f, 4.8f, 19.6f, 20.8f, 1.2f, filled = true)
-        roundRect(8.4f, 2.6f, 15.6f, 6.8f, 2f, filled = true)
-        roundRect(8.8f, 10.3f, 15.2f, 12.5f, 1.1f, filled = true)
-        roundRect(8.8f, 13.7f, 15.2f, 15.9f, 1.1f, filled = true)
+        roundRect(4.2f, 5.0f, 19.8f, 20.8f, 2.2f, filled = false, width = 2.0f)
+        roundRect(8.4f, 2.8f, 15.6f, 7.0f, 1.8f, filled = true)
+        roundRect(9.2f, 10.4f, 15.2f, 12.4f, 1.0f, filled = true)
+        roundRect(9.2f, 13.8f, 15.2f, 15.8f, 1.0f, filled = true)
     }
 
-    /** 诊断模式：一条心电折线，语义是「检测 / 诊断」 */
+    /** 诊断模式：圆头心电折线，语义是「检测 / 诊断」 */
     val Diagnostics = FreeIconSpec {
-        path(
-            listOf(
-                2.8f to 12f, 7f to 12f, 9f to 6.4f, 12.2f to 17.6f, 14.6f to 12f, 21.2f to 12f,
-            ),
-            width = 2.2f,
-        )
+        shape(filled = false, width = 2.4f) {
+            moveTo(2.8f, 12.0f)
+            lineTo(7.2f, 12.0f)
+            lineTo(9.4f, 6.0f)
+            lineTo(12.6f, 18.0f)
+            lineTo(14.8f, 12.0f)
+            lineTo(21.2f, 12.0f)
+        }
     }
 
     /** 分享日志：三个节点 + 两条连线（经典分享图形） */
     val Share = FreeIconSpec {
-        path(listOf(9.2f to 10.6f, 15.2f to 7f), width = 2.2f)
-        path(listOf(9.2f to 13.4f, 15.2f to 17f), width = 2.2f)
-        circle(17.4f, 5.6f, 3f, filled = true)
-        circle(6.4f, 12f, 3f, filled = true)
-        circle(17.4f, 18.4f, 3f, filled = true)
+        line(9.2f, 10.8f, 14.8f, 7.0f, width = 2.2f)
+        line(9.2f, 13.2f, 14.8f, 17.0f, width = 2.2f)
+        circle(17.4f, 5.8f, 2.8f, filled = true)
+        circle(6.4f, 12.0f, 2.8f, filled = true)
+        circle(17.4f, 18.2f, 2.8f, filled = true)
     }
 
-    /** 更新记录：左侧三个时间点 + 三条记录行（行宽递减），语义是「按时间排列的记录」 */
+    /** 更新记录：左侧三个时间点 + 三条记录行（行宽递减） */
     val Changelog = FreeIconSpec {
-        circle(5.2f, 6.8f, 1.4f, filled = true)
-        circle(5.2f, 12f, 1.4f, filled = true)
-        circle(5.2f, 17.2f, 1.4f, filled = true)
-        roundRect(8.6f, 5.9f, 19.6f, 7.7f, 0.9f, filled = true)
-        roundRect(8.6f, 11.1f, 19.6f, 12.9f, 0.9f, filled = true)
-        roundRect(8.6f, 16.3f, 16.4f, 18.1f, 0.9f, filled = true)
+        circle(5.4f, 6.8f, 1.8f, filled = true)
+        circle(5.4f, 12.0f, 1.8f, filled = true)
+        circle(5.4f, 17.2f, 1.8f, filled = true)
+        roundRect(9.0f, 5.4f, 19.8f, 8.2f, 1.4f, filled = true)
+        roundRect(9.0f, 10.6f, 19.8f, 13.4f, 1.4f, filled = true)
+        roundRect(9.0f, 15.8f, 16.8f, 18.6f, 1.4f, filled = true)
     }
 
-    /** 文档：实心外框 + 三条实心文本行，行与框之间留白 */
+    /** 文档：圆角外框 + 三条实心文本行 */
     val Description = FreeIconSpec {
-        roundRect(4.6f, 3.2f, 19.4f, 5.6f, 1.2f, filled = true)
-        roundRect(4.6f, 18.4f, 19.4f, 20.8f, 1.2f, filled = true)
-        roundRect(4.6f, 3.2f, 7f, 20.8f, 1.2f, filled = true)
-        roundRect(17f, 3.2f, 19.4f, 20.8f, 1.2f, filled = true)
-        roundRect(9f, 7.5f, 15.4f, 9.7f, 1.1f, filled = true)
-        roundRect(9f, 10.9f, 15.4f, 13.1f, 1.1f, filled = true)
-        roundRect(9f, 14.3f, 13f, 16.5f, 1.1f, filled = true)
+        roundRect(4.4f, 3.6f, 19.6f, 20.4f, 2.2f, filled = false, width = 2.0f)
+        roundRect(8.6f, 8.2f, 15.4f, 10.2f, 1.0f, filled = true)
+        roundRect(8.6f, 11.6f, 15.4f, 13.6f, 1.0f, filled = true)
+        roundRect(8.6f, 15.0f, 13.0f, 17.0f, 1.0f, filled = true)
     }
 
-    /** 锁定：实心锁体 + 厚半圆锁梁，梁两端落在锁体上 */
+    /** 锁定：圆润实心锁体 + 均匀圆头闭锁 shackle */
     val Lock = FreeIconSpec {
-        roundRect(4.8f, 10.6f, 19.2f, 20.8f, 2.8f, filled = true)
-        path(
-            listOf(
-                6.6f to 10.6f, 6.7f to 9.7f, 6.9f to 8.8f, 7.3f to 7.9f,
-                7.9f to 7.1f, 8.5f to 6.5f, 9.3f to 5.9f, 10.2f to 5.5f,
-                11.1f to 5.3f, 12f to 5.2f, 12.9f to 5.3f, 13.8f to 5.5f,
-                14.7f to 5.9f, 15.5f to 6.5f, 16.1f to 7.1f, 16.7f to 7.9f,
-                17.1f to 8.8f, 17.3f to 9.7f, 17.4f to 10.6f, 14.8f to 10.6f,
-                14.8f to 10.1f, 14.6f to 9.6f, 14.4f to 9.2f, 14.1f to 8.8f,
-                13.8f to 8.5f, 13.4f to 8.2f, 13f to 8f, 12.5f to 7.8f,
-                12f to 7.8f, 11.5f to 7.8f, 11f to 8f, 10.6f to 8.2f,
-                10.2f to 8.5f, 9.9f to 8.8f, 9.6f to 9.2f, 9.4f to 9.6f,
-                9.2f to 10.1f, 9.2f to 10.6f,
-            ),
-            closed = true,
-            filled = true,
-        )
+        roundRect(4.8f, 10.6f, 19.2f, 20.8f, 3.0f, filled = true)
+        arc(cx = 12.0f, cy = 9.4f, r = 4.0f, startAngle = 180f, sweepAngle = 180f, width = 2.6f)
+        line(8.0f, 9.4f, 8.0f, 12.2f, width = 2.6f)
+        line(16.0f, 9.4f, 16.0f, 12.2f, width = 2.6f)
     }
 
-    /** 解锁：实心锁体 + 右移上抬的锁梁，左侧留出开口 */
+    /** 解锁：同款圆润实心锁体 + 右侧连接的开口 shackle（左端抬起，明确解锁） */
     val LockOpen = FreeIconSpec {
-        roundRect(4.8f, 11.4f, 19.6f, 21f, 2.6f, filled = true)
-        path(
-            listOf(
-                9f to 9.6f, 9.1f to 8.7f, 9.3f to 7.8f, 9.7f to 7f,
-                10.2f to 6.3f, 10.9f to 5.6f, 11.6f to 5.1f, 12.4f to 4.7f,
-                13.3f to 4.5f, 14.2f to 4.4f, 15.1f to 4.5f, 16f to 4.7f,
-                16.8f to 5.1f, 17.5f to 5.6f, 18.2f to 6.3f, 18.7f to 7f,
-                19.1f to 7.8f, 19.3f to 8.7f, 19.4f to 9.6f, 16.8f to 9.6f,
-                16.8f to 9.1f, 16.6f to 8.7f, 16.5f to 8.3f, 16.2f to 7.9f,
-                15.9f to 7.6f, 15.5f to 7.3f, 15.1f to 7.2f, 14.7f to 7f,
-                14.2f to 7f, 13.7f to 7f, 13.3f to 7.2f, 12.9f to 7.3f,
-                12.5f to 7.6f, 12.2f to 7.9f, 11.9f to 8.3f, 11.8f to 8.7f,
-                11.6f to 9.1f, 11.6f to 9.6f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        roundRect(16.8f, 9.4f, 19.4f, 12.4f, 1.3f, filled = true)
+        roundRect(3.6f, 11.0f, 20.4f, 21.2f, 3.4f, filled = true)
+        arc(cx = 12.0f, cy = 8.2f, r = 4.6f, startAngle = 180f, sweepAngle = 180f, width = 3.0f)
+        line(16.6f, 8.2f, 16.6f, 13.0f, width = 3.0f)
     }
 
-    /** 隐藏：眼形厚边 + 瞳孔，被一条斜向留白切开 */
+    /** 隐藏：圆头眼形线框 + 瞳孔 + 斜向圆头斜杠 */
     val VisibilityOff = FreeIconSpec {
-        path(
-            listOf(
-                2.8f to 12f, 3.6f to 10.9f, 4.5f to 9.9f, 5.3f to 9f,
-                6.1f to 8.2f, 7f to 7.5f, 7.8f to 6.9f, 8.7f to 6.4f,
-                9.5f to 6.1f, 10.3f to 5.8f, 11.2f to 5.7f, 12f to 5.6f,
-                12.8f to 5.7f, 13.7f to 5.8f, 14.5f to 6.1f, 15.3f to 6.4f,
-                15.6f to 6.6f, 14f to 8.1f, 13.7f to 8f, 12.8f to 7.9f,
-                12f to 7.9f, 11.2f to 7.9f, 10.3f to 8f, 9.5f to 8.2f,
-                8.7f to 8.4f, 7.8f to 8.7f, 7f to 9.1f, 6.1f to 9.6f,
-                5.3f to 10.1f, 4.5f to 10.6f, 3.6f to 11.3f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        path(
-            listOf(
-                17.7f to 8.1f, 17.9f to 8.2f, 18.7f to 9f, 19.5f to 9.9f,
-                20.4f to 10.9f, 21.2f to 12f, 20.4f to 11.3f, 19.5f to 10.6f,
-                18.7f to 10.1f, 17.9f to 9.6f, 17f to 9.1f, 16.8f to 9f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        path(
-            listOf(
-                2.8f to 12f, 3.6f to 13.1f, 4.5f to 14.1f, 5.3f to 15f,
-                6.1f to 15.8f, 6.3f to 15.9f, 7.2f to 15f, 7f to 14.9f,
-                6.1f to 14.4f, 5.3f to 13.9f, 4.5f to 13.4f, 3.6f to 12.7f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        path(
-            listOf(
-                8.4f to 17.4f, 8.7f to 17.6f, 9.5f to 17.9f, 10.3f to 18.2f,
-                11.2f to 18.3f, 12f to 18.4f, 12.8f to 18.3f, 13.7f to 18.2f,
-                14.5f to 17.9f, 15.3f to 17.6f, 16.2f to 17.1f, 17f to 16.5f,
-                17.9f to 15.8f, 18.7f to 15f, 19.5f to 14.1f, 20.4f to 13.1f,
-                21.2f to 12f, 20.4f to 12.7f, 19.5f to 13.4f, 18.7f to 13.9f,
-                17.9f to 14.4f, 17f to 14.9f, 16.2f to 15.3f, 15.3f to 15.6f,
-                14.5f to 15.8f, 13.7f to 16f, 12.8f to 16.1f, 12f to 16.1f,
-                11.2f to 16.1f, 10.3f to 16f, 10f to 15.9f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        path(
-            listOf(
-                9.5f to 12.7f, 9.4f to 12.5f, 9.4f to 12f, 9.4f to 11.5f,
-                9.6f to 11.1f, 9.7f to 10.7f, 10f to 10.3f, 10.3f to 10f,
-                10.7f to 9.7f, 11.1f to 9.6f, 11.5f to 9.4f, 12f to 9.4f,
-                12.5f to 9.4f, 12.7f to 9.5f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        path(
-            listOf(
-                14.6f to 12f, 14.6f to 12.5f, 14.4f to 12.9f, 14.3f to 13.3f,
-                14f to 13.7f, 13.7f to 14f, 13.3f to 14.3f, 12.9f to 14.4f,
-                12.5f to 14.6f, 12f to 14.6f, 11.5f to 14.6f, 11.3f to 14.5f,
-                14.5f to 11.3f, 14.6f to 11.5f,
-            ),
-            closed = true,
-            filled = true,
-        )
+        shape(filled = false, width = 2.2f) {
+            moveTo(2.8f, 12.0f)
+            cubicTo(6.4f, 5.9f, 17.6f, 5.9f, 21.2f, 12.0f)
+            cubicTo(17.6f, 18.1f, 6.4f, 18.1f, 2.8f, 12.0f)
+            close()
+        }
+        circle(12.0f, 12.0f, 2.4f, filled = true)
+        line(4.6f, 19.4f, 19.4f, 4.6f, width = 2.4f)
     }
 
-    /** 灯泡：实心圆顶灯泡 + 收窄灯颈 + 两道圆头灯座，之间留白 */
+    /** 灯泡：实心圆顶灯泡 + 收窄灯颈 + 两道圆头灯座，段间留白 */
     val Lightbulb = FreeIconSpec {
-        circle(12f, 9.2f, 5.4f, filled = true)
-        roundRect(9.4f, 11.8f, 14.6f, 16.4f, 2.2f, filled = true)
-        roundRect(9.2f, 17.4f, 14.8f, 19.2f, 0.9f, filled = true)
-        roundRect(10.4f, 19.9f, 13.6f, 21.2f, 0.7f, filled = true)
+        circle(12.0f, 9.2f, 5.2f, filled = true)
+        roundRect(9.4f, 12.2f, 14.6f, 16.0f, 2.0f, filled = true)
+        roundRect(9.2f, 17.2f, 14.8f, 18.9f, 0.85f, filled = true)
+        roundRect(10.4f, 20.1f, 13.6f, 21.6f, 0.75f, filled = true)
     }
 
-    /** 浅色模式：实心太阳 + 八条圆头光芒 */
+    /** 浅色模式：实心太阳 + 八条等长圆头光芒 */
     val LightMode = FreeIconSpec {
-        circle(12f, 12f, 3.9f, filled = true)
-        roundRect(18.5f, 10.8f, 20f, 13.2f, 1.2f, filled = true)
-        path(
-            listOf(
-                18.4f to 16.9f, 18.7f to 17.2f, 18.8f to 17.7f, 18.7f to 18.1f,
-                18.4f to 18.4f, 18.1f to 18.7f, 17.7f to 18.8f, 17.2f to 18.7f,
-                16.9f to 18.4f, 15.8f to 17.4f, 15.6f to 17f, 15.5f to 16.6f,
-                15.6f to 16.2f, 15.8f to 15.8f, 16.2f to 15.6f, 16.6f to 15.5f,
-                17f to 15.6f, 17.4f to 15.8f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        roundRect(10.8f, 18.5f, 13.2f, 20f, 1.2f, filled = true)
-        path(
-            listOf(
-                7.1f to 18.4f, 6.8f to 18.7f, 6.3f to 18.8f, 5.9f to 18.7f,
-                5.6f to 18.4f, 5.3f to 18.1f, 5.2f to 17.7f, 5.3f to 17.2f,
-                5.6f to 16.9f, 6.6f to 15.8f, 7f to 15.6f, 7.4f to 15.5f,
-                7.8f to 15.6f, 8.2f to 15.8f, 8.4f to 16.2f, 8.5f to 16.6f,
-                8.4f to 17f, 8.2f to 17.4f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        roundRect(4f, 10.8f, 5.5f, 13.2f, 1.2f, filled = true)
-        path(
-            listOf(
-                5.6f to 7.1f, 5.3f to 6.8f, 5.2f to 6.3f, 5.3f to 5.9f,
-                5.6f to 5.6f, 5.9f to 5.3f, 6.3f to 5.2f, 6.8f to 5.3f,
-                7.1f to 5.6f, 8.2f to 6.6f, 8.4f to 7f, 8.5f to 7.4f,
-                8.4f to 7.8f, 8.2f to 8.2f, 7.8f to 8.4f, 7.4f to 8.5f,
-                7f to 8.4f, 6.6f to 8.2f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        roundRect(10.8f, 4f, 13.2f, 5.5f, 1.2f, filled = true)
-        path(
-            listOf(
-                16.9f to 5.6f, 17.2f to 5.3f, 17.7f to 5.2f, 18.1f to 5.3f,
-                18.4f to 5.6f, 18.7f to 5.9f, 18.8f to 6.3f, 18.7f to 6.8f,
-                18.4f to 7.1f, 17.4f to 8.2f, 17f to 8.4f, 16.6f to 8.5f,
-                16.2f to 8.4f, 15.8f to 8.2f, 15.6f to 7.8f, 15.5f to 7.4f,
-                15.6f to 7f, 15.8f to 6.6f,
-            ),
-            closed = true,
-            filled = true,
-        )
+        circle(12.0f, 12.0f, 4.0f, filled = true)
+        line(18.6f, 12.0f, 20.5f, 12.0f, width = 2.4f)
+        line(16.7f, 16.7f, 18.0f, 18.0f, width = 2.4f)
+        line(12.0f, 18.6f, 12.0f, 20.5f, width = 2.4f)
+        line(7.3f, 16.7f, 6.0f, 18.0f, width = 2.4f)
+        line(5.4f, 12.0f, 3.5f, 12.0f, width = 2.4f)
+        line(7.3f, 7.3f, 6.0f, 6.0f, width = 2.4f)
+        line(12.0f, 5.4f, 12.0f, 3.5f, width = 2.4f)
+        line(16.7f, 7.3f, 18.0f, 6.0f, width = 2.4f)
     }
 
-    /** 智能：实心四角星，角尖略作圆角 */
+    /** 智能：四角星，四边内凹弧线，单轮廓平滑无毛刺 */
     val AutoAwesome = FreeIconSpec {
-        path(
-            listOf(
-                11.7f to 3.5f, 11.8f to 3.3f, 11.9f to 3.2f, 12.1f to 3.2f,
-                12.2f to 3.3f, 12.3f to 3.5f, 14.8f to 9f, 14.9f to 9f,
-                14.9f to 9.1f, 15f to 9.1f, 15f to 9.2f, 20.5f to 11.7f,
-                20.7f to 11.8f, 20.8f to 11.9f, 20.8f to 12.1f, 20.7f to 12.2f,
-                20.5f to 12.3f, 15f to 14.8f, 15f to 14.9f, 14.9f to 14.9f,
-                14.9f to 15f, 14.8f to 15f, 12.3f to 20.5f, 12.2f to 20.7f,
-                12.1f to 20.8f, 11.9f to 20.8f, 11.8f to 20.7f, 11.7f to 20.5f,
-                9.2f to 15f, 9.1f to 15f, 9.1f to 14.9f, 9f to 14.9f,
-                9f to 14.8f, 3.5f to 12.3f, 3.3f to 12.2f, 3.2f to 12.1f,
-                3.2f to 11.9f, 3.3f to 11.8f, 3.5f to 11.7f, 9f to 9.2f,
-                9f to 9.1f, 9.1f to 9.1f, 9.1f to 9f, 9.2f to 9f,
-            ),
-            closed = true,
-            filled = true,
-        )
+        shape(filled = true, width = 1.2f) {
+            moveTo(12.0f, 2.8f)
+            cubicTo(12.8f, 7.4f, 16.6f, 11.2f, 21.2f, 12.0f)
+            cubicTo(16.6f, 12.8f, 12.8f, 16.6f, 12.0f, 21.2f)
+            cubicTo(11.2f, 16.6f, 7.4f, 12.8f, 2.8f, 12.0f)
+            cubicTo(7.4f, 11.2f, 11.2f, 7.4f, 12.0f, 2.8f)
+            close()
+        }
     }
 
-    /** 光晕：实心圆 + 上下左右四条圆头光芒 */
+    /** 光晕：实心圆 + 上下左右四条圆角光芒 */
     val Flare = FreeIconSpec {
-        circle(12f, 12f, 4f, filled = true)
-        roundRect(18.3f, 10.7f, 19.9f, 13.3f, 1.3f, filled = true)
-        roundRect(4.1f, 10.7f, 5.7f, 13.3f, 1.3f, filled = true)
-        roundRect(10.7f, 18.3f, 13.3f, 19.9f, 1.3f, filled = true)
-        roundRect(10.7f, 4.1f, 13.3f, 5.7f, 1.3f, filled = true)
+        circle(12.0f, 12.0f, 4.4f, filled = true)
+        roundRect(18.2f, 10.4f, 21.0f, 13.6f, 1.6f, filled = true)
+        roundRect(3.0f, 10.4f, 5.8f, 13.6f, 1.6f, filled = true)
+        roundRect(10.4f, 18.2f, 13.6f, 21.0f, 1.6f, filled = true)
+        roundRect(10.4f, 3.0f, 13.6f, 5.8f, 1.6f, filled = true)
     }
 
-    /** 模糊：中心实心圆 + 环形排布的实心小点 */
+    /** 模糊：中心实心圆 + 环形排布的八个实心圆点 */
     val BlurCircular = FreeIconSpec {
-        circle(12f, 12f, 3.6f, filled = true)
-        circle(19.7f, 12f, 1.5f, filled = true)
-        circle(17.4f, 17.4f, 1.5f, filled = true)
-        circle(12f, 19.7f, 1.5f, filled = true)
-        circle(6.6f, 17.4f, 1.5f, filled = true)
-        circle(4.3f, 12f, 1.5f, filled = true)
-        circle(6.6f, 6.6f, 1.5f, filled = true)
-        circle(12f, 4.3f, 1.5f, filled = true)
-        circle(17.4f, 6.6f, 1.5f, filled = true)
+        circle(12.0f, 12.0f, 3.4f, filled = true)
+        circle(19.6f, 12.0f, 1.5f, filled = true)
+        circle(17.37f, 17.37f, 1.5f, filled = true)
+        circle(12.0f, 19.6f, 1.5f, filled = true)
+        circle(6.63f, 17.37f, 1.5f, filled = true)
+        circle(4.4f, 12.0f, 1.5f, filled = true)
+        circle(6.63f, 6.63f, 1.5f, filled = true)
+        circle(12.0f, 4.4f, 1.5f, filled = true)
+        circle(17.37f, 6.63f, 1.5f, filled = true)
     }
 
-    /** 对比度：左半实心 + 右半厚圆环 */
+    /** 对比度：均匀圆环 + 左半实心半圆 */
     val Contrast = FreeIconSpec {
-        path(
-            listOf(
-                12f to 20.8f, 10.5f to 20.7f, 9f to 20.3f, 7.6f to 19.6f,
-                6.3f to 18.7f, 5.3f to 17.7f, 4.4f to 16.4f, 3.7f to 15f,
-                3.3f to 13.5f, 3.2f to 12f, 3.3f to 10.5f, 3.7f to 9f,
-                4.4f to 7.6f, 5.3f to 6.3f, 6.3f to 5.3f, 7.6f to 4.4f,
-                9f to 3.7f, 10.5f to 3.3f, 12f to 3.2f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        path(
-            listOf(
-                12f to 3.2f, 13.5f to 3.3f, 15f to 3.7f, 16.4f to 4.4f,
-                17.7f to 5.3f, 18.7f to 6.3f, 19.6f to 7.6f, 20.3f to 9f,
-                20.7f to 10.5f, 20.8f to 12f, 20.7f to 13.5f, 20.3f to 15f,
-                19.6f to 16.4f, 18.7f to 17.7f, 17.7f to 18.7f, 16.4f to 19.6f,
-                15f to 20.3f, 13.5f to 20.7f, 12f to 20.8f, 12f to 17.8f,
-                13f to 17.7f, 14f to 17.5f, 14.9f to 17f, 15.7f to 16.4f,
-                16.4f to 15.7f, 17f to 14.9f, 17.5f to 14f, 17.7f to 13f,
-                17.8f to 12f, 17.7f to 11f, 17.5f to 10f, 17f to 9.1f,
-                16.4f to 8.3f, 15.7f to 7.6f, 14.9f to 7f, 14f to 6.5f,
-                13f to 6.3f, 12f to 6.2f,
-            ),
-            closed = true,
-            filled = true,
-        )
+        circle(12.0f, 12.0f, 8.2f, filled = false, width = 2.4f)
+        shape(filled = true) {
+            moveTo(12.0f, 3.8f)
+            cubicTo(7.47f, 3.8f, 3.8f, 7.47f, 3.8f, 12.0f)
+            cubicTo(3.8f, 16.53f, 7.47f, 20.2f, 12.0f, 20.2f)
+            close()
+        }
     }
 
-    /** 不透明度：实心水滴，顶部收尖、底部圆鼓 */
+    /** 不透明度：平滑实心水滴，顶部收尖、底部圆鼓 */
     val Opacity = FreeIconSpec {
-        path(
-            listOf(
-                12f to 2.8f, 12.3f to 4.1f, 12.8f to 5.3f, 13.4f to 6.5f,
-                14.1f to 7.6f, 14.8f to 8.7f, 15.6f to 9.8f, 16.3f to 10.8f,
-                17f to 11.9f, 17.5f to 12.8f, 17.7f to 13.8f, 17.8f to 14.8f,
-                17.7f to 15.8f, 17.5f to 16.8f, 17f to 17.7f, 16.4f to 18.5f,
-                15.7f to 19.2f, 14.9f to 19.8f, 14f to 20.3f, 13f to 20.5f,
-                12f to 20.6f, 11f to 20.5f, 10f to 20.3f, 9.1f to 19.8f,
-                8.3f to 19.2f, 7.6f to 18.5f, 7f to 17.7f, 6.5f to 16.8f,
-                6.3f to 15.8f, 6.2f to 14.8f, 6.3f to 13.8f, 6.5f to 12.8f,
-                7f to 11.9f, 7.7f to 10.8f, 8.4f to 9.8f, 9.2f to 8.7f,
-                9.9f to 7.6f, 10.6f to 6.5f, 11.2f to 5.3f, 11.7f to 4.1f,
-            ),
-            closed = true,
-            filled = true,
-        )
+        shape(filled = true, width = 1.0f) {
+            moveTo(12.0f, 3.2f)
+            cubicTo(12.0f, 3.2f, 5.8f, 11.0f, 5.8f, 14.8f)
+            cubicTo(5.8f, 18.2f, 8.6f, 21.0f, 12.0f, 21.0f)
+            cubicTo(15.4f, 21.0f, 18.2f, 18.2f, 18.2f, 14.8f)
+            cubicTo(18.2f, 11.0f, 12.0f, 3.2f, 12.0f, 3.2f)
+            close()
+        }
     }
 
-    /** 标尺：横向实心外框 + 内框顶部垂下的长短刻度 */
+    /** 标尺：圆角外框 + 内侧三条长短刻度 */
     val Straighten = FreeIconSpec {
-        roundRect(2.8f, 7.8f, 21.2f, 10f, 1.2f, filled = true)
-        roundRect(2.8f, 14f, 21.2f, 16.2f, 1.2f, filled = true)
-        roundRect(2.8f, 7.8f, 5f, 16.2f, 1.2f, filled = true)
-        roundRect(19f, 7.8f, 21.2f, 16.2f, 1.2f, filled = true)
-        roundRect(6.4f, 10f, 7.8f, 13.6f, 0.5f, filled = true)
-        roundRect(9.9f, 10f, 11.3f, 12.2f, 0.5f, filled = true)
-        roundRect(13.4f, 10f, 14.8f, 13.6f, 0.5f, filled = true)
-        roundRect(16.9f, 10f, 18.3f, 12.2f, 0.5f, filled = true)
+        roundRect(3.4f, 7.2f, 20.6f, 16.8f, 2.6f, filled = false, width = 2.8f)
+        roundRect(7.0f, 8.0f, 9.4f, 13.0f, 1.2f, filled = true)
+        roundRect(10.8f, 8.0f, 13.2f, 11.6f, 1.2f, filled = true)
+        roundRect(14.6f, 8.0f, 17.0f, 13.0f, 1.2f, filled = true)
     }
 
-    /** 贴边白条：竖向圆头实心条（用于贴边白条外观与透明度） */
+    /** 贴边白条：竖向圆头实心条（贴边白条外观与透明度） */
     val CropPortrait = FreeIconSpec {
-        roundRect(8.2f, 2.8f, 15.8f, 21.2f, 3.8f, filled = true)
+        roundRect(7.2f, 2.4f, 16.8f, 21.6f, 4.8f, filled = true)
     }
 
-    /** 屏幕旋转：实心手机 + 绕顶部的旋转箭头 */
+    /** 屏幕旋转：居中手机 + 顺时针旋转圆弧与圆角箭头 */
     val ScreenRotation = FreeIconSpec {
         roundRect(8.8f, 8.6f, 15.2f, 15.4f, 1.8f, filled = true)
-        path(
-            listOf(
-                2.8f to 11.7f, 3.1f to 9.8f, 3.7f to 8f, 4.7f to 6.4f,
-                6f to 5f, 7.6f to 3.9f, 9.3f to 3.2f, 11.2f to 2.8f,
-                13f to 2.9f, 14.9f to 3.3f, 16.6f to 4f, 18.2f to 5.2f,
-                16.4f to 7.1f, 15.3f to 6.3f, 14.1f to 5.7f, 12.8f to 5.4f,
-                11.4f to 5.4f, 10.1f to 5.7f, 8.8f to 6.2f, 7.7f to 7f,
-                6.8f to 8f, 6f to 9.1f, 5.6f to 10.4f, 5.4f to 11.8f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        circle(4.1f, 11.7f, 1.3f, filled = true)
-        path(
-            listOf(
-                16.4f to 7.2f, 16.3f to 7.3f, 16.2f to 7.5f, 16.2f to 7.6f,
-                16.3f to 7.7f, 16.4f to 7.9f, 18.7f to 9.7f, 19.1f to 10f,
-                19.3f to 10.1f, 19.5f to 10f, 19.6f to 9.7f, 19.5f to 9.2f,
-                18.8f to 5.7f, 18.7f to 5.4f, 18.5f to 5.2f, 18.4f to 5.1f,
-                18.1f to 5.2f, 17.9f to 5.5f,
-            ),
-            closed = true,
-            filled = true,
-        )
+        arc(cx = 12.0f, cy = 12.0f, r = 7.8f, startAngle = 120f, sweepAngle = 260f, width = 2.2f)
+        shape(filled = true, width = 0.6f) {
+            moveTo(18.3f, 17.5f)
+            lineTo(21.3f, 15.2f)
+            lineTo(17.5f, 13.8f)
+            close()
+        }
     }
 
-    /** 画中画：实心外框 + 右下实心小窗，两者之间用留白分开 */
+    /** 画中画/小窗：圆角屏幕外框 + 右下角实心小窗（自由浮窗/小窗入口） */
     val PictureInPicture = FreeIconSpec {
-        roundRect(3.2f, 4f, 20.8f, 6.4f, 1.2f, filled = true)
-        roundRect(3.2f, 17.6f, 20.8f, 20f, 1.2f, filled = true)
-        roundRect(3.2f, 4f, 5.6f, 20f, 1.2f, filled = true)
-        roundRect(18.4f, 4f, 20.8f, 20f, 1.2f, filled = true)
-        roundRect(10.6f, 10.8f, 17.6f, 16.8f, 1.4f, filled = true)
+        roundRect(2.8f, 4.0f, 21.2f, 20.0f, 2.8f, filled = false, width = 2.2f)
+        roundRect(10.8f, 11.0f, 18.6f, 16.8f, 1.8f, filled = true)
     }
 
-    /** 全屏展开：右上与左下两个圆角箭头，斜向中心相连 */
+    /** 全屏展开：右上与左下两组圆头对角箭头 */
     val OpenInFull = FreeIconSpec {
-        path(
-            listOf(
-                14.2f to 7.8f, 14.7f to 7.5f, 15.2f to 7.4f, 15.7f to 7.5f,
-                16.2f to 7.8f, 16.5f to 8.3f, 16.6f to 8.8f, 16.5f to 9.3f,
-                16.2f to 9.8f, 8.2f to 17.8f, 7.7f to 18.1f, 7.2f to 18.2f,
-                6.7f to 18.1f, 6.2f to 17.8f, 5.9f to 17.3f, 5.8f to 16.8f,
-                5.9f to 16.3f, 6.2f to 15.8f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        path(
-            listOf(
-                19.8f to 3.5f, 20.2f to 3.3f, 20.5f to 3.4f, 20.6f to 3.5f,
-                20.7f to 3.8f, 20.5f to 4.2f, 19.2f to 8f, 19f to 8.3f,
-                18.9f to 8.4f, 18.7f to 8.5f, 18.4f to 8.4f, 18.2f to 8.2f,
-                15.8f to 5.8f, 15.6f to 5.6f, 15.5f to 5.3f, 15.6f to 5.1f,
-                15.7f to 5f, 16f to 4.8f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        path(
-            listOf(
-                4.2f to 20.5f, 3.8f to 20.7f, 3.5f to 20.6f, 3.4f to 20.5f,
-                3.3f to 20.2f, 3.5f to 19.8f, 4.8f to 16f, 5f to 15.7f,
-                5.1f to 15.6f, 5.3f to 15.5f, 5.6f to 15.6f, 5.8f to 15.8f,
-                8.2f to 18.2f, 8.4f to 18.4f, 8.5f to 18.7f, 8.4f to 18.9f,
-                8.3f to 19f, 8f to 19.2f,
-            ),
-            closed = true,
-            filled = true,
-        )
+        shape(filled = false, width = 2.2f) {
+            moveTo(13.8f, 10.2f)
+            lineTo(20.0f, 4.0f)
+            moveTo(14.6f, 4.0f)
+            lineTo(20.0f, 4.0f)
+            lineTo(20.0f, 9.4f)
+            moveTo(10.2f, 13.8f)
+            lineTo(4.0f, 20.0f)
+            moveTo(9.4f, 20.0f)
+            lineTo(4.0f, 20.0f)
+            lineTo(4.0f, 14.6f)
+        }
     }
 
-    /** 铺满：四角实心 L 形角块，向外指向 */
+    /** 铺满/尺寸：四角圆头 L 形角块，向外指向 */
     val ZoomOutMap = FreeIconSpec {
-        roundRect(3f, 3f, 9.2f, 5.4f, 1.2f, filled = true)
-        roundRect(3f, 3f, 5.4f, 9.2f, 1.2f, filled = true)
-        roundRect(14.8f, 3f, 21f, 5.4f, 1.2f, filled = true)
-        roundRect(18.6f, 3f, 21f, 9.2f, 1.2f, filled = true)
-        roundRect(3f, 18.6f, 9.2f, 21f, 1.2f, filled = true)
-        roundRect(3f, 14.8f, 5.4f, 21f, 1.2f, filled = true)
-        roundRect(14.8f, 18.6f, 21f, 21f, 1.2f, filled = true)
-        roundRect(18.6f, 14.8f, 21f, 21f, 1.2f, filled = true)
+        shape(filled = false, width = 3.0f) {
+            moveTo(3.8f, 9.2f)
+            lineTo(3.8f, 3.8f)
+            lineTo(9.2f, 3.8f)
+            moveTo(14.8f, 3.8f)
+            lineTo(20.2f, 3.8f)
+            lineTo(20.2f, 9.2f)
+            moveTo(20.2f, 14.8f)
+            lineTo(20.2f, 20.2f)
+            lineTo(14.8f, 20.2f)
+            moveTo(9.2f, 20.2f)
+            lineTo(3.8f, 20.2f)
+            lineTo(3.8f, 14.8f)
+        }
     }
 
-    /** 放大：厚圆环 + 环内实心加号 + 粗圆头手柄 */
+    /** 放大：均匀圆环 + 环内圆角加号 + 圆头手柄 */
     val ZoomIn = FreeIconSpec {
-        path(
-            listOf(
-                17f to 10f, 16.8f to 11.5f, 16.4f to 12.8f, 15.7f to 14.1f,
-                14.7f to 15.2f, 13.5f to 16.1f, 12.2f to 16.7f, 10.7f to 17f,
-                9.3f to 17f, 7.8f to 16.7f, 6.5f to 16.1f, 5.3f to 15.2f,
-                4.3f to 14.1f, 3.6f to 12.8f, 3.2f to 11.5f, 3f to 10f,
-                3.2f to 8.5f, 3.6f to 7.2f, 4.3f to 5.9f, 5.3f to 4.8f,
-                6.5f to 3.9f, 7.8f to 3.3f, 9.3f to 3f, 10.7f to 3f,
-                12.2f to 3.3f, 13.5f to 3.9f, 14.7f to 4.8f, 15.7f to 5.9f,
-                16.4f to 7.2f, 16.8f to 8.5f, 17f to 10f, 14.2f to 10f,
-                14.1f to 9.1f, 13.8f to 8.3f, 13.4f to 7.5f, 12.8f to 6.9f,
-                12.1f to 6.4f, 11.3f to 6f, 10.4f to 5.8f, 9.6f to 5.8f,
-                8.7f to 6f, 7.9f to 6.4f, 7.2f to 6.9f, 6.6f to 7.5f,
-                6.2f to 8.3f, 5.9f to 9.1f, 5.8f to 10f, 5.9f to 10.9f,
-                6.2f to 11.7f, 6.6f to 12.5f, 7.2f to 13.1f, 7.9f to 13.6f,
-                8.7f to 14f, 9.6f to 14.2f, 10.4f to 14.2f, 11.3f to 14f,
-                12.1f to 13.6f, 12.8f to 13.1f, 13.4f to 12.5f, 13.8f to 11.7f,
-                14.1f to 10.9f, 14.2f to 10f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        roundRect(7.6f, 9f, 12.4f, 11f, 1f, filled = true)
-        roundRect(9f, 7.6f, 11f, 12.4f, 1f, filled = true)
-        path(
-            listOf(
-                20.9f to 18.9f, 21.2f to 19.4f, 21.3f to 19.9f, 21.2f to 20.4f,
-                20.9f to 20.9f, 20.4f to 21.2f, 19.9f to 21.3f, 19.4f to 21.2f,
-                18.9f to 20.9f, 15.9f to 17.9f, 15.6f to 17.4f, 15.5f to 16.9f,
-                15.6f to 16.4f, 15.9f to 15.9f, 16.4f to 15.6f, 16.9f to 15.5f,
-                17.4f to 15.6f, 17.9f to 15.9f,
-            ),
-            closed = true,
-            filled = true,
-        )
+        circle(10.4f, 10.4f, 6.6f, filled = false, width = 2.4f)
+        line(7.8f, 10.4f, 13.0f, 10.4f, width = 2.2f)
+        line(10.4f, 7.8f, 10.4f, 13.0f, width = 2.2f)
+        line(15.8f, 15.8f, 20.4f, 20.4f, width = 2.6f)
     }
 
-    /** 新窗口打开：右下 L 形外框 + 右上外跳箭头 */
+    /** 新窗口打开：圆角外框（右上开口）+ 右上圆头外跳箭头 */
     val OpenInNew = FreeIconSpec {
-        roundRect(3.4f, 4f, 6.2f, 20.8f, 1.2f, filled = true)
-        roundRect(3.4f, 18f, 20.8f, 20.8f, 1.2f, filled = true)
-        roundRect(3.4f, 4f, 9.8f, 6.8f, 1.2f, filled = true)
-        roundRect(18f, 13.4f, 20.8f, 20.8f, 1.2f, filled = true)
-        roundRect(13.4f, 3.2f, 21f, 6f, 1.4f, filled = true)
-        roundRect(18.2f, 3.2f, 21f, 10.8f, 1.4f, filled = true)
-        path(
-            listOf(
-                16.6f to 5.6f, 17.1f to 5.3f, 17.6f to 5.2f, 18.1f to 5.3f,
-                18.6f to 5.6f, 18.9f to 6.1f, 19f to 6.6f, 18.9f to 7.1f,
-                18.6f to 7.6f, 12.6f to 13.6f, 12.1f to 13.9f, 11.6f to 14f,
-                11.1f to 13.9f, 10.6f to 13.6f, 10.3f to 13.1f, 10.2f to 12.6f,
-                10.3f to 12.1f, 10.6f to 11.6f,
-            ),
-            closed = true,
-            filled = true,
-        )
+        shape(filled = false, width = 2.2f) {
+            moveTo(19.0f, 13.4f)
+            lineTo(19.0f, 19.0f)
+            lineTo(5.0f, 19.0f)
+            lineTo(5.0f, 5.0f)
+            lineTo(10.4f, 5.0f)
+            moveTo(11.4f, 12.6f)
+            lineTo(19.2f, 4.8f)
+            moveTo(13.6f, 4.8f)
+            lineTo(19.2f, 4.8f)
+            lineTo(19.2f, 10.0f)
+        }
     }
 
-    /** 展开更多：上下两块圆角实心三角，中间留白 */
+    /** 展开更多：上下两个圆头 chevron，分别向上/向下 */
     val UnfoldMore = FreeIconSpec {
-        path(
-            listOf(
-                11.4f to 3.7f, 11.7f to 3.6f, 11.9f to 3.5f, 12.1f to 3.5f,
-                12.3f to 3.6f, 12.6f to 3.7f, 18.2f to 9.2f, 18.6f to 9.7f,
-                18.8f to 10.1f, 18.7f to 10.4f, 18.3f to 10.5f, 17.6f to 10.6f,
-                6.4f to 10.6f, 5.7f to 10.5f, 5.3f to 10.4f, 5.2f to 10.1f,
-                5.4f to 9.7f, 5.8f to 9.2f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        path(
-            listOf(
-                12.6f to 20.3f, 12.3f to 20.4f, 12.1f to 20.5f, 11.9f to 20.5f,
-                11.7f to 20.4f, 11.4f to 20.3f, 5.8f to 14.8f, 5.4f to 14.3f,
-                5.2f to 13.9f, 5.3f to 13.6f, 5.7f to 13.5f, 6.4f to 13.4f,
-                17.6f to 13.4f, 18.3f to 13.5f, 18.7f to 13.6f, 18.8f to 13.9f,
-                18.6f to 14.3f, 18.2f to 14.8f,
-            ),
-            closed = true,
-            filled = true,
-        )
+        shape(filled = false, width = 2.4f) {
+            moveTo(5.4f, 9.4f)
+            lineTo(12.0f, 4.2f)
+            lineTo(18.6f, 9.4f)
+            moveTo(5.4f, 14.6f)
+            lineTo(12.0f, 19.8f)
+            lineTo(18.6f, 14.6f)
+        }
     }
 
-    /** 收起：上下两块圆角实心三角尖端相对，中间留白 */
+    /** 收起：上下两个向内圆头 chevron，中间留白清晰 */
     val UnfoldLess = FreeIconSpec {
-        path(
-            listOf(
-                6.5f to 5.6f, 6f to 5.1f, 5.9f to 4.7f, 6f to 4.4f,
-                6.3f to 4.3f, 7f to 4.2f, 17f to 4.2f, 17.7f to 4.3f,
-                18f to 4.4f, 18.1f to 4.7f, 18f to 5.1f, 17.5f to 5.6f,
-                12.5f to 10.3f, 12.3f to 10.4f, 12.1f to 10.5f, 11.9f to 10.5f,
-                11.7f to 10.4f, 11.5f to 10.3f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        path(
-            listOf(
-                6.5f to 18.4f, 6f to 18.9f, 5.9f to 19.3f, 6f to 19.6f,
-                6.3f to 19.7f, 7f to 19.8f, 17f to 19.8f, 17.7f to 19.7f,
-                18f to 19.6f, 18.1f to 19.3f, 18f to 18.9f, 17.5f to 18.4f,
-                12.5f to 13.7f, 12.3f to 13.6f, 12.1f to 13.5f, 11.9f to 13.5f,
-                11.7f to 13.6f, 11.5f to 13.7f,
-            ),
-            closed = true,
-            filled = true,
-        )
+        shape(filled = false, width = 2.4f) {
+            moveTo(5.4f, 4.2f)
+            lineTo(12.0f, 9.6f)
+            lineTo(18.6f, 4.2f)
+            moveTo(5.4f, 19.8f)
+            lineTo(12.0f, 14.4f)
+            lineTo(18.6f, 19.8f)
+        }
     }
 
-    /** 上下互换：左箭头上行、右箭头下行，均为圆头箭杆 + 圆角三角头 */
+    /** 上下互换：左箭头上行、右箭头下行，圆头线与箭头 */
     val SwapVert = FreeIconSpec {
-        roundRect(6.4f, 8.4f, 9.2f, 19.6f, 1.4f, filled = true)
-        path(
-            listOf(
-                7.2f to 3.7f, 7.5f to 3.4f, 7.7f to 3.3f, 7.9f to 3.3f,
-                8.1f to 3.4f, 8.4f to 3.7f, 11.1f to 7.7f, 11.3f to 8.1f,
-                11.3f to 8.4f, 11.2f to 8.6f, 10.9f to 8.8f, 10.5f to 8.8f,
-                5.1f to 8.8f, 4.7f to 8.8f, 4.4f to 8.6f, 4.3f to 8.4f,
-                4.3f to 8.1f, 4.5f to 7.7f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        roundRect(14.8f, 4.4f, 17.6f, 15.6f, 1.4f, filled = true)
-        path(
-            listOf(
-                16.8f to 20.3f, 16.5f to 20.6f, 16.3f to 20.7f, 16.1f to 20.7f,
-                15.9f to 20.6f, 15.6f to 20.3f, 12.9f to 16.3f, 12.7f to 15.9f,
-                12.7f to 15.6f, 12.8f to 15.4f, 13.1f to 15.2f, 13.5f to 15.2f,
-                18.9f to 15.2f, 19.3f to 15.2f, 19.6f to 15.4f, 19.7f to 15.6f,
-                19.7f to 15.9f, 19.5f to 16.3f,
-            ),
-            closed = true,
-            filled = true,
-        )
+        shape(filled = false, width = 2.4f) {
+            moveTo(8.0f, 20.0f)
+            lineTo(8.0f, 5.0f)
+            moveTo(4.2f, 8.8f)
+            lineTo(8.0f, 5.0f)
+            lineTo(11.8f, 8.8f)
+            moveTo(16.0f, 4.0f)
+            lineTo(16.0f, 19.0f)
+            moveTo(12.2f, 15.2f)
+            lineTo(16.0f, 19.0f)
+            lineTo(19.8f, 15.2f)
+        }
     }
 
     /** 上滑：底部起点圆点 + 向上圆头箭头 */
     val SwipeUp = FreeIconSpec {
-        circle(12f, 19.2f, 1.7f, filled = true)
-        roundRect(10.5f, 7.4f, 13.5f, 15f, 1.5f, filled = true)
-        path(
-            listOf(
-                11.4f to 3.7f, 11.6f to 3.5f, 11.9f to 3.4f, 12.1f to 3.4f,
-                12.4f to 3.5f, 12.6f to 3.7f, 16.5f to 8.3f, 16.8f to 8.8f,
-                16.9f to 9.1f, 16.8f to 9.4f, 16.4f to 9.5f, 15.9f to 9.6f,
-                8.1f to 9.6f, 7.6f to 9.5f, 7.2f to 9.4f, 7.1f to 9.1f,
-                7.2f to 8.8f, 7.5f to 8.3f,
-            ),
-            closed = true,
-            filled = true,
-        )
+        circle(12.0f, 20.2f, 1.8f, filled = true)
+        shape(filled = false, width = 3.0f) {
+            moveTo(12.0f, 4.8f)
+            lineTo(12.0f, 15.4f)
+            moveTo(5.8f, 10.6f)
+            lineTo(12.0f, 4.4f)
+            lineTo(18.2f, 10.6f)
+        }
     }
 
     /** 下滑：顶部起点圆点 + 向下圆头箭头 */
     val SwipeDown = FreeIconSpec {
-        circle(12f, 4.8f, 1.7f, filled = true)
-        roundRect(10.5f, 9f, 13.5f, 16.6f, 1.5f, filled = true)
-        path(
-            listOf(
-                12.6f to 20.3f, 12.4f to 20.5f, 12.1f to 20.6f, 11.9f to 20.6f,
-                11.6f to 20.5f, 11.4f to 20.3f, 7.5f to 15.7f, 7.2f to 15.2f,
-                7.1f to 14.9f, 7.2f to 14.6f, 7.6f to 14.5f, 8.1f to 14.4f,
-                15.9f to 14.4f, 16.4f to 14.5f, 16.8f to 14.6f, 16.9f to 14.9f,
-                16.8f to 15.2f, 16.5f to 15.7f,
-            ),
-            closed = true,
-            filled = true,
-        )
+        circle(12.0f, 3.8f, 1.8f, filled = true)
+        shape(filled = false, width = 3.0f) {
+            moveTo(12.0f, 18.6f)
+            lineTo(12.0f, 8.6f)
+            moveTo(5.8f, 13.4f)
+            lineTo(12.0f, 19.6f)
+            lineTo(18.2f, 13.4f)
+        }
     }
 
     /** 右滑：左侧起点圆点 + 向右圆头箭头 */
     val SwipeRight = FreeIconSpec {
-        circle(4.8f, 12f, 1.7f, filled = true)
-        roundRect(8.8f, 10.5f, 15f, 13.5f, 1.5f, filled = true)
-        path(
-            listOf(
-                20.3f to 12.6f, 20.5f to 12.4f, 20.6f to 12.1f, 20.6f to 11.9f,
-                20.5f to 11.6f, 20.3f to 11.4f, 15.7f to 7.5f, 15.2f to 7.2f,
-                14.9f to 7.1f, 14.6f to 7.2f, 14.5f to 7.6f, 14.4f to 8.1f,
-                14.4f to 15.9f, 14.5f to 16.4f, 14.6f to 16.8f, 14.9f to 16.9f,
-                15.2f to 16.8f, 15.7f to 16.5f,
-            ),
-            closed = true,
-            filled = true,
-        )
+        circle(3.8f, 12.0f, 1.8f, filled = true)
+        shape(filled = false, width = 3.0f) {
+            moveTo(18.6f, 12.0f)
+            lineTo(8.6f, 12.0f)
+            moveTo(13.4f, 5.8f)
+            lineTo(19.6f, 12.0f)
+            lineTo(13.4f, 18.2f)
+        }
     }
 
-    /** 手势：实心手掌，四指以指缝留白分开，左侧拇指凸起 */
+    /** 手势：实心手掌，四指以 1.4 单位指缝留白分开，左侧拇指凸起 */
     val Gesture = FreeIconSpec {
-        roundRect(7.8f, 12.4f, 19.4f, 21f, 2.8f, filled = true)
-        roundRect(8f, 5.6f, 10.4f, 14.2f, 1.2f, filled = true)
-        roundRect(11.1f, 3.6f, 13.5f, 14.2f, 1.2f, filled = true)
-        roundRect(14.2f, 4.8f, 16.6f, 14.2f, 1.2f, filled = true)
-        roundRect(17.3f, 7.2f, 19.4f, 14.2f, 1.1f, filled = true)
-        path(
-            listOf(
-                9.4f to 14.8f, 9.9f to 15.2f, 10.1f to 15.7f, 10.1f to 16.3f,
-                9.8f to 16.8f, 9.4f to 17.3f, 8.9f to 17.5f, 8.3f to 17.5f,
-                7.8f to 17.2f, 4.6f to 15f, 4.1f to 14.6f, 3.9f to 14.1f,
-                3.9f to 13.5f, 4.2f to 13f, 4.6f to 12.5f, 5.1f to 12.3f,
-                5.7f to 12.3f, 6.2f to 12.6f,
-            ),
-            closed = true,
-            filled = true,
-        )
+        roundRect(7.2f, 11.8f, 19.6f, 20.8f, 3.2f, filled = true)
+        roundRect(7.4f, 5.4f, 9.4f, 13.2f, 1.0f, filled = true)
+        roundRect(10.8f, 3.4f, 12.8f, 13.2f, 1.0f, filled = true)
+        roundRect(14.2f, 4.6f, 16.2f, 13.2f, 1.0f, filled = true)
+        roundRect(17.6f, 7.2f, 19.6f, 13.2f, 1.0f, filled = true)
+        roundRect(3.4f, 12.8f, 9.2f, 15.2f, 1.2f, filled = true)
     }
 
-    /** 点击：伸出的食指 + 掌部 + 指尖两侧的点击波纹 */
+    /** 点击：中心圆点 + 两层同心圆环（清晰可辨的触控/点击符号） */
     val TouchApp = FreeIconSpec {
-        roundRect(9.3f, 5.2f, 12.5f, 15f, 1.6f, filled = true)
-        roundRect(7.6f, 13.6f, 17.4f, 21f, 2.8f, filled = true)
-        roundRect(13.4f, 12.4f, 16f, 16f, 1.3f, filled = true)
-        path(
-            listOf(
-                6.3f to 4.6f, 6.7f to 4f, 7.1f to 3.5f, 7.6f to 3f,
-                8.1f to 2.6f, 8.5f to 3.2f, 8f to 3.5f, 7.6f to 3.9f,
-                7.2f to 4.4f, 6.9f to 4.9f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        path(
-            listOf(
-                13.7f to 2.6f, 14.2f to 3f, 14.7f to 3.5f, 15.1f to 4f,
-                15.5f to 4.6f, 14.9f to 4.9f, 14.6f to 4.4f, 14.2f to 3.9f,
-                13.8f to 3.5f, 13.3f to 3.2f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        path(
-            listOf(
-                7.1f to 6.2f, 7.2f to 5.8f, 7.4f to 5.3f, 7.6f to 4.9f,
-                7.8f to 4.6f, 8.1f to 4.2f, 8.6f to 4.7f, 8.4f to 5f,
-                8.2f to 5.3f, 8f to 5.6f, 7.9f to 6f, 7.8f to 6.3f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        path(
-            listOf(
-                13.7f to 4.2f, 14f to 4.6f, 14.2f to 4.9f, 14.4f to 5.3f,
-                14.6f to 5.8f, 14.7f to 6.2f, 14f to 6.3f, 13.9f to 6f,
-                13.8f to 5.6f, 13.6f to 5.3f, 13.4f to 5f, 13.2f to 4.7f,
-            ),
-            closed = true,
-            filled = true,
-        )
+        circle(12.0f, 12.0f, 2.2f, filled = true)
+        circle(12.0f, 12.0f, 5.8f, filled = false, width = 2.0f)
+        circle(12.0f, 12.0f, 9.0f, filled = false, width = 2.0f)
     }
 
-    /** 闪电：圆角实心闪电折块 */
+    /** 启动/电源按钮：与 PowerSettingsNew 同一开口圆环 + 竖线几何，统一识别 */
+    val PowerButton = FreeIconSpec {
+        arc(cx = 12.0f, cy = 13.0f, r = 7.8f, startAngle = 300f, sweepAngle = 300f, width = 3.0f)
+        line(12.0f, 3.6f, 12.0f, 11.8f, width = 3.2f)
+    }
+
+    /** 闪电：单轮廓实心闪电折块，圆角包边 */
     val ElectricalServices = FreeIconSpec {
-        path(
-            listOf(
-                13.4f to 4.5f, 13.4f to 3.9f, 13.4f to 3.6f, 13.2f to 3.5f,
-                12.9f to 3.7f, 12.5f to 4.1f, 5.7f to 12.6f, 5.5f to 12.9f,
-                5.4f to 13.1f, 5.5f to 13.3f, 5.7f to 13.4f, 6f to 13.4f,
-                10.6f to 13.4f, 10.8f to 13.4f, 11f to 13.5f, 11.1f to 13.6f,
-                11.1f to 13.8f, 11.1f to 14f, 10.4f to 19.5f, 10.4f to 20.1f,
-                10.5f to 20.4f, 10.6f to 20.5f, 10.9f to 20.3f, 11.3f to 19.9f,
-                18.3f to 11.4f, 18.5f to 11.1f, 18.6f to 10.9f, 18.5f to 10.7f,
-                18.3f to 10.6f, 17.9f to 10.6f, 13.4f to 10.6f, 13.2f to 10.6f,
-                13f to 10.5f, 12.9f to 10.4f, 12.9f to 10.2f, 12.9f to 10f,
-            ),
-            closed = true,
-            filled = true,
-        )
+        shape(filled = true, width = 1.4f) {
+            moveTo(13.6f, 2.8f)
+            lineTo(6.4f, 13.2f)
+            lineTo(11.2f, 13.2f)
+            lineTo(10.4f, 21.2f)
+            lineTo(17.6f, 10.8f)
+            lineTo(12.8f, 10.8f)
+            close()
+        }
     }
 
     /** 信号：三根高度递增的实心圆角柱 */
     val SignalCellularAlt = FreeIconSpec {
-        roundRect(4f, 14.4f, 7.8f, 20.8f, 1.5f, filled = true)
-        roundRect(10.1f, 10f, 13.9f, 20.8f, 1.5f, filled = true)
-        roundRect(16.2f, 5.6f, 20f, 20.8f, 1.5f, filled = true)
+        roundRect(4.2f, 14.4f, 7.8f, 20.8f, 1.5f, filled = true)
+        roundRect(10.2f, 10.0f, 13.8f, 20.8f, 1.5f, filled = true)
+        roundRect(16.2f, 5.6f, 19.8f, 20.8f, 1.5f, filled = true)
     }
 
-    /** 刷新：顶部开口的厚圆弧 + 末端实心箭头 */
+    /** 刷新：顺时针圆弧 + 右上圆角箭头 */
     val Refresh = FreeIconSpec {
-        path(
-            listOf(
-                19.6f to 16.4f, 18.6f to 17.9f, 17.3f to 19.1f, 15.7f to 20f,
-                14f to 20.6f, 12.3f to 20.8f, 10.5f to 20.7f, 8.8f to 20.2f,
-                7.2f to 19.4f, 5.8f to 18.2f, 4.6f to 16.8f, 3.8f to 15.2f,
-                3.3f to 13.5f, 3.2f to 11.7f, 3.4f to 10f, 4f to 8.3f,
-                4.9f to 6.7f, 6.1f to 5.4f, 7.6f to 4.4f, 9.2f to 3.6f,
-                11f to 3.3f, 12.8f to 3.2f, 14.5f to 3.6f, 16.2f to 4.3f,
-                17.7f to 5.3f, 15.9f to 7.4f, 14.8f to 6.7f, 13.7f to 6.3f,
-                12.5f to 6f, 11.3f to 6f, 10.1f to 6.3f, 9f to 6.8f,
-                8f to 7.5f, 7.2f to 8.4f, 6.6f to 9.5f, 6.2f to 10.6f,
-                6f to 11.8f, 6.1f to 13f, 6.4f to 14.2f, 7f to 15.3f,
-                7.8f to 16.2f, 8.7f to 17f, 9.8f to 17.6f, 11f to 17.9f,
-                12.2f to 18f, 13.4f to 17.8f, 14.5f to 17.4f, 15.6f to 16.8f,
-                16.5f to 16f, 17.2f to 15f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        circle(18.4f, 15.7f, 1.4f, filled = true)
-        path(
-            listOf(
-                15.6f to 7.7f, 15.5f to 7.8f, 15.5f to 8f, 15.5f to 8.1f,
-                15.6f to 8.3f, 15.7f to 8.4f, 18.3f to 10.1f, 18.7f to 10.3f,
-                18.9f to 10.3f, 19.1f to 10.2f, 19.1f to 10f, 19.1f to 9.6f,
-                18.4f to 5.6f, 18.3f to 5.3f, 18.2f to 5.1f, 18f to 5f,
-                17.8f to 5.1f, 17.5f to 5.4f,
-            ),
-            closed = true,
-            filled = true,
-        )
+        arc(cx = 12.0f, cy = 12.0f, r = 8.0f, startAngle = 40f, sweepAngle = 280f, width = 2.4f)
+        shape(filled = true, width = 0.6f) {
+            moveTo(20.1f, 9.2f)
+            lineTo(19.7f, 5.3f)
+            lineTo(16.3f, 8.1f)
+            close()
+        }
     }
 
-    /** 系统更新：向下圆头箭头 + U 形实心托盘 */
+    /** 系统更新：向下圆头箭头 + U 形圆角托盘 */
     val SystemUpdate = FreeIconSpec {
-        roundRect(10.6f, 3.4f, 13.4f, 11.6f, 1.4f, filled = true)
-        path(
-            listOf(
-                12.6f to 16.8f, 12.4f to 17f, 12.1f to 17.1f, 11.9f to 17.1f,
-                11.6f to 17f, 11.4f to 16.8f, 7.7f to 12.7f, 7.3f to 12.3f,
-                7.1f to 11.9f, 7.3f to 11.6f, 7.6f to 11.5f, 8.2f to 11.4f,
-                15.8f to 11.4f, 16.4f to 11.5f, 16.7f to 11.6f, 16.9f to 11.9f,
-                16.7f to 12.3f, 16.3f to 12.7f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        roundRect(3.6f, 14.2f, 6.4f, 20.8f, 1.2f, filled = true)
-        roundRect(3.6f, 18f, 20.4f, 20.8f, 1.2f, filled = true)
-        roundRect(17.6f, 14.2f, 20.4f, 20.8f, 1.2f, filled = true)
+        shape(filled = false, width = 2.2f) {
+            moveTo(12.0f, 3.8f)
+            lineTo(12.0f, 13.8f)
+            moveTo(7.4f, 9.8f)
+            lineTo(12.0f, 14.4f)
+            lineTo(16.6f, 9.8f)
+            moveTo(4.6f, 15.6f)
+            lineTo(4.6f, 20.0f)
+            lineTo(19.4f, 20.0f)
+            lineTo(19.4f, 15.6f)
+        }
     }
 
     /** 空格键：一枚实心圆角键帽 */
     val SpaceBar = FreeIconSpec {
-        roundRect(2.8f, 8.8f, 21.2f, 15.2f, 3.2f, filled = true)
+        roundRect(2.4f, 8.0f, 21.6f, 16.0f, 4.0f, filled = true)
     }
 
     /** 键盘：两排实心键块 + 底部一条实心空格键 */
     val Keyboard = FreeIconSpec {
-        roundRect(4f, 5.6f, 6.9f, 8.6f, 0.8f, filled = true)
-        roundRect(4f, 10.4f, 6.9f, 13.4f, 0.8f, filled = true)
-        roundRect(8.3f, 5.6f, 11.2f, 8.6f, 0.8f, filled = true)
-        roundRect(8.3f, 10.4f, 11.2f, 13.4f, 0.8f, filled = true)
-        roundRect(12.6f, 5.6f, 15.5f, 8.6f, 0.8f, filled = true)
-        roundRect(12.6f, 10.4f, 15.5f, 13.4f, 0.8f, filled = true)
-        roundRect(16.9f, 5.6f, 20f, 8.6f, 0.8f, filled = true)
-        roundRect(16.9f, 10.4f, 20f, 13.4f, 0.8f, filled = true)
-        roundRect(4f, 15.2f, 20f, 18.4f, 1.4f, filled = true)
+        roundRect(4.2f, 5.4f, 7.0f, 8.2f, 0.8f, filled = true)
+        roundRect(8.4f, 5.4f, 11.2f, 8.2f, 0.8f, filled = true)
+        roundRect(12.6f, 5.4f, 15.4f, 8.2f, 0.8f, filled = true)
+        roundRect(16.8f, 5.4f, 19.6f, 8.2f, 0.8f, filled = true)
+        roundRect(4.2f, 10.0f, 7.0f, 12.8f, 0.8f, filled = true)
+        roundRect(8.4f, 10.0f, 11.2f, 12.8f, 0.8f, filled = true)
+        roundRect(12.6f, 10.0f, 15.4f, 12.8f, 0.8f, filled = true)
+        roundRect(16.8f, 10.0f, 19.6f, 12.8f, 0.8f, filled = true)
+        roundRect(4.2f, 14.6f, 19.6f, 17.8f, 1.5f, filled = true)
     }
 
-    /** 图钉：圆头帽 + 横向托肩 + 收尖针脚，三段之间留白 */
+    /** 图钉/钉子：宽圆帽 + 收窄钉身 + 圆角托盘 + 尖针，清晰钉住形状 */
     val PushPin = FreeIconSpec {
-        circle(12f, 7f, 4.2f, filled = true)
-        roundRect(7.2f, 12.2f, 16.8f, 14.6f, 1.2f, filled = true)
-        path(
-            listOf(
-                11.4f to 14.8f, 11.2f to 14.8f, 11f to 14.9f, 10.9f to 15f,
-                10.9f to 15.2f, 10.9f to 15.4f, 11.5f to 18.7f, 11.7f to 19.6f,
-                11.9f to 20f, 12.1f to 20f, 12.3f to 19.6f, 12.5f to 18.7f,
-                13.1f to 15.4f, 13.1f to 15.2f, 13.1f to 15f, 13f to 14.9f,
-                12.8f to 14.8f, 12.6f to 14.8f,
-            ),
-            closed = true,
-            filled = true,
-        )
+        roundRect(6.8f, 3.4f, 17.2f, 7.6f, 2.2f, filled = true)
+        shape(filled = true, width = 0.8f) {
+            moveTo(9.4f, 6.6f)
+            lineTo(14.6f, 6.6f)
+            lineTo(13.6f, 12.8f)
+            lineTo(10.4f, 12.8f)
+            close()
+        }
+        roundRect(7.4f, 12.0f, 16.6f, 15.2f, 1.6f, filled = true)
+        shape(filled = true, width = 1.0f) {
+            moveTo(11.0f, 14.2f)
+            lineTo(13.0f, 14.2f)
+            lineTo(12.4f, 21.8f)
+            lineTo(11.6f, 21.8f)
+            close()
+        }
     }
 
-    /** 调节环：厚圆环 + 实心圆心 */
+    /** 调节环：均匀圆环 + 实心圆心 */
     val Adjust = FreeIconSpec {
-        path(
-            listOf(
-                20.8f to 12f, 20.6f to 13.8f, 20f to 15.6f, 19.1f to 17.2f,
-                17.9f to 18.5f, 16.4f to 19.6f, 14.7f to 20.4f, 12.9f to 20.8f,
-                11.1f to 20.8f, 9.3f to 20.4f, 7.6f to 19.6f, 6.1f to 18.5f,
-                4.9f to 17.2f, 4f to 15.6f, 3.4f to 13.8f, 3.2f to 12f,
-                3.4f to 10.2f, 4f to 8.4f, 4.9f to 6.8f, 6.1f to 5.5f,
-                7.6f to 4.4f, 9.3f to 3.6f, 11.1f to 3.2f, 12.9f to 3.2f,
-                14.7f to 3.6f, 16.4f to 4.4f, 17.9f to 5.5f, 19.1f to 6.8f,
-                20f to 8.4f, 20.6f to 10.2f, 20.8f to 12f, 17.8f to 12f,
-                17.7f to 10.8f, 17.3f to 9.6f, 16.7f to 8.6f, 15.9f to 7.7f,
-                14.9f to 7f, 13.8f to 6.5f, 12.6f to 6.2f, 11.4f to 6.2f,
-                10.2f to 6.5f, 9.1f to 7f, 8.1f to 7.7f, 7.3f to 8.6f,
-                6.7f to 9.6f, 6.3f to 10.8f, 6.2f to 12f, 6.3f to 13.2f,
-                6.7f to 14.4f, 7.3f to 15.4f, 8.1f to 16.3f, 9.1f to 17f,
-                10.2f to 17.5f, 11.4f to 17.8f, 12.6f to 17.8f, 13.8f to 17.5f,
-                14.9f to 17f, 15.9f to 16.3f, 16.7f to 15.4f, 17.3f to 14.4f,
-                17.7f to 13.2f, 17.8f to 12f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        circle(12f, 12f, 2.6f, filled = true)
+        circle(12.0f, 12.0f, 8.6f, filled = false, width = 3.0f)
+        circle(12.0f, 12.0f, 3.2f, filled = true)
     }
 
     /** 居中聚焦：四角圆头 L 形角块 + 实心圆心 */
     val CenterFocusStrong = FreeIconSpec {
-        roundRect(3f, 3f, 9f, 5.4f, 1.2f, filled = true)
-        roundRect(3f, 3f, 5.4f, 9f, 1.2f, filled = true)
-        roundRect(15f, 3f, 21f, 5.4f, 1.2f, filled = true)
-        roundRect(18.6f, 3f, 21f, 9f, 1.2f, filled = true)
-        roundRect(3f, 18.6f, 9f, 21f, 1.2f, filled = true)
-        roundRect(3f, 15f, 5.4f, 21f, 1.2f, filled = true)
-        roundRect(15f, 18.6f, 21f, 21f, 1.2f, filled = true)
-        roundRect(18.6f, 15f, 21f, 21f, 1.2f, filled = true)
-        circle(12f, 12f, 3.2f, filled = true)
+        shape(filled = false, width = 3.0f) {
+            moveTo(3.8f, 9.2f)
+            lineTo(3.8f, 3.8f)
+            lineTo(9.2f, 3.8f)
+            moveTo(14.8f, 3.8f)
+            lineTo(20.2f, 3.8f)
+            lineTo(20.2f, 9.2f)
+            moveTo(20.2f, 14.8f)
+            lineTo(20.2f, 20.2f)
+            lineTo(14.8f, 20.2f)
+            moveTo(9.2f, 20.2f)
+            lineTo(3.8f, 20.2f)
+            lineTo(3.8f, 14.8f)
+        }
+        circle(12.0f, 12.0f, 3.2f, filled = true)
     }
 
-    /** 图片：实心外框 + 实心太阳点 + 底部山形，三者之间留白 */
+    /** 图片：圆角外框 + 太阳点 + 底部山形，三者之间留白 */
     val Image = FreeIconSpec {
-        roundRect(3.4f, 4.2f, 20.6f, 6.6f, 1.2f, filled = true)
-        roundRect(3.4f, 17.4f, 20.6f, 19.8f, 1.2f, filled = true)
-        roundRect(3.4f, 4.2f, 5.8f, 19.8f, 1.2f, filled = true)
-        roundRect(18.2f, 4.2f, 20.6f, 19.8f, 1.2f, filled = true)
-        circle(15.4f, 9.4f, 1.7f, filled = true)
-        path(
-            listOf(
-                7.1f to 17.4f, 6.9f to 17.4f, 6.7f to 17.3f, 6.7f to 17.2f,
-                6.7f to 17f, 6.8f to 16.8f, 10.1f to 11.5f, 10.2f to 11.3f,
-                10.3f to 11.2f, 10.5f to 11.2f, 10.6f to 11.3f, 10.8f to 11.4f,
-                13.1f to 14.4f, 13.2f to 14.5f, 13.3f to 14.6f, 13.5f to 14.6f,
-                13.6f to 14.6f, 13.7f to 14.5f, 15f to 13f, 15.2f to 12.9f,
-                15.3f to 12.8f, 15.4f to 12.8f, 15.6f to 12.9f, 15.7f to 13.1f,
-                17.7f to 16.8f, 17.8f to 17f, 17.8f to 17.2f, 17.7f to 17.3f,
-                17.6f to 17.4f, 17.3f to 17.4f,
-            ),
-            closed = true,
-            filled = true,
-        )
+        roundRect(3.4f, 4.2f, 20.6f, 19.8f, 2.4f, filled = false, width = 2.0f)
+        circle(15.8f, 9.2f, 1.7f, filled = true)
+        shape(filled = true, width = 0.9f) {
+            moveTo(7.2f, 19.0f)
+            lineTo(10.5f, 12.2f)
+            lineTo(13.4f, 15.2f)
+            lineTo(15.4f, 13.0f)
+            lineTo(17.6f, 19.0f)
+            close()
+        }
     }
 
-    /** 游戏：街机摇杆（底座 + 摇杆 + 球头 + 按键） */
+    /** 游戏：圆角手柄轮廓 + 左侧十字键 + 右侧两个按键 */
     val SportsEsports = FreeIconSpec {
-        roundRect(3.2f, 15.2f, 20.8f, 20.8f, 2.8f, filled = true)
-        roundRect(10.8f, 7.6f, 13.2f, 15.6f, 1.2f, filled = true)
-        circle(12f, 6.2f, 3f, filled = true)
-        circle(17.2f, 14.6f, 2f, filled = true)
+        roundRect(3.2f, 7.2f, 20.8f, 16.8f, 4.2f, filled = false, width = 2.0f)
+        line(8.0f, 10.4f, 8.0f, 13.6f, width = 1.8f)
+        line(6.4f, 12.0f, 9.6f, 12.0f, width = 1.8f)
+        circle(15.0f, 10.8f, 1.15f, filled = true)
+        circle(17.4f, 13.4f, 1.15f, filled = true)
     }
 
-    /** 清理：实心桶盖 + 提手 + 梯形实心桶身，盖与桶身留白 */
+    /** 清理：圆角提手 + 实心桶盖 + 梯形实心桶身，盖与桶身留白 */
     val DeleteSweep = FreeIconSpec {
-        roundRect(3.2f, 5.4f, 20.8f, 8.2f, 1.4f, filled = true)
-        roundRect(9f, 2.8f, 15f, 5.2f, 1.2f, filled = true)
-        path(
-            listOf(
-                6.2f to 10.9f, 6.2f to 10.5f, 6.3f to 10.1f, 6.5f to 9.8f,
-                6.9f to 9.7f, 7.4f to 9.6f, 16.6f to 9.6f, 17.1f to 9.7f,
-                17.5f to 9.8f, 17.7f to 10.1f, 17.8f to 10.5f, 17.8f to 10.9f,
-                16.7f to 19.7f, 16.6f to 20.1f, 16.5f to 20.4f, 16.2f to 20.6f,
-                15.9f to 20.8f, 15.5f to 20.8f, 8.5f to 20.8f, 8.1f to 20.8f,
-                7.8f to 20.6f, 7.5f to 20.4f, 7.4f to 20.1f, 7.3f to 19.7f,
-            ),
-            closed = true,
-            filled = true,
-        )
+        arc(cx = 12.0f, cy = 5.8f, r = 2.6f, startAngle = 180f, sweepAngle = 180f, width = 2.2f)
+        roundRect(3.6f, 5.8f, 20.4f, 8.4f, 1.3f, filled = true)
+        shape(filled = true, width = 1.0f) {
+            moveTo(7.0f, 10.2f)
+            lineTo(17.0f, 10.2f)
+            lineTo(16.2f, 20.6f)
+            lineTo(7.8f, 20.6f)
+            close()
+        }
     }
 
-    /** 论坛：两块实心气泡，左上带尾巴，右下略小 */
+    /** 论坛：两块实心圆角气泡（左上带尾巴、右下略小），中间留白 */
     val Forum = FreeIconSpec {
-        roundRect(2.8f, 3.2f, 13.8f, 10.8f, 2.6f, filled = true)
-        path(
-            listOf(
-                5.3f to 10f, 5.1f to 10f, 5f to 10.1f, 4.9f to 10.2f,
-                4.8f to 10.3f, 4.8f to 10.5f, 4.8f to 13.6f, 4.8f to 14f,
-                4.9f to 14.2f, 5.1f to 14.3f, 5.3f to 14.2f, 5.7f to 13.9f,
-                8.7f to 10.9f, 9f to 10.5f, 9.1f to 10.3f, 9f to 10.1f,
-                8.8f to 10f, 8.4f to 10f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        roundRect(9.8f, 12.8f, 21.2f, 20.4f, 2.6f, filled = true)
-        path(
-            listOf(
-                18.5f to 19.8f, 18.3f to 19.8f, 18.2f to 19.9f, 18.1f to 20f,
-                18f to 20.1f, 18f to 20.3f, 18f to 20.8f, 18f to 21.2f,
-                18.1f to 21.4f, 18.3f to 21.4f, 18.5f to 21.4f, 18.8f to 21.2f,
-                19.7f to 20.6f, 20f to 20.3f, 20.2f to 20.1f, 20.1f to 19.9f,
-                19.9f to 19.8f, 19.5f to 19.8f,
-            ),
-            closed = true,
-            filled = true,
-        )
+        roundRect(3.2f, 3.8f, 13.6f, 11.0f, 2.4f, filled = true)
+        shape(filled = true, width = 0.8f) {
+            moveTo(5.2f, 10.4f)
+            lineTo(5.2f, 13.4f)
+            lineTo(8.4f, 10.8f)
+            close()
+        }
+        roundRect(10.0f, 12.2f, 20.8f, 19.4f, 2.4f, filled = true)
+        shape(filled = true, width = 0.8f) {
+            moveTo(17.2f, 18.8f)
+            lineTo(17.8f, 21.2f)
+            lineTo(19.6f, 19.2f)
+            close()
+        }
     }
 
-    /** 库存：实心盖条 + 下方实心圆角箱体，中间留白 */
+    /** 软件版本：圆角版本卡片线框 + 居中 v 字版本符号（不再使用“上短条+下大块”造型） */
     val Inventory2 = FreeIconSpec {
-        roundRect(3.2f, 4.8f, 20.8f, 9.2f, 2.2f, filled = true)
-        roundRect(4.6f, 10.6f, 19.4f, 20.8f, 2.6f, filled = true)
+        roundRect(3.2f, 4.4f, 20.8f, 19.8f, 4.2f, filled = false, width = 2.2f)
+        shape(filled = false, width = 2.2f) {
+            moveTo(8.0f, 9.2f)
+            lineTo(12.0f, 14.4f)
+            lineTo(16.0f, 9.2f)
+        }
     }
 
-    /** 手机：竖版实心外框 + 听筒短条 + 底部导航指示条 */
+    /** 手机：圆角机身线框 + 顶部听筒短条 + 底部导航指示条 */
     val PhoneAndroid = FreeIconSpec {
-        roundRect(6.2f, 2.8f, 17.8f, 5.2f, 2f, filled = true)
-        roundRect(6.2f, 18.8f, 17.8f, 21.2f, 2f, filled = true)
-        roundRect(6.2f, 2.8f, 8.6f, 21.2f, 2f, filled = true)
-        roundRect(15.4f, 2.8f, 17.8f, 21.2f, 2f, filled = true)
-        roundRect(9.9f, 5.9f, 14.1f, 7.1f, 0.6f, filled = true)
-        roundRect(10f, 16.7f, 14f, 18.1f, 0.7f, filled = true)
+        roundRect(6.6f, 3.4f, 17.4f, 20.6f, 2.4f, filled = false, width = 2.2f)
+        line(10.4f, 6.6f, 13.6f, 6.6f, width = 1.8f)
+        line(10.2f, 17.4f, 13.8f, 17.4f, width = 1.8f)
     }
 
-    /** 内存：实心芯片方块 + 四边各三根实心圆角引脚 */
+    /** 内存：实心芯片方块 + 四边各三根圆角引脚 */
     val Memory = FreeIconSpec {
-        roundRect(6.4f, 6.4f, 17.6f, 17.6f, 2.4f, filled = true)
-        roundRect(7f, 3.2f, 9f, 6.8f, 0.6f, filled = true)
-        roundRect(7f, 17.2f, 9f, 20.8f, 0.6f, filled = true)
-        roundRect(3.2f, 7f, 6.8f, 9f, 0.6f, filled = true)
-        roundRect(17.2f, 7f, 20.8f, 9f, 0.6f, filled = true)
-        roundRect(11f, 3.2f, 13f, 6.8f, 0.6f, filled = true)
-        roundRect(11f, 17.2f, 13f, 20.8f, 0.6f, filled = true)
-        roundRect(3.2f, 11f, 6.8f, 13f, 0.6f, filled = true)
-        roundRect(17.2f, 11f, 20.8f, 13f, 0.6f, filled = true)
-        roundRect(15f, 3.2f, 17f, 6.8f, 0.6f, filled = true)
-        roundRect(15f, 17.2f, 17f, 20.8f, 0.6f, filled = true)
-        roundRect(3.2f, 15f, 6.8f, 17f, 0.6f, filled = true)
-        roundRect(17.2f, 15f, 20.8f, 17f, 0.6f, filled = true)
+        roundRect(6.6f, 6.6f, 17.4f, 17.4f, 2.4f, filled = true)
+        roundRect(7.6f, 3.2f, 9.6f, 7.2f, 0.9f, filled = true)
+        roundRect(11.0f, 3.2f, 13.0f, 7.2f, 0.9f, filled = true)
+        roundRect(14.4f, 3.2f, 16.4f, 7.2f, 0.9f, filled = true)
+        roundRect(7.6f, 16.8f, 9.6f, 20.8f, 0.9f, filled = true)
+        roundRect(11.0f, 16.8f, 13.0f, 20.8f, 0.9f, filled = true)
+        roundRect(14.4f, 16.8f, 16.4f, 20.8f, 0.9f, filled = true)
+        roundRect(3.2f, 7.6f, 7.2f, 9.6f, 0.9f, filled = true)
+        roundRect(3.2f, 11.0f, 7.2f, 13.0f, 0.9f, filled = true)
+        roundRect(3.2f, 14.4f, 7.2f, 16.4f, 0.9f, filled = true)
+        roundRect(16.8f, 7.6f, 20.8f, 9.6f, 0.9f, filled = true)
+        roundRect(16.8f, 11.0f, 20.8f, 13.0f, 0.9f, filled = true)
+        roundRect(16.8f, 14.4f, 20.8f, 16.4f, 0.9f, filled = true)
     }
 
-    /** 返回手势·侧滑：屏幕左缘竖条 + 向左返回箭头（区别于普通返回键与手掌手势） */
+    /** 返回手势·侧滑：屏幕左缘竖条 + 向左圆头返回箭头 */
     val PredictiveBack = FreeIconSpec {
-        roundRect(3f, 3.4f, 5.6f, 20.6f, 1.3f, filled = true)
-        path(
-            listOf(
-                8.4f to 12.6f, 8.2f to 12.3f, 8.1f to 12.1f, 8.1f to 11.9f,
-                8.2f to 11.7f, 8.4f to 11.4f, 12.2f to 7.6f, 12.7f to 7.2f,
-                13.1f to 7f, 13.4f to 7.1f, 13.5f to 7.5f, 13.6f to 8.1f,
-                13.6f to 15.9f, 13.5f to 16.5f, 13.4f to 16.9f, 13.1f to 17f,
-                12.7f to 16.8f, 12.2f to 16.4f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        roundRect(12.2f, 10.2f, 20.8f, 13.8f, 1.8f, filled = true)
+        roundRect(2.6f, 3.0f, 6.2f, 21.0f, 1.6f, filled = true)
+        shape(filled = false, width = 3.0f) {
+            moveTo(20.6f, 12.0f)
+            lineTo(9.6f, 12.0f)
+            moveTo(14.0f, 7.6f)
+            lineTo(9.6f, 12.0f)
+            lineTo(14.0f, 16.4f)
+        }
     }
 
-    /** 手电筒：宽灯头 + 灯颈 + 圆头手柄，三段之间留白 */
+    /** 手电筒：宽灯头 + 收窄灯颈 + 圆角手柄，三段之间留白 */
     val Flashlight = FreeIconSpec {
-        roundRect(4.6f, 2.4f, 19.4f, 5.2f, 1.4f, filled = true)
-        path(
-            listOf(
-                5.2f to 6.4f, 18.8f to 6.4f, 17.2f to 9.2f, 13.7f to 11.6f,
-                10.3f to 11.6f, 6.8f to 9.2f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        roundRect(9.0f, 12.9f, 15.0f, 20.8f, 3.0f, filled = true)
+        roundRect(4.4f, 2.8f, 19.6f, 5.4f, 1.3f, filled = true)
+        shape(filled = true, width = 0.8f) {
+            moveTo(5.6f, 7.0f)
+            lineTo(18.4f, 7.0f)
+            lineTo(17.0f, 9.8f)
+            lineTo(13.8f, 11.6f)
+            lineTo(10.2f, 11.6f)
+            lineTo(7.0f, 9.8f)
+            close()
+        }
+        roundRect(9.4f, 13.2f, 14.6f, 21.0f, 2.6f, filled = true)
     }
 
-    /** 沉浸：手势指示条（横向细长圆条）被斜向留白切开，表示隐藏指示条 */
+    /** 沉浸：手势指示条被一条斜向留白切开，表示隐藏指示条 */
     val NavBarImmersive = FreeIconSpec {
-        path(
-            listOf(
-                8.2f to 14f, 4.8f to 14f, 4.4f to 14f, 4f to 13.8f,
-                3.7f to 13.7f, 3.4f to 13.4f, 3.1f to 13.1f, 3f to 12.8f,
-                2.8f to 12.4f, 2.8f to 12f, 2.8f to 11.6f, 3f to 11.2f,
-                3.1f to 10.9f, 3.4f to 10.6f, 3.7f to 10.3f, 4f to 10.2f,
-                4.4f to 10f, 4.8f to 10f, 12.2f to 10f,
-            ),
-            closed = true,
-            filled = true,
-        )
-        path(
-            listOf(
-                19.2f to 10f, 19.6f to 10f, 20f to 10.2f, 20.3f to 10.3f,
-                20.6f to 10.6f, 20.9f to 10.9f, 21f to 11.2f, 21.2f to 11.6f,
-                21.2f to 12f, 21.2f to 12.4f, 21f to 12.8f, 20.9f to 13.1f,
-                20.6f to 13.4f, 20.3f to 13.7f, 20f to 13.8f, 19.6f to 14f,
-                19.2f to 14f, 11.8f to 14f, 15.8f to 10f,
-            ),
-            closed = true,
-            filled = true,
-        )
+        shape(filled = true, width = 0.8f) {
+            moveTo(11.4f, 10.0f)
+            lineTo(4.8f, 10.0f)
+            cubicTo(3.68f, 10.0f, 2.8f, 10.9f, 2.8f, 12.0f)
+            cubicTo(2.8f, 13.1f, 3.68f, 14.0f, 4.8f, 14.0f)
+            lineTo(9.0f, 14.0f)
+            close()
+        }
+        shape(filled = true, width = 0.8f) {
+            moveTo(13.8f, 10.0f)
+            lineTo(19.2f, 10.0f)
+            cubicTo(20.32f, 10.0f, 21.2f, 10.9f, 21.2f, 12.0f)
+            cubicTo(21.2f, 13.1f, 20.32f, 14.0f, 19.2f, 14.0f)
+            lineTo(11.4f, 14.0f)
+            close()
+        }
     }
 
-    /** 横幅通知：圆角横幅外框 + 两道圆头文本条，条与框之间留白 */
+    /** 横幅通知：圆角横幅外框 + 两道文本条 */
     val Banner = FreeIconSpec {
-        roundRect(2.8f, 5.2f, 21.2f, 7.6f, 1.2f, filled = true)
-        roundRect(2.8f, 16.4f, 21.2f, 18.8f, 1.2f, filled = true)
-        roundRect(2.8f, 5.2f, 5.2f, 18.8f, 1.2f, filled = true)
-        roundRect(18.8f, 5.2f, 21.2f, 18.8f, 1.2f, filled = true)
-        roundRect(7.2f, 8.6f, 16.8f, 10.8f, 1.1f, filled = true)
-        roundRect(7.2f, 13.2f, 14f, 15.4f, 1.1f, filled = true)
+        roundRect(3.2f, 4.8f, 20.8f, 19.2f, 3.0f, filled = false, width = 2.8f)
+        roundRect(7.6f, 8.6f, 16.4f, 11.2f, 1.3f, filled = true)
+        roundRect(7.6f, 13.2f, 14.2f, 15.8f, 1.3f, filled = true)
     }
 
-    /** 电话：斜置实心听筒（上下圆角盖 + 中间弯柄），与未接来电通知同形 */
+    /** 电话：平滑实心听筒剪影（与未接来电通知同形） */
     val Phone = FreeIconSpec {
-        path(
-            listOf(
-                7.0f to 12.2f, 6.2f to 10.9f, 5.8f to 9.5f, 5.6f to 8.3f,
-                5.8f to 7.1f, 6.2f to 6.2f, 6.7f to 5.7f, 7.3f to 5.4f,
-                7.9f to 5.3f, 8.6f to 5.4f, 9.2f to 5.6f, 10.8f to 6.3f,
-                11.3f to 6.6f, 11.6f to 7.0f, 11.8f to 7.6f, 11.9f to 8.1f,
-                11.7f to 8.7f, 11.1f to 10.3f, 11.0f to 10.5f, 11.0f to 10.8f,
-                11.0f to 11.1f, 11.2f to 11.3f, 11.4f to 11.5f, 11.9f to 12.0f,
-                12.4f to 12.4f, 12.9f to 12.8f, 13.5f to 13.2f, 14.1f to 13.5f,
-                14.4f to 13.6f, 14.7f to 13.6f, 15.0f to 13.6f, 15.3f to 13.5f,
-                15.6f to 13.3f, 17.2f to 12.2f, 17.7f to 11.9f, 18.2f to 11.9f,
-                18.8f to 11.9f, 19.3f to 12.2f, 19.7f to 12.6f, 20.6f to 13.7f,
-                20.9f to 14.3f, 21.0f to 14.9f, 21.0f to 15.4f, 20.7f to 16.0f,
-                20.3f to 16.4f, 19.5f to 16.9f, 18.7f to 17.3f, 17.9f to 17.5f,
-                17.0f to 17.6f, 16.0f to 17.6f, 14.0f to 17.2f, 12.0f to 16.4f,
-                10.2f to 15.3f, 8.5f to 13.9f,
-            ),
-            closed = true,
-            filled = true,
-        )
+        shape(filled = true) {
+            moveTo(6.62f, 10.79f)
+            cubicTo(8.06f, 13.62f, 10.38f, 15.93f, 13.21f, 17.38f)
+            lineTo(15.41f, 15.18f)
+            cubicTo(15.68f, 14.91f, 16.08f, 14.82f, 16.43f, 14.94f)
+            cubicTo(17.55f, 15.31f, 18.76f, 15.51f, 20.0f, 15.51f)
+            cubicTo(20.55f, 15.51f, 21.0f, 15.96f, 21.0f, 16.51f)
+            lineTo(21.0f, 20.0f)
+            cubicTo(21.0f, 20.55f, 20.55f, 21.0f, 20.0f, 21.0f)
+            cubicTo(10.61f, 21.0f, 3.0f, 13.39f, 3.0f, 4.0f)
+            cubicTo(3.0f, 3.45f, 3.45f, 3.0f, 4.0f, 3.0f)
+            lineTo(7.5f, 3.0f)
+            cubicTo(8.05f, 3.0f, 8.5f, 3.45f, 8.5f, 4.0f)
+            cubicTo(8.5f, 5.25f, 8.7f, 6.45f, 9.07f, 7.57f)
+            cubicTo(9.18f, 7.92f, 9.1f, 8.31f, 8.82f, 8.59f)
+            lineTo(6.62f, 10.79f)
+            close()
+        }
+    }
+
+    /** GitHub：透明底黑白 Octocat 猫剪影（浅色黑 / 深色白，彩色方案下仍保持黑白剪影），无白色圆底/描边 */
+    val GitHub = FreeIconSpec {
+        shape(filled = true) {
+            moveTo(12f, 2.17f)
+            cubicTo(6.43f, 2.17f, 1.92f, 6.68f, 1.92f, 12.25f)
+            cubicTo(1.92f, 16.7f, 4.81f, 20.48f, 8.81f, 21.81f)
+            cubicTo(9.32f, 21.91f, 9.5f, 21.6f, 9.5f, 21.33f)
+            cubicTo(9.5f, 21.09f, 9.49f, 20.45f, 9.49f, 19.61f)
+            cubicTo(6.68f, 20.22f, 6.09f, 18.26f, 6.09f, 18.26f)
+            cubicTo(5.63f, 17.1f, 4.97f, 16.79f, 4.97f, 16.79f)
+            cubicTo(4.06f, 16.16f, 5.04f, 16.18f, 5.04f, 16.18f)
+            cubicTo(6.05f, 16.25f, 6.59f, 17.21f, 6.59f, 17.21f)
+            cubicTo(7.49f, 18.76f, 8.95f, 18.31f, 9.52f, 18.05f)
+            cubicTo(9.61f, 17.4f, 9.87f, 16.96f, 10.16f, 16.7f)
+            cubicTo(7.92f, 16.45f, 5.57f, 15.59f, 5.57f, 11.72f)
+            cubicTo(5.57f, 10.62f, 5.96f, 9.72f, 6.61f, 9.02f)
+            cubicTo(6.49f, 8.76f, 6.15f, 7.74f, 6.69f, 6.35f)
+            cubicTo(6.69f, 6.35f, 7.54f, 6.08f, 9.47f, 7.38f)
+            cubicTo(10.27f, 7.16f, 11.13f, 7.05f, 11.99f, 7.04f)
+            cubicTo(12.84f, 7.05f, 13.7f, 7.16f, 14.51f, 7.38f)
+            cubicTo(16.42f, 6.08f, 17.27f, 6.35f, 17.27f, 6.35f)
+            cubicTo(17.81f, 7.74f, 17.47f, 8.76f, 17.37f, 9.02f)
+            cubicTo(18.01f, 9.72f, 18.4f, 10.62f, 18.4f, 11.72f)
+            cubicTo(18.4f, 15.6f, 16.04f, 16.45f, 13.8f, 16.7f)
+            cubicTo(14.15f, 17f, 14.48f, 17.62f, 14.48f, 18.56f)
+            cubicTo(14.48f, 19.91f, 14.47f, 20.99f, 14.47f, 21.32f)
+            cubicTo(14.47f, 21.59f, 14.65f, 21.9f, 15.16f, 21.8f)
+            cubicTo(19.19f, 20.48f, 22.08f, 16.7f, 22.08f, 12.25f)
+            cubicTo(22.08f, 6.68f, 17.57f, 2.17f, 12f, 2.17f)
+        }
+    }
+
+    /** 定位图钉：平滑水滴轮廓 + 实心圆心（隐藏图标·定位行专用，避免系统资源绘成黑球） */
+    val Location = FreeIconSpec {
+        shape(filled = false, width = 2.6f) {
+            moveTo(12.0f, 21.0f)
+            cubicTo(12.0f, 21.0f, 5.6f, 14.2f, 5.6f, 9.8f)
+            cubicTo(5.6f, 5.8f, 8.3f, 3.2f, 12.0f, 3.2f)
+            cubicTo(15.7f, 3.2f, 18.4f, 5.8f, 18.4f, 9.8f)
+            cubicTo(18.4f, 14.2f, 12.0f, 21.0f, 12.0f, 21.0f)
+            close()
+        }
+        circle(12.0f, 9.8f, 2.4f, filled = true)
+    }
+
+    /** 贴边浮标：屏幕左缘竖条 + 贴边悬浮的圆角浮标条（与贴边白条同族，位于系统总览页） */
+    val FloatHandle = FreeIconSpec {
+        roundRect(2.2f, 3.2f, 4.8f, 20.8f, 1.3f, filled = true)
+        roundRect(7.2f, 8.2f, 21.4f, 15.8f, 3.8f, filled = true)
+    }
+
+    // ---- 隐藏图标行自绘兜底图标（系统资源缺失时的清晰语义替代） ----
+
+    /** 状态栏：屏幕圆角外框 + 顶部实心状态栏条 */
+    val StatusBar = FreeIconSpec {
+        roundRect(3.2f, 4.4f, 20.8f, 19.6f, 2.8f, filled = false, width = 2.0f)
+        roundRect(5.6f, 7.0f, 18.4f, 9.6f, 1.2f, filled = true)
+    }
+
+    /** 蓝牙：竖线 + 两组右侧折线组成经典蓝牙符文 */
+    val Bluetooth = FreeIconSpec {
+        line(12.0f, 3.2f, 12.0f, 20.8f, width = 2.2f)
+        shape(filled = false, width = 2.2f) {
+            moveTo(12.0f, 3.2f)
+            lineTo(16.8f, 7.4f)
+            lineTo(7.2f, 16.6f)
+            moveTo(12.0f, 20.8f)
+            lineTo(16.8f, 16.6f)
+            lineTo(7.2f, 7.4f)
+        }
+    }
+
+    /** 电池：圆角电池外框 + 右侧正极凸块 + 内部电量条 */
+    val Battery = FreeIconSpec {
+        roundRect(2.8f, 7.2f, 18.4f, 16.8f, 2.4f, filled = false, width = 2.0f)
+        roundRect(19.4f, 10.2f, 21.8f, 13.8f, 1.0f, filled = true)
+        roundRect(5.6f, 9.8f, 11.8f, 14.2f, 1.0f, filled = true)
+    }
+
+    /** 耳机：顶部圆头头梁 + 左右两个实心耳罩 */
+    val Headset = FreeIconSpec {
+        arc(cx = 12.0f, cy = 12.4f, r = 7.0f, startAngle = 180f, sweepAngle = 180f, width = 2.4f)
+        roundRect(4.2f, 12.2f, 8.0f, 19.2f, 1.8f, filled = true)
+        roundRect(16.0f, 12.2f, 19.8f, 19.2f, 1.8f, filled = true)
+    }
+
+    /** NFC：圆角方框 + 居中 N 字形 */
+    val Nfc = FreeIconSpec {
+        roundRect(4.0f, 4.0f, 20.0f, 20.0f, 3.2f, filled = false, width = 2.0f)
+        shape(filled = false, width = 2.2f) {
+            moveTo(8.2f, 16.0f)
+            lineTo(8.2f, 8.0f)
+            lineTo(15.8f, 16.0f)
+            lineTo(15.8f, 8.0f)
+        }
+    }
+
+    // ===== 底栏专用图标：统一 2.2 圆头圆角描边、统一光学尺寸，不使用任何实心块面/官方彩色资源 =====
+
+    /** 底栏·主页：圆角描边房屋轮廓 + 圆头门框 */
+    val TabHome = FreeIconSpec {
+        shape(filled = false, width = 2.2f) {
+            moveTo(4.0f, 11.0f)
+            lineTo(12.0f, 3.8f)
+            lineTo(20.0f, 11.0f)
+            lineTo(20.0f, 19.6f)
+            lineTo(4.0f, 19.6f)
+            close()
+        }
+        shape(filled = false, width = 2.2f) {
+            moveTo(10.0f, 19.6f)
+            lineTo(10.0f, 14.2f)
+            lineTo(14.0f, 14.2f)
+            lineTo(14.0f, 19.6f)
+        }
+    }
+
+    /** 底栏·底角手势：圆头描边手掌（开口掌缘 + 四指 + 拇指） */
+    val TabGesture = FreeIconSpec {
+        shape(filled = false, width = 2.2f) {
+            moveTo(7.0f, 12.8f)
+            lineTo(7.0f, 17.0f)
+            cubicTo(7.0f, 18.9f, 8.5f, 20.4f, 10.4f, 20.4f)
+            lineTo(15.4f, 20.4f)
+            cubicTo(17.3f, 20.4f, 18.8f, 18.9f, 18.8f, 17.0f)
+            lineTo(18.8f, 12.8f)
+        }
+        line(8.6f, 13.0f, 8.6f, 6.4f, width = 2.2f)
+        line(11.8f, 13.0f, 11.8f, 4.4f, width = 2.2f)
+        line(15.0f, 13.0f, 15.0f, 5.8f, width = 2.2f)
+        line(17.8f, 13.0f, 17.8f, 8.2f, width = 2.2f)
+        line(4.2f, 12.4f, 7.2f, 14.8f, width = 2.2f)
+    }
+
+    /** 底栏·小窗：圆角屏幕线框 + 右下角圆角小窗线框（全描边，无实心块） */
+    val TabZoom = FreeIconSpec {
+        roundRect(3.4f, 4.6f, 20.6f, 19.4f, 3.0f, filled = false, width = 2.2f)
+        roundRect(10.6f, 10.6f, 18.0f, 16.2f, 1.8f, filled = false, width = 2.2f)
+    }
+
+    /** 底栏·系统：两条圆头滑杆 + 两个圆头描边滑钮（全描边，无实心块） */
+    val TabSystem = FreeIconSpec {
+        line(3.4f, 7.6f, 6.2f, 7.6f, width = 2.2f)
+        circle(8.8f, 7.6f, 2.6f, filled = false, width = 2.2f)
+        line(11.4f, 7.6f, 20.6f, 7.6f, width = 2.2f)
+        line(3.4f, 16.4f, 13.6f, 16.4f, width = 2.2f)
+        circle(16.2f, 16.4f, 2.6f, filled = false, width = 2.2f)
+        line(18.8f, 16.4f, 20.6f, 16.4f, width = 2.2f)
+    }
+
+    /** 静音：实心喇叭 + 从左下到右上的圆头斜杠 */
+    val VolumeOff = FreeIconSpec {
+        roundRect(3.2f, 9.8f, 6.8f, 14.2f, 1.2f, filled = true)
+        shape(filled = true, width = 0.8f) {
+            moveTo(6.6f, 9.8f)
+            lineTo(11.2f, 6.2f)
+            lineTo(11.2f, 17.8f)
+            lineTo(6.6f, 14.2f)
+            close()
+        }
+        line(4.2f, 20.0f, 19.8f, 4.4f, width = 2.2f)
     }
 }

@@ -2,7 +2,9 @@ package io.github.hoerire.free.ui.screen.system
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableStateListOf
@@ -22,6 +24,7 @@ import io.github.hoerire.free.R
 import io.github.hoerire.free.ui.component.ArrowPreference
 import io.github.hoerire.free.ui.component.FreeIcons
 import io.github.hoerire.free.ui.component.PreferenceIcon
+import io.github.hoerire.free.ui.component.PreferenceOfficialIcon
 import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.component.SettingsSection
 import io.github.hoerire.free.ui.component.SwitchPreference
@@ -57,6 +60,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import io.github.hoerire.free.theme.AppEntryIconShape
 import io.github.hoerire.free.theme.FreeIconSpec
 import io.github.hoerire.free.theme.FreeMotion
 import io.github.hoerire.free.theme.FreeShapes
@@ -73,6 +77,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import io.github.hoerire.free.ui.component.FreeAlertDialog
+import io.github.hoerire.free.ui.component.FreeCard
+import io.github.hoerire.free.ui.component.FloatingGlassTopBar
+import io.github.hoerire.free.ui.component.LocalPageContent
 import io.github.hoerire.free.ui.component.FreeDialogButtonBar
 import android.content.Context
 import android.content.Intent
@@ -107,7 +114,7 @@ import androidx.core.content.FileProvider
 import io.github.hoerire.free.log.ModuleLogStore
 import io.github.hoerire.free.logic.icon.LauncherIcon
 import io.github.hoerire.free.ui.component.SettingsPage
-import io.github.hoerire.free.ui.component.PreferenceVectorIcon
+import io.github.hoerire.free.ui.component.rememberVerticalBounceState
 import java.io.File
 import java.io.FileOutputStream
 import kotlinx.coroutines.Dispatchers
@@ -133,7 +140,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.disabled
@@ -160,10 +170,12 @@ import io.github.hoerire.free.agreement.AgreementText
  * 指向二级页 `SystemEnhancePage.GestureBar`：页内只有「沉浸」（沿用 externalHandleEnabled）与
  * 「轻击」（单个单选项：跟随系统/自由浮窗/贴边浮标）。
  * 贴边浮标那一组（不在「自由浮窗」页）同样收为一个入口，入口指向二级页
- * `SystemEnhancePage.FloatHandle`，**行序固定**：后台管理 → 后台挂机 →
+ * `SystemEnhancePage.FloatHandle`，**行序固定**：后台管理 → 隐藏卡片 → 后台挂机 →
  * 贴边白条 → 透明程度 → 贴边数量。
  * 这一组**不受小窗「启用交互」总闸管理**（只跟模块总开关走），所以用 `floatEnabled`，
  * 不是「自由浮窗」页那个 `sub = enabled && zoomInteractionEnabled`。
+ * 「隐藏卡片」已从「自由浮窗」页移到本组「后台管理」下方，界面与生效判定都只跟模块总开关走，
+ * 不再受小窗「启用交互」限制。
  * 后台挂机/贴边数量只在 ColorOS 16+ 可用；后台管理开关直接在贴边浮标页内，
  * 属于 17+ 功能（模块总开关 + ColorOS 17+）。
  *
@@ -210,6 +222,8 @@ internal fun SystemEnhanceScreen(
     onFloatHandleMaxCountChange: (Int) -> Unit,
     // 后台管理：总开关（与贴边浮标同组）。
     onFloatPanelEnabledChange: (Boolean) -> Unit,
+    // 隐藏卡片：位于后台管理下方，只跟模块总开关走，不受小窗「启用交互」限制。
+    onHideZoomInRecentsChange: (Boolean) -> Unit,
     // 通知中心（滚动通知与流体云通知）二级页的入口；通知图标、息屏锁屏、气泡通知也在通知中心内。
     onNavigateToStatusScrollNotification: () -> Unit,
     // 手势横条页的轻击动作（写入快照的 gestureBarTapAction）。
@@ -281,6 +295,7 @@ internal fun SystemEnhanceScreen(
             onFloatHandleWhiteBarAlphaChange = onFloatHandleWhiteBarAlphaChange,
             onFloatHandleMaxCountChange = onFloatHandleMaxCountChange,
             onFloatPanelEnabledChange = onFloatPanelEnabledChange,
+            onHideZoomInRecentsChange = onHideZoomInRecentsChange,
             onNavigateToStatusScrollNotification = onNavigateToStatusScrollNotification,
             onBubbleSettingsChange = onBubbleSettingsChange,
         )
@@ -471,6 +486,7 @@ private fun SystemEnhanceGates.SystemEnhanceRouteContent(
     onFloatHandleWhiteBarAlphaChange: (Int) -> Unit,
     onFloatHandleMaxCountChange: (Int) -> Unit,
     onFloatPanelEnabledChange: (Boolean) -> Unit,
+    onHideZoomInRecentsChange: (Boolean) -> Unit,
     onNavigateToStatusScrollNotification: () -> Unit,
     onBubbleSettingsChange: (BubbleSettingsTransform) -> Unit,
 ) {
@@ -492,6 +508,7 @@ private fun SystemEnhanceGates.SystemEnhanceRouteContent(
                 onFloatHandleWhiteBarAlphaChange = onFloatHandleWhiteBarAlphaChange,
                 onFloatHandleMaxCountChange = onFloatHandleMaxCountChange,
                 onFloatPanelEnabledChange = onFloatPanelEnabledChange,
+                onHideZoomInRecentsChange = onHideZoomInRecentsChange,
             )
         SystemEnhancePage.MorePanel ->
             SystemEnhanceMorePanelPage(
@@ -559,58 +576,52 @@ internal fun SystemEnhanceGates.SystemEnhanceOverviewPage(
                     summary = dragUnlockSummary(state),
                     onClick = onNavigateToDragUnlock,
                     enabled = enabled,
-                    startAction = { PreferenceIcon(FreeIcons.LockOpen, enabled) },
+                    startAction = { PreferenceIcon(FreeIcons.SwipeRight, enabled) },
                 )
             }
         }
-        // 分组二：后台管理（贴边浮标入口）。
-        item(key = "windowFloatSection") {
-            SettingsSection(title = stringResource(R.string.system_overview_section_window)) {
-                // 贴边浮标整组只跟模块总开关走，不受小窗「启用交互」总闸管理。
-                ArrowPreference(
-                    title = stringResource(R.string.float_group_title),
-                    summary =
-                        when {
-                            systemUnsupported ->
-                                stringResource(R.string.system_unsupported_title)
-                            dockingUnsupported ->
-                                stringResource(R.string.version_unsupported_title)
-                            else -> stringResource(R.string.float_entry_summary)
-                        },
-                    onClick = { navigateTo(SystemEnhancePage.FloatHandle) },
-                    enabled = floatDockEnabled,
-                    startAction = {
-                        PreferenceIcon(FreeIcons.PictureInPicture, floatDockEnabled)
+        // 分组二：贴边浮标 / 通知中心 / 更多面板合并为同一张卡片（共享 cardGroup），
+        // 卡片内顺序固定为 贴边浮标 → 通知中心 → 更多面板（更多面板置于最下面）；无分组标题。
+        item(key = "windowFloatSection", cardGroup = "systemOverviewEntries") {
+            // 贴边浮标整组只跟模块总开关走，不受小窗「启用交互」总闸管理。
+            ArrowPreference(
+                title = stringResource(R.string.float_group_title),
+                summary =
+                    when {
+                        systemUnsupported ->
+                            stringResource(R.string.system_unsupported_title)
+                        dockingUnsupported ->
+                            stringResource(R.string.version_unsupported_title)
+                        else -> stringResource(R.string.float_entry_summary)
                     },
-                )
-            }
+                onClick = { navigateTo(SystemEnhancePage.FloatHandle) },
+                enabled = floatDockEnabled,
+                startAction = {
+                    PreferenceIcon(FreeIcons.FloatHandle, floatDockEnabled)
+                },
+            )
         }
-        // 分组三：更多面板（入口不属于手势功能，没有 ColorOS 版本限制，跟随模块总开关）。
-        item(key = "panelCardSection") {
-            SettingsSection(title = stringResource(R.string.system_overview_section_more_panel)) {
-                ArrowPreference(
-                    title = stringResource(R.string.more_panel_title),
-                    summary = morePanelSummary(state),
-                    onClick = { navigateTo(SystemEnhancePage.MorePanel) },
-                    enabled = enabled,
-                    startAction = {
-                        PreferenceIcon(FreeIcons.Widgets, enabled)
-                    },
-                )
-            }
+        item(key = "notificationSection", cardGroup = "systemOverviewEntries") {
+            // 通知中心二级页：滚动通知、灵动通知、气泡通知、通知图标与息屏锁屏都在通知中心内。
+            ArrowPreference(
+                title = stringResource(R.string.status_scroll_title),
+                summary = statusScrollEntrySummary(state),
+                onClick = onNavigateToStatusScrollNotification,
+                enabled = enabled,
+                startAction = { PreferenceIcon(FreeIcons.Notifications, enabled) },
+            )
         }
-        // 分组四：通知与状态栏（通知中心入口）。
-        item(key = "notificationSection") {
-            SettingsSection(title = stringResource(R.string.system_overview_section_notification)) {
-                // 通知中心二级页：滚动通知、灵动通知、气泡通知、通知图标与息屏锁屏都在通知中心内。
-                ArrowPreference(
-                    title = stringResource(R.string.status_scroll_title),
-                    summary = statusScrollEntrySummary(state),
-                    onClick = onNavigateToStatusScrollNotification,
-                    enabled = enabled,
-                    startAction = { PreferenceIcon(FreeIcons.Notifications, enabled) },
-                )
-            }
+        item(key = "panelCardSection", cardGroup = "systemOverviewEntries") {
+            // 更多面板（入口不属于手势功能，没有 ColorOS 版本限制，跟随模块总开关），位于卡片最下面。
+            ArrowPreference(
+                title = stringResource(R.string.more_panel_title),
+                summary = morePanelSummary(state),
+                onClick = { navigateTo(SystemEnhancePage.MorePanel) },
+                enabled = enabled,
+                startAction = {
+                    PreferenceIcon(FreeIcons.Widgets, enabled)
+                },
+            )
         }
     }
 }
@@ -914,7 +925,7 @@ private fun entryState(active: Boolean): String =
     stringResource(if (active) R.string.entry_on else R.string.entry_off)
 
 /**
- * 贴边浮标二级页：页内顶部按需显示版本提示，其后按「后台运行」（后台管理、后台挂机）与
+ * 贴边浮标二级页：页内顶部按需显示版本提示，其后按「后台运行」（后台管理、隐藏卡片、后台挂机）与
  * 「贴边显示」（贴边白条、透明程度、贴边数量）分组显示。
  *
  * 行序固定，不得调整；贴边整组只跟模块总开关走，不受小窗「启用交互」总闸管理。
@@ -930,6 +941,7 @@ internal fun SystemEnhanceGates.SystemEnhanceFloatHandlePage(
     onFloatHandleWhiteBarAlphaChange: (Int) -> Unit,
     onFloatHandleMaxCountChange: (Int) -> Unit,
     onFloatPanelEnabledChange: (Boolean) -> Unit,
+    onHideZoomInRecentsChange: (Boolean) -> Unit,
 ) {
     SettingsPage(
         title = stringResource(R.string.float_group_title),
@@ -948,13 +960,14 @@ internal fun SystemEnhanceGates.SystemEnhanceFloatHandlePage(
                 }
             }
         }
-        // 分组一：后台运行（后台管理、后台挂机）。
+        // 分组一：后台运行（后台管理、隐藏卡片、后台挂机）。
         item(key = "dockBehaviorSection") {
             SettingsSection(title = stringResource(R.string.float_handle_section_behavior)) {
                 DockBehaviorRows(
                     state = state,
                     onFloatKeepAliveChange = onFloatKeepAliveChange,
                     onFloatPanelEnabledChange = onFloatPanelEnabledChange,
+                    onHideZoomInRecentsChange = onHideZoomInRecentsChange,
                 )
             }
         }
@@ -973,10 +986,11 @@ internal fun SystemEnhanceGates.SystemEnhanceFloatHandlePage(
 }
 
 /**
- * 贴边行为：后台管理开关、后台挂机。
+ * 贴边行为：后台管理开关、隐藏卡片、后台挂机。
  *
  * 后台管理属于 17+ 功能（ColorOS 16 未验证），后台挂机仍按贴边非手势功能只要求
  * ColorOS 16+；与贴边白条一样，后台管理在贴边组基础上再要求 17。
+ * 隐藏卡片只受模块总开关约束（界面与生效判定都不受小窗「启用交互」限制），没有 ColorOS 版本门禁。
  * 卡片内容分两个函数声明，否则页面函数超过单函数 120 行的上限。
  */
 @Composable
@@ -984,6 +998,7 @@ private fun SystemEnhanceGates.DockBehaviorRows(
     state: FrameworkConnectionState,
     onFloatKeepAliveChange: (Boolean) -> Unit,
     onFloatPanelEnabledChange: (Boolean) -> Unit,
+    onHideZoomInRecentsChange: (Boolean) -> Unit,
 ) {
         // 后台管理：点按贴边浮标弹出收纳卡片面板；仅支持 ColorOS 17+，低版本置灰并提示。
         SwitchPreference(
@@ -999,6 +1014,18 @@ private fun SystemEnhanceGates.DockBehaviorRows(
             enabled = floatPanelControlsEnabled,
             startAction = {
                 PreferenceIcon(FreeIcons.Layers, floatPanelControlsEnabled)
+            },
+        )
+        // 隐藏卡片：位于「后台管理」下方；界面与生效判定都只跟模块总开关走，
+        // 不再受小窗「启用交互」限制（hideZoomInRecentsEffective = enabled && hideZoomInRecents）。
+        SwitchPreference(
+            checked = state.settings.hideZoomInRecents,
+            onCheckedChange = onHideZoomInRecentsChange,
+            title = stringResource(R.string.hide_zoom_in_recents_title),
+            summary = stringResource(R.string.hide_zoom_in_recents_summary),
+            enabled = enabled,
+            startAction = {
+                PreferenceIcon(FreeIcons.VisibilityOff, enabled)
             },
         )
         // 后台挂机：应用收起为贴边浮标后保持继续运行；贴边不支持时置灰。
@@ -1144,6 +1171,9 @@ internal fun SystemEnhanceGates.SystemEnhanceHiddenIconsPage(
                                 else -> null
                             },
                         enabled = enabled && !implied,
+                        startAction = {
+                            HiddenStatusIconRowIcon(option, enabled && !implied)
+                        },
                     )
                 }
             }
@@ -1659,7 +1689,7 @@ internal fun ControlHomeCard(
 ) {
     val info = remember { versionInfo() }
     val uriHandler = LocalUriHandler.current
-    SettingsGroup(modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = Modifier.fillMaxWidth()) {
         // 非 ColorOS 系统在主页直接提示「系统不支持」；ColorOS 不提示。
         if (systemUnsupported) {
             SupportNoticeRow(
@@ -1684,7 +1714,9 @@ internal fun ControlHomeCard(
         BasicComponent(
             title = stringResource(R.string.about_feedback_title),
             summary = stringResource(R.string.about_feedback_summary),
-            startAction = { PreferenceIcon(FreeIcons.Forum, systemSupported) },
+            // 交流反馈：直接使用随包内置的官方 QQ 应用图标（24dp 圆角行首图标），
+            // 不再运行时读取本机 QQ，也不再使用自绘企鹅回退。
+            startAction = { FeedbackQqAppIcon() },
             enabled = systemSupported,
             onClick = {
                 try {
@@ -1702,8 +1734,8 @@ internal fun ControlHomeCard(
         BasicComponent(
             title = stringResource(R.string.device_name_title),
             summary = info.model,
-            // 手机图标：与下方「系统版本」的 SystemUpdate 图标区分。
-            startAction = { PreferenceIcon(FreeIcons.PhoneAndroid) },
+            // 官方「关于本机」图标（提取自 ColorOS 系统设置 Settings.apk），与下方「系统版本」图标区分。
+            startAction = { PreferenceOfficialIcon(R.drawable.ic_device_name_about_phone) },
         )
         BasicComponent(
             title = stringResource(R.string.system_version_title),
@@ -1722,6 +1754,18 @@ internal fun ControlHomeCard(
             startAction = { PreferenceIcon(FreeIcons.Info) },
         )
     }
+}
+
+/**
+ * 「交流反馈」行首图标：直接使用随包内置的官方 QQ 应用图标（提取自 QQ 安装包 drawable/icon），
+ * 按 24dp 行首图标尺寸与圆角裁切渲染；不再运行时读取本机 QQ 应用图标，也不再自绘企鹅回退。
+ */
+@Composable
+private fun FeedbackQqAppIcon() {
+    PreferenceOfficialIcon(
+        resId = R.drawable.ic_feedback_qq_official,
+        modifier = Modifier.clip(AppEntryIconShape),
+    )
 }
 
 /**
@@ -2138,9 +2182,9 @@ internal fun queryHomePackages(context: Context): Set<String> =
     }.getOrDefault(emptySet())
 
 /**
- * 主页：标题是「重启所有作用域」的入口，正文只有一张卡片。
+ * 主页：顶栏显示大标题，点击大标题打开「重启所有作用域」确认弹窗（保留原门禁/回执流程）。
  *
- * 重启流程的状态与回执通道都由本函数持有，确认弹窗与主页卡片只接收参数：
+ * 重启流程的状态与回执通道都由本函数持有，确认弹窗与主页标题点击只接收参数：
  * 进行中标记、确认弹窗与标题点击因此读到同一份状态，不会各持一份而相互脱节。
  */
 @Composable
@@ -2255,7 +2299,7 @@ internal fun ControlScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         HomeScaffold(
             title = stringResource(R.string.app_name),
-            // 重启全部作用域属于可操作入口：非 ColorOS 时标题不再响应点击。
+            // 点击居中大标题「Free」打开重启所有作用域确认弹窗；非 ColorOS 不响应点击。
             onTitleClick = if (systemSupported) onHomeTitleClick else null,
             titleClickLabel =
                 if (systemSupported) stringResource(R.string.scope_restart_label) else null,
@@ -2418,32 +2462,31 @@ internal fun PackageListScreen(
                 )
             }
         }
-        item(key = "list") {
-            SettingsGroup(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                if (blacklist.isEmpty()) {
-                    BasicComponent(
-                        title = emptyTitle,
-                        summary = emptySummary,
-                        enabled = false,
-                    )
-                } else {
-                    blacklist.forEach { pkg ->
-                        val entry = byPackage[pkg]
-                        AppEntryRow(
-                            title = entry?.title ?: pkg,
-                            packageName = pkg,
-                            entry = entry,
+        // 名单直接作为懒加载条目：名单再长也按需组合。
+        if (blacklist.isEmpty()) {
+            item(key = "empty", cardGroup = "list_rows") {
+                BasicComponent(
+                    title = emptyTitle,
+                    summary = emptySummary,
+                    enabled = false,
+                )
+            }
+        } else {
+            items(blacklist, key = { pkg -> "pkg:" + pkg }, cardGroup = "list_rows") { pkg ->
+                val entry = byPackage[pkg]
+                AppEntryRow(
+                    title = entry?.title ?: pkg,
+                    packageName = pkg,
+                    entry = entry,
+                    enabled = enabled,
+                    trailing = {
+                        AppEntryRemoveButton(
+                            contentDescription = stringResource(R.string.blacklist_remove_action),
                             enabled = enabled,
-                            trailing = {
-                                AppEntryRemoveButton(
-                                    contentDescription = stringResource(R.string.blacklist_remove_action),
-                                    enabled = enabled,
-                                    onClick = { onEdit { it - pkg } },
-                                )
-                            },
+                            onClick = { onEdit { it - pkg } },
                         )
-                    }
-                }
+                    },
+                )
             }
         }
     }
@@ -2538,48 +2581,53 @@ internal fun PackagePickerScreen(
         title = title,
         onBack = onBack,
     ) {
-        item(key = "search") {
+        item(key = "search", plain = true) {
             FreeTextField(
                 value = query,
                 onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
                 label = stringResource(R.string.search_apps_only_placeholder),
                 singleLine = true,
                 leadingIcon = FreeIcons.Search,
             )
         }
-        item(key = "list") {
-            SettingsGroup(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                if (appsLoading) {
-                    // 首次扫描需为数百个应用重建图标；先给出正在加载的行，避免列表表现为无响应。
+        // 应用候选直接作为懒加载条目：数百个应用按需组合，不塞进单个非懒加载容器。
+        when {
+            appsLoading ->
+                // 首次扫描需为数百个应用重建图标；先给出正在加载的行，避免列表表现为无响应。
+                item(key = "list_status", plain = true) {
                     BasicComponent(
                         title = stringResource(R.string.available_apps_loading),
                         enabled = false,
                     )
-                } else if (candidates.isEmpty()) {
+                }
+            candidates.isEmpty() ->
+                item(key = "list_status", plain = true) {
                     BasicComponent(
                         title = stringResource(R.string.no_matching_apps),
                         enabled = false,
                     )
-                } else {
-                    candidates.forEach { entry ->
-                        val added = entry.pkg in blacklist
-                        AppEntryRow(
-                            title = entry.title,
-                            packageName = entry.pkg,
-                            entry = entry,
-                            added = added,
-                            enabled = enabled,
-                            onClick = {
-                                // 增删按 transform 内的最新名单判定：组合期捕获的旧名单在快速连续勾选时会丢更新。
-                                onEdit { list ->
-                                    if (entry.pkg in list) list - entry.pkg else list + entry.pkg
-                                }
-                            },
-                        )
-                    }
                 }
-            }
+            else ->
+                items(candidates, key = { entry -> "pick:" + entry.pkg }, cardGroup = "picker_rows") { entry ->
+                    val added = entry.pkg in blacklist
+                    AppEntryRow(
+                        title = entry.title,
+                        packageName = entry.pkg,
+                        entry = entry,
+                        added = added,
+                        enabled = enabled,
+                        onClick = {
+                            // 增删按 transform 内的最新名单判定：组合期捕获的旧名单在快速连续勾选时会丢更新。
+                            onEdit { list ->
+                                if (entry.pkg in list) list - entry.pkg else list + entry.pkg
+                            }
+                        },
+                    )
+                }
         }
     }
 }
@@ -2851,9 +2899,7 @@ private fun AboutInfoRows(
             } catch (_: ActivityNotFoundException) {
             }
         },
-        startAction = {
-            PreferenceVectorIcon(R.drawable.ic_github)
-        },
+        startAction = { PreferenceIcon(FreeIcons.GitHub) },
     )
     ArrowPreference(
         title = stringResource(R.string.changelog_title),
@@ -3116,56 +3162,59 @@ internal fun UpdateOverlay(
 /**
  * 更新记录页：按版本倒序列出已发布的变更。
  *
- * 每个版本 = 一个分组标题 + 一张卡片；正文来自 [Changelog]（纯 Kotlin 常量），
- * 发版时只改那一处。
+ * 整页共用一张大卡片：每个版本在卡片内以版本号作组头，下方接该版本的变更正文；
+ * 正文来自 [Changelog]（纯 Kotlin 常量），发版时只改那一处。
  */
 @Composable
 internal fun ChangelogScreen(onBack: () -> Unit) {
     SettingsPage(title = stringResource(R.string.changelog_title), onBack = onBack) {
         Changelog.ENTRIES.forEach { entry ->
-            item(key = "version_" + entry.version) {
-                SectionTitle(text = entry.version)
-            }
-            item(key = "body_" + entry.version) {
-                VersionCard(entry)
+            item(key = "version_" + entry.version, cardGroup = "changelog") {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SectionTitle(text = entry.version)
+                    VersionBody(entry)
+                }
             }
         }
     }
 }
 
-/** 一个版本的变更卡片：分组标题用主色，条目用次级色，条目前统一一个圆点。 */
+/** 一个版本的变更正文：组内小标题用主色，条目用次级色，条目前统一一个圆点。 */
 @Composable
-private fun VersionCard(entry: Changelog.Entry) {
-    SettingsGroup {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-            entry.groups.forEachIndexed { groupIndex, group ->
-                if (groupIndex > 0) Spacer(modifier = Modifier.height(10.dp))
-                group.title?.let { title ->
+private fun VersionBody(entry: Changelog.Entry) {
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = FreeTokens.rowHorizontal, vertical = FreeTokens.rowVertical),
+    ) {
+        entry.groups.forEachIndexed { groupIndex, group ->
+            if (groupIndex > 0) Spacer(modifier = Modifier.height(10.dp))
+            group.title?.let { title ->
+                FreeText(
+                    text = title,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                    style = FreeUI.textStyles.bodyM,
+                    color = FreeUI.colors.labelPrimary,
+                )
+            }
+            group.items.forEach { line ->
+                Row(
+                    modifier = Modifier.padding(vertical = 3.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
                     FreeText(
-                        text = title,
-                        modifier = Modifier.padding(bottom = 4.dp),
-                        style = FreeUI.textStyles.bodyM,
-                        color = FreeUI.colors.labelPrimary,
+                        text = "·",
+                        modifier = Modifier.width(12.dp),
+                        style = FreeUI.textStyles.bodyS,
+                        color = FreeUI.colors.labelSecondary,
                     )
-                }
-                group.items.forEach { line ->
-                    Row(
-                        modifier = Modifier.padding(vertical = 3.dp),
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        FreeText(
-                            text = "·",
-                            modifier = Modifier.width(12.dp),
-                            style = FreeUI.textStyles.bodyS,
-                            color = FreeUI.colors.labelSecondary,
-                        )
-                        FreeText(
-                            text = line,
-                            modifier = Modifier.weight(1f),
-                            style = FreeUI.textStyles.bodyS,
-                            color = FreeUI.colors.labelSecondary,
-                        )
-                    }
+                    FreeText(
+                        text = line,
+                        modifier = Modifier.weight(1f),
+                        style = FreeUI.textStyles.bodyS,
+                        color = FreeUI.colors.labelSecondary,
+                    )
                 }
             }
         }
@@ -3202,16 +3251,24 @@ internal fun LicensesScreen(onBack: () -> Unit) {
                 }
         }
     SettingsPage(title = stringResource(R.string.licenses_title), onBack = onBack) {
-        item(key = "intro") {
+        item(key = "intro", cardGroup = "licenses") {
             FreeText(
                 text = stringResource(R.string.licenses_intro),
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = FreeTokens.rowHorizontal,
+                            end = FreeTokens.rowHorizontal,
+                            top = FreeTokens.sectionTitleTop,
+                            bottom = FreeTokens.paragraphVertical,
+                        ),
                 style = FreeUI.textStyles.bodyS,
                 color = FreeUI.colors.labelSecondary,
             )
         }
         licenses?.forEach { (label, body) ->
-            item(key = "title_$label") {
+            item(key = "title_$label", cardGroup = "licenses") {
                 SectionTitle(text = label)
             }
             // 许可文本自带 70 列硬换行；先合并为自然段，交由 Compose 自动折行，
@@ -3224,11 +3281,15 @@ internal fun LicensesScreen(onBack: () -> Unit) {
                         .filter { it.isNotEmpty() }
                         .joinToString(" ")
                 if (text.isNotEmpty()) {
-                    item(key = "${label}_$index") {
+                    item(key = "${label}_$index", cardGroup = "licenses") {
                         SelectionContainer {
                             FreeText(
                                 text = text,
-                                modifier = Modifier.padding(horizontal = 16.dp),
+                                modifier =
+                                    Modifier.padding(
+                                        horizontal = FreeTokens.rowHorizontal,
+                                        vertical = FreeTokens.paragraphVertical,
+                                    ),
                                 style = FreeUI.textStyles.bodyS,
                                 color = FreeUI.colors.labelPrimary,
                             )
@@ -3291,6 +3352,7 @@ internal fun UserAgreementScreen(
 
     val colors = FreeUI.colors
     val scrollState = rememberScrollState()
+    val bounce = rememberVerticalBounceState()
     // 视口高度始终等于滚动容器自身高度；正文高度必须取滚动容器内层内容节点，
     // 否则会被外层视口约束成同高，导致 maxScrollPx 恒为 0、门禁失效。
     var viewportHeight by remember { mutableIntStateOf(0) }
@@ -3307,46 +3369,24 @@ internal fun UserAgreementScreen(
             }
         }
 
-    Column(
-        modifier =
-            Modifier
-                .fillMaxSize()
-                .background(colors.background)
-                .statusBarsPadding()
-                .navigationBarsPadding(),
-    ) {
+    Box(modifier = Modifier.fillMaxSize().background(colors.background)) {
         Column(
             modifier =
                 Modifier
-                    .fillMaxWidth()
-                    .padding(
-                        start = FreeTokens.pageHorizontal,
-                        end = FreeTokens.pageHorizontal,
-                        top = 16.dp,
-                        bottom = 10.dp,
-                    ),
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding(),
         ) {
-            FreeText(
-                text = stringResource(R.string.user_agreement_title),
-                style = FreeUI.textStyles.pageTitle,
-                color = colors.labelPrimary,
-                modifier = Modifier.semantics { heading() },
-            )
-            Spacer(Modifier.height(8.dp))
-            FreeText(
-                text = stringResource(R.string.user_agreement_subtitle),
-                style = FreeUI.textStyles.bodyS,
-                color = colors.labelSecondary,
-            )
-        }
-
-        Box(
-            modifier =
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .onSizeChanged { viewportHeight = it.height },
-        ) {
+            Box(
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .nestedScroll(bounce.connection)
+                        .then(bounce.releaseModifier)
+                        .clipToBounds()
+                        .onSizeChanged { viewportHeight = it.height },
+            ) {
             when (val state = uiState) {
                 AgreementUiState.Loading -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -3379,31 +3419,78 @@ internal fun UserAgreementScreen(
                     }
                 }
                 is AgreementUiState.Loaded -> {
-                    // 与「更新记录」同一套排版：章节标题 + 一张圆角卡片，条目带序号列。
-                    // 只把滚动偏移交给 derivedStateOf 读取：滚动时不会逐帧重组整页内容。
+                    // 整页共用一张随内容高度伸缩的圆角卡片：章节标题作为组头排在卡片内部、
+                    // 与正文左边界对齐；只把滚动偏移交给 derivedStateOf 读取，滚动时不会逐帧重组整页内容。
                     val sections = remember(state.blocks) { agreementSections(state.blocks) }
                     Column(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .verticalScroll(scrollState),
+                                .then(bounce.offsetModifier)
+                                .verticalScroll(scrollState, null),
                     ) {
-                        // 内层节点不受滚动视口高度约束，测得的才是正文完整高度。
+                        // 内层节点不受滚动视口高度约束，测得的才是正文完整高度（含正文与底部留白）。
                         Column(
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
                                     .onSizeChanged { contentHeight = it.height },
                         ) {
-                            sections.forEach { section ->
-                                section.heading?.let { heading -> SectionTitle(text = heading) }
-                                SettingsGroup {
-                                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                                        section.paragraphs.forEachIndexed { index, paragraph ->
-                                            if (index > 0) Spacer(Modifier.height(10.dp))
-                                            AgreementParagraph(paragraph)
+                            // 悬浮磨砂顶栏占位 + 原有副标题作为正文引导，内容可滚动穿过顶栏下方。
+                            Spacer(
+                                Modifier.height(
+                                    FreeTokens.topBarFloatingTop +
+                                        FreeTokens.topBarFloatingHeight +
+                                        FreeTokens.pageTopGap,
+                                ),
+                            )
+                            FreeText(
+                                text = stringResource(R.string.user_agreement_subtitle),
+                                style = FreeUI.textStyles.bodyS,
+                                color = colors.labelSecondary,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = FreeTokens.rowHorizontal),
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            FreeCard(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = FreeTokens.rowHorizontal),
+                            ) {
+                                CompositionLocalProvider(LocalPageContent provides true) {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        sections.forEachIndexed { sectionIndex, section ->
+                                        section.heading?.let { heading -> SectionTitle(text = heading) }
+                                        Column(
+                                            modifier =
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(
+                                                        start = FreeTokens.rowHorizontal,
+                                                        end = FreeTokens.rowHorizontal,
+                                                        top =
+                                                            if (section.heading == null) {
+                                                                FreeTokens.sectionTitleTop
+                                                            } else {
+                                                                0.dp
+                                                            },
+                                                        // 非末段底部不留白，使下一段标题上方留白（标题 top padding）
+                                                        // 与标题下方留白（标题 bottom padding）一致；末段留白收口页面底部。
+                                                        bottom =
+                                                            if (sectionIndex == sections.lastIndex) {
+                                                                FreeTokens.sectionTitleBottom
+                                                            } else {
+                                                                0.dp
+                                                            },
+                                                    ),
+                                        ) {
+                                            section.paragraphs.forEachIndexed { index, paragraph ->
+                                                if (index > 0) Spacer(Modifier.height(FreeTokens.rowVertical))
+                                                AgreementParagraph(paragraph)
+                                            }
                                         }
                                     }
+                                }
                                 }
                             }
                             Spacer(Modifier.height(12.dp))
@@ -3453,6 +3540,12 @@ internal fun UserAgreementScreen(
                 )
             }
         }
+        }
+        FloatingGlassTopBar(
+            onBack = onDecline,
+            title = stringResource(R.string.user_agreement_title),
+            modifier = Modifier.align(Alignment.TopStart),
+        )
     }
 }
 
