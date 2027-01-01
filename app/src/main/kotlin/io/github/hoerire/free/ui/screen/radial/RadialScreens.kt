@@ -80,7 +80,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import io.github.hoerire.free.logic.radial.PinnedAppsGroup
 import io.github.hoerire.free.ui.component.AppEntryRow
 import io.github.hoerire.free.ui.component.FreeBottomSheet
-import io.github.hoerire.free.ui.component.FreeTextField
+import io.github.hoerire.free.ui.component.FreeSearchField
 import io.github.hoerire.free.ui.component.rememberUiActive
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.runtime.mutableFloatStateOf
@@ -1206,16 +1206,10 @@ internal fun PinnedAppsPickerSheet(
         Column(
             modifier = Modifier.fillMaxWidth().fillMaxHeight(0.85f),
         ) {
-            FreeTextField(
+            FreeSearchField(
                 value = query,
                 onValueChange = onQueryChange,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 8.dp),
-                label = stringResource(R.string.search_apps_placeholder),
-                singleLine = true,
-                leadingIcon = FreeIcons.Search,
+                placeholder = stringResource(R.string.search_apps_placeholder),
             )
             LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 6.dp)) {
                 if (sidebarCatalog.status != SidebarCatalogStatus.Ready) {

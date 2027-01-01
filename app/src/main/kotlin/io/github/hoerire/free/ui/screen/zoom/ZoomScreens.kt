@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import io.github.hoerire.free.R
 import io.github.hoerire.free.framework.FrameworkConnectionState
+import io.github.hoerire.free.logic.theme.IconTone
 import io.github.hoerire.free.ui.component.ArrowPreference
 import androidx.compose.foundation.layout.Column
 import io.github.hoerire.free.ui.component.SettingsGroup
@@ -30,7 +31,7 @@ import io.github.hoerire.free.config.PinnedTarget
 import io.github.hoerire.free.config.ZoomScenario
 import io.github.hoerire.free.ui.component.AppEntryRow
 import io.github.hoerire.free.ui.component.BasicComponent
-import io.github.hoerire.free.ui.component.FreeTextField
+import io.github.hoerire.free.ui.component.FreeSearchField
 import io.github.hoerire.free.ui.screen.notification.BubbleSettingsTransform
 import io.github.hoerire.free.theme.FreeUI
 import io.github.hoerire.free.ui.screen.system.RemoteDpSliderPreference
@@ -113,7 +114,8 @@ internal fun ZoomLaunchScenesScreen(
                     onCheckedChange = onZoomLaunchHeadsUpChange,
                     title = stringResource(R.string.zoom_launch_heads_up_title),
                     enabled = sub,
-                    startAction = { PreferenceVectorIcon(headsUpIcon, sub, tint = FreeUI.colors.iconOrange) },
+                    // 用户指定：「通知横幅」行图标改用主题蓝（原为杏橙）。
+                    startAction = { PreferenceVectorIcon(headsUpIcon, sub, tint = FreeUI.colors.iconBlue) },
                 )
                 SwitchPreference(
                     checked = state.settings.zoomLaunchControlCenter,
@@ -134,7 +136,16 @@ internal fun ZoomLaunchScenesScreen(
                     onCheckedChange = onZoomLaunchClipboardChange,
                     title = stringResource(R.string.zoom_launch_clipboard_title),
                     enabled = sub,
-                    startAction = { PreferenceIcon(FreeIcons.ContentPaste, sub) },
+                    // 用户指定：「复制链接」行图标改用主题蓝；只覆盖这一行，
+                    // ContentCopy/ContentPaste 的全局配对色相（玫瑰粉）保持不变。
+                    startAction = {
+                        PreferenceIcon(
+                            FreeIcons.ContentPaste,
+                            sub,
+                            toneOverride = IconTone.BLUE,
+                            tintOverride = FreeUI.colors.iconBlue,
+                        )
+                    },
                 )
             }
         }
@@ -317,16 +328,11 @@ internal fun ZoomSceneExcludedScreen(
             }
         }
         item(key = "search", plain = true) {
-            FreeTextField(
+            FreeSearchField(
                 value = query,
                 onValueChange = { query = it },
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
-                label = stringResource(R.string.search_apps_only_placeholder),
-                singleLine = true,
-                leadingIcon = FreeIcons.Search,
+                placeholder = stringResource(R.string.search_apps_only_placeholder),
+                horizontalInset = 0.dp,
             )
         }
         // 应用名单直接作为懒加载条目铺在整页卡片内：数百个应用按需组合，不塞进单个非懒加载容器。

@@ -514,6 +514,8 @@ internal data class FreeColors(
     val pressed: Color,
     /** 预览/图标占位的中性次级填充色。 */
     val placeholder: Color,
+    /** 搜索框放大镜、占位文字与清除按钮的中性灰。 */
+    val fieldHint: Color,
 ) {
     /** 按语义色相取当前主题的图标色。 */
     fun icon(tone: IconTone): Color =
@@ -564,6 +566,8 @@ internal data class FreeTextStyles(
     val appName: TextStyle,
     /** 10sp Medium：角标数字。 */
     val badge: TextStyle,
+    /** 16sp：搜索框占位与输入文字。 */
+    val fieldText: TextStyle,
 )
 
 /** 浅色配色：中性浅灰页面 + 纯白卡片表面。 */
@@ -593,6 +597,7 @@ internal val LightFreeColors =
         stroke = Color(SystemStyleRules.Light.STROKE),
         pressed = Color(SystemStyleRules.Light.PRESSED),
         placeholder = Color(SystemStyleRules.Light.PLACEHOLDER),
+        fieldHint = Color(SystemStyleRules.Light.FIELD_HINT),
     )
 
 /** 深色配色：纯黑页面 + 深灰卡片表面（与后台管理兜底表面同色）。 */
@@ -622,6 +627,7 @@ internal val DarkFreeColors =
         stroke = Color(SystemStyleRules.Dark.STROKE),
         pressed = Color(SystemStyleRules.Dark.PRESSED),
         placeholder = Color(SystemStyleRules.Dark.PLACEHOLDER),
+        fieldHint = Color(SystemStyleRules.Dark.FIELD_HINT),
     )
 
 /** 默认文字样式（不区分深浅色）。 */
@@ -691,6 +697,11 @@ internal val DefaultFreeTextStyles =
             fontSize = SystemStyleRules.Type.BADGE_SP.sp,
             lineHeight = SystemStyleRules.Type.BADGE_LINE_SP.sp,
             fontWeight = FontWeight.Medium,
+        ),
+        fieldText = TextStyle(
+            fontSize = SystemStyleRules.Type.FIELD_TEXT_SP.sp,
+            lineHeight = SystemStyleRules.Type.FIELD_TEXT_LINE_SP.sp,
+            fontWeight = FontWeight.Normal,
         ),
     )
 
@@ -952,6 +963,16 @@ internal object FreeTokens {
     /** 搜索/输入框高度。 */
     val fieldHeight = SystemStyleRules.Metric.FIELD_HEIGHT_DP.dp
 
+    /** 搜索框胶囊内部左右内边距（无清除按钮时尾部同值）。 */
+    val fieldPadding = SystemStyleRules.Metric.FIELD_PADDING_DP.dp
+
+    /** 搜索框有清除按钮时的胶囊尾部内边距。 */
+    val fieldClearEnd = SystemStyleRules.Metric.FIELD_CLEAR_END_DP.dp
+
+    /** 搜索框在页面中的上/下留白。 */
+    val fieldTopGap = SystemStyleRules.Metric.FIELD_TOP_GAP_DP.dp
+    val fieldBottomGap = SystemStyleRules.Metric.FIELD_BOTTOM_GAP_DP.dp
+
     /** 搜索框内放大镜图标尺寸与间距。 */
     val searchIconSize = SystemStyleRules.Metric.SEARCH_ICON_SIZE_DP.dp
     val searchIconGap = SystemStyleRules.Metric.SEARCH_ICON_GAP_DP.dp
@@ -979,6 +1000,9 @@ internal object FreeShapes {
     val dialog = SystemStyleRules.Shape.DIALOG_DP.dp
     val sheet = SystemStyleRules.Shape.SHEET_DP.dp
     val field = SystemStyleRules.Shape.FIELD_DP.dp
+
+    /** 搜索框胶囊：全圆角（圆角=高度的一半），无描边，浮在页面浅灰底上。 */
+    val fieldCapsule = RoundedCornerShape(percent = 50)
     val button = SystemStyleRules.Shape.BUTTON_DP.dp
     val tabBar = SystemStyleRules.Shape.TAB_BAR_DP.dp
     val tabItem = SystemStyleRules.Shape.TAB_ITEM_DP.dp

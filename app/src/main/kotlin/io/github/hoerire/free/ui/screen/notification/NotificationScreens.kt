@@ -45,7 +45,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import io.github.hoerire.free.ui.component.AppEntryRow
 import io.github.hoerire.free.ui.component.FreeBottomSheet
-import io.github.hoerire.free.ui.component.FreeTextField
+import io.github.hoerire.free.ui.component.FreeSearchField
 import io.github.hoerire.free.ui.screen.system.RemoteDpSliderPreference
 import io.github.hoerire.free.ui.navigation.SettingsPage
 import androidx.activity.compose.BackHandler
@@ -513,16 +513,10 @@ private fun BubblePickerSearchRow(
     query: String,
     onQueryChange: (String) -> Unit,
 ) {
-    FreeTextField(
+    FreeSearchField(
         value = query,
         onValueChange = onQueryChange,
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 8.dp),
-        label = stringResource(R.string.search_apps_only_placeholder),
-        singleLine = true,
-        leadingIcon = FreeIcons.Search,
+        placeholder = stringResource(R.string.search_apps_only_placeholder),
     )
 }
 
@@ -1086,7 +1080,8 @@ internal fun NotificationOverviewScreen(
                                                     !state.settings.statusScrollEnabled),
                                         startAction = {
                                             PreferenceIcon(
-                                                FreeIcons.Forum,
+                                                // 灵动通知＝流体样式：水滴 + 液面波（BLUE）。
+                                                FreeIcons.FluidNotification,
                                                 fluidCloudEditable &&
                                                     (state.settings.fluidCloudEnabled ||
                                                         !state.settings.statusScrollEnabled),
@@ -1102,7 +1097,8 @@ internal fun NotificationOverviewScreen(
                                     onClick = onNavigateToBubbleNotification,
                                     enabled = masterEditable,
                                     startAction = {
-                                        PreferenceIcon(FreeIcons.Banner, masterEditable)
+                                        // 气泡通知：两个重叠圆气泡（TEAL），与「滚动通知」的横幅图标区分。
+                                        PreferenceIcon(FreeIcons.Bubble, masterEditable)
                                     },
                                 )
                                 // 停留时长：只对不滚动的短通知生效；长通知滚动结束后即消失。
@@ -1597,16 +1593,11 @@ internal fun StatusScrollFilterPickerScreen(
         onBack = onBack,
     ) {
         item(key = "search", plain = true) {
-            FreeTextField(
+            FreeSearchField(
                 value = query,
                 onValueChange = { query = it },
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
-                label = stringResource(R.string.search_apps_only_placeholder),
-                singleLine = true,
-                leadingIcon = FreeIcons.Search,
+                placeholder = stringResource(R.string.search_apps_only_placeholder),
+                horizontalInset = 0.dp,
             )
         }
         // 主应用与分身名单都直接作为懒加载条目：数百个应用按需组合。

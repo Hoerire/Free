@@ -37,6 +37,7 @@ import io.github.hoerire.free.ui.navigation.SettingsPage
 import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.ui.component.SupportNoticeRow
 import io.github.hoerire.free.logic.icon.SystemEnhanceHiddenIcons
+import io.github.hoerire.free.logic.theme.IconTone
 import io.github.hoerire.free.logic.window.GestureBarRules
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
@@ -107,7 +108,7 @@ import io.github.hoerire.free.apps.repository.SelectableEntry
 import io.github.hoerire.free.config.PinnedTarget
 import io.github.hoerire.free.ui.component.AppEntryRemoveButton
 import io.github.hoerire.free.ui.component.AppEntryRow
-import io.github.hoerire.free.ui.component.FreeTextField
+import io.github.hoerire.free.ui.component.FreeSearchField
 import io.github.hoerire.free.config.OutsideTapCloseMode
 import android.net.Uri
 import androidx.core.content.FileProvider
@@ -1740,7 +1741,9 @@ internal fun ControlHomeCard(
         BasicComponent(
             title = stringResource(R.string.system_version_title),
             summary = info.colorOs,
-            startAction = { PreferenceIcon(FreeIcons.SystemUpdate) },
+            // 用户指定：主页「系统版本」这一行的图标用蓝色（与「软件版本」同款主题蓝），
+            // 只覆盖这一行，不改 FreeIcons.SystemUpdate 的全局映射（「有新版本」行仍是橙色）。
+            startAction = { PreferenceIcon(FreeIcons.SystemUpdate, toneOverride = IconTone.BLUE) },
         )
         BasicComponent(
             title = stringResource(R.string.kernel_version_title),
@@ -2582,16 +2585,11 @@ internal fun PackagePickerScreen(
         onBack = onBack,
     ) {
         item(key = "search", plain = true) {
-            FreeTextField(
+            FreeSearchField(
                 value = query,
                 onValueChange = { query = it },
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
-                label = stringResource(R.string.search_apps_only_placeholder),
-                singleLine = true,
-                leadingIcon = FreeIcons.Search,
+                placeholder = stringResource(R.string.search_apps_only_placeholder),
+                horizontalInset = 0.dp,
             )
         }
         // 应用候选直接作为懒加载条目：数百个应用按需组合，不塞进单个非懒加载容器。

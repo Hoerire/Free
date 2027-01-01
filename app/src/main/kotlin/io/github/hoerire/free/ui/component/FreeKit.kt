@@ -877,6 +877,10 @@ private fun iconToneFor(icon: FreeIconSpec): IconTone? =
         FreeIcons.Nfc,
         FreeIcons.StatusBar,
         FreeIcons.SpaceBar,
+        // 灵动通知（流体云水滴 + 液面波）：用户指定蓝色。
+        FreeIcons.FluidNotification,
+        // 论坛/反馈仍用蓝色（历史映射保持不变）。
+        FreeIcons.Forum,
         // 软件版本改用蓝色版本卡片图标，避开“马桶”造型与绿色。
         FreeIcons.Inventory2 -> IconTone.BLUE
         // 薄荷绿（主色）：电源/启动、添加/勾选/刷新、电话/设备、蜂窝信号、缩放聚焦、SwipeUp、电池、标尺。
@@ -932,7 +936,9 @@ private fun iconToneFor(icon: FreeIconSpec): IconTone? =
         FreeIcons.BlurCircular,
         FreeIcons.VolumeOff,
         FreeIcons.Timer,
-        FreeIcons.Speed -> IconTone.TEAL
+        FreeIcons.Speed,
+        // 气泡通知：相邻两行已是靛蓝(滚动)/蓝(灵动)，用青绿区分且仍属冷色家族。
+        FreeIcons.Bubble -> IconTone.TEAL
         // 靛蓝（主色）：调节、图层、应用、横幅、作用域、调节环、SwipeDown、内存。
         FreeIcons.Tune,
         FreeIcons.Layers,
@@ -947,7 +953,6 @@ private fun iconToneFor(icon: FreeIconSpec): IconTone? =
         FreeIcons.Image,
         FreeIcons.ContentCopy,
         FreeIcons.ContentPaste,
-        FreeIcons.Forum,
         FreeIcons.Headset -> IconTone.PINK
         else -> IconTone.BLUE
     }
@@ -961,12 +966,20 @@ private fun iconToneFor(icon: FreeIconSpec): IconTone? =
  * 官方应用/系统图标资源（QQ 应用图标、「关于本机」图标）走 [PreferenceOfficialIcon]，保持原色。
  */
 @Composable
-internal fun PreferenceIcon(icon: FreeIconSpec, enabled: Boolean = true) {
+internal fun PreferenceIcon(
+    icon: FreeIconSpec,
+    enabled: Boolean = true,
+    /** 行级语义色覆盖：非空时优先于 [iconToneFor] 的全局映射（只影响调用它的那一行）。 */
+    toneOverride: IconTone? = null,
+    /** 行级直接色值覆盖：非空时优先于 [toneOverride] 与全局映射（不依赖内部取色）。 */
+    tintOverride: Color? = null,
+) {
     val colors = FreeUI.colors
-    val tone = iconToneFor(icon)
+    val tone = toneOverride ?: iconToneFor(icon)
     val tint =
         when {
             !enabled -> colors.disabledNeutral
+            tintOverride != null -> tintOverride
             tone != null -> colors.icon(tone)
             else -> colors.labelPrimary
         }
@@ -1908,10 +1921,15 @@ private val SearchClearIconSpec = FreeIconSpec {
 }
 
 /**
- * 搜索 / 文本输入框：44dp 高、12dp 圆角、中性填充底。
+ * 搜索 / 文本输入框：52dp 高、胶囊全圆角（圆角=高度的一半）、无描边的浮起底。
  *
- * [leadingIcon] 非空时在框内左侧显示 18dp 线条图标；已有输入时右侧显示 36dp 触控区的
- * 清除按钮（点击回传空字符串），占位与输入文字统一 15sp。
+ * 版式对齐 ColorOS 17 系统设置页搜索框：[leadingIcon] 非空时在胶囊左侧显示 24dp 灰图标，
+ * 图标与文字间距 10dp、胶囊内左右内边距 20dp；已有输入时右侧显示 40dp 触控区的灰色清除按钮
+ * （点击回传空字符串），占位与输入文字统一 16sp。
+ *
+ * 底色一律取主题既有色值、不自造胶囊色：浅色用 [FreeUI.colors.backgroundElevated]（纯白，
+ * 与系统设置页一致），深色用同一份主题里的「输入框/搜索框填充色」
+ * [FreeUI.colors.surfaceInset]（SystemStyleRules.Dark.SURFACE_INSET），不再有单独的特例色。
  */
 @Composable
 internal fun FreeTextField(
@@ -1923,6 +1941,9 @@ internal fun FreeTextField(
     leadingIcon: FreeIconSpec? = null,
 ) {
     val colors = FreeUI.colors
+    val dark = LocalFreeIsDark.current
+    // 深浅两色都来自主题既有的「输入框/搜索框填充色」：浅色纯白 surface、深色 surfaceInset。
+    val fill = if (dark) colors.surfaceInset else colors.backgroundElevated
     val interaction = remember { MutableInteractionSource() }
     val clearPressed by interaction.collectIsPressedAsState()
     val clearPressedColor by animateColorAsState(
@@ -1935,8 +1956,8 @@ internal fun FreeTextField(
             modifier
                 .fillMaxWidth()
                 .height(FreeTokens.fieldHeight)
-                .clip(RoundedCornerShape(FreeShapes.field))
-                .background(colors.surfaceInset),
+                .clip(FreeShapes.fieldCapsule)
+                .background(fill),
         contentAlignment = Alignment.CenterStart,
     ) {
         Row(
@@ -1944,8 +1965,8 @@ internal fun FreeTextField(
                 Modifier
                     .fillMaxWidth()
                     .padding(
-                        start = 12.dp,
-                        end = if (value.isNotEmpty()) 4.dp else 12.dp,
+                        start = FreeTokens.fieldPadding,
+                        end = if (value.isNotEmpty()) FreeTokens.fieldClearEnd else FreeTokens.fieldPadding,
                     ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1954,7 +1975,7 @@ internal fun FreeTextField(
                     spec = leadingIcon,
                     contentDescription = null,
                     modifier = Modifier.size(FreeTokens.searchIconSize),
-                    tint = colors.labelSecondary,
+                    tint = colors.fieldHint,
                 )
                 Spacer(Modifier.width(FreeTokens.searchIconGap))
             }
@@ -1962,7 +1983,7 @@ internal fun FreeTextField(
                 value = value,
                 onValueChange = onValueChange,
                 singleLine = singleLine,
-                textStyle = FreeUI.textStyles.bodyM.copy(color = colors.labelPrimary),
+                textStyle = FreeUI.textStyles.fieldText.copy(color = colors.labelPrimary),
                 cursorBrush = SolidColor(colors.primary),
                 modifier = Modifier.weight(1f),
                 decorationBox = { innerTextField ->
@@ -1971,8 +1992,8 @@ internal fun FreeTextField(
                         if (value.isEmpty()) {
                             FreeText(
                                 text = label,
-                                style = FreeUI.textStyles.bodyM,
-                                color = colors.labelSecondary,
+                                style = FreeUI.textStyles.fieldText,
+                                color = colors.fieldHint,
                                 maxLines = 1,
                             )
                         }
@@ -1997,12 +2018,47 @@ internal fun FreeTextField(
                         spec = SearchClearIconSpec,
                         contentDescription = stringResource(R.string.search_clear_action),
                         modifier = Modifier.size(FreeTokens.searchClearIcon),
-                        tint = colors.labelSecondary,
+                        tint = colors.fieldHint,
                     )
                 }
             }
         }
     }
+}
+
+/**
+ * 页面标准搜索框：胶囊样式 + 统一纵向留白（上 8dp、下 4dp）+ 左侧放大镜 + 灰色占位。
+ *
+ * 应用/名单过滤一律走这里，各页不再自己拼内边距与图标；交互与 [FreeTextField] 完全一致
+ * （点按聚焦、可输入，有内容时出现清除按钮）。
+ *
+ * [horizontalInset] 是页面横向留白：底部弹层内容没有外层内缩，用默认 16dp；
+ * 页面列表项已被 LazyColumn 统一内缩 16dp（与卡片同一条边），那里传 0.dp，避免叠成 32dp。
+ */
+@Composable
+internal fun FreeSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    horizontalInset: Dp = FreeTokens.pageHorizontal,
+) {
+    FreeTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = placeholder,
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(
+                    start = horizontalInset,
+                    end = horizontalInset,
+                    top = FreeTokens.fieldTopGap,
+                    bottom = FreeTokens.fieldBottomGap,
+                ),
+        singleLine = true,
+        leadingIcon = FreeIcons.Search,
+    )
 }
 
 /**
@@ -2191,8 +2247,6 @@ internal fun FreeAlertDialog(
 ) {
     if (!show) return
     val colors = FreeUI.colors
-    val glass = FreeGlass.colors
-    val dialogNoise = rememberFrostNoiseBrush()
     Dialog(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -2208,7 +2262,10 @@ internal fun FreeAlertDialog(
                         clip = false,
                     )
                     .clip(shape)
-                    .dialogGlassSurface(glass, dialogNoise)
+                    // 用户要求：居中弹窗（含更新通知/更新弹窗）改用**卡片色**，不再走半透明磨砂玻璃。
+                    // 取主题既有卡片底色 backgroundElevated（浅色 Light.SURFACE 纯白 / 深色 Dark.SURFACE 0x1C1C1E），
+                    // 不新增任何色值；圆角/阴影/边距/按钮布局保持不变，弹窗外的系统遮罩仍是半透明黑。
+                    .background(colors.backgroundElevated)
                     .padding(vertical = FreeTokens.dialogVerticalPadding),
         ) {
             if (!title.isNullOrEmpty()) {
@@ -2532,8 +2589,6 @@ internal fun FreeBottomSheet(
 
     if (!show && !composed) return
 
-    val glass = FreeGlass.colors
-    val sheetNoise = rememberFrostNoiseBrush()
     val requestDismiss: () -> Unit = {
         if (showState.value && !dismissRequested) {
             dismissRequested = true
@@ -2652,9 +2707,12 @@ internal fun FreeBottomSheet(
                             clip = false,
                         )
                         .clip(sheetShape)
-                        // 玻璃绘制节点位于 navigationBarsPadding 外层：弹层表面完整覆盖到底部导航栏安全区，
+                        // 用户要求：底部弹层本体改用**卡片色**（不再用半透明磨砂玻璃/透明底）。
+                        // 颜色取主题既有卡片底色 backgroundElevated（浅色纯白 SURFACE / 深色 Dark.SURFACE），
+                        // 不新增任何自定义色值；圆角、阴影与拖拽指示条保持原样。
+                        // 底色绘制节点位于 navigationBarsPadding 外层：弹层表面完整覆盖到底部导航栏安全区，
                         // 内容再在 padding 内缩，避免导航栏区域露出下层内容。
-                        .sheetGlassSurface(glass, sheetNoise)
+                        .background(colors.backgroundElevated)
                         .navigationBarsPadding(),
             ) {
                 Column(

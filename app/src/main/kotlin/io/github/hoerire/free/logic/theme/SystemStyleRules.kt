@@ -64,6 +64,9 @@ internal object SystemStyleRules {
         const val MENU_SURFACE = 0xFAFFFFFF.toInt()
         const val PLACEHOLDER = 0xFFEEEFF2.toInt()
 
+        /** 搜索框放大镜、占位文字与清除按钮的中性灰（ColorOS 17 设置页约 #8A8A8F）。 */
+        const val FIELD_HINT = 0xFF8A8A8F.toInt()
+
         /**
          * 浅色鲜艳图标色板（以系统蓝 #0080FF 为基准，统一 86%~100% 高饱和、按色相微调明度，
          * 白底对比度约 3.0~4.3、浅灰页面底约 2.8~3.9）：
@@ -115,6 +118,9 @@ internal object SystemStyleRules {
         const val STROKE = 0x26FFFFFF
         const val MENU_SURFACE = 0xFA2B2B2E.toInt()
         const val PLACEHOLDER = 0xFF2B2B2E.toInt()
+
+        /** 搜索框放大镜、占位文字与清除按钮的中性灰（深底上提亮，保证 ≥4.0 对比）。 */
+        const val FIELD_HINT = 0xFFA6A6AB.toInt()
 
         /**
          * 深色鲜艳图标色板（#1C1C1E 卡片表面与纯黑底对比均 ≥4.0，实测约 6.2~11.6）：
@@ -175,6 +181,10 @@ internal object SystemStyleRules {
         const val TAB_LABEL_LINE_SP = 13f
         const val BADGE_SP = 11f
         const val BADGE_LINE_SP = 13f
+
+        /** 搜索框占位与输入文字：16sp（对齐 ColorOS 17 设置页搜索框的 16–17sp）。 */
+        const val FIELD_TEXT_SP = 16f
+        const val FIELD_TEXT_LINE_SP = 22f
     }
 
     /** 圆角（dp）。 */
@@ -290,11 +300,27 @@ internal object SystemStyleRules {
         const val TAB_ICON_GAP_DP = 2f
         const val TAB_INDICATOR_VERTICAL_INSET_DP = 4f
         const val TAB_INDICATOR_HORIZONTAL_INSET_DP = 4f
-        const val FIELD_HEIGHT_DP = 44f
-        const val SEARCH_ICON_SIZE_DP = 18f
-        const val SEARCH_ICON_GAP_DP = 8f
-        const val SEARCH_CLEAR_TOUCH_DP = 36f
-        const val SEARCH_CLEAR_ICON_DP = 14f
+        /**
+         * 搜索框胶囊：高度 52dp、圆角=高度的一半（全圆角）、左右外边距由调用点留 16dp
+         * （ColorOS 17 系统设置页搜索框实测）。
+         */
+        const val FIELD_HEIGHT_DP = 52f
+
+        /** 胶囊内部左右内边距（无清除按钮时的尾部内边距同值）。 */
+        const val FIELD_PADDING_DP = 20f
+
+        /** 有清除按钮时胶囊尾部内边距：40dp 触控区居中后小图标距右缘约 18dp。 */
+        const val FIELD_CLEAR_END_DP = 6f
+
+        /** 搜索框在页面中的上/下留白。 */
+        const val FIELD_TOP_GAP_DP = 8f
+        const val FIELD_BOTTOM_GAP_DP = 4f
+
+        /** 搜索框放大镜图标尺寸：用户指定 24dp（原 20dp）。 */
+        const val SEARCH_ICON_SIZE_DP = 24f
+        const val SEARCH_ICON_GAP_DP = 10f
+        const val SEARCH_CLEAR_TOUCH_DP = 40f
+        const val SEARCH_CLEAR_ICON_DP = 16f
         const val CHECK_ICON_SIZE_DP = 18f
         const val BUTTON_HEIGHT_DP = 48f
     }

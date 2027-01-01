@@ -812,6 +812,36 @@ internal object FreeIcons {
         roundRect(7.6f, 13.2f, 14.2f, 15.8f, 1.3f, filled = true)
     }
 
+    /**
+     * 灵动通知（流体云）：顶部收尖的水滴轮廓 + 下半部起伏液面波，2.2 圆头描边、无填充块。
+     * 语义是「流体/液态」，与聊天/论坛类图标区分。
+     */
+    val FluidNotification = FreeIconSpec {
+        shape(filled = false, width = 2.2f) {
+            moveTo(12.0f, 3.4f)
+            cubicTo(9.2f, 7.4f, 6.0f, 10.6f, 6.0f, 14.2f)
+            cubicTo(6.0f, 17.6f, 8.7f, 20.2f, 12.0f, 20.2f)
+            cubicTo(15.3f, 20.2f, 18.0f, 17.6f, 18.0f, 14.2f)
+            cubicTo(18.0f, 10.6f, 14.8f, 7.4f, 12.0f, 3.4f)
+            close()
+        }
+        // 液面：一条 S 形起伏波（圆头线），读作液体表面而不是文字气泡。
+        shape(filled = false, width = 2.0f) {
+            moveTo(8.0f, 14.8f)
+            cubicTo(9.2f, 13.4f, 10.4f, 16.2f, 12.0f, 14.8f)
+            cubicTo(13.6f, 13.4f, 14.8f, 16.2f, 16.0f, 14.8f)
+        }
+    }
+
+    /**
+     * 气泡通知：两个大小不同的圆气泡（一大一小、右下偏移），2.2 圆头描边、无填充块。
+     * 与「滚动通知」的横幅图标区分，语义是悬浮气泡本身。
+     */
+    val Bubble = FreeIconSpec {
+        circle(10.0f, 10.4f, 6.4f, filled = false, width = 2.2f)
+        circle(17.4f, 17.6f, 3.6f, filled = false, width = 2.2f)
+    }
+
     /** 电话：平滑实心听筒剪影（与未接来电通知同形） */
     val Phone = FreeIconSpec {
         shape(filled = true) {
