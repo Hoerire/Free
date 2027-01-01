@@ -1,41 +1,21 @@
 package io.github.hoerire.free.logic.window
 
-/**
- * 最近任务（多任务）卡片过滤的纯判定：处于小窗形态的任务在最近任务列表里隐藏卡片。
- *
- * 判定只读注入侧从 `TaskInfo` 提取出的窗口形态证据，不依赖 Android 类，便于单测；
- * 反射提取与挂钩转发留在系统侧安装器 hook/system/SystemHooks.kt。
- *
- * ColorOS 的小窗任务在任务栈里窗口模式仍可能报全屏，因此先排除分屏，再按以下证据判定：
- * 1. 窗口模式是自由窗（5）；
- * 2. 任务配置里的窗口边界明显小于可用最大边界；
- * 3. 厂商状态位（小窗/迷你窗/悬浮/贴边等非普通、非分屏取值）。
- *
- * 全屏任务（边界等于最大边界、状态为普通或缺失）不会被误判；离开小窗回到全屏后，
- * 下一次过滤重新按任务现状判定，卡片恢复正常显示。只影响最近任务列表展示，
- * 不修改任务栈、不杀进程，也不抢占焦点或创建窗口。
- */
+import io.github.hoerire.free.logic.radial.FreeformOverlayGeometry
+import io.github.hoerire.free.logic.radial.FreeformTaskFormPolicy
+import io.github.hoerire.free.logic.radial.FreeformZoomState
+
+/** 只决定是否展示一张桌面卡片。身份缺一项都放行，不能用包名推断另一个任务/分身。 */
 internal object RecentsCardRules {
-    /** 与 `WindowConfiguration` 的窗口模式取值一致。 */
-    const val WINDOWING_MODE_SPLIT_PRIMARY = 3
-    const val WINDOWING_MODE_SPLIT_SECONDARY = 4
-    const val WINDOWING_MODE_FREEFORM = 5
-
-    /** 边界小于最大边界的这两个比例即视为小窗；宽/高分开判定以覆盖横竖屏小窗。 */
-    const val BOUNDS_WIDTH_RATIO = 0.98f
-    const val BOUNDS_HEIGHT_RATIO = 0.90f
-
-    /** 厂商写在 `TaskInfo.mOplusExtraBundle` 里的窗口形态键与取值。 */
     const val KEY_FLEXIBLE_STATE = "key_flexible_task_state"
-    const val FLEXIBLE_STATE_IDLE = 0
-    const val FLEXIBLE_STATE_TILING = 9
+    private const val MAX_TASKS = 128
+    private const val MAX_AGE_MS = 15_000L
+    private const val BIND_LEAD_MS = 1_000L
+    const val REQUEST_TIMEOUT_MS = 1_000L
 
-    /**
-     * 单个任务的窗口形态证据。
-     *
-     * 反射缺失时统一传 0 / null：越界或缺失的边界不触发边界判定，避免把读不到信息的
-     * 普通全屏任务误判成小窗。
-     */
+    data class Key(val taskId: Int, val userId: Int) {
+        val valid: Boolean get() = taskId > 0 && userId >= 0
+    }
+
     data class TaskWindowSnapshot(
         val windowingMode: Int = 0,
         val boundsWidth: Int = 0,
@@ -45,26 +25,108 @@ internal object RecentsCardRules {
         val flexibleState: Int? = null,
     )
 
-    /** 单个任务是否处于小窗形态（自由浮窗/迷你窗/贴边浮标等）。 */
+    /** 仅用于原生浮窗列表上的任务，或无系统快照时本次装载的 TaskInfo。贴边另认原生浮标名单。 */
     fun isSmallWindowTask(task: TaskWindowSnapshot): Boolean {
-        if (task.windowingMode == WINDOWING_MODE_SPLIT_PRIMARY ||
-            task.windowingMode == WINDOWING_MODE_SPLIT_SECONDARY
-        ) {
+        // 画中画、分屏和泛多窗口不是小窗；letterbox、未知厂商状态也不单独作证。
+        if (task.windowingMode != 0 && task.windowingMode != 1 && task.windowingMode != 5) return false
+        if (task.flexibleState != FreeformZoomState.ORDINARY && task.flexibleState != FreeformZoomState.MINI) {
             return false
         }
-        if (task.windowingMode == WINDOWING_MODE_FREEFORM) return true
-        if (task.boundsWidth > 0 && task.boundsHeight > 0 &&
-            task.maxWidth > 0 && task.maxHeight > 0 &&
-            (task.boundsWidth < task.maxWidth * BOUNDS_WIDTH_RATIO ||
-                task.boundsHeight < task.maxHeight * BOUNDS_HEIGHT_RATIO)
-        ) {
-            return true
+        if (task.boundsWidth <= 0 || task.boundsHeight <= 0 || task.maxWidth <= 0 || task.maxHeight <= 0) {
+            return false
         }
-        val state = task.flexibleState
-        return state != null && state != FLEXIBLE_STATE_IDLE && state != FLEXIBLE_STATE_TILING
+        // 已最大化的任务可能仍有 zoomState=1。和切换形态共用同一全屏判据，但不以小尺寸认定浮窗。
+        return !FreeformTaskFormPolicy.fillsScreen(task.boundsWidth, task.boundsHeight, task.maxWidth, task.maxHeight)
     }
 
-    /** 一组卡片里任意一个任务是「小窗」就整组不显示。 */
-    fun isSmallWindowGroup(tasks: List<TaskWindowSnapshot>): Boolean =
-        tasks.any(::isSmallWindowTask)
+    /** null 为没有可信快照；空集合是系统确认当前没有目标，优先于历史 TaskInfo。 */
+    data class Snapshot(val capturedAt: Long, val keys: Set<Key>) {
+        fun fresh(now: Long): Boolean = capturedAt >= 0 && now - capturedAt in 0L until MAX_AGE_MS
+    }
+
+    /** 主线程按请求代际接收全量替换；卡片过滤线程只读不可变快照。旧响应不得复活已移除任务。 */
+    class WindowCache {
+        @Volatile private var snapshot: Snapshot? = null
+        @Volatile private var generation = 0L
+        private var lastReply = -1L
+
+        fun current(now: Long): Set<Key>? = snapshot?.takeIf { it.fresh(now) }?.keys
+
+        /** 代际取自 elapsedRealtimeNanos。无论是预取还是装载，握手在途/冷却窗口内不再发请求。 */
+        fun needsRequest(now: Long, prefetch: Boolean = false): Boolean {
+            val request = generation
+            if (request != 0L && now - request / 1_000_000L < REQUEST_TIMEOUT_MS) return false
+            // 只提前申请，绝不把旧名单的使用时限向后延长。
+            return current(if (prefetch) now + BIND_LEAD_MS else now) == null
+        }
+
+        fun begin(request: Long) {
+            generation = request
+            lastReply = -1L
+            if (request == 0L) snapshot = null
+        }
+
+        fun accept(request: Long, capturedAt: Long, pairs: IntArray?, now: Long): Boolean {
+            if (generation == 0L || request != generation || capturedAt < 0 || capturedAt < lastReply) return false
+            lastReply = capturedAt
+            val previous = snapshot
+            snapshot = decode(pairs)?.let { Snapshot(capturedAt, it) }?.takeIf { it.fresh(now) }
+            return previous?.keys != snapshot?.keys || (snapshot != null && previous?.fresh(now) == false)
+        }
+    }
+
+    fun encode(keys: Set<Key>): IntArray? {
+        if (keys.size > MAX_TASKS || keys.any { !it.valid }) return null
+        val pairs = IntArray(keys.size * 2)
+        keys.forEachIndexed { index, key ->
+            pairs[index * 2] = key.taskId
+            pairs[index * 2 + 1] = key.userId
+        }
+        return pairs
+    }
+
+    fun decode(pairs: IntArray?): Set<Key>? {
+        if (pairs == null || pairs.size % 2 != 0 || pairs.size > MAX_TASKS * 2) return null
+        val keys = HashSet<Key>()
+        for (index in pairs.indices step 2) {
+            val key = Key(pairs[index], pairs[index + 1])
+            if (!key.valid) return null
+            keys.add(key)
+        }
+        return keys
+    }
+
+    /** 只作为预取提示，不据此判断是否进入多任务或是否小窗。用已有手势区兜底值，输入路径不查系统资源 ID。 */
+    fun bottomDown(pointerCount: Int, finger: Boolean, y: Float, height: Int, density: Float): Boolean {
+        if (pointerCount != 1 || !finger || height <= 0) return false
+        val inset = FreeformOverlayGeometry.bottomGestureInsetPx(0, density)
+        return inset in 1..height && y >= height - inset && y <= height
+    }
+
+    /** 摘标到入窗有短暂空档；只延迟首帧纯移除，收尾取新名单。新增、失败不延迟。 */
+    fun deferRemoval(before: Set<Key>?, next: Set<Key>?): Boolean =
+        before != null && next != null && before.size > next.size && before.containsAll(next)
+
+    /** 一个组只有一个展示槽。不得因首任务命中就连同未知成员或全屏副任务一起删掉。 */
+    fun hideGroup(members: List<Key?>, hidden: Set<Key>): Boolean =
+        members.isNotEmpty() && members.all { it != null && it.valid && it in hidden }
+
+    /** 只给展示层传副本，绝不改缓存列表。未启用、证据缺失、未命中时保留原对象。 */
+    fun <T> visibleCards(
+        source: List<T>,
+        enabled: Boolean,
+        hidden: Set<Key>?,
+        members: (T) -> List<Key?>,
+    ): List<T> {
+        if (!enabled || hidden.isNullOrEmpty()) return source
+        var filtered: ArrayList<T>? = null
+        source.forEachIndexed { index, group ->
+            if (hideGroup(members(group), hidden)) {
+                if (filtered == null) filtered = ArrayList(source.subList(0, index))
+            } else {
+                filtered?.add(group)
+            }
+        }
+        return filtered ?: source
+    }
 }

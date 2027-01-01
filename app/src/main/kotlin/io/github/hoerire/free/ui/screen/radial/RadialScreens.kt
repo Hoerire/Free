@@ -52,7 +52,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import io.github.hoerire.free.apps.repository.SelectableEntry
 import io.github.hoerire.free.apps.repository.SidebarCatalogState
@@ -71,16 +70,13 @@ import androidx.core.graphics.drawable.toBitmap
 import io.github.hoerire.free.bubble.clone.CloneApp
 import io.github.hoerire.free.config.RadialGroup
 import io.github.hoerire.free.config.RadialGroupSide
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import io.github.hoerire.free.logic.radial.PinnedAppsGroup
 import io.github.hoerire.free.ui.component.AppEntryRow
-import io.github.hoerire.free.ui.component.FreeBottomSheet
-import io.github.hoerire.free.ui.component.FreeSearchField
+import io.github.hoerire.free.ui.component.SearchPickerSheet
 import io.github.hoerire.free.ui.component.rememberUiActive
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.runtime.mutableFloatStateOf
@@ -1198,80 +1194,72 @@ internal fun PinnedAppsPickerSheet(
     onRefreshClones: () -> Unit,
     onToggle: (SelectableEntry, Boolean) -> Unit,
 ) {
-    FreeBottomSheet(
+    SearchPickerSheet(
         show = show,
         title = title,
         onDismissRequest = onDismiss,
+        query = query,
+        onQueryChange = onQueryChange,
+        placeholder = stringResource(R.string.search_apps_placeholder),
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().fillMaxHeight(0.85f),
-        ) {
-            FreeSearchField(
-                value = query,
-                onValueChange = onQueryChange,
-                placeholder = stringResource(R.string.search_apps_placeholder),
-            )
-            LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 6.dp)) {
-                if (sidebarCatalog.status != SidebarCatalogStatus.Ready) {
-                    item(key = "sidebar_status") {
-                        BasicComponent(
-                            title = stringResource(if (sidebarCatalog.status == SidebarCatalogStatus.Loading) R.string.sidebar_catalog_loading else R.string.sidebar_catalog_unavailable),
-                            summary = stringResource(if (sidebarCatalog.status == SidebarCatalogStatus.Loading) R.string.sidebar_catalog_loading_summary else R.string.sidebar_catalog_retry_summary),
-                            onClick = {
-                                onRefreshCatalog()
-                                onRefreshClones()
-                            },
-                            // 读取中仍可点击：卡住时这是唯一的恢复入口，每次点击重新发起一轮。
-                            enabled = enabled,
-                        )
-                    }
+        if (sidebarCatalog.status != SidebarCatalogStatus.Ready) {
+            item(key = "sidebar_status") {
+                BasicComponent(
+                    title = stringResource(if (sidebarCatalog.status == SidebarCatalogStatus.Loading) R.string.sidebar_catalog_loading else R.string.sidebar_catalog_unavailable),
+                    summary = stringResource(if (sidebarCatalog.status == SidebarCatalogStatus.Loading) R.string.sidebar_catalog_loading_summary else R.string.sidebar_catalog_retry_summary),
+                    onClick = {
+                        onRefreshCatalog()
+                        onRefreshClones()
+                    },
+                    // 读取中仍可点击：卡住时这是唯一的恢复入口，每次点击重新发起一轮。
+                    enabled = enabled,
+                )
+            }
+        }
+        when {
+            allEntries.isEmpty() ->
+                item(key = "apps_loading") {
+                    BasicComponent(
+                        title = stringResource(R.string.available_apps_loading),
+                        summary = stringResource(R.string.available_apps_loading_summary),
+                        enabled = false,
+                    )
                 }
-                when {
-                    allEntries.isEmpty() ->
-                        item(key = "apps_loading") {
-                            BasicComponent(
-                                title = stringResource(R.string.available_apps_loading),
-                                summary = stringResource(R.string.available_apps_loading_summary),
-                                enabled = false,
-                            )
-                        }
-                    candidates.isEmpty() ->
-                        item(key = "apps_no_match") {
-                            BasicComponent(
-                                title = stringResource(R.string.no_matching_apps),
-                                enabled = false,
-                            )
-                        }
-                    else -> groups.forEach { (groupTitle, entries) ->
-                        item(key = "group_$groupTitle") {
-                            FreeCategoryTitle(text = stringResource(groupTitle))
-                        }
-                        itemsIndexed(entries, key = { _, app -> PinnedTargetCodec.encode(app.pinned) }) { _, app ->
-                            val added = app.pinned in addedSet
-                            // 同一个应用/工具只能属于一组：另一组已有的条目在此处直接拦截。
-                            val conflict = !added && app.pinned in otherSet
-                            AppEntryRow(
-                                title = app.title,
-                                packageName =
-                                    if (conflict) {
-                                        stringResource(
-                                            R.string.pinned_in_other_group,
-                                            radialGroupLabel(group.opposite),
-                                        )
-                                    } else {
-                                        app.pkg
-                                    },
-                                icon = { AppIcon(app) },
-                                added = added,
-                                onClick = { onToggle(app, added) },
-                                enabled =
-                                    enabled &&
-                                        !conflict &&
-                                        (added || displayed.size < ModulePreferences.MAX_PINNED_APPS) &&
-                                        (added || app.pinned is PinnedTarget.App || sidebarCatalog.status == SidebarCatalogStatus.Ready),
-                            )
-                        }
-                    }
+            candidates.isEmpty() ->
+                item(key = "apps_no_match") {
+                    BasicComponent(
+                        title = stringResource(R.string.no_matching_apps),
+                        enabled = false,
+                    )
+                }
+            else -> groups.forEach { (groupTitle, entries) ->
+                item(key = "group_$groupTitle") {
+                    FreeCategoryTitle(text = stringResource(groupTitle))
+                }
+                itemsIndexed(entries, key = { _, app -> PinnedTargetCodec.encode(app.pinned) }) { _, app ->
+                    val added = app.pinned in addedSet
+                    // 同一个应用/工具只能属于一组：另一组已有的条目在此处直接拦截。
+                    val conflict = !added && app.pinned in otherSet
+                    AppEntryRow(
+                        title = app.title,
+                        packageName =
+                            if (conflict) {
+                                stringResource(
+                                    R.string.pinned_in_other_group,
+                                    radialGroupLabel(group.opposite),
+                                )
+                            } else {
+                                app.pkg
+                            },
+                        icon = { AppIcon(app) },
+                        added = added,
+                        onClick = { onToggle(app, added) },
+                        enabled =
+                            enabled &&
+                                !conflict &&
+                                (added || displayed.size < ModulePreferences.MAX_PINNED_APPS) &&
+                                (added || app.pinned is PinnedTarget.App || sidebarCatalog.status == SidebarCatalogStatus.Ready),
+                    )
                 }
             }
         }

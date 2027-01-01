@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -36,6 +37,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -298,6 +302,7 @@ internal fun FloatingGlassTopBar(
     onBack: () -> Unit,
     title: String?,
     modifier: Modifier = Modifier,
+    titleModifier: Modifier = Modifier,
 ) {
     val colors = FreeUI.colors
     val hasTitle = !title.isNullOrEmpty()
@@ -330,6 +335,7 @@ internal fun FloatingGlassTopBar(
                     Spacer(Modifier.width(10.dp))
                     FreeText(
                         text = title.orEmpty(),
+                        modifier = titleModifier,
                         style = FreeUI.textStyles.pageTitle.copy(fontSize = 20.sp, lineHeight = 26.sp),
                         color = colors.labelPrimary,
                         maxLines = 1,
@@ -385,6 +391,7 @@ private fun PageScaffold(
     title: String? = null,
     onTitleClick: (() -> Unit)? = null,
     titleClickLabel: String? = null,
+    searchBar: (@Composable (LazyListState, VerticalBounceState, Dp) -> Unit)? = null,
     overlay: @Composable () -> Unit,
     content: PageCardListScope.() -> Unit,
 ) {
@@ -426,6 +433,7 @@ private fun PageScaffold(
                 Modifier
                     .fillMaxSize()
                     .padding(top = contentTopInset)
+                    .then(if (searchBar != null) Modifier.imePadding() else Modifier)
                     .nestedScroll(bounce.connection)
                     .then(bounce.releaseModifier)
                     .clipToBounds(),
@@ -511,7 +519,9 @@ private fun PageScaffold(
                 }
             }
         }
-        if (showTopBar) {
+        if (searchBar != null) {
+            searchBar(listState, bounce, listTopInset)
+        } else if (showTopBar) {
             PageTopBar(
                 onBack = onBack,
                 title = title,
@@ -751,6 +761,39 @@ internal fun SettingsPage(
         overlay = overlay,
         content = content,
     )
+}
+
+/** 应用选择页：列表仅留等高锚点；真正的输入框一直在同一个顶层槽中，滚出视口也不会丢焦点。 */
+@Composable
+internal fun SearchSettingsPage(
+    title: String,
+    onBack: () -> Unit,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    beforeSearch: (@Composable () -> Unit)? = null,
+    content: PageCardListScope.() -> Unit,
+) {
+    PageScaffold(
+        onBack = onBack,
+        title = title,
+        searchBar = { list, bounce, topInset ->
+            PageSearchBar(
+                title = title,
+                onBack = onBack,
+                query = query,
+                onQueryChange = onQueryChange,
+                list = list,
+                bounce = bounce,
+                topInset = topInset,
+                anchorIndex = if (beforeSearch == null) 0 else 1,
+            )
+        },
+        overlay = {},
+    ) {
+        if (beforeSearch != null) item(key = "scene") { beforeSearch() }
+        item(key = "search", plain = true) { SearchAnchor() }
+        content()
+    }
 }
 
 /** 主页骨架：60dp 居中大标题「Free」（可点击重启所有作用域）+ 随内容伸缩的页面卡片列表。 */
@@ -1949,8 +1992,12 @@ internal fun FreeTextField(
     modifier: Modifier = Modifier,
     singleLine: Boolean = true,
     leadingIcon: FreeIconSpec? = null,
+    onSheet: Boolean = false,
 ) {
     val colors = FreeUI.colors
+    val whiteSheet = onSheet && !LocalFreeIsDark.current
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
     // 系统材质合成后是微亮的下缘与透白内高光，而非投影或一圈深色描边。
     val fill = remember(colors) {
         Brush.verticalGradient(
@@ -1959,11 +2006,11 @@ internal fun FreeTextField(
             1f to colors.searchFieldBottom,
         )
     }
-    val highlight = remember(colors) {
+    val highlight = remember(colors, whiteSheet) {
         val peak = colors.searchFieldStroke
         Brush.verticalGradient(
-            0f to peak.copy(alpha = peak.alpha * 0.8f),
-            0.5f to peak.copy(alpha = peak.alpha * 0.1f),
+            0f to peak.copy(alpha = peak.alpha * (if (whiteSheet) 1f else 0.8f)),
+            0.5f to peak.copy(alpha = peak.alpha * (if (whiteSheet) 0.8f else 0.1f)),
             1f to peak,
         )
     }
@@ -1986,9 +2033,23 @@ internal fun FreeTextField(
                 Modifier
                     .fillMaxWidth()
                     .height(FreeTokens.fieldCapsuleHeight)
-                    .clip(FreeShapes.fieldCapsule)
-                    .background(fill)
-                    .border(FreeTokens.fieldStroke, highlight, FreeShapes.fieldCapsule),
+                    .then(
+                        if (whiteSheet) {
+                            Modifier.background(fill, FreeShapes.fieldCapsule)
+                                .sheetSearchRim()
+                                .clip(FreeShapes.fieldCapsule)
+                        } else {
+                            Modifier.clip(FreeShapes.fieldCapsule).background(fill)
+                        },
+                    )
+                    .border(FreeTokens.fieldStroke, highlight, FreeShapes.fieldCapsule)
+                    // 悬浮时图标和留白也属于胶囊，不能点穿到后面的应用行。
+                    .pointerInput(keyboard) {
+                        detectTapGestures {
+                            focus.requestFocus()
+                            keyboard?.show()
+                        }
+                    },
             contentAlignment = Alignment.CenterStart,
         ) {
             Row(
@@ -2016,7 +2077,7 @@ internal fun FreeTextField(
                     singleLine = singleLine,
                     textStyle = FreeUI.textStyles.fieldText.copy(color = colors.searchFieldText),
                     cursorBrush = SolidColor(colors.primary),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).focusRequester(focus),
                     decorationBox = { innerTextField ->
                         Box(modifier = Modifier.fillMaxWidth()) {
                             innerTextField()
@@ -2060,13 +2121,30 @@ internal fun FreeTextField(
 }
 
 /**
+ * 纯白弹层上白描边会融进底色。在同一条圆角轮廓的内外叠加很浅的冷色过渡，
+ * 再由原来的 1dp 高光盖住中线。留在 clip 外绘制，左右圆弧和上下缘都不被截掉。
+ */
+private fun Modifier.sheetSearchRim(): Modifier = drawWithCache {
+    val unit = FreeTokens.fieldStroke.toPx()
+    val radius = CornerRadius(size.minDimension / 2f)
+    val tint = Color(0xFF7B8999)
+    val wide = Stroke(width = 6f * unit)
+    val mid = Stroke(width = 4f * unit)
+    val near = Stroke(width = 3f * unit)
+    onDrawBehind {
+        drawRoundRect(tint.copy(alpha = 0.02f), cornerRadius = radius, style = wide)
+        drawRoundRect(tint.copy(alpha = 0.04f), cornerRadius = radius, style = mid)
+        drawRoundRect(tint.copy(alpha = 0.05f), cornerRadius = radius, style = near)
+    }
+}
+
+/**
  * 页面标准搜索框：胶囊样式 + 统一纵向留白（上 8dp、下 4dp）+ 左侧放大镜 + 灰色占位。
  *
  * 应用/名单过滤一律走这里，各页不再自己拼内边距与图标；交互与 [FreeTextField] 完全一致
  * （点按聚焦、可输入，有内容时出现清除按钮）。
  *
- * [horizontalInset] 是页面横向留白：底部弹层内容没有外层内缩，用默认 16dp；
- * 页面列表项已被 LazyColumn 统一内缩 16dp（与卡片同一条边），那里传 0.dp，避免叠成 32dp。
+ * 页面和弹层均在列表外定位，使用同一份 16dp 留白；[onSheet] 只区分弹层底色。
  */
 @Composable
 internal fun FreeSearchField(
@@ -2074,7 +2152,7 @@ internal fun FreeSearchField(
     onValueChange: (String) -> Unit,
     placeholder: String,
     modifier: Modifier = Modifier,
-    horizontalInset: Dp = FreeTokens.pageHorizontal,
+    onSheet: Boolean = false,
 ) {
     FreeTextField(
         value = value,
@@ -2084,13 +2162,14 @@ internal fun FreeSearchField(
             modifier
                 .fillMaxWidth()
                 .padding(
-                    start = horizontalInset,
-                    end = horizontalInset,
+                    start = FreeTokens.pageHorizontal,
+                    end = FreeTokens.pageHorizontal,
                     top = FreeTokens.fieldTopGap,
                     bottom = FreeTokens.fieldBottomGap,
                 ),
         singleLine = true,
         leadingIcon = SearchFieldIconSpec,
+        onSheet = onSheet,
     )
 }
 
@@ -2572,9 +2651,10 @@ private fun rememberFrostNoiseBrush(): Brush? =
 @Composable
 internal fun FreeBottomSheet(
     show: Boolean,
-    title: String,
+    // 搜索面板自行在手柄下方摆放可折叠标题；普通选择面板沿用固定标题。
+    title: String?,
     onDismissRequest: () -> Unit,
-    content: @Composable ColumnScope.() -> Unit,
+    content: @Composable ColumnScope.(titleDrag: Modifier) -> Unit,
 ) {
     val colors = FreeUI.colors
     val scope = rememberCoroutineScope()
@@ -2746,18 +2826,15 @@ internal fun FreeBottomSheet(
                         // 底色绘制节点位于 navigationBarsPadding 外层：弹层表面完整覆盖到底部导航栏安全区，
                         // 内容再在 padding 内缩，避免导航栏区域露出下层内容。
                         .background(colors.backgroundElevated)
-                        .navigationBarsPadding(),
+                        .navigationBarsPadding()
+                        .then(if (title == null) Modifier.imePadding() else Modifier),
             ) {
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .draggable(
-                                orientation = Orientation.Vertical,
-                                state = rememberDraggableState { delta -> dragBy(delta) },
-                                onDragStopped = { velocity -> settleDown(velocity) },
-                            ),
-                ) {
+                val titleDrag = Modifier.draggable(
+                    orientation = Orientation.Vertical,
+                    state = rememberDraggableState { delta -> dragBy(delta) },
+                    onDragStopped = { velocity -> settleDown(velocity) },
+                )
+                Column(modifier = Modifier.fillMaxWidth().then(titleDrag)) {
                     Box(
                         modifier =
                             Modifier
@@ -2770,29 +2847,30 @@ internal fun FreeBottomSheet(
                                 .clip(CircleShape)
                                 .background(colors.labelTertiary.copy(alpha = 0.5f)),
                     )
-                    FreeText(
-                        text = title,
-                        style = FreeUI.textStyles.sheetTitle,
-                        color = colors.labelPrimary,
-                        // 与下方内容里的设置行同一条左边界（设置行的水平内边距是 16dp）。
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(
-                                    start = FreeTokens.pageHorizontal,
-                                    end = FreeTokens.pageHorizontal,
-                                    top = FreeTokens.sheetTitleTop,
-                                    bottom = FreeTokens.sheetTitleBottom,
-                                ),
-                    )
+                    if (title != null) SheetTitle(title)
                 }
                 CompositionLocalProvider(LocalPageContent provides false) {
-                    content()
+                    content(titleDrag)
                 }
                 Spacer(Modifier.height(FreeTokens.sheetBottomSpacing))
             }
         }
     }
+}
+
+@Composable
+internal fun SheetTitle(title: String, modifier: Modifier = Modifier) {
+    FreeText(
+        text = title,
+        style = FreeUI.textStyles.sheetTitle,
+        color = FreeUI.colors.labelPrimary,
+        modifier = modifier.fillMaxWidth().padding(
+            start = FreeTokens.pageHorizontal,
+            end = FreeTokens.pageHorizontal,
+            top = FreeTokens.sheetTitleTop,
+            bottom = FreeTokens.sheetTitleBottom,
+        ),
+    )
 }
 
 /**

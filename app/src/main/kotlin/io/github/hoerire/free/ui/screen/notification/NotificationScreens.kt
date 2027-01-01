@@ -1,12 +1,11 @@
 package io.github.hoerire.free.ui.screen.notification
 
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.saveable.rememberSaveable
 import io.github.hoerire.free.R
 import io.github.hoerire.free.apps.repository.SelectableEntry
 import io.github.hoerire.free.bubble.clone.CloneApp
@@ -38,14 +37,12 @@ import io.github.hoerire.free.ui.component.FreeCategoryTitle
 import io.github.hoerire.free.ui.component.PageCardListScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import io.github.hoerire.free.ui.component.AppEntryRow
-import io.github.hoerire.free.ui.component.FreeBottomSheet
-import io.github.hoerire.free.ui.component.FreeSearchField
+import io.github.hoerire.free.ui.component.SearchPickerSheet
+import io.github.hoerire.free.ui.component.SearchSettingsPage
 import io.github.hoerire.free.ui.screen.system.RemoteDpSliderPreference
 import io.github.hoerire.free.ui.navigation.SettingsPage
 import androidx.activity.compose.BackHandler
@@ -507,19 +504,6 @@ internal fun BubbleAppIcon(icon: android.graphics.Bitmap?, cloneNumber: Int) {
     }
 }
 
-/** 「添加应用」弹层顶部的搜索行：关键字同时过滤主应用与分身。 */
-@Composable
-private fun BubblePickerSearchRow(
-    query: String,
-    onQueryChange: (String) -> Unit,
-) {
-    FreeSearchField(
-        value = query,
-        onValueChange = onQueryChange,
-        placeholder = stringResource(R.string.search_apps_only_placeholder),
-    )
-}
-
 /** 「添加应用」弹层：点按应用或分身即加入或移出应用名单。 */
 @Composable
 internal fun BubblePickerSheet(
@@ -542,76 +526,74 @@ internal fun BubblePickerSheet(
                 CloneApp::key,
             )
         }
-    FreeBottomSheet(
+    // 主应用与分身列在同一张表里：主应用按名称排在前，分身带角标排在后面。
+    val mainCandidates =
+        remember(apps, query) {
+            BubbleScreenListRules.mainCandidates(
+                apps,
+                query,
+                pkg = SelectableEntry::pkg,
+                title = SelectableEntry::title,
+            )
+        }
+    val cloneCandidates =
+        remember(clones, query) {
+            BubbleScreenListRules.cloneCandidates(
+                clones,
+                query,
+                packageName = CloneApp::packageName,
+                label = CloneApp::label,
+                userId = CloneApp::userId,
+            )
+        }
+    SearchPickerSheet(
         show = true,
         title = stringResource(R.string.bubble_add_app),
         onDismissRequest = onDismiss,
+        query = query,
+        onQueryChange = onQueryChange,
+        placeholder = stringResource(R.string.search_apps_only_placeholder),
     ) {
-        Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.85f)) {
-            BubblePickerSearchRow(query = query, onQueryChange = onQueryChange)
-            // 主应用与分身列在同一张表里：主应用按名称排在前，分身带角标排在后面。
-            val mainCandidates =
-                remember(apps, query) {
-                    BubbleScreenListRules.mainCandidates(
-                        apps,
-                        query,
-                        pkg = SelectableEntry::pkg,
-                        title = SelectableEntry::title,
-                    )
-                }
-            val cloneCandidates =
-                remember(clones, query) {
-                    BubbleScreenListRules.cloneCandidates(
-                        clones,
-                        query,
-                        packageName = CloneApp::packageName,
-                        label = CloneApp::label,
-                        userId = CloneApp::userId,
-                    )
-                }
-            LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 6.dp)) {
-                itemsIndexed(mainCandidates, key = { _, entry -> "pick:" + entry.pkg }) { _, entry ->
-                    AppEntryRow(
-                        title = entry.title,
-                        packageName = entry.pkg,
-                        entry = entry,
-                        added = entry.pkg in selectedMain,
-                        onClick = { onToggleMain(entry.pkg) },
-                    )
-                }
-                if (cloneCandidates.isNotEmpty()) {
-                    item(key = "clone-divider") {
-                        FreeCategoryTitle(text = stringResource(R.string.bubble_clones_section))
-                    }
-                    itemsIndexed(cloneCandidates, key = { _, clone -> "clone-pick:" + clone.key }) { _, clone ->
-                        AppEntryRow(
-                            title =
-                                stringResource(
-                                    R.string.bubble_clone_label,
-                                    clone.label,
-                                    cloneIndexByKey[clone.key] ?: 1,
-                                ),
-                            packageName = clone.key,
-                            icon = {
-                                BubbleAppIcon(
-                                    icon = clone.icon,
-                                    cloneNumber = cloneIndexByKey[clone.key] ?: 1,
-                                )
-                            },
-                            added = clone.key in selectedClones,
-                            onClick = { onToggleClone(clone.key) },
+        itemsIndexed(mainCandidates, key = { _, entry -> "pick:" + entry.pkg }) { _, entry ->
+            AppEntryRow(
+                title = entry.title,
+                packageName = entry.pkg,
+                entry = entry,
+                added = entry.pkg in selectedMain,
+                onClick = { onToggleMain(entry.pkg) },
+            )
+        }
+        if (cloneCandidates.isNotEmpty()) {
+            item(key = "clone-divider") {
+                FreeCategoryTitle(text = stringResource(R.string.bubble_clones_section))
+            }
+            itemsIndexed(cloneCandidates, key = { _, clone -> "clone-pick:" + clone.key }) { _, clone ->
+                AppEntryRow(
+                    title =
+                        stringResource(
+                            R.string.bubble_clone_label,
+                            clone.label,
+                            cloneIndexByKey[clone.key] ?: 1,
+                        ),
+                    packageName = clone.key,
+                    icon = {
+                        BubbleAppIcon(
+                            icon = clone.icon,
+                            cloneNumber = cloneIndexByKey[clone.key] ?: 1,
                         )
-                    }
-                } else if (query.isBlank()) {
-                    // 分身条目由异步扫描得到；未扫到时直接说明，避免呈现为「已添加但未出现」。
-                    item(key = "clone-empty") {
-                        BasicComponent(
-                            title = stringResource(R.string.bubble_clones_none_detected),
-                            summary = stringResource(R.string.bubble_clones_none_detected_summary),
-                            enabled = false,
-                        )
-                    }
-                }
+                    },
+                    added = clone.key in selectedClones,
+                    onClick = { onToggleClone(clone.key) },
+                )
+            }
+        } else if (query.isBlank()) {
+            // 分身条目由异步扫描得到；未扫到时直接说明，避免呈现为「已添加但未出现」。
+            item(key = "clone-empty") {
+                BasicComponent(
+                    title = stringResource(R.string.bubble_clones_none_detected),
+                    summary = stringResource(R.string.bubble_clones_none_detected_summary),
+                    enabled = false,
+                )
             }
         }
     }
@@ -1548,7 +1530,7 @@ internal fun StatusScrollFilterPickerScreen(
 ) {
     val excluded = state.settings.statusScrollExcluded
     val enabled = state.settingsEditable && state.settings.enabled
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     val appEntries = remember(apps) { apps.filter { it.pinned is PinnedTarget.App } }
     val mainCandidates =
         remember(appEntries, query) {
@@ -1588,18 +1570,12 @@ internal fun StatusScrollFilterPickerScreen(
             )
         }
     }
-    SettingsPage(
+    SearchSettingsPage(
         title = stringResource(R.string.status_scroll_filter_add_action),
         onBack = onBack,
+        query = query,
+        onQueryChange = { query = it },
     ) {
-        item(key = "search", plain = true) {
-            FreeSearchField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = stringResource(R.string.search_apps_only_placeholder),
-                horizontalInset = 0.dp,
-            )
-        }
         // 主应用与分身名单都直接作为懒加载条目：数百个应用按需组合。
         when {
             appsLoading ->

@@ -19,19 +19,18 @@ import io.github.hoerire.free.ui.component.PreferenceVectorIcon
 import io.github.hoerire.free.config.LandscapeZoomSide
 import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.ui.component.ListChoicePreference
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.saveable.rememberSaveable
 import io.github.hoerire.free.apps.repository.SelectableEntry
 import io.github.hoerire.free.config.PinnedTarget
 import io.github.hoerire.free.config.ZoomScenario
 import io.github.hoerire.free.ui.component.AppEntryRow
 import io.github.hoerire.free.ui.component.BasicComponent
-import io.github.hoerire.free.ui.component.FreeSearchField
+import io.github.hoerire.free.ui.component.SearchSettingsPage
 import io.github.hoerire.free.ui.screen.notification.BubbleSettingsTransform
 import io.github.hoerire.free.theme.FreeUI
 import io.github.hoerire.free.ui.screen.system.RemoteDpSliderPreference
@@ -292,8 +291,8 @@ internal fun ZoomSceneExcludedScreen(
     onBack: () -> Unit,
     onZoomSceneExcludedChange: (BubbleSettingsTransform) -> Unit,
 ) {
-    var scenario by remember { mutableStateOf(ZoomScenario.Notice) }
-    var query by remember(scenario) { mutableStateOf("") }
+    var scenario by rememberSaveable { mutableStateOf(ZoomScenario.Notice) }
+    var query by rememberSaveable(scenario) { mutableStateOf("") }
     // 二级页门禁跟随父页「轻量打开 · 场景」：模块总闸或小窗「启用交互」关闭时整页置灰。
     val enabled = state.settingsEditable && state.settings.enabled && state.settings.zoomInteractionEnabled
     val excluded = state.settings.zoomSceneExcluded[scenario].orEmpty()
@@ -312,82 +311,79 @@ internal fun ZoomSceneExcludedScreen(
             matchingEntries.sortedByDescending { it.pkg in excluded }
         }
     key(scenario) {
-        SettingsPage(title = stringResource(R.string.zoom_scene_excluded_screen_title), onBack = onBack) {
-        item(key = "scene") {
-            SettingsSection(title = stringResource(R.string.zoom_scene_excluded_hint)) {
-                ListChoicePreference(
-                    title = stringResource(R.string.zoom_scene_title),
-                    icon = { PreferenceIcon(FreeIcons.Block, enabled) },
-                    selected = scenario,
-                    values = ZoomScenario.entries,
-                    valueText = { sceneName(it) },
-                    onSelected = { scenario = it },
-                    enabled = enabled,
-                    showSummary = false,
-                )
+        SearchSettingsPage(
+            title = stringResource(R.string.zoom_scene_excluded_screen_title),
+            onBack = onBack,
+            query = query,
+            onQueryChange = { query = it },
+            beforeSearch = {
+                SettingsSection(title = stringResource(R.string.zoom_scene_excluded_hint)) {
+                    ListChoicePreference(
+                        title = stringResource(R.string.zoom_scene_title),
+                        icon = { PreferenceIcon(FreeIcons.Block, enabled) },
+                        selected = scenario,
+                        values = ZoomScenario.entries,
+                        valueText = { sceneName(it) },
+                        onSelected = { scenario = it },
+                        enabled = enabled,
+                        showSummary = false,
+                    )
+                }
+            },
+        ) {
+            // 应用名单直接作为懒加载条目铺在整页卡片内：数百个应用按需组合，不塞进单个非懒加载容器。
+            when {
+                appsLoading ->
+                    item(key = "list_status", plain = true) {
+                        BasicComponent(
+                            title = stringResource(R.string.available_apps_loading),
+                            enabled = false,
+                        )
+                    }
+                candidates.isEmpty() ->
+                    item(key = "list_status", plain = true) {
+                        BasicComponent(
+                            title = stringResource(R.string.no_matching_apps),
+                            enabled = false,
+                        )
+                    }
+                else ->
+                    items(candidates, key = { entry -> "scene_app:" + entry.pkg }, cardGroup = "scene_apps") { entry ->
+                        val included = entry.pkg in excluded
+                        AppEntryRow(
+                            title = entry.title,
+                            packageName = entry.pkg,
+                            entry = entry,
+                            added = included,
+                            enabled = enabled,
+                            onClick = {
+                                if (enabled) {
+                                    // 场景在点击时捕获；增删按 transform 内的最新名单判定，
+                                    // 避免组合期捕获的旧名单在快速连续勾选时丢更新。
+                                    val scene = scenario
+                                    onZoomSceneExcludedChange { snapshot ->
+                                        val current = snapshot.zoomSceneExcluded[scene].orEmpty()
+                                        val next =
+                                            if (entry.pkg in current) {
+                                                current - entry.pkg
+                                            } else {
+                                                current + entry.pkg
+                                            }
+                                        val cleaned =
+                                            ModulePreferences.decodePackages(
+                                                ModulePreferences.encodePackages(next),
+                                            )
+                                        // 名单清空即移除该场景键，不在场景表里留空表。
+                                        val table = snapshot.zoomSceneExcluded.toMutableMap()
+                                        if (cleaned.isEmpty()) table.remove(scene) else table[scene] = cleaned
+                                        snapshot.copy(zoomSceneExcluded = table)
+                                    }
+                                }
+                            },
+                        )
+                    }
             }
         }
-        item(key = "search", plain = true) {
-            FreeSearchField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = stringResource(R.string.search_apps_only_placeholder),
-                horizontalInset = 0.dp,
-            )
-        }
-        // 应用名单直接作为懒加载条目铺在整页卡片内：数百个应用按需组合，不塞进单个非懒加载容器。
-        when {
-            appsLoading ->
-                item(key = "list_status", plain = true) {
-                    BasicComponent(
-                        title = stringResource(R.string.available_apps_loading),
-                        enabled = false,
-                    )
-                }
-            candidates.isEmpty() ->
-                item(key = "list_status", plain = true) {
-                    BasicComponent(
-                        title = stringResource(R.string.no_matching_apps),
-                        enabled = false,
-                    )
-                }
-            else ->
-                items(candidates, key = { entry -> "scene_app:" + entry.pkg }, cardGroup = "scene_apps") { entry ->
-                    val included = entry.pkg in excluded
-                    AppEntryRow(
-                        title = entry.title,
-                        packageName = entry.pkg,
-                        entry = entry,
-                        added = included,
-                        enabled = enabled,
-                        onClick = {
-                            if (enabled) {
-                                // 场景在点击时捕获；增删按 transform 内的最新名单判定，
-                                // 避免组合期捕获的旧名单在快速连续勾选时丢更新。
-                                val scene = scenario
-                                onZoomSceneExcludedChange { snapshot ->
-                                    val current = snapshot.zoomSceneExcluded[scene].orEmpty()
-                                    val next =
-                                        if (entry.pkg in current) {
-                                            current - entry.pkg
-                                        } else {
-                                            current + entry.pkg
-                                        }
-                                    val cleaned =
-                                        ModulePreferences.decodePackages(
-                                            ModulePreferences.encodePackages(next),
-                                        )
-                                    // 名单清空即移除该场景键，不在场景表里留空表。
-                                    val table = snapshot.zoomSceneExcluded.toMutableMap()
-                                    if (cleaned.isEmpty()) table.remove(scene) else table[scene] = cleaned
-                                    snapshot.copy(zoomSceneExcluded = table)
-                                }
-                            }
-                        },
-                    )
-                }
-        }
-    }
     }
 }
 

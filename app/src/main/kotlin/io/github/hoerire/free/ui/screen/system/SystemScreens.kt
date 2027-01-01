@@ -25,6 +25,7 @@ import io.github.hoerire.free.ui.component.ArrowPreference
 import io.github.hoerire.free.ui.component.FreeIcons
 import io.github.hoerire.free.ui.component.PreferenceIcon
 import io.github.hoerire.free.ui.component.PreferenceOfficialIcon
+import io.github.hoerire.free.ui.component.PreferenceVectorIcon
 import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.component.SettingsSection
 import io.github.hoerire.free.ui.component.SwitchPreference
@@ -61,7 +62,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
-import io.github.hoerire.free.theme.AppEntryIconShape
 import io.github.hoerire.free.theme.FreeIconSpec
 import io.github.hoerire.free.theme.FreeMotion
 import io.github.hoerire.free.theme.FreeShapes
@@ -108,7 +108,7 @@ import io.github.hoerire.free.apps.repository.SelectableEntry
 import io.github.hoerire.free.config.PinnedTarget
 import io.github.hoerire.free.ui.component.AppEntryRemoveButton
 import io.github.hoerire.free.ui.component.AppEntryRow
-import io.github.hoerire.free.ui.component.FreeSearchField
+import io.github.hoerire.free.ui.component.SearchSettingsPage
 import io.github.hoerire.free.config.OutsideTapCloseMode
 import android.net.Uri
 import androidx.core.content.FileProvider
@@ -1715,9 +1715,8 @@ internal fun ControlHomeCard(
         BasicComponent(
             title = stringResource(R.string.about_feedback_title),
             summary = stringResource(R.string.about_feedback_summary),
-            // 交流反馈：直接使用随包内置的官方 QQ 应用图标（24dp 圆角行首图标），
-            // 不再运行时读取本机 QQ，也不再使用自绘企鹅回退。
-            startAction = { FeedbackQqAppIcon() },
+            // 只保留 QQ 原图的企鹅轮廓，按当前主题的系统蓝着色。
+            startAction = { PreferenceVectorIcon(R.drawable.ic_feedback_qq_silhouette) },
             enabled = systemSupported,
             onClick = {
                 try {
@@ -1757,18 +1756,6 @@ internal fun ControlHomeCard(
             startAction = { PreferenceIcon(FreeIcons.Info) },
         )
     }
-}
-
-/**
- * 「交流反馈」行首图标：直接使用随包内置的官方 QQ 应用图标（提取自 QQ 安装包 drawable/icon），
- * 按 24dp 行首图标尺寸与圆角裁切渲染；不再运行时读取本机 QQ 应用图标，也不再自绘企鹅回退。
- */
-@Composable
-private fun FeedbackQqAppIcon() {
-    PreferenceOfficialIcon(
-        resId = R.drawable.ic_feedback_qq_official,
-        modifier = Modifier.clip(AppEntryIconShape),
-    )
 }
 
 /**
@@ -2567,7 +2554,7 @@ internal fun PackagePickerScreen(
 ) {
     val blacklist = packages
     val enabled = state.settingsEditable && state.settings.enabled && featureEnabled
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     val appEntries = remember(apps) { apps.filter { it.pinned is PinnedTarget.App } }
     val candidates =
         remember(appEntries, query) {
@@ -2580,18 +2567,12 @@ internal fun PackagePickerScreen(
                 }
             }
         }
-    SettingsPage(
+    SearchSettingsPage(
         title = title,
         onBack = onBack,
+        query = query,
+        onQueryChange = { query = it },
     ) {
-        item(key = "search", plain = true) {
-            FreeSearchField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = stringResource(R.string.search_apps_only_placeholder),
-                horizontalInset = 0.dp,
-            )
-        }
         // 应用候选直接作为懒加载条目：数百个应用按需组合，不塞进单个非懒加载容器。
         when {
             appsLoading ->

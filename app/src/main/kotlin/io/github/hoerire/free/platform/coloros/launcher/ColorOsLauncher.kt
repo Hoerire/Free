@@ -350,35 +350,43 @@ internal object RecentsFilterQuery {
             hit.declaredClass?.let { Symbols(it.name, hit.name) }
         }.distinct()
 
-    /** 在桌面进程里解析并绑定过滤器方法；所有候选都不符合形状时抛异常，由调用方只记一条日志。 */
-    fun resolve(loader: ClassLoader, apk: File): Method {
-        val candidates = DexBridge.create(apk.path).use { bridge ->
-            bridge.setThreadNum(1)
-            find(bridge)
+    /** 两条路径互斥：优先最终的 View 绑定，避免前置过滤污染可复用的模型列表。 */
+    data class Target(val method: Method, val viewBinding: Boolean, val refresh: RecentsViewRefresh?)
+
+    fun resolve(loader: ClassLoader, apk: File): Target = DexBridge.create(apk.path).use { bridge ->
+        bridge.setThreadNum(1)
+        val binding = runCatching {
+            val view = loader.loadClass(RECENTS_VIEW)
+            require(android.view.View::class.java.isAssignableFrom(view))
+            view.declaredMethods.singleOrNull {
+                it.name == "applyLoadPlan" && !Modifier.isStatic(it.modifiers) && !Modifier.isAbstract(it.modifiers) &&
+                    it.returnType == Void.TYPE && it.parameterCount == 1 &&
+                    (it.parameterTypes[0] == ArrayList::class.java || it.parameterTypes[0] == List::class.java)
+            }
+        }.getOrNull()
+        if (binding != null) {
+            val refresh = runCatching { RecentsViewRefresh.resolve(bridge, binding.declaringClass) }.getOrNull()
+            return@use Target(binding.apply { isAccessible = true }, true, refresh)
         }
         val grouped = loader.loadClass(GROUPED_TASK_INFO)
-        for (candidate in candidates) {
-            val method = runCatching {
+        val candidates = find(bridge).mapNotNull { candidate ->
+            runCatching {
                 val owner = loader.loadClass(candidate.className)
-                val hasSingleTaskVariant = owner.declaredMethods.any {
-                    it.parameterCount == 1 &&
-                        it.parameterTypes[0] == grouped &&
+                require(owner.declaredMethods.any {
+                    it.parameterCount == 1 && it.parameterTypes[0] == grouped &&
                         it.returnType == Boolean::class.javaPrimitiveType
-                }
-                require(hasSingleTaskVariant) { "LAUNCHER_RECENTS_FILTER_SHAPE_MISMATCH" }
+                })
                 owner.getDeclaredMethod(
-                    candidate.methodName,
-                    Int::class.javaPrimitiveType,
-                    Int::class.javaPrimitiveType,
-                    grouped,
-                    ArrayList::class.java,
-                )
-            }.getOrNull() ?: continue
-            method.apply { isAccessible = true }
-            return method
+                    candidate.methodName, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
+                    grouped, ArrayList::class.java,
+                ).takeIf { it.returnType == Boolean::class.javaPrimitiveType && !Modifier.isAbstract(it.modifiers) }
+            }.getOrNull()
         }
-        throw NoSuchMethodException("LAUNCHER_RECENTS_FILTER_MISSING")
+        val filter = candidates.singleOrNull() ?: throw NoSuchMethodException("LAUNCHER_RECENTS_FILTER_NOT_UNIQUE")
+        Target(filter.apply { isAccessible = true }, false, null)
     }
+
+    private const val RECENTS_VIEW = "com.android.quickstep.views.RecentsView"
 }
 
 /**

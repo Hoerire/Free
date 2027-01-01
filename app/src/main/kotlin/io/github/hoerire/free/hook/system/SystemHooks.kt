@@ -99,6 +99,7 @@ import android.content.pm.ApplicationInfo
 import android.view.View
 import io.github.hoerire.free.platform.coloros.launcher.ColorOsLauncherInputTarget
 import io.github.hoerire.free.platform.coloros.launcher.RecentsFilterQuery
+import io.github.hoerire.free.platform.coloros.launcher.RecentsCardReader
 import io.github.hoerire.free.logic.window.RecentsCardRules
 import io.github.hoerire.free.platform.coloros.core.ColorOsPlatform
 import java.io.IOException
@@ -907,6 +908,10 @@ internal class SystemServerHookInstaller(
                                     gestureBarDock.startHomeThenDock(packageName, taskId, userId)
                                 },
                             ).start()
+                        }
+                        // 最近任务只读状态独立于浮标面板和后台挂机，复用已就绪的原生控制器。
+                        installStep("RECENTS_WINDOWS_ATTACH_FAILED") {
+                            RecentsWindowPublisher(module, configuration).attach(controller, classLoader)
                         }
                         // 灵动窗口（浮标收纳）仅支持 ColorOS 17+：控制器就绪后也只在该版本线启动协调器。
                         if (ColorOsPlatform.isFloatPanelSupported) {
@@ -3323,6 +3328,7 @@ internal class LauncherHookInstaller(
 
     private val installationStarted = AtomicBoolean(false)
     private val settingsSyncInstalled = AtomicBoolean(false)
+    @Volatile private var recentsWindows: RecentsWindowState? = null
 
     /** 最近一次挂过返回手势排除区的桌面根视图：设置一变就要按新开关重算一次。 */
     private var backGestureRoot: java.lang.ref.WeakReference<android.view.View>? = null
@@ -3524,31 +3530,67 @@ internal class LauncherHookInstaller(
     private fun fullScreenRect(view: View): List<android.graphics.Rect> =
         listOf(android.graphics.Rect(0, 0, view.width, view.height))
 
-    /**
-     * 最近任务里隐藏小窗卡片。
-     *
-     * 列表由桌面拼装，过滤点亦在桌面进程内；此处仅将「当前为小窗的任务」这一判定
-     * 接入桌面过滤器：命中返回 true（不显示该卡片），其余原样交给桌面。
-     * 只影响卡片展示，不修改任务栈、不杀进程，也不创建窗口或抢占焦点。
-     */
+    /** 两个入口只装其一。当前 View 有独立重载证据时才主动刷新，永不保存或重播历史任务列表。 */
     private fun installRecentsCardFilter(apk: File, classLoader: ClassLoader) {
         try {
-            val filter = RecentsFilterQuery.resolve(classLoader, apk)
-            module
-                .hook(filter)
+            val target = RecentsFilterQuery.resolve(classLoader, apk)
+            val reader = RecentsCardReader()
+            var currentView: WeakReference<View>? = null
+            var refreshFailed = false
+            val refresh = Runnable {
+                if (refreshFailed) return@Runnable
+                val view = currentView?.get()?.takeIf { it.isAttachedToWindow } ?: return@Runnable
+                runCatching { target.refresh?.refresh(view) }
+                    .onFailure {
+                        refreshFailed = true
+                        ModuleLog.warn("LAUNCHER_RECENTS_REFRESH_FAILED", null)
+                    }
+            }
+            val windows = RecentsWindowState(configuration) {
+                if (target.refresh != null) {
+                    mainHandler.removeCallbacks(refresh)
+                    mainHandler.post(refresh)
+                }
+            }
+            module.hook(target.method)
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                 .setId("free.launcher.recents_hide")
                 .intercept { hookCall ->
-                    if (!configuration.snapshot.hideZoomInRecentsEffective) {
-                        return@intercept hookCall.proceed()
-                    }
-                    val grouped = hookCall.getArg(2)
-                    if (grouped != null && isSmallWindowGroup(grouped)) {
-                        true
+                    if (target.viewBinding) {
+                        val view = hookCall.thisObject as? View ?: return@intercept hookCall.proceed()
+                        if (Looper.myLooper() != Looper.getMainLooper()) return@intercept hookCall.proceed()
+                        if (currentView?.get() !== view) currentView = WeakReference(view)
+                        if (!configuration.snapshot.hideZoomInRecentsEffective) return@intercept hookCall.proceed()
+                        val source = hookCall.getArg(0) as? List<*> ?: return@intercept hookCall.proceed()
+                        val visible = runCatching {
+                            RecentsCardRules.visibleCards(source, true, windows.current(), reader::keys)
+                        }.getOrNull()
+                        if (visible == null || visible === source) hookCall.proceed()
+                        else hookCall.proceed(arrayOf<Any?>(visible))
                     } else {
-                        hookCall.proceed()
+                        val result = hookCall.proceed()
+                        if (result != false || !configuration.snapshot.hideZoomInRecentsEffective) return@intercept result
+                        val hidden = runCatching {
+                            val live = windows.current()
+                            if (live != null && live.isEmpty()) return@runCatching false
+                            val members = reader.members(hookCall.getArg(2))
+                            if (live != null) {
+                                RecentsCardRules.hideGroup(members.map(reader::key), live)
+                            } else {
+                                // 只允许本次新取的 Shell TaskInfo 作为降级证据，不使用缓存 TaskKey 的旧形态。
+                                members.isNotEmpty() && members.all { task ->
+                                    task is android.app.TaskInfo && reader.key(task) != null &&
+                                        RecentsCardRules.isSmallWindowTask(taskWindowSnapshot(task))
+                                }
+                            }
+                        }.getOrDefault(false)
+                        if (hidden) true else result
                     }
                 }
+            windows.start()
+            recentsWindows = windows
+            if (target.viewBinding) ModuleLog.info("LAUNCHER_RECENTS_VIEW_BINDING")
+            if (target.refresh == null) ModuleLog.info("LAUNCHER_RECENTS_NATURAL_RELOAD_ONLY")
             ModuleLog.info("LAUNCHER_RECENTS_FILTER_HOOK_INSTALLED")
         } catch (caught: ReflectiveOperationException) {
             ModuleLog.warn("LAUNCHER_RECENTS_FILTER_UNAVAILABLE", caught)
@@ -3560,28 +3602,6 @@ internal class LauncherHookInstaller(
             ModuleLog.warn("LAUNCHER_RECENTS_FILTER_FAILED", caught)
         }
     }
-
-    /** 一组卡片里任意一个任务是「小窗」就整组不显示。 */
-    private fun isSmallWindowGroup(grouped: Any): Boolean =
-        taskInfosOf(grouped).any(::isSmallWindowTask)
-
-    /** GroupedTaskInfo 里无参、返回 TaskInfo 的方法就是组内任务（主任务与分屏副任务）。 */
-    private fun taskInfosOf(grouped: Any): List<android.app.TaskInfo> =
-        grouped.javaClass.methods.mapNotNull { method ->
-            if (method.parameterCount != 0 || method.returnType != android.app.TaskInfo::class.java) {
-                return@mapNotNull null
-            }
-            runCatching { method.invoke(grouped) as? android.app.TaskInfo }.getOrNull()
-        }
-
-    /**
-     * 从 TaskInfo 提取窗口形态证据，交给纯规则 [RecentsCardRules] 判定是否小窗。
-     *
-     * ColorOS 的小窗任务在任务栈里窗口模式仍报全屏，所以同时读取窗口边界与厂商状态位；
-     * 反射读不到的项按 0/null 传入，不会把普通全屏任务误判成小窗。
-     */
-    private fun isSmallWindowTask(taskInfo: android.app.TaskInfo): Boolean =
-        RecentsCardRules.isSmallWindowTask(taskWindowSnapshot(taskInfo))
 
     private fun taskWindowSnapshot(taskInfo: android.app.TaskInfo): RecentsCardRules.TaskWindowSnapshot {
         val mode = runCatching {
@@ -3634,6 +3654,10 @@ internal class LauncherHookInstaller(
                         ?: return@intercept hookCall.proceed()
                     val hostContext = hookCall.thisObject as? Context
                         ?: return@intercept hookCall.proceed()
+                    // 已校验的桌面入口在底角功能关闭时也接收 DOWN。只预取，不改事件与原手势判定。
+                    if (motion.actionMasked == MotionEvent.ACTION_DOWN) {
+                        runCatching { recentsWindows?.prefetchOnDown(hostContext, motion) }
+                    }
                     if (shouldSuppress(hostContext, motion)) {
                         null
                     } else {
