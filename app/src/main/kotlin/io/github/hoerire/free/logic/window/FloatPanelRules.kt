@@ -724,6 +724,19 @@ internal object FloatPanelEdgeLayout {
     }
 
     /**
+     * 三点菜单宽度（像素）：与卡片根视图完全等宽 —— 面板宽减去 cardContainer 左右各
+     * [HORIZONTAL_PADDING_DP] 的内边距（卡片 root 即占满该宽度）。不再用固定宽度/最小宽度。
+     */
+    fun menuWidthPx(panelWidthPx: Int, density: Float): Int {
+        if (panelWidthPx <= 0 || density <= 0f) return 0
+        return (panelWidthPx - dpToPx(HORIZONTAL_PADDING_DP, density) * 2).coerceAtLeast(1)
+    }
+
+    /** 三点菜单左缘（像素）：与 cardContainer 左内边距一致，左右边界与卡片完全对齐。 */
+    fun menuLeftPx(density: Float): Int =
+        if (density <= 0f) 0 else dpToPx(HORIZONTAL_PADDING_DP, density)
+
+    /**
      * 面板最大高度（像素）：屏幕高度 − 量到的状态栏高度 − 上下边界间隙
      * （[topClearancePx] 正常就是同一个状态栏高度，因此等价于 屏高 − 状态栏高度 × 2）。
      *
@@ -870,17 +883,17 @@ internal object FloatPanelStyleRules {
     /** 资源区与下方清除区之间的留白（压到最小可用值 2dp；按钮自身高度不变）。 */
     const val STATUS_ROW_BOTTOM_MARGIN_DP = 2f
     /**
-     * 资源滑条固定浅色配色：半透明白进度填充 + 浅灰半透明滑轨；不随系统深色变化。
+     * 资源滑条固定配色：进度填充固定为系统智能侧边栏白色（与固定白色字体同款 #D9FFFFFF），
+     * 轨道保持原半透明深色不变；不随系统深浅色切换。
      */
-    const val STATUS_BAR_FILL_ARGB = -0x3F000001
+    const val STATUS_BAR_FILL_ARGB = FloatPanelMaterialRules.SIDEBAR_TEXT_WHITE_ARGB
     const val STATUS_BAR_TRACK_ARGB = 0x1F000000
     const val MENU_ITEM_HEIGHT_DP = 44f
     const val MENU_TEXT_SP = 14f
     const val MENU_CORNER_RADIUS_DP = 12f
     const val MENU_ITEM_CORNER_RADIUS_DP = 10f
     const val MENU_VERTICAL_PADDING_DP = 4f
-    const val MENU_WIDTH_DP = 148f
-    const val MENU_MIN_WIDTH_DP = 120f
+    /** 三点菜单上下安全边距（dp）：菜单在面板窗口内垂直夹取用（左右已与卡片对齐）。 */
     const val MENU_MARGIN_DP = 8f
     const val SCROLLBAR_SIZE_DP = 2.5f
     const val SCROLLBAR_RADIUS_DP = 2f
@@ -896,11 +909,11 @@ internal object FloatPanelStyleRules {
  * 与 SurfaceControl blurRegions，且系统未关闭窗口模糊）：
  * 只在本窗口的圆角面板矩形内注册系统模糊区域（blurRegions），让面板外桌面/下层应用保持完全清晰；
  * 不使用窗口级 FLAG_BLUR_BEHIND（ColorOS WMS 对无 Task 的 overlay 会取根显示区 Dimmer，
- * 会把整个屏幕背景糊掉）。模糊区域还避开卡片预览矩形（预览必须完全清晰）；面板表面用约 60%/56%
- * 半透明中性浅/深灰玻璃透出模糊后的背景，
+ * 会把整个屏幕背景糊掉）。模糊区域还避开卡片预览矩形（预览必须完全清晰）；面板表面固定为
+ * 系统智能侧边栏的浅色磨砂玻璃：约 60% 半透明中性浅灰玻璃透出模糊后的背景（不随系统暗色变黑），
  * 并叠加顶部高光/底部微暗/细噪点模拟官方磨砂质感。
  * 模糊不可用（系统关闭窗口模糊、接口受限、低版本兜底）时：不注册任何模糊区域，表面提升到
- * ≥92% 不透明度并加强细噪点/高光，保证不露出下层重复画面或黑块，也绝不出现全屏背景模糊。
+ * ≥93% 不透明度并加强细噪点/高光，保证不露出下层重复画面或黑块，也绝不出现全屏背景模糊。
  */
 internal object FloatPanelMaterialRules {
     /** 局部背景模糊半径（dp）：约 28dp（本机 3.5 密度约 98px），接近官方强模糊磨砂。 */
@@ -923,22 +936,33 @@ internal object FloatPanelMaterialRules {
     private const val FALLBACK_LIGHT_RGB = 0xF5F6F8
     private const val FALLBACK_DARK_RGB = 0x1E1E20
 
-    // 面板文字/强调色严格跟随系统深浅色（深色模式浅字、浅色模式深字），不硬编码固定白色。
-    private const val PRIMARY_TEXT_LIGHT = 0xFF1F1F21.toInt()
-    private const val PRIMARY_TEXT_DARK = 0xFFF2F2F4.toInt()
-    private const val SECONDARY_TEXT_LIGHT = 0xFF78787D.toInt()
-    private const val SECONDARY_TEXT_DARK = 0xFF9A9AA0.toInt()
-    private const val ACCENT_LIGHT = 0xFF0080FF.toInt()
-    private const val ACCENT_DARK = 0xFF0A84FF.toInt()
+    /**
+     * 面板文字固定为系统智能侧边栏白色（SmartSideBar 的 label_text_color 白字值 #D9FFFFFF），
+     * 不随系统浅色/暗色切换；面板背景/磨砂材质同样固定为系统侧边栏浅色玻璃（见 panelSurfaceArgb）。
+     */
+    const val SIDEBAR_TEXT_WHITE_ARGB = 0xD9FFFFFF.toInt()
 
-    /** 应用名/空态标题/菜单项等主文字色：深色模式近白、浅色模式深灰。 */
-    fun primaryTextArgb(dark: Boolean): Int = if (dark) PRIMARY_TEXT_DARK else PRIMARY_TEXT_LIGHT
+    /** 禁用/次要态仍用系统白色，仅降低透明度（系统侧边栏 WhiteOpacity40 #66FFFFFF）。 */
+    const val SIDEBAR_TEXT_DISABLED_ARGB = 0x66FFFFFF
 
-    /** 三点按钮/空态摘要等次级文字色：深色模式浅灰、浅色模式中灰。 */
-    fun secondaryTextArgb(dark: Boolean): Int = if (dark) SECONDARY_TEXT_DARK else SECONDARY_TEXT_LIGHT
+    /** 应用名/空态标题/菜单项等主文字色：固定系统侧边栏白色，忽略系统深浅色。 */
+    fun primaryTextArgb(dark: Boolean): Int = SIDEBAR_TEXT_WHITE_ARGB
 
-    /** 系统蓝强调色（清除按钮等）：深色模式 #0A84FF、浅色模式 #0080FF。 */
-    fun accentArgb(dark: Boolean): Int = if (dark) ACCENT_DARK else ACCENT_LIGHT
+    /** 三点按钮/空态摘要等次级文字色：固定系统侧边栏白色，忽略系统深浅色。 */
+    fun secondaryTextArgb(dark: Boolean): Int = SIDEBAR_TEXT_WHITE_ARGB
+
+    /** 强调文字色（清除按钮等）：固定系统侧边栏白色，不再使用蓝色/随深浅色变化。 */
+    fun accentArgb(dark: Boolean): Int = SIDEBAR_TEXT_WHITE_ARGB
+
+    /**
+     * 后台管理面板表面 ARGB：固定为系统智能侧边栏的浅色磨砂玻璃档，不随系统暗色模式变黑。
+     * 系统暗色下 SmartSideBar 仍是浅色磨砂玻璃 + 白字，故面板永远取浅色档（等价 surfaceArgb(false, ...)）。
+     */
+    fun panelSurfaceArgb(backdropBlurActive: Boolean): Int =
+        surfaceArgb(dark = false, backdropBlurActive = backdropBlurActive)
+
+    /** 后台管理面板固定浅色档的细噪点 alpha：模糊可用 80 / 兜底 105（原浅色分支取值，暗色不加深）。 */
+    fun panelNoiseAlpha(backdropBlurActive: Boolean): Int = if (backdropBlurActive) 80 else 105
 
     /** 面板表面 ARGB：有真机模糊用半透明玻璃，无模糊用近不透明磨砂兜底。 */
     fun surfaceArgb(dark: Boolean, backdropBlurActive: Boolean): Int {

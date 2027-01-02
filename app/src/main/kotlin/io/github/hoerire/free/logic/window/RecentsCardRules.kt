@@ -44,6 +44,21 @@ internal object RecentsCardRules {
         fun fresh(now: Long): Boolean = capturedAt >= 0 && now - capturedAt in 0L until MAX_AGE_MS
     }
 
+    /** 只在收窗完成时对新入标的身份提示一次重绑。历史集合只去重，绝不并回当前隐藏名单。 */
+    class DockRefresh {
+        private val settled = HashSet<Key>()
+
+        fun observe(docked: Set<Key>?, finish: Boolean, baseline: Boolean = false): Boolean {
+            if (docked == null) {
+                settled.clear()
+                return false
+            }
+            settled.retainAll(docked)
+            if (baseline) settled.addAll(docked) // 非转场握手已存在的浮标不算新入标
+            return finish && settled.addAll(docked)
+        }
+    }
+
     /** 主线程按请求代际接收全量替换；卡片过滤线程只读不可变快照。旧响应不得复活已移除任务。 */
     class WindowCache {
         @Volatile private var snapshot: Snapshot? = null
@@ -66,12 +81,14 @@ internal object RecentsCardRules {
             if (request == 0L) snapshot = null
         }
 
-        fun accept(request: Long, capturedAt: Long, pairs: IntArray?, now: Long): Boolean {
+        fun accept(request: Long, capturedAt: Long, pairs: IntArray?, now: Long, dockSettled: Boolean = false): Boolean {
             if (generation == 0L || request != generation || capturedAt < 0 || capturedAt < lastReply) return false
+            val rebind = dockSettled && capturedAt > lastReply
             lastReply = capturedAt
             val previous = snapshot
             snapshot = decode(pairs)?.let { Snapshot(capturedAt, it) }?.takeIf { it.fresh(now) }
-            return previous?.keys != snapshot?.keys || (snapshot != null && previous?.fresh(now) == false)
+            return previous?.keys != snapshot?.keys || (snapshot != null && previous?.fresh(now) == false) ||
+                (rebind && !snapshot?.keys.isNullOrEmpty())
         }
     }
 

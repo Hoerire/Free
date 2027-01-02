@@ -582,6 +582,15 @@ internal object ModulePreferences {
     const val KEY_PRE_SLEEP_ARMED = "free_pre_sleep_armed"
 
     /**
+     * 贴边白条「左右拖动换边」记住的贴边侧（Settings.Global，跨重启持久化）。
+     *
+     * 0 = 左侧，1 = 右侧；缺省（没有该键或值非法）= 不干预，新浮标仍按系统自己的落点决定贴哪侧。
+     * 由 system_server 侧的 hook 在用户把白条拖到另一侧时写入，并在下一次
+     * FloatHandleController.createFloatHandleInfo 时据此覆写 info.side。
+     */
+    const val KEY_FLOAT_HANDLE_WHITE_BAR_SIDE = "free_float_handle_white_bar_side"
+
+    /**
      * system_server → SystemUI：分身通知的深链 Intent 短命缓存。
      *
      * 分身通知的 `contentIntent` 是不透明的 PendingIntent，直接发送只会按它的签发用户

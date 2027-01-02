@@ -38,7 +38,6 @@ import io.github.hoerire.free.ui.navigation.SettingsPage
 import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.ui.component.SupportNoticeRow
 import io.github.hoerire.free.logic.icon.SystemEnhanceHiddenIcons
-import io.github.hoerire.free.logic.theme.IconTone
 import io.github.hoerire.free.logic.window.GestureBarRules
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
@@ -80,7 +79,10 @@ import androidx.compose.foundation.layout.padding
 import io.github.hoerire.free.ui.component.FreeAlertDialog
 import io.github.hoerire.free.ui.component.FreeCard
 import io.github.hoerire.free.ui.component.FloatingGlassTopBar
+import io.github.hoerire.free.ui.component.LocalFreeBackdropBlur
 import io.github.hoerire.free.ui.component.LocalPageContent
+import io.github.hoerire.free.ui.component.freeBackdropBlurSource
+import io.github.hoerire.free.ui.component.rememberFreeBackdropBlurState
 import io.github.hoerire.free.ui.component.FreeDialogButtonBar
 import android.content.Context
 import android.content.Intent
@@ -1729,7 +1731,8 @@ internal fun ControlHomeCard(
         BasicComponent(
             title = stringResource(R.string.software_version_title),
             summary = BuildConfig.VERSION_NAME,
-            startAction = { PreferenceIcon(FreeIcons.Inventory2) },
+            // 用户指定：换参考图中间的双层圆环 i 图标，原图炭黑（浅 #282C35 / 深 #E6E9EF），不用系统蓝。
+            startAction = { PreferenceIcon(FreeIcons.SoftwareVersion, tintOverride = FreeUI.colors.iconInk) },
         )
         BasicComponent(
             title = stringResource(R.string.device_name_title),
@@ -1740,9 +1743,9 @@ internal fun ControlHomeCard(
         BasicComponent(
             title = stringResource(R.string.system_version_title),
             summary = info.colorOs,
-            // 用户指定：主页「系统版本」这一行的图标用蓝色（与「软件版本」同款主题蓝），
+            // 用户指定：换参考图右侧的圆角方框图标，与「软件版本」统一原图炭黑；
             // 只覆盖这一行，不改 FreeIcons.SystemUpdate 的全局映射（「有新版本」行仍是橙色）。
-            startAction = { PreferenceIcon(FreeIcons.SystemUpdate, toneOverride = IconTone.BLUE) },
+            startAction = { PreferenceIcon(FreeIcons.SystemVersion, tintOverride = FreeUI.colors.iconInk) },
         )
         BasicComponent(
             title = stringResource(R.string.kernel_version_title),
@@ -3332,6 +3335,10 @@ internal fun UserAgreementScreen(
     val colors = FreeUI.colors
     val scrollState = rememberScrollState()
     val bounce = rememberVerticalBounceState()
+    val backdropBlur = rememberFreeBackdropBlurState {
+        scrollState.value
+        bounce.currentOffset
+    }
     // 视口高度始终等于滚动容器自身高度；正文高度必须取滚动容器内层内容节点，
     // 否则会被外层视口约束成同高，导致 maxScrollPx 恒为 0、门禁失效。
     var viewportHeight by remember { mutableIntStateOf(0) }
@@ -3364,7 +3371,13 @@ internal fun UserAgreementScreen(
                         .nestedScroll(bounce.connection)
                         .then(bounce.releaseModifier)
                         .clipToBounds()
-                        .onSizeChanged { viewportHeight = it.height },
+                        .onSizeChanged { viewportHeight = it.height }
+                        .then(
+                            Modifier.freeBackdropBlurSource(
+                                state = backdropBlur,
+                                background = colors.background,
+                            ),
+                        ),
             ) {
             when (val state = uiState) {
                 AgreementUiState.Loading -> {
@@ -3520,11 +3533,13 @@ internal fun UserAgreementScreen(
             }
         }
         }
-        FloatingGlassTopBar(
-            onBack = onDecline,
-            title = stringResource(R.string.user_agreement_title),
-            modifier = Modifier.align(Alignment.TopStart),
-        )
+        CompositionLocalProvider(LocalFreeBackdropBlur provides backdropBlur) {
+            FloatingGlassTopBar(
+                onBack = onDecline,
+                title = stringResource(R.string.user_agreement_title),
+                modifier = Modifier.align(Alignment.TopStart),
+            )
+        }
     }
 }
 

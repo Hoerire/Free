@@ -44,6 +44,7 @@ import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.ViewTreeObserver
@@ -66,6 +67,8 @@ import io.github.hoerire.free.logic.window.FloatPanelBlurRegionRules
 import io.github.hoerire.free.logic.window.FloatPanelCard
 import io.github.hoerire.free.logic.window.FloatPanelClearedPolicy
 import io.github.hoerire.free.logic.window.FloatPanelClosePolicy
+import io.github.hoerire.free.logic.window.FloatPanelDragRules
+import io.github.hoerire.free.logic.window.FloatPanelDragSpringState
 import io.github.hoerire.free.logic.window.FloatPanelEdgeBounds
 import io.github.hoerire.free.logic.window.FloatPanelEdgeLayout
 import io.github.hoerire.free.logic.window.FloatPanelEdgeRadii
@@ -98,6 +101,7 @@ import java.lang.reflect.Proxy
 import java.util.Random
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -206,39 +210,47 @@ internal object FloatPanelText {
  * 面板局部颜色令牌：对齐 ColorOS 智能侧边栏/中转站参考图与项目主题（Theme.kt 的
  * Light/DarkFreeColors 与 MorePanelColors）；system_server 无法稳定加载模块资源，因此在此镜像同一组系统色值。
  *
+ * 材质固定为系统智能侧边栏的**浅色磨砂玻璃**，不跟随系统暗色模式（系统暗色下 SmartSideBar
+ * 仍是浅色磨砂玻璃 + 白字，面板也必须一致，不得变黑）：面板主材质一律取原浅色档，不再有深浅分支。
+ * 例外：三点菜单是浮层，固定深色半透明玻璃底（menuSurface/menuStroke/menuRipple）以衬固定白字。
  * 材质分两档（[FloatPanelMaterialRules]）：
- * - 真机局部圆角背景模糊可用：表面约 60%/56%（浅/深）半透明中性浅/深灰玻璃，整块面板圆角矩形
+ * - 真机局部圆角背景模糊可用：表面约 60% 半透明中性浅灰玻璃，整块面板圆角矩形
  *   透出模糊背景（预览镜像位于窗口内容上层，自身不糊、圆角外直接透出同源模糊玻璃），叠加顶部高光/底部微暗/微噪点；
- * - 模糊不可用兜底：表面 ≥92% 不透明中性浅/深灰并加强细噪点与内高光，避免露出下层重复画面/黑块。
- * 文字/强调色/错误色与设置页一致，标签色取官方侧边栏深色字（#1F1F21/#F2F2F4）。
+ * - 模糊不可用兜底：表面 ≥93% 不透明中性浅灰并加强细噪点与内高光，避免露出下层重复画面/黑块。
+ * 文字颜色固定为系统智能侧边栏白色（#D9FFFFFF），不随系统浅色/暗色切换；
+ * 资源滑条填充固定为同款系统白色，轨道保持原半透明样式。
  */
-private class FloatPanelColors(dark: Boolean) {
-    // 面板内高光描边（顶部亮、底部弱），模拟官方磨砂玻璃边缘反光。
-    val panelStrokeTop: Int = if (dark) 0x66FFFFFF else 0xCCFFFFFF.toInt()
-    val panelStrokeBottom: Int = if (dark) 0x1FFFFFFF else 0x40FFFFFF
-    // 顶部柔光与底部微暗，给玻璃表面一点厚度但不做花哨渐变。
-    val sheenTop: Int = if (dark) 0x14FFFFFF else 0x32FFFFFF
-    val sheenBottom: Int = if (dark) 0x33000000 else 0x12000000
-    val primary: Int = FloatPanelMaterialRules.accentArgb(dark)
-    val onSurface: Int = FloatPanelMaterialRules.primaryTextArgb(dark)
-    val labelSecondary: Int = FloatPanelMaterialRules.secondaryTextArgb(dark)
-    val labelTertiary: Int = if (dark) 0xFF5C5C61.toInt() else 0xFFB6B6BB.toInt()
-    val error: Int = if (dark) 0xFFFF453A.toInt() else 0xFFFF3B30.toInt()
-    val separator: Int = if (dark) 0x1FFFFFFF else 0x14000000
-    // 卡片之间/列表内的细分隔线。
-    val divider: Int = if (dark) 0x1FFFFFFF else 0x14000000
+private class FloatPanelColors {
+    // 面板内高光描边（顶部亮、底部弱），模拟官方磨砂玻璃边缘反光（固定浅色档）。
+    val panelStrokeTop: Int = 0xCCFFFFFF.toInt()
+    val panelStrokeBottom: Int = 0x40FFFFFF
+    // 顶部柔光与底部微暗，给玻璃表面一点厚度但不做花哨渐变（固定浅色档）。
+    val sheenTop: Int = 0x32FFFFFF
+    val sheenBottom: Int = 0x12000000
+    // 所有文字固定为系统智能侧边栏白色（#D9FFFFFF），不随系统深浅色变化；清除按钮文字也固定白色。
+    val primary: Int = FloatPanelMaterialRules.SIDEBAR_TEXT_WHITE_ARGB
+    val onSurface: Int = FloatPanelMaterialRules.SIDEBAR_TEXT_WHITE_ARGB
+    val labelSecondary: Int = FloatPanelMaterialRules.SIDEBAR_TEXT_WHITE_ARGB
+    val labelTertiary: Int = FloatPanelMaterialRules.SIDEBAR_TEXT_DISABLED_ARGB
+    val error: Int = FloatPanelMaterialRules.SIDEBAR_TEXT_WHITE_ARGB
+    val separator: Int = 0x14000000
+    // 三点菜单内部分隔线：深色菜单底上要可见 → 白色 12%。
+    val divider: Int = 0x1FFFFFFF
     // 预览占位用系统中性次级填充色，抓帧/快照到达前不出现大块死白。
-    val placeholder: Int = if (dark) 0xFF2B2B2E.toInt() else 0xFFEEEFF2.toInt()
-    val previewStroke: Int = if (dark) 0x33FFFFFF else 0x1F000000
-    val iconPlaceholder: Int = if (dark) 0x26FFFFFF else 0x14000000
-    val ripple: Int = if (dark) 0x26FFFFFF else 0x14000000
-    val scrollbar: Int = if (dark) 0x4DFFFFFF else 0x33000000
-    // 底部资源滑条：固定浅色配色（与系统风格一致，不随深色变化）。
+    val placeholder: Int = 0xFFEEEFF2.toInt()
+    val previewStroke: Int = 0x1F000000
+    val iconPlaceholder: Int = 0x14000000
+    val ripple: Int = 0x14000000
+    val scrollbar: Int = 0x33000000
+    // 底部资源滑条：固定系统侧边栏白色填充（与固定白色字体同款 #D9FFFFFF）+ 原半透明轨道。
     val progressTrack: Int = FloatPanelStyleRules.STATUS_BAR_TRACK_ARGB
     val progressFill: Int = FloatPanelStyleRules.STATUS_BAR_FILL_ARGB
-    // 菜单浮层：接近不透明的系统弹层表面（与 MorePanelColors 对齐）。
-    val menuSurface: Int = if (dark) 0xFA2B2B2E.toInt() else 0xFAFFFFFF.toInt()
-    val menuStroke: Int = if (dark) 0x26FFFFFF else 0x14000000
+    // 三点菜单浮层：固定深色半透明玻璃底（基色 #2B2B2E，80% 不透明 = 0xCC2B2B2E）衬固定白字。
+    // beta67 把文字固定成白字后，若菜单仍用浅色白底会白字白底完全不可见，故菜单单独用深色浮层材质。
+    val menuSurface: Int = 0xCC2B2B2E.toInt()
+    val menuStroke: Int = 0x26FFFFFF
+    // 菜单项按压水波纹：深色底上用白色 15%（浅色底用的 colors.ripple 在深底不可见）。
+    val menuRipple: Int = 0x26FFFFFF
 }
 
 /**
@@ -2673,6 +2685,9 @@ internal class FloatPanelWindow(
     private var windowParams: WindowManager.LayoutParams? = null
     private var added = false
     private var closing = false
+    /** 拖动/回弹时窗口相对停靠 bounds 的临时平移（松手回弹归零，不改变停靠位置规则）。 */
+    private var dragOffsetX = 0f
+    private var dragOffsetY = 0f
 
     /**
      * 防穿透触摸拦截层：直接复用底角扇形菜单同款 [CornerTouchRegionView] 全屏透明触摸窗口，
@@ -2697,6 +2712,8 @@ internal class FloatPanelWindow(
             return false
         }
         removeImmediately()
+        dragOffsetX = 0f
+        dragOffsetY = 0f
         val types = FloatPanelGate.windowTypesToTry(
             preferAboveFloat = PREFER_ABOVE_FLOAT,
             defaultType = WINDOW_TYPE_DEFAULT,
@@ -2769,6 +2786,7 @@ internal class FloatPanelWindow(
                     )
                 }
                 panelView.onWindowBoundsChanged = { updated -> updateWindowLayout(updated) }
+                panelView.onDragOffsetChanged = { dx, dy -> applyDragOffset(dx, dy) }
                 panelView.onExitStarted = { updateWindowTouchable(false) }
                 panelView.currentBounds?.let { current -> updateWindowLayout(current) }
                 panelView.requestApplyInsets()
@@ -2807,6 +2825,7 @@ internal class FloatPanelWindow(
                 added = false
                 closing = false
                 panelView.onWindowBoundsChanged = null
+                panelView.onDragOffsetChanged = null
                 runCatching { manager.removeViewImmediate(panelView) }
                 guard?.let { runCatching { manager.removeViewImmediate(it) } }
                 guard = null
@@ -2836,6 +2855,8 @@ internal class FloatPanelWindow(
         view = null
         windowParams = null
         closing = false
+        dragOffsetX = 0f
+        dragOffsetY = 0f
         val wasAdded = added
         added = false
         runCatching { current.dispose() }
@@ -2877,6 +2898,8 @@ internal class FloatPanelWindow(
                 if (view === current) {
                     view = null
                     windowParams = null
+                    dragOffsetX = 0f
+                    dragOffsetY = 0f
                     val wasAdded = added
                     added = false
                     closing = false
@@ -2941,17 +2964,19 @@ internal class FloatPanelWindow(
     private fun updateWindowLayout(bounds: FloatPanelEdgeBounds) {
         val current = view ?: return
         val params = windowParams ?: return
+        val targetX = bounds.left + dragOffsetX.roundToInt()
+        val targetY = bounds.top + dragOffsetY.roundToInt()
         if (params.width == bounds.width &&
             params.height == bounds.height &&
-            params.x == bounds.left &&
-            params.y == bounds.top
+            params.x == targetX &&
+            params.y == targetY
         ) {
             return
         }
         params.width = bounds.width
         params.height = bounds.height
-        params.x = bounds.left
-        params.y = bounds.top
+        params.x = targetX
+        params.y = targetY
         runCatching { windowManager?.updateViewLayout(current, params) }
             .onFailure { logger(Log.WARN, "FLOAT_PANEL_UPDATE_LAYOUT_FAILED", it) }
         val marginPx =
@@ -2962,6 +2987,27 @@ internal class FloatPanelWindow(
                 "_w" + bounds.width + "_h" + bounds.height + "_m" + marginPx,
             null,
         )
+    }
+
+    /**
+     * 拖动/回弹帧回调：把窗口整体平移 (dx, dy) 像素（相对停靠 bounds），窗口内视图几何、
+     * 镜像卡视口裁切、局部模糊区域与防穿透拦截层都不变；只更新 LayoutParams x/y。
+     */
+    private fun applyDragOffset(dx: Float, dy: Float) {
+        if (!dx.isFinite() || !dy.isFinite()) return
+        if (dx == dragOffsetX && dy == dragOffsetY) return
+        dragOffsetX = dx
+        dragOffsetY = dy
+        val current = view ?: return
+        val params = windowParams ?: return
+        val bounds = current.currentBounds ?: return
+        val targetX = bounds.left + dx.roundToInt()
+        val targetY = bounds.top + dy.roundToInt()
+        if (params.x == targetX && params.y == targetY) return
+        params.x = targetX
+        params.y = targetY
+        runCatching { windowManager?.updateViewLayout(current, params) }
+            .onFailure { logger(Log.WARN, "FLOAT_PANEL_DRAG_LAYOUT_FAILED", it) }
     }
 
     /** 切换窗口是否接收触摸（FLAG_NOT_TOUCHABLE）：收起动画一开始即关闭触摸，避免继续吞触摸。 */
@@ -3138,9 +3184,10 @@ internal class FloatPanelWindow(
  * 布局：按 ColorOS 官方侧边栏/中转站参考图实测重做——四边与屏幕边缘/安全区留 16dp 基础外边距、
  * 安全区内垂直居中；宽度按 [FloatPanelEdgeLayout]（竖屏 40% 屏宽，收口 132–196dp）；高度固定为屏高约 70%
  * （不随卡片数量缩小），四角统一 28dp 圆角；卡片列表从顶部 8dp 内边距开始滚动（2.5dp 细滚动条 + 系统
- * overscroll），底部固定 14sp 系统蓝「清除」按钮。面板底为系统毛玻璃：局部圆角模糊启用时用约 60%/56%
- * （浅/深）半透明玻璃，模糊区域为整块 28dp 圆角面板（只模糊面板后方桌面，面板外保持清晰）+ 顶部高光/
- * 底部微暗/细噪点；局部模糊不可用时 ≥92% 不透明磨砂兜底。每张卡片为极简系统列表项（无厚重白卡片）：
+ * overscroll），底部固定 14sp 系统蓝「清除」按钮。面板底为系统智能侧边栏浅色毛玻璃（固定浅色档，
+ * 不随系统暗色变黑）：局部圆角模糊启用时用约 60% 半透明玻璃，模糊区域为整块 28dp 圆角面板
+ * （只模糊面板后方桌面，面板外保持清晰）+ 顶部高光/底部微暗/细噪点；局部模糊不可用时 ≥93% 不透明磨砂兜底。
+ * 每张卡片为极简系统列表项（无厚重白卡片）：
  * 30dp 头部（22dp 圆角图标 + 12sp 常规应用名 + 30dp 三点按钮）+ 4dp 间距 + 10dp 圆角预览（外框 0.5dp
  * 描边、内层内容内缩描边宽并保持圆角同心）+ 0.5dp 细分隔线（末项隐藏）；预览底层静态快照/图标占位，
  * 中层普通 ImageView 实时抓帧层，顶层 SurfaceView 只读镜像层位于窗口内容之上（圆角由 SurfaceControl
@@ -3156,10 +3203,11 @@ internal class FloatPanelView(
 ) : FrameLayout(context) {
 
     private val density = resources.displayMetrics.density
-    private val darkTheme =
-        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
-    private val colors = FloatPanelColors(darkTheme)
+    /**
+     * 面板材质固定为系统智能侧边栏的浅色磨砂玻璃：不读系统 uiMode，系统暗色下也不得变黑。
+     * 面板文字同样固定为系统智能侧边栏白色（[FloatPanelMaterialRules.SIDEBAR_TEXT_WHITE_ARGB]）。
+     */
+    private val colors = FloatPanelColors()
     private val previewStrokeInsetPx = FloatPanelEdgeLayout.previewStrokeInsetPx(density)
     private val previewInnerRadiusPx = FloatPanelEdgeLayout.previewInnerRadiusPx(density)
     private val previewInnerRadiusDp = previewInnerRadiusPx / density
@@ -3222,6 +3270,9 @@ internal class FloatPanelView(
 
     /** 配置/安全区变化导致面板矩形变化时通知窗口宿主同步 updateViewLayout。 */
     var onWindowBoundsChanged: ((FloatPanelEdgeBounds) -> Unit)? = null
+
+    /** 四向拖动/回弹时通知窗口宿主把面板窗口整体平移 (dx, dy) 像素（0,0 = 停靠位置）。 */
+    var onDragOffsetChanged: ((Float, Float) -> Unit)? = null
 
     /** 收起动画开始回调：窗口宿主据此立即置 FLAG_NOT_TOUCHABLE，避免动画期间继续吞触摸。 */
     var onExitStarted: (() -> Unit)? = null
@@ -3299,6 +3350,42 @@ internal class FloatPanelView(
     private var animStage: Stage = Stage.IDLE
     private var panelAnimator: ValueAnimator? = null
     private var pendingExitRemoval: (() -> Unit)? = null
+
+    // ---- 四向拖动 + 轻微弹簧回弹（窗口整体平移，不改动面板内部几何/镜像/模糊/停靠规则） ----
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private var dragOffsetX = 0f
+    private var dragOffsetY = 0f
+    private var dragVelocityX = 0f
+    private var dragVelocityY = 0f
+    private var dragActive = false
+    private var dragAnimating = false
+    private var dragPointerId = -1
+    private var dragDownX = 0f
+    private var dragDownY = 0f
+    private var dragRawDownX = 0f
+    private var dragRawDownY = 0f
+    private var dragAnchorX = 0f
+    private var dragAnchorY = 0f
+    private var dragBaseOffsetX = 0f
+    private var dragBaseOffsetY = 0f
+    private var dragLastMoveTimeMs = 0L
+    private var dragLastFrameNanos = 0L
+    private val dragFrameCallback =
+        object : Choreographer.FrameCallback {
+            override fun doFrame(frameTimeNanos: Long) {
+                if (!dragAnimating) return
+                try {
+                    stepDragSpring(frameTimeNanos)
+                } catch (caught: Throwable) {
+                    ModuleLog.raw(
+                        Log.WARN,
+                        "FLOAT_PANEL_DRAG_FRAME_ERR_" + caught.javaClass.simpleName,
+                        caught,
+                    )
+                    stopDragSpring(reset = true)
+                }
+            }
+        }
 
     init {
         setBackgroundColor(Color.TRANSPARENT)
@@ -4241,6 +4328,7 @@ internal class FloatPanelView(
     fun dispose() {
         releasing = true
         stopStatsRefresh()
+        cancelDrag(reset = true)
         cancelPanelAnimator()
         pendingExitRemoval = null
         animStage = Stage.IDLE
@@ -4249,6 +4337,7 @@ internal class FloatPanelView(
         unregisterPreviewRegionPreDraw()
         releaseBackdropBlur()
         onWindowBoundsChanged = null
+        onDragOffsetChanged = null
         onExitStarted = null
         windowBounds = null
         mirrorTargets = emptySet()
@@ -4264,6 +4353,7 @@ internal class FloatPanelView(
      * 只在窗口首次显示时调用；刷新卡片不会触发，避免列表跳动。
      */
     fun prepareEnterAnimation() {
+        cancelDrag(reset = true)
         cancelPanelAnimator()
         pendingExitRemoval = null
         closeMenu()
@@ -4314,6 +4404,7 @@ internal class FloatPanelView(
      */
     fun startExitAnimation(onRemoved: () -> Unit) {
         if (animStage == Stage.CLOSING) return
+        cancelDrag(reset = true)
         onExitStarted?.invoke()
         cancelPanelAnimator()
         closeMenu()
@@ -4357,6 +4448,7 @@ internal class FloatPanelView(
     private fun finishEnterAnimation(animated: Boolean) {
         animStage = Stage.OPEN
         panelAnimator = null
+        resetDragOffset()
         panel.translationX = 0f
         panel.alpha = 1f
         panel.scaleX = 1f
@@ -4423,6 +4515,7 @@ internal class FloatPanelView(
 
     override fun onDetachedFromWindow() {
         stopStatsRefresh()
+        cancelDrag(reset = true)
         cancelPanelAnimator()
         pendingExitRemoval = null
         animStage = Stage.IDLE
@@ -4467,6 +4560,264 @@ internal class FloatPanelView(
         ModuleLog.infoRepeatable("FLOAT_PANEL_OUTSIDE_DISMISS")
         if (menuOpen) ModuleLog.infoRepeatable("FLOAT_PANEL_MENU_CLOSED_OUTSIDE")
         callbacks.onDismissRequested()
+    }
+
+    // ---- 四向拖动 + 轻微弹簧回弹（窗口整体平移，不改动停靠位置规则） ----
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        if (animStage != Stage.OPEN || releasing) return false
+        // 菜单打开时保持原有菜单交互，不抢占拖动。
+        if (menuScrim != null) return false
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                beginDragTracking(ev)
+                return false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (dragActive) return true
+                if (dragPointerId < 0) return false
+                val index = ev.findPointerIndex(dragPointerId)
+                if (index < 0) return false
+                val rawX = ev.getRawX(index)
+                val rawY = ev.getRawY(index)
+                val dx = rawX - dragRawDownX
+                val dy = rawY - dragRawDownY
+                if (abs(dx) < touchSlop && abs(dy) < touchSlop) return false
+                if (!shouldStartPanelDrag(dragDownX, dragDownY, dx, dy)) {
+                    // 明确交给卡片滚动区纵向滚动/点击，本手势不再尝试拖动。
+                    dragPointerId = -1
+                    return false
+                }
+                startDragAt(rawX, rawY, ev.eventTime)
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (!dragActive && hasDragOffset()) startDragSpringBack()
+                dragPointerId = -1
+                dragActive = false
+                return false
+            }
+        }
+        return false
+    }
+
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (animStage != Stage.OPEN || releasing) return super.onTouchEvent(ev)
+        if (menuScrim != null) return super.onTouchEvent(ev)
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                beginDragTracking(ev)
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (dragPointerId < 0) return true
+                val index = ev.findPointerIndex(dragPointerId)
+                if (index < 0) return true
+                val rawX = ev.getRawX(index)
+                val rawY = ev.getRawY(index)
+                if (!dragActive) {
+                    val dx = rawX - dragRawDownX
+                    val dy = rawY - dragRawDownY
+                    if (abs(dx) < touchSlop && abs(dy) < touchSlop) return true
+                    if (!shouldStartPanelDrag(dragDownX, dragDownY, dx, dy)) return true
+                    startDragAt(rawX, rawY, ev.eventTime)
+                    return true
+                }
+                updateDrag(rawX, rawY, ev.eventTime)
+                return true
+            }
+            MotionEvent.ACTION_POINTER_UP -> {
+                val pointerIndex = ev.actionIndex
+                if (pointerIndex >= 0 && pointerIndex < ev.pointerCount &&
+                    ev.getPointerId(pointerIndex) == dragPointerId
+                ) {
+                    if (dragActive) startDragSpringBack()
+                    dragActive = false
+                    dragPointerId = -1
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val wasDragging = dragActive
+                dragActive = false
+                dragPointerId = -1
+                if (wasDragging || hasDragOffset()) startDragSpringBack()
+                return true
+            }
+        }
+        return true
+    }
+
+    private fun beginDragTracking(ev: MotionEvent) {
+        cancelDragSpringKeepOffset()
+        dragPointerId = ev.getPointerId(0)
+        dragDownX = ev.x
+        dragDownY = ev.y
+        dragRawDownX = ev.getRawX(0)
+        dragRawDownY = ev.getRawY(0)
+        dragAnchorX = dragRawDownX
+        dragAnchorY = dragRawDownY
+        dragBaseOffsetX = dragOffsetX
+        dragBaseOffsetY = dragOffsetY
+        dragVelocityX = 0f
+        dragVelocityY = 0f
+        dragLastMoveTimeMs = ev.eventTime
+        dragActive = false
+    }
+
+    private fun startDragAt(x: Float, y: Float, eventTimeMs: Long) {
+        cancelDragSpringKeepOffset()
+        dragActive = true
+        dragAnchorX = x
+        dragAnchorY = y
+        dragBaseOffsetX = dragOffsetX
+        dragBaseOffsetY = dragOffsetY
+        dragVelocityX = 0f
+        dragVelocityY = 0f
+        dragLastMoveTimeMs = eventTimeMs
+    }
+
+    private fun updateDrag(x: Float, y: Float, eventTimeMs: Long) {
+        val bounds = windowBounds ?: return
+        val metrics = resources.displayMetrics
+        val minX = -bounds.left.toFloat()
+        val maxX = (metrics.widthPixels - (bounds.left + bounds.width)).toFloat()
+        val minY = -bounds.top.toFloat()
+        val maxY = (metrics.heightPixels - (bounds.top + bounds.height)).toFloat()
+        val targetX =
+            if (minX <= maxX) {
+                (dragBaseOffsetX + FloatPanelDragRules.dragOffset(x - dragAnchorX, density, minX, maxX))
+                    .coerceIn(minX, maxX)
+            } else {
+                0f
+            }
+        val targetY =
+            if (minY <= maxY) {
+                (dragBaseOffsetY + FloatPanelDragRules.dragOffset(y - dragAnchorY, density, minY, maxY))
+                    .coerceIn(minY, maxY)
+            } else {
+                0f
+            }
+        val dtMs = (eventTimeMs - dragLastMoveTimeMs).coerceAtLeast(1L)
+        val dtSec = dtMs / 1000f
+        val instVx = (targetX - dragOffsetX) / dtSec
+        val instVy = (targetY - dragOffsetY) / dtSec
+        dragVelocityX = (dragVelocityX * 0.6f + instVx * 0.4f).coerceIn(-4000f, 4000f)
+        dragVelocityY = (dragVelocityY * 0.6f + instVy * 0.4f).coerceIn(-4000f, 4000f)
+        dragLastMoveTimeMs = eventTimeMs
+        applyDragOffset(targetX, targetY)
+    }
+
+    /** 卡片滚动区只把横向手势交给面板拖动；纵向手势留给 ScrollView 滚动，避免影响滚动/点击。 */
+    private fun shouldStartPanelDrag(downX: Float, downY: Float, dx: Float, dy: Float): Boolean {
+        if (!isPointInScrollViewport(downX, downY)) return true
+        return abs(dx) > abs(dy)
+    }
+
+    private fun isPointInScrollViewport(x: Float, y: Float): Boolean {
+        if (scroll.visibility != View.VISIBLE || emptyView.visibility == View.VISIBLE) return false
+        var left = 0f
+        var top = 0f
+        var current: View? = scroll
+        while (current != null && current !== this) {
+            left += current.left + current.translationX
+            top += current.top + current.translationY
+            current = current.parent as? View
+        }
+        return x >= left && x < left + scroll.width && y >= top && y < top + scroll.height
+    }
+
+    private fun hasDragOffset(): Boolean = dragOffsetX != 0f || dragOffsetY != 0f
+
+    private fun applyDragOffset(x: Float, y: Float) {
+        if (!x.isFinite() || !y.isFinite()) return
+        if (x == dragOffsetX && y == dragOffsetY) return
+        dragOffsetX = x
+        dragOffsetY = y
+        notifyDragOffset()
+    }
+
+    private fun notifyDragOffset() {
+        onDragOffsetChanged?.invoke(dragOffsetX, dragOffsetY)
+    }
+
+    private fun resetDragOffset() {
+        dragVelocityX = 0f
+        dragVelocityY = 0f
+        if (dragOffsetX == 0f && dragOffsetY == 0f) return
+        dragOffsetX = 0f
+        dragOffsetY = 0f
+        notifyDragOffset()
+    }
+
+    private fun cancelDragSpringKeepOffset() {
+        dragAnimating = false
+        dragLastFrameNanos = 0L
+        dragVelocityX = 0f
+        dragVelocityY = 0f
+        runCatching { choreographer.removeFrameCallback(dragFrameCallback) }
+    }
+
+    private fun stopDragSpring(reset: Boolean) {
+        dragAnimating = false
+        dragLastFrameNanos = 0L
+        runCatching { choreographer.removeFrameCallback(dragFrameCallback) }
+        if (reset) resetDragOffset()
+    }
+
+    private fun cancelDrag(reset: Boolean) {
+        dragActive = false
+        dragPointerId = -1
+        stopDragSpring(reset)
+    }
+
+    private fun startDragSpringBack() {
+        if (releasing || !isAttachedToWindow) {
+            stopDragSpring(reset = true)
+            return
+        }
+        if (!hasDragOffset() && dragVelocityX == 0f && dragVelocityY == 0f) return
+        val scale = SystemMotion.durationScale()
+        if (!SystemMotion.animationsRunning(scale)) {
+            stopDragSpring(reset = true)
+            return
+        }
+        dragAnimating = true
+        dragLastFrameNanos = 0L
+        runCatching { choreographer.removeFrameCallback(dragFrameCallback) }
+        runCatching { choreographer.postFrameCallback(dragFrameCallback) }
+    }
+
+    private fun stepDragSpring(frameTimeNanos: Long) {
+        if (!dragAnimating) return
+        if (releasing || !isAttachedToWindow) {
+            stopDragSpring(reset = true)
+            return
+        }
+        val last = dragLastFrameNanos
+        dragLastFrameNanos = frameTimeNanos
+        val dtSeconds =
+            if (last > 0L && frameTimeNanos > last) {
+                ((frameTimeNanos - last) / 1_000_000_000f).coerceAtMost(FloatPanelDragRules.MAX_FRAME_SECONDS)
+            } else {
+                0f
+            }
+        if (dtSeconds > 0f) {
+            val springX: FloatPanelDragSpringState =
+                FloatPanelDragRules.stepSpring(dragOffsetX, dragVelocityX, dtSeconds)
+            val springY: FloatPanelDragSpringState =
+                FloatPanelDragRules.stepSpring(dragOffsetY, dragVelocityY, dtSeconds)
+            dragVelocityX = springX.velocity
+            dragVelocityY = springY.velocity
+            applyDragOffset(springX.position, springY.position)
+        }
+        if (FloatPanelDragRules.isSettled(dragOffsetX, dragVelocityX) &&
+            FloatPanelDragRules.isSettled(dragOffsetY, dragVelocityY)
+        ) {
+            stopDragSpring(reset = true)
+        } else if (dragAnimating) {
+            runCatching { choreographer.postFrameCallback(dragFrameCallback) }
+        }
     }
 
     // ---- 底部资源状态区（核心负载 / 物理内存 / 交换分区三条滑条，按帧刷新文本与进度） ----
@@ -5205,6 +5556,7 @@ internal class FloatPanelView(
             ?: return
         val boundsChanged = bounds != windowBounds
         windowBounds = bounds
+        if (boundsChanged) cancelDrag(reset = true)
         val lp = panel.layoutParams as? FrameLayout.LayoutParams
         if (lp != null &&
             (lp.width != bounds.width ||
@@ -5245,7 +5597,14 @@ internal class FloatPanelView(
         val verticalPadding = dp(FloatPanelStyleRules.MENU_VERTICAL_PADDING_DP)
         val dividerHeight = maxOf(1, dp(FloatPanelStyleRules.CARD_DIVIDER_HEIGHT_DP))
         val menu =
-            LinearLayout(context).apply {
+            // 用圆角裁剪容器（与面板同款 RoundedClipLinearLayout）并在 dispatchDraw 圆角 clipPath，
+            // 四角与卡片同为 12dp 圆角；clipToOutline 兜底，避免子视图/按压态越出圆角出现尖角。
+            // 不加 elevation（原 6dp 阴影在圆角外出现方形尖角）；改由 menuStroke 描边区隔。
+            RoundedClipLinearLayout(
+                context,
+                FloatPanelStyleRules.MENU_CORNER_RADIUS_DP,
+                density,
+            ).apply {
                 orientation = LinearLayout.VERTICAL
                 background =
                     roundedDrawable(
@@ -5254,7 +5613,8 @@ internal class FloatPanelView(
                         colors.menuStroke,
                     )
                 outlineProvider = roundedOutlineProvider(FloatPanelStyleRules.MENU_CORNER_RADIUS_DP)
-                elevation = dp(6f).toFloat()
+                clipToOutline = true
+                clipChildren = true
                 isClickable = true
                 setPadding(0, verticalPadding, 0, verticalPadding)
             }
@@ -5281,7 +5641,7 @@ internal class FloatPanelView(
                 if (enabled && onClick != null) {
                     isClickable = true
                     background =
-                        rippleDrawable(colors.ripple, FloatPanelStyleRules.MENU_ITEM_CORNER_RADIUS_DP)
+                        rippleDrawable(colors.menuRipple, FloatPanelStyleRules.MENU_ITEM_CORNER_RADIUS_DP)
                     setOnClickListener {
                         closeMenu()
                         onClick()
@@ -5320,11 +5680,6 @@ internal class FloatPanelView(
                 enabled = true,
             ) { callbacks.onCardClose(taskKey) }
         menu.addView(closeItem)
-        val menuWidth =
-            minOf(
-                dp(FloatPanelStyleRules.MENU_WIDTH_DP),
-                maxOf(dp(FloatPanelStyleRules.MENU_MIN_WIDTH_DP), panelWidth - dp(16f)),
-            )
         val menuHeight = verticalPadding * 2 + itemHeight * 2 + dividerHeight
         val location = IntArray(2)
         anchorView.getLocationInWindow(location)
@@ -5333,9 +5688,10 @@ internal class FloatPanelView(
         // 面板窗口内点菜单外只关菜单；面板窗口外触摸透传并由 ACTION_OUTSIDE 收起面板。
         val windowWidth = windowBounds?.width ?: width
         val windowHeight = windowBounds?.height ?: height
-        val menuLeft =
-            (windowWidth - menuWidth - margin)
-                .coerceIn(margin, maxOf(margin, windowWidth - menuWidth - margin))
+        // 三点菜单与卡片完全等宽、左右对齐：cardContainer 左右各 HORIZONTAL_PADDING_DP 内边距，
+        // 卡片 root 宽度即 面板宽 - 2×padding；菜单左缘取同一 padding，不再右缘留边/超出卡片。
+        val menuWidth = FloatPanelEdgeLayout.menuWidthPx(windowWidth, density)
+        val menuLeft = FloatPanelEdgeLayout.menuLeftPx(density)
         val belowTop = location[1] + anchorView.height + dp(4f)
         val aboveTop = location[1] - menuHeight - dp(4f)
         val minTop = margin
@@ -5509,7 +5865,7 @@ internal class FloatPanelView(
             path.addRoundRect(rect, radius, radius, Path.Direction.CW)
 
             val blurActive = backdropBlurActive
-            val surface = FloatPanelMaterialRules.surfaceArgb(darkTheme, blurActive)
+            val surface = FloatPanelMaterialRules.panelSurfaceArgb(blurActive)
             fillPaint.color = scaleAlpha(surface, drawableAlpha)
             canvas.drawPath(path, fillPaint)
 
@@ -5541,12 +5897,7 @@ internal class FloatPanelView(
             val noise = frostNoisePaint
             if (noise != null) {
                 noisePaint.shader = noise.shader
-                val noiseAlpha =
-                    if (blurActive) {
-                        if (darkTheme) 90 else 80
-                    } else {
-                        if (darkTheme) 120 else 105
-                    }
+                val noiseAlpha = FloatPanelMaterialRules.panelNoiseAlpha(blurActive)
                 noisePaint.alpha = noiseAlpha * drawableAlpha / 255
                 canvas.drawRect(rect, noisePaint)
             }

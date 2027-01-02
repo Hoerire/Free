@@ -856,6 +856,11 @@ internal class SystemServerHookInstaller(
         installStep("SYSTEM_FLOAT_HANDLE_WHITE_BAR_INSTALL_FAILED") {
             FloatHandleWhiteBarHook(module, configuration).install(classLoader)
         }
+        // 贴边白条：白条态下左右拖动可换边（跨重启记住），非白条态不生效。
+        installStep("SYSTEM_FLOAT_HANDLE_WHITE_BAR_SIDE_INSTALL_FAILED") {
+            io.github.hoerire.free.hook.float.FloatHandleWhiteBarSideHook(module, configuration)
+                .install(classLoader)
+        }
         // 贴边浮标生成时初始位置无条件垂直居中；只作用于生成/初始化，拖动改的位置保持原样。
         installStep("SYSTEM_FLOAT_HANDLE_CENTER_INSTALL_FAILED") {
             FloatHandleCenterHook(module).install(classLoader)

@@ -1,5 +1,6 @@
 package io.github.hoerire.free.ui.component
 
+import io.github.hoerire.free.logic.theme.SystemStyleRules
 import io.github.hoerire.free.theme.FreeIconSpec
 import io.github.hoerire.free.theme.IconPath
 
@@ -29,14 +30,19 @@ internal object FreeIcons {
         roundRect(15.2f, 11.0f, 19.0f, 21.2f, 1.6f, filled = true)
     }
 
-    /** 返回：圆头线宽统一的左箭头（与系统设置返回箭头同构） */
+    /**
+     * 返回：与 ColorOS 系统设置 coui_back_arrow_normal 完全一致的 24 格细线圆头左箭头。
+     * 路径取自 Settings.apk（M10.1,4.4 L2.5,12 M2.5,12 L10.1,19.6 M2.5,12 L21.5,12.001），
+     * 线宽 1.4、圆头圆角，箭头带完整箭杆；系统原色 couiColorPrimaryNeutral。
+     */
     val ArrowBack = FreeIconSpec {
-        shape(filled = false, width = 2.2f) {
-            moveTo(20.0f, 12.0f)
-            lineTo(4.8f, 12.0f)
-            moveTo(10.2f, 6.6f)
-            lineTo(4.8f, 12.0f)
-            lineTo(10.2f, 17.4f)
+        shape(filled = false, width = SystemStyleRules.Metric.TOP_BAR_BACK_ARROW_STROKE) {
+            moveTo(10.1f, 4.4f)
+            lineTo(2.5f, 12f)
+            moveTo(2.5f, 12f)
+            lineTo(10.1f, 19.6f)
+            moveTo(2.5f, 12f)
+            lineTo(21.5f, 12.001f)
         }
     }
 
@@ -732,6 +738,37 @@ internal object FreeIcons {
             lineTo(12.0f, 14.4f)
             lineTo(16.0f, 9.2f)
         }
+    }
+
+    /**
+     * 软件版本（新）：双层圆环 + 衬线小写 i（按 2048 线稿图等比重绘）。
+     * 圆环 9.63 / 8.10 半径、0.8 线宽；i 以 0.72 线宽勾出轮廓，上横杠、竖干、右下短脚与图一致。
+     * 颜色由调用方用 tintOverride 指定原图炭黑（FreeUI.colors.iconInk）。
+     */
+    val SoftwareVersion = FreeIconSpec {
+        circle(12.0f, 12.0f, 9.63f, filled = false, width = 0.8f)
+        circle(12.0f, 12.0f, 8.10f, filled = false, width = 0.8f)
+        circle(12.0f, 7.55f, 0.92f, filled = false, width = 0.72f)
+        shape(filled = false, width = 0.72f) {
+            moveTo(10.0f, 10.22f)
+            lineTo(12.78f, 10.22f)
+            lineTo(12.78f, 16.92f)
+            lineTo(15.35f, 16.92f)
+            lineTo(11.44f, 16.92f)
+            lineTo(11.44f, 10.22f)
+            close()
+        }
+    }
+
+    /**
+     * 系统版本（新）：圆角方框 + 两条圆角横线（上长下短）+ 右下小圆环（原图第三个图标）。
+     * 颜色由调用方用 tintOverride 指定原图炭黑（FreeUI.colors.iconInk）。
+     */
+    val SystemVersion = FreeIconSpec {
+        roundRect(2.47f, 3.66f, 21.53f, 20.34f, 2.65f, filled = false, width = 0.94f)
+        roundRect(6.01f, 7.82f, 17.17f, 8.56f, 0.37f, filled = false, width = 0.55f)
+        roundRect(6.01f, 11.28f, 15.78f, 12.21f, 0.46f, filled = false, width = 0.55f)
+        circle(17.47f, 16.06f, 1.09f, filled = false, width = 0.74f)
     }
 
     /** 手机：圆角机身线框 + 顶部听筒短条 + 底部导航指示条 */

@@ -33,6 +33,8 @@ private const val CALLBACK = "callback"
 private const val GENERATION = "generation"
 private const val CAPTURED = "captured"
 private const val KEYS = "keys"
+private const val DOCK_SETTLED = "dock_settled"
+private const val EXIT_TO_FLOAT = 16
 
 /** 广播中没有任务数据。只接受系统桌面本人的订阅，名单只通过它的私有 Messenger 回复。 */
 internal class RecentsWindowPublisher(
@@ -41,6 +43,9 @@ internal class RecentsWindowPublisher(
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val pending = AtomicBoolean()
+    private val pendingDock = AtomicBoolean()
+    private val endedDock = AtomicBoolean()
+    private val dockRefresh = RecentsCardRules.DockRefresh()
     @Volatile private var recipient: Messenger? = null
     private var generation = 0L
     private var last: Set<Key>? = null
@@ -98,36 +103,29 @@ internal class RecentsWindowPublisher(
         val handles = loader.loadClass(OemClasses.FLOAT_HANDLE_CONTROLLER)
         val number = Int::class.javaPrimitiveType!!
         val bool = Boolean::class.javaPrimitiveType!!
-        val add = handles.declaredMethods.filter {
-            it.name == "addFloatHandle" && (it.parameterCount == 2 || it.parameterCount == 3) &&
-                it.parameterTypes[0].name == "com.android.server.wm.floathandle.FloatHandleInfo" &&
-                it.parameterTypes[1] == number && (it.parameterCount == 2 || it.parameterTypes[2] == bool)
-        }.maxByOrNull { it.parameterCount }
-        val events = listOfNotNull(
-            add,
+        val additions = ColorOsRecentsTasks.additions(handles)
+        val exit = OemReflection.findMethod(windows, "exitFlexibleTask", task, bool, number, number)
+        val events = additions + listOfNotNull(
             OemReflection.findMethod(windows, "addFlexibleTask", task),
             OemReflection.findMethod(windows, "resetFlexibleTaskToFullScreen", task, number),
-            OemReflection.findMethod(windows, "exitFlexibleTask", task, bool, number, number),
+            exit,
             OemReflection.findMethod(handles, "removeFloatHandleInner", number, bool, number)
                 ?: OemReflection.findMethod(handles, "removeFloatHandle", number, Any::class.java, bool, number),
         )
         events.forEach { method ->
+            val addsDock = method in additions
             runCatching {
                 module.hook(method)
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .setId("free.recents.observe." + method.name)
+                    .setId("free.recents.observe." + method.name + "." + method.parameterCount)
                     .intercept { call ->
                         val result = call.proceed()
-                        if (recipient != null && configuration.snapshot.hideZoomInRecentsEffective &&
-                            pending.compareAndSet(false, true)
-                        ) {
-                            main.postDelayed({
-                                pending.set(false)
-                                publish(settling = true)
-                                // 升窗、摘标和重新入列不是同一事务。合并一次转场收尾，而非按事件增删旧集合。
-                                main.removeCallbacks(settled)
-                                main.postDelayed(settled, 420L)
-                            }, 40L)
+                        if (recipient != null && configuration.snapshot.hideZoomInRecentsEffective) {
+                            // 只记录时机，不能把 Hook 参数当作已入列任务。嵌套/相邻回调仍共用一次读取。
+                            val ended = method == exit && call.getArg(2) == EXIT_TO_FLOAT
+                            if (addsDock || ended) pendingDock.set(true)
+                            if (ended) endedDock.set(true)
+                            if (pending.compareAndSet(false, true)) main.postDelayed(changed, 40L)
                         }
                         result
                     }
@@ -135,32 +133,58 @@ internal class RecentsWindowPublisher(
         }
     }
 
-    private val settled = Runnable { publish() }
+    private val settled = Runnable {
+        if (!pending.get()) publish(finishDock = pendingDock.getAndSet(false))
+    }
+
+    private val changed = Runnable {
+        pending.set(false)
+        val ended = endedDock.getAndSet(false)
+        publish(settling = true, finishDock = ended)
+        if (recipient == null) return@Runnable
+        // 横条最小化约 610–690ms。正常以 exitFlexibleTask(...,16,...) 为准；仅入标缺结束信号时推后收尾。
+        main.removeCallbacks(settled)
+        main.postDelayed(settled, if (pendingDock.get() && !ended) 720L else 420L)
+    }
 
     private fun clear() {
         runCatching { recipient?.binder?.unlinkToDeath(death, 0) }
         recipient = null
         last = null
+        dockRefresh.observe(null, finish = false)
+        main.removeCallbacks(changed)
         main.removeCallbacks(settled)
+        pending.set(false)
+        pendingDock.set(false)
+        endedDock.set(false)
     }
 
-    private fun publish(settling: Boolean = false) {
+    private fun publish(settling: Boolean = false, finishDock: Boolean = false) {
         val reply = recipient ?: return
         if (!configuration.snapshot.hideZoomInRecentsEffective || !reply.binder.isBinderAlive) return clear()
         runCatching {
-            val keys = runCatching {
+            val docked = HashSet<Key>()
+            val keys = runCatching read@{
                 val profiles = requireNotNull(context.getSystemService(UserManager::class.java)?.userProfiles)
-                source.read()?.filterTo(HashSet<Key>()) {
+                val current = source.read() ?: return@read null
+                val allowed = current.keys.filterTo(HashSet<Key>()) {
                     it.userId <= Int.MAX_VALUE / 100_000 && UserHandle.getUserHandleForUid(it.userId * 100_000) in profiles
                 }
+                current.docked.filterTo(docked) { it in allowed }
+                allowed
             }.getOrNull()
             // 摘标和重新入窗间可能暂空。短暂推迟纯移除，新增立即发布；收尾一定重新取整份名单。
             if (settling && RecentsCardRules.deferRemoval(last, keys)) return
-            // 小窗转贴边时集合可相同，仍更新采集时间；由桌面仅对实际展示变化触发刷新。
+            // 形态变化可能不改变 (taskId, userId)。只发一次重绑提示，不向桌面传输额外身份。
+            val rebind = dockRefresh.observe(
+                if (keys == null) null else docked, finish = finishDock,
+                baseline = !settling && !finishDock && !pendingDock.get(),
+            )
             val msg = Message.obtain()
             msg.data.putLong(GENERATION, generation)
             msg.data.putLong(CAPTURED, SystemClock.elapsedRealtime())
             msg.data.putIntArray(KEYS, keys?.let(RecentsCardRules::encode))
+            if (rebind) msg.data.putBoolean(DOCK_SETTLED, true)
             reply.send(msg)
             last = keys
         }.onFailure { clear() }
@@ -187,7 +211,7 @@ internal class RecentsWindowState(
                 val data = message.peekData() ?: return@runCatching
                 val refresh = cache.accept(
                     data.getLong(GENERATION), data.getLong(CAPTURED, -1L),
-                    data.getIntArray(KEYS), SystemClock.elapsedRealtime(),
+                    data.getIntArray(KEYS), SystemClock.elapsedRealtime(), data.getBoolean(DOCK_SETTLED),
                 )
                 if (!confirmed && cache.current(SystemClock.elapsedRealtime()) != null) {
                     confirmed = true

@@ -502,6 +502,8 @@ internal data class FreeColors(
     val iconTeal: Color,
     val iconIndigo: Color,
     val iconPink: Color,
+    /** 版本信息行专属的原图线稿墨色（浅色炭黑 / 深色提亮，非语义色相）。 */
+    val iconInk: Color,
     /** 开关关闭态的轨道色。 */
     val switchOff: Color,
     /** 输入框、占位底等内嵌区域的填充色。 */
@@ -598,6 +600,7 @@ internal val LightFreeColors =
         iconTeal = Color(SystemStyleRules.Light.ICON_TEAL),
         iconIndigo = Color(SystemStyleRules.Light.ICON_INDIGO),
         iconPink = Color(SystemStyleRules.Light.ICON_PINK),
+        iconInk = Color(SystemStyleRules.Light.ICON_INK),
         switchOff = Color(SystemStyleRules.Light.SWITCH_OFF),
         surfaceInset = Color(SystemStyleRules.Light.SURFACE_INSET),
         menuSurface = Color(SystemStyleRules.Light.MENU_SURFACE),
@@ -632,6 +635,7 @@ internal val DarkFreeColors =
         iconTeal = Color(SystemStyleRules.Dark.ICON_TEAL),
         iconIndigo = Color(SystemStyleRules.Dark.ICON_INDIGO),
         iconPink = Color(SystemStyleRules.Dark.ICON_PINK),
+        iconInk = Color(SystemStyleRules.Dark.ICON_INK),
         switchOff = Color(SystemStyleRules.Dark.SWITCH_OFF),
         surfaceInset = Color(SystemStyleRules.Dark.SURFACE_INSET),
         menuSurface = Color(SystemStyleRules.Dark.MENU_SURFACE),
@@ -829,6 +833,10 @@ internal object FreeTokens {
     /** 子页面顶栏高度（仅返回按钮，顶栏不再显示标题）。 */
     val topBarBack = SystemStyleRules.Metric.TOP_BAR_BACK_DP.dp
 
+    /** 返回按钮的视觉磨砂圆形直径（40dp，触控区仍为 48dp）与内部系统箭头尺寸。 */
+    val topBarBackVisual = SystemStyleRules.Metric.TOP_BAR_BACK_VISUAL_DP.dp
+    val topBarBackArrow = SystemStyleRules.Metric.TOP_BAR_BACK_ARROW_DP.dp
+
     /** 一级根页顶栏高度（无返回按钮、无标题，不组合顶栏，仅状态栏安全区）。 */
     val topBarRoot = SystemStyleRules.Metric.TOP_BAR_ROOT_DP.dp
 
@@ -981,10 +989,10 @@ internal object FreeTokens {
     /** 搜索框视觉胶囊高度（系统 coui_search_bar_normal_background_height = 40dp）。 */
     val fieldCapsuleHeight = SystemStyleRules.Metric.FIELD_CAPSULE_HEIGHT_DP.dp
 
-    /** 搜索框胶囊起始内边距（系统 4dp 图标容器起点 + 8dp 居中偏移 = 12dp 到图标左缘）。 */
+    /** 搜索框胶囊起始内边距（官方截图校准：12dp 到 20dp 放大镜左缘，文字起点 40dp）。 */
     val fieldPadding = SystemStyleRules.Metric.FIELD_PADDING_DP.dp
 
-    /** 搜索框胶囊尾部内边距（系统 coui_search_bar_edittext_end_gap = 4dp）。 */
+    /** 搜索框胶囊尾部内边距（官方截图校准：12dp，与左侧对称）。 */
     val fieldEndPadding = SystemStyleRules.Metric.FIELD_END_PADDING_DP.dp
 
     /** 清除按钮与输入区之间的间距（系统 coui_search_bar_non_instant_search_inner_gap = 4dp）。 */
@@ -1068,6 +1076,36 @@ internal val LightFreeGlassColors = freeGlassColorsFor(false)
 /** 深色毛玻璃配色。 */
 internal val DarkFreeGlassColors = freeGlassColorsFor(true)
 
+/** 调和层覆盖在真实模糊上；底板兜底，描边最后画，圆和胶囊不再各配一套颜色。 */
+@Immutable
+internal data class FreeFloatingGlassColors(
+    val base: Color,
+    val tintTop: Color,
+    val tint: Color,
+    val tintBottom: Color,
+    val edgeTop: Color,
+    val edgeMid: Color,
+    val edgeBottom: Color,
+)
+
+internal fun freeFloatingGlassColorsFor(dark: Boolean): FreeFloatingGlassColors {
+    val glass = SystemStyleRules.Glass
+    val colors = if (dark) DarkFreeColors else LightFreeColors
+    val alpha = if (dark) glass.FLOATING_TINT_ALPHA_DARK else glass.FLOATING_TINT_ALPHA_LIGHT
+    return FreeFloatingGlassColors(
+        base = colors.searchField,
+        tintTop = Color(if (dark) glass.FLOATING_TINT_TOP_DARK else glass.FLOATING_TINT_TOP_LIGHT).copy(alpha = alpha),
+        tint = colors.searchField.copy(alpha = alpha),
+        tintBottom = colors.searchFieldBottom.copy(alpha = alpha),
+        edgeTop = colors.searchFieldStroke,
+        edgeMid = Color(if (dark) glass.FLOATING_EDGE_MID_DARK else glass.FLOATING_EDGE_MID_LIGHT),
+        edgeBottom = Color(if (dark) glass.FLOATING_EDGE_BOTTOM_DARK else glass.FLOATING_EDGE_BOTTOM_LIGHT),
+    )
+}
+
+internal val LightFreeFloatingGlassColors = freeFloatingGlassColorsFor(false)
+internal val DarkFreeFloatingGlassColors = freeFloatingGlassColorsFor(true)
+
 /** 毛玻璃令牌入口：0.75dp 内描边与浅/深色玻璃配色（供底部弹层/对话框/「更多」按钮复用）。 */
 internal object FreeGlass {
     /** 内描边宽度（0.75dp，与后台管理 PANEL_STROKE_DP 一致）。 */
@@ -1077,4 +1115,12 @@ internal object FreeGlass {
     val colors: FreeGlassColors
         @Composable @ReadOnlyComposable
         get() = if (LocalFreeIsDark.current) DarkFreeGlassColors else LightFreeGlassColors
+
+    /** 悬浮玻璃（返回按钮 + 搜索框）配色。 */
+    val floating: FreeFloatingGlassColors
+        @Composable @ReadOnlyComposable
+        get() = if (LocalFreeIsDark.current) DarkFreeFloatingGlassColors else LightFreeFloatingGlassColors
+
+    /** 圆和胶囊共用同一个采样半径；实际模糊只发生在局部缩小图层。 */
+    val floatingBlurRadius = SystemStyleRules.Glass.FLOATING_BLUR_RADIUS_DP.dp
 }

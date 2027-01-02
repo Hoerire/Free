@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -165,6 +166,8 @@ internal fun SearchPickerSheet(
     FreeBottomSheet(show = show, title = null, onDismissRequest = onDismissRequest) { titleDrag ->
         val list = rememberLazyListState()
         val background = FreeUI.colors.backgroundElevated
+        // Dialog 与页面不在同一棵坐标树。只共享本弹层列表，不采标题、手柄或下层页面。
+        val backdrop = rememberFreeBackdropBlurState { list.layoutInfo }
         SubcomposeLayout(Modifier.fillMaxWidth().clipToBounds()) { constraints ->
             val width = constraints.maxWidth
             // 极矮小窗优先给输入框留出空间，不能让大字号标题把它挤到键盘下。
@@ -179,7 +182,11 @@ internal fun SearchPickerSheet(
             val topPadding = travel.toDp()
             val anchorHeight = fieldHeight + 6.dp.roundToPx()
             val results = subcompose("results") {
-                LazyColumn(state = list, contentPadding = PaddingValues(top = topPadding)) {
+                LazyColumn(
+                    modifier = Modifier.freeBackdropBlurSource(backdrop, background),
+                    state = list,
+                    contentPadding = PaddingValues(top = topPadding),
+                ) {
                     item(key = "search") {
                         SearchAnchor()
                         Spacer(Modifier.height(6.dp))
@@ -188,17 +195,18 @@ internal fun SearchPickerSheet(
                 }
             }.single().measure(Constraints.fixed(width, height))
             val search = subcompose("search") {
-                FreeSearchField(
-                    value = query,
-                    onValueChange = {
-                        list.prepareFilter(0, travel, anchorHeight)
-                        onQueryChange(it)
-                    },
-                    placeholder = placeholder,
-                    onSheet = true,
-                    // 折叠后搜索占据标题原来的拖拽区；挡住下面的条目，但不抢输入框的点按。
-                    modifier = Modifier.background(background).then(titleDrag),
-                )
+                CompositionLocalProvider(LocalFreeBackdropBlur provides backdrop) {
+                    FreeSearchField(
+                        value = query,
+                        onValueChange = {
+                            list.prepareFilter(0, travel, anchorHeight)
+                            onQueryChange(it)
+                        },
+                        placeholder = placeholder,
+                        // 白底只遮住胶囊外的滚动条目；胶囊内部从独立的 results 层取样。
+                        modifier = Modifier.background(background).then(titleDrag),
+                    )
+                }
             }.single().measure(Constraints.fixedWidth(width))
             layout(width, height) {
                 val distance = list.distanceToHeader(0, travel, anchorHeight)

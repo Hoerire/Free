@@ -35,7 +35,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.focus.FocusRequester
@@ -79,7 +78,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.asImageBitmap
@@ -147,11 +145,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.window.DialogWindowProvider
-import android.content.Context
-import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
-import android.graphics.Canvas
 import android.graphics.Shader
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -235,9 +230,9 @@ private fun PageTopBar(
 
 /**
  * 全宽顶部磨砂渐变遮罩：从状态栏顶部贯穿整屏宽度，覆盖状态栏 + 顶栏区域后向下柔和淡出。
- * 不透明度约 0.95/0.93（浅/深）维持到顶栏区域，随后降到 0.70 并在页面顶部留白（pageTopGap）内平滑过渡到 0；
+ * 二级页在返回圆和搜索框之间遮住清晰的行碎片，再在控件下方的留白内淡出；根页沿用原来的渐变。
  * 叠加轻细噪点模拟磨砂颗粒，无胶囊/块状边界、不拦截触摸。
- * Compose 无真实 backdrop blur（Modifier.blur/RenderEffect 只作用于自身图层），以高不透明度+噪点做最接近的磨砂近似。
+ * 这里只处理控件之外的空隙，两个玻璃控件直接取列表源，不从此蒙层取色。
  */
 @Composable
 private fun TopFrostMask(
@@ -245,8 +240,8 @@ private fun TopFrostMask(
     baseColor: Color,
     modifier: Modifier = Modifier,
     fadeGap: Dp = FreeTokens.pageTopGap,
+    floatingControls: Boolean = false,
 ) {
-    val colors = FreeUI.colors
     val dark = LocalFreeIsDark.current
     val noise = rememberFrostNoiseBrush()
     val fadeHeight = maskBarHeight + fadeGap
@@ -258,8 +253,9 @@ private fun TopFrostMask(
         } else {
             0.75f
         }
-    val topAlpha = if (dark) 0.93f else 0.95f
-    val midAlpha = if (dark) 0.88f else 0.90f
+    val topAlpha = if (floatingControls) 1f else if (dark) 0.93f else 0.95f
+    val midAlpha = if (floatingControls) 1f else if (dark) 0.88f else 0.90f
+    val edgeAlpha = if (floatingControls) 0.99f else 0.70f
     Box(
         modifier =
             modifier
@@ -272,7 +268,7 @@ private fun TopFrostMask(
                                 arrayOf(
                                     0f to baseColor.copy(alpha = topAlpha),
                                     0.45f to baseColor.copy(alpha = midAlpha),
-                                    barEndFraction to baseColor.copy(alpha = 0.70f),
+                                    barEndFraction to baseColor.copy(alpha = edgeAlpha),
                                     1f to baseColor.copy(alpha = 0f),
                                 ),
                             startY = 0f,
@@ -311,6 +307,7 @@ internal fun FloatingGlassTopBar(
         // 全宽顶部磨砂渐变遮罩（覆盖状态栏+顶栏区域并向下淡出，无胶囊边界）。
         TopFrostMask(
             maskBarHeight = statusTop + FreeTokens.topBarFloatingTop + FreeTokens.topBarFloatingHeight,
+            floatingControls = true,
             baseColor = colors.background,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -346,43 +343,6 @@ internal fun FloatingGlassTopBar(
         }
     }
 }
-
-/** 圆形磨砂玻璃返回按钮底：半透明表面 + 磨砂补偿 + 顶部柔光 + 细噪点 + 渐变细描边。 */
-private fun Modifier.glassCircleSurface(
-    glass: FreeGlassColors,
-    surface: Color,
-    frost: Color,
-    noise: Brush?,
-): Modifier =
-    drawWithCache {
-        val radius = size.minDimension / 2f
-        val center = Offset(size.width / 2f, size.height / 2f)
-        val strokePx = FreeGlass.strokeWidth.toPx().coerceAtLeast(1f)
-        val inset = strokePx / 2f
-        val borderBrush = Brush.verticalGradient(listOf(glass.strokeTop, glass.strokeBottom), 0f, size.height)
-        val topSheen = Brush.verticalGradient(listOf(glass.sheenTop, glass.sheenTop.copy(alpha = 0f)), 0f, size.height * 0.55f)
-        val noiseAlpha = glass.noiseAlpha / 255f * SystemStyleRules.Glass.SHEET_NOISE_SCALE
-        val circleClip =
-            Path().apply {
-                addOval(Rect(center.x - radius, center.y - radius, center.x + radius, center.y + radius))
-            }
-        onDrawBehind {
-            drawCircle(surface, radius, center)
-            drawCircle(frost, radius, center)
-            clipPath(circleClip) {
-                drawRect(brush = topSheen, size = size)
-                if (noise != null) {
-                    drawRect(brush = noise, size = size, alpha = noiseAlpha)
-                }
-            }
-            drawCircle(
-                brush = borderBrush,
-                radius = (radius - inset).coerceAtLeast(0f),
-                center = center,
-                style = Stroke(width = strokePx),
-            )
-        }
-    }
 
 /** 所有设置页共用的骨架：不透明页面 + 随内容高度伸缩的整页单张卡片（分段绘制）+ 首页大标题/二级页悬浮磨砂胶囊顶栏（其它根页不组合顶栏）。 */
 @Composable
@@ -425,7 +385,17 @@ private fun PageScaffold(
         if (!uiActive) bounce.settleNow()
     }
     AutoHideTabBarOnScroll(listState, bounce, uiActive)
-    Box(modifier = Modifier.fillMaxSize().background(pageBackground)) {
+    // 悬浮玻璃（搜索框胶囊 / 圆形返回按钮）的真实背景模糊：先把页面内容录制进图层，
+    // 玻璃元素再按自身轮廓把这份内容模糊后画在表面底下。仅二级页与带搜索栏的页面开启。
+    val backdropBlur = rememberFreeBackdropBlurState {
+        listState.layoutInfo
+        bounce.currentOffset
+    }
+    val usesBackdropBlur = isSecondary || searchBar != null
+    CompositionLocalProvider(
+        LocalFreeBackdropBlur provides if (usesBackdropBlur) backdropBlur else null,
+    ) {
+        Box(modifier = Modifier.fillMaxSize().background(pageBackground)) {
         // 根页内容视口从屏幕顶部开始，滚动时穿过顶部全宽磨砂渐变遮罩；二级页从状态栏下方开始，
         // 内容可滚动穿过悬浮顶栏下方；纵向回弹位移被视口裁剪，不遮挡状态栏/顶栏。
         Box(
@@ -436,7 +406,17 @@ private fun PageScaffold(
                     .then(if (searchBar != null) Modifier.imePadding() else Modifier)
                     .nestedScroll(bounce.connection)
                     .then(bounce.releaseModifier)
-                    .clipToBounds(),
+                    .clipToBounds()
+                    .then(
+                        if (usesBackdropBlur) {
+                            Modifier.freeBackdropBlurSource(
+                                state = backdropBlur,
+                                background = pageBackground,
+                            )
+                        } else {
+                            Modifier
+                        },
+                    ),
         ) {
             // 非首页按原分组拆成多张随内容高度自适应卡片（每个分组一段/一卡，卡片之间留 12dp 间距）；
             // 首页（§14.137）不使用卡片，行内容直接铺在 backgroundElevated 亮底色上；长列表继续按需懒加载。
@@ -537,6 +517,7 @@ private fun PageScaffold(
             )
         }
         overlay()
+    }
     }
 }
 
@@ -1074,15 +1055,19 @@ internal fun PreferenceVectorIcon(
     )
 }
 
-/** 圆形磨砂玻璃返回按钮：玻璃圆底 + 细渐变边框 + 主题色返回箭头。 */
+/**
+ * 圆形悬浮玻璃返回按钮（1:1 对齐 ColorOS 系统设置）：
+ * - 触控热区 48dp（系统 coui_toolbar_back_view_tiny_width），视觉圆形 40dp（系统胶囊/导航按钮 40dp），
+ *   视觉圆在热区内居中，返回行为、点击区与无障碍标签不变；
+ * - 圆底与搜索胶囊共用背景取样、调和层、内高光与不透明兜底；
+ * - 箭头直接绘制系统 coui_back_arrow_normal 矢量（24dp、线宽 1.4、圆头圆角、带完整箭杆），
+ *   颜色取系统 couiColorPrimaryNeutral（浅 #E6000000 黑箭头 / 深 #E6FFFFFF），不再预栅格化位图。
+ */
 @Composable
 internal fun BackButton(onBack: () -> Unit) {
     val colors = FreeUI.colors
-    val glass = FreeGlass.colors
     val dark = LocalFreeIsDark.current
-    val surface = Color(SystemStyleRules.Glass.topBarSurfaceArgb(dark))
-    val frost = Color(SystemStyleRules.Glass.topBarFrostArgb(dark))
-    val noise = rememberFrostNoiseBrush()
+    val arrowColor = Color(if (dark) SystemStyleRules.Dark.BACK_ARROW else SystemStyleRules.Light.BACK_ARROW)
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val pressedColor by animateColorAsState(
@@ -1096,8 +1081,6 @@ internal fun BackButton(onBack: () -> Unit) {
             Modifier
                 .size(FreeTokens.topBarBack)
                 .clip(CircleShape)
-                .then(Modifier.glassCircleSurface(glass, surface, frost, noise))
-                .background(pressedColor)
                 .clickable(
                     interactionSource = interaction,
                     indication = null,
@@ -1107,17 +1090,26 @@ internal fun BackButton(onBack: () -> Unit) {
                 ),
         contentAlignment = Alignment.Center,
     ) {
-        SystemBackArrowIcon(
-            contentDescription = label,
-            modifier = Modifier.size(24.dp),
-            tint = colors.labelPrimary,
-        )
+        Box(
+            modifier =
+                Modifier
+                    .size(FreeTokens.topBarBackVisual)
+                    .floatingGlassSurface(CircleShape)
+                    .background(pressedColor),
+            contentAlignment = Alignment.Center,
+        ) {
+            SystemBackArrowIcon(
+                contentDescription = label,
+                modifier = Modifier.size(FreeTokens.topBarBackArrow),
+                tint = arrowColor,
+            )
+        }
     }
 }
 
 /**
- * 圆形返回按钮内的系统返回箭头：优先运行时读取本机 ColorOS 设置/框架返回图标资源并着色，
- * 读取失败时回退到与系统同轮廓的细线条矢量 [FreeIcons.ArrowBack]（圆盘底/尺寸/触控热区不变）。
+ * 圆形返回按钮内的系统返回箭头：直接按 Settings.apk 的 coui_back_arrow_normal 矢量绘制，
+ * 不依赖运行时包可见性，也不经过位图缩放；轮廓、线宽与圆头与系统一致。
  */
 @Composable
 private fun SystemBackArrowIcon(
@@ -1125,71 +1117,13 @@ private fun SystemBackArrowIcon(
     modifier: Modifier = Modifier,
     tint: Color,
 ) {
-    val context = LocalContext.current
-    val bitmap = remember(context) { loadSystemBackArrowBitmap(context) }
-    if (bitmap != null) {
-        Image(
-            bitmap = bitmap.asImageBitmap(),
-            contentDescription = contentDescription,
-            modifier = modifier,
-            colorFilter = ColorFilter.tint(tint),
-        )
-    } else {
-        FreeIcon(
-            spec = FreeIcons.ArrowBack,
-            contentDescription = contentDescription,
-            modifier = modifier,
-            tint = tint,
-        )
-    }
-}
-
-/** 读取系统/ColorOS 返回箭头矢量并渲染为 128px 清晰位图；找不到或空白时返回 null 走矢量回退。 */
-private fun loadSystemBackArrowBitmap(context: Context): Bitmap? {
-    val candidates =
-        listOf(
-            Triple("com.android.settings", "settings_coui_back_arrow_normal", "drawable"),
-            Triple("com.android.settings", "coui_back_arrow_normal", "drawable"),
-            Triple("android", "ic_ab_back_material", "drawable"),
-            Triple("android", "ic_arrow_back", "drawable"),
-        )
-    for ((pkg, name, type) in candidates) {
-        val resources =
-            runCatching {
-                if (pkg == "android") {
-                    Resources.getSystem()
-                } else {
-                    context.packageManager.getResourcesForApplication(pkg)
-                }
-            }.getOrNull() ?: continue
-        val id = resources.getIdentifier(name, type, pkg)
-        if (id == 0) continue
-        val bitmap =
-            runCatching {
-                val drawable = resources.getDrawable(id, null) ?: return@runCatching null
-                val size = 128
-                val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-                val canvas = Canvas(bmp)
-                drawable.setBounds(0, 0, size, size)
-                drawable.draw(canvas)
-                var hasPixel = false
-                var y = 0
-                while (y < size && !hasPixel) {
-                    var x = 0
-                    while (x < size) {
-                        if (android.graphics.Color.alpha(bmp.getPixel(x, y)) > 0) {
-                            hasPixel = true
-                            break
-                        }
-                        x += 2
-                    }
-                    y += 2
-                }
-                if (hasPixel) bmp else null
-            }.getOrNull()
-        if (bitmap != null) return bitmap
-    }
-    return null
+    FreeIcon(
+        spec = FreeIcons.ArrowBack,
+        contentDescription = contentDescription,
+        modifier = modifier,
+        tint = tint,
+        useSystemIcon = false,
+    )
 }
 
 /** 开关行。 */
@@ -1981,8 +1915,9 @@ private val SearchFieldIconSpec = FreeIconSpec {
 }
 
 /**
- * 设置搜索框：52dp 外层内居中放置 40dp 胶囊。保留 12dp 起点、20dp 图标和 8dp 间距，
- * 使 15sp 占位与输入文字从 40dp 处开始。有输入时才显示清除按钮。
+ * 设置搜索框（按 06:53 用户对比截图校准显示质感）：52dp 外层内居中放置 40dp 胶囊。
+ * 12dp 起点、20dp 放大镜、8dp 图标间距、15sp 文字、12dp 尾部内边距；有输入时才显示清除按钮。
+ * 仅在已裁剪的背景内重放列表；文字、放大镜和清除按钮不进入模糊层。
  */
 @Composable
 internal fun FreeTextField(
@@ -1992,28 +1927,10 @@ internal fun FreeTextField(
     modifier: Modifier = Modifier,
     singleLine: Boolean = true,
     leadingIcon: FreeIconSpec? = null,
-    onSheet: Boolean = false,
 ) {
     val colors = FreeUI.colors
-    val whiteSheet = onSheet && !LocalFreeIsDark.current
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
-    // 系统材质合成后是微亮的下缘与透白内高光，而非投影或一圈深色描边。
-    val fill = remember(colors) {
-        Brush.verticalGradient(
-            0f to colors.searchField,
-            0.6f to colors.searchField,
-            1f to colors.searchFieldBottom,
-        )
-    }
-    val highlight = remember(colors, whiteSheet) {
-        val peak = colors.searchFieldStroke
-        Brush.verticalGradient(
-            0f to peak.copy(alpha = peak.alpha * (if (whiteSheet) 1f else 0.8f)),
-            0.5f to peak.copy(alpha = peak.alpha * (if (whiteSheet) 0.8f else 0.1f)),
-            1f to peak,
-        )
-    }
     val interaction = remember { MutableInteractionSource() }
     val clearPressed by interaction.collectIsPressedAsState()
     val clearPressedColor by animateColorAsState(
@@ -2025,7 +1942,14 @@ internal fun FreeTextField(
         modifier =
             modifier
                 .fillMaxWidth()
-                .height(FreeTokens.fieldHeight),
+                .height(FreeTokens.fieldHeight)
+                // 52dp 全部可聚焦；内层输入、清除与拖动优先消费自己的手势。
+                .pointerInput(keyboard) {
+                    detectTapGestures {
+                        focus.requestFocus()
+                        keyboard?.show()
+                    }
+                },
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -2033,23 +1957,7 @@ internal fun FreeTextField(
                 Modifier
                     .fillMaxWidth()
                     .height(FreeTokens.fieldCapsuleHeight)
-                    .then(
-                        if (whiteSheet) {
-                            Modifier.background(fill, FreeShapes.fieldCapsule)
-                                .sheetSearchRim()
-                                .clip(FreeShapes.fieldCapsule)
-                        } else {
-                            Modifier.clip(FreeShapes.fieldCapsule).background(fill)
-                        },
-                    )
-                    .border(FreeTokens.fieldStroke, highlight, FreeShapes.fieldCapsule)
-                    // 悬浮时图标和留白也属于胶囊，不能点穿到后面的应用行。
-                    .pointerInput(keyboard) {
-                        detectTapGestures {
-                            focus.requestFocus()
-                            keyboard?.show()
-                        }
-                    },
+                    .floatingGlassSurface(FreeShapes.fieldCapsule),
             contentAlignment = Alignment.CenterStart,
         ) {
             Row(
@@ -2121,30 +2029,12 @@ internal fun FreeTextField(
 }
 
 /**
- * 纯白弹层上白描边会融进底色。在同一条圆角轮廓的内外叠加很浅的冷色过渡，
- * 再由原来的 1dp 高光盖住中线。留在 clip 外绘制，左右圆弧和上下缘都不被截掉。
- */
-private fun Modifier.sheetSearchRim(): Modifier = drawWithCache {
-    val unit = FreeTokens.fieldStroke.toPx()
-    val radius = CornerRadius(size.minDimension / 2f)
-    val tint = Color(0xFF7B8999)
-    val wide = Stroke(width = 6f * unit)
-    val mid = Stroke(width = 4f * unit)
-    val near = Stroke(width = 3f * unit)
-    onDrawBehind {
-        drawRoundRect(tint.copy(alpha = 0.02f), cornerRadius = radius, style = wide)
-        drawRoundRect(tint.copy(alpha = 0.04f), cornerRadius = radius, style = mid)
-        drawRoundRect(tint.copy(alpha = 0.05f), cornerRadius = radius, style = near)
-    }
-}
-
-/**
  * 页面标准搜索框：胶囊样式 + 统一纵向留白（上 8dp、下 4dp）+ 左侧放大镜 + 灰色占位。
  *
  * 应用/名单过滤一律走这里，各页不再自己拼内边距与图标；交互与 [FreeTextField] 完全一致
  * （点按聚焦、可输入，有内容时出现清除按钮）。
  *
- * 页面和弹层均在列表外定位，使用同一份 16dp 留白；[onSheet] 只区分弹层底色。
+ * 页面和弹层均在列表外定位，使用同一份 16dp 留白与同一套悬浮玻璃材质，白底弹层不再特殊处理。
  */
 @Composable
 internal fun FreeSearchField(
@@ -2152,7 +2042,6 @@ internal fun FreeSearchField(
     onValueChange: (String) -> Unit,
     placeholder: String,
     modifier: Modifier = Modifier,
-    onSheet: Boolean = false,
 ) {
     FreeTextField(
         value = value,
@@ -2169,7 +2058,6 @@ internal fun FreeSearchField(
                 ),
         singleLine = true,
         leadingIcon = SearchFieldIconSpec,
-        onSheet = onSheet,
     )
 }
 

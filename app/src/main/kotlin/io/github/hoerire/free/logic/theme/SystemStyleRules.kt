@@ -70,15 +70,18 @@ internal object SystemStyleRules {
          */
         const val FIELD_HINT = 0x8A000000.toInt()
 
-        /** 按系统设置实际合成后的浅灰胶囊取色，下缘略亮，仍与纯白卡片区分。 */
-        const val SEARCH_FIELD = 0xFFF5F6F6.toInt()
-        const val SEARCH_FIELD_BOTTOM = 0xFFF8F9F9.toInt()
+        /** 搜索胶囊和返回圆共用的中性底板、下缘柔光（06:38 实拍）。 */
+        const val SEARCH_FIELD = 0xFFF5F7F6.toInt()
+        const val SEARCH_FIELD_BOTTOM = 0xFFF9FBFA.toInt()
 
         /** 搜索框输入文字：系统设置 couiColorPrimaryNeutral = #E6000000。 */
         const val SEARCH_FIELD_TEXT = 0xE6000000.toInt()
 
-        /** 搜索框内高光的峰值色，向胶囊两侧中段渐隐。 */
+        /** 搜索框顶部亮白细边峰值色（1dp 高光在最上层）。 */
         const val SEARCH_FIELD_STROKE = 0xF2FFFFFF.toInt()
+
+        /** 返回箭头：系统设置 couiColorPrimaryNeutral（浅色 #E6000000，90% 黑）。 */
+        const val BACK_ARROW = 0xE6000000.toInt()
 
         /**
          * 浅色鲜艳图标色板（以系统蓝 #0080FF 为基准，统一 86%~100% 高饱和、按色相微调明度，
@@ -95,6 +98,9 @@ internal object SystemStyleRules {
         const val ICON_TEAL = 0xFF009BA8.toInt()
         const val ICON_INDIGO = 0xFF3F6FFF.toInt()
         const val ICON_PINK = 0xFFF43F7E.toInt()
+
+        /** 版本信息行专属：按参考图线稿采样得到的炭黑（#282C35，对浅色卡片对比约 14:1）。 */
+        const val ICON_INK = 0xFF282C35.toInt()
 
         /** 按语义色相取浅色图标色值。 */
         fun icon(tone: IconTone): Int =
@@ -138,15 +144,18 @@ internal object SystemStyleRules {
          */
         const val FIELD_HINT = 0x8AFFFFFF.toInt()
 
-        /** 深色沿用系统 coui_color_bar，底部只微微提亮。 */
-        const val SEARCH_FIELD = 0xFF1E1E1E.toInt()
-        const val SEARCH_FIELD_BOTTOM = 0xFF222224.toInt()
+        /** 深色胶囊与返回圆的中性底板、下缘柔光。 */
+        const val SEARCH_FIELD = 0xFF262628.toInt()
+        const val SEARCH_FIELD_BOTTOM = 0xFF29292C.toInt()
 
         /** 搜索框输入文字：系统设置深色 coui_search_view_input_text_color_dark = #FFFFFFFF。 */
         const val SEARCH_FIELD_TEXT = 0xFFFFFFFF.toInt()
 
         /** 深色仅保留低亮度内高光，避免整圈发白。 */
         const val SEARCH_FIELD_STROKE = 0x20FFFFFF
+
+        /** 返回箭头：系统设置 couiColorPrimaryNeutral（深色 #E6FFFFFF，90% 白）。 */
+        const val BACK_ARROW = 0xE6FFFFFF.toInt()
 
         /**
          * 深色鲜艳图标色板（#1C1C1E 卡片表面与纯黑底对比均 ≥4.0，实测约 6.2~11.6）：
@@ -161,6 +170,9 @@ internal object SystemStyleRules {
         const val ICON_TEAL = 0xFF22D3EE.toInt()
         const val ICON_INDIGO = 0xFF7A9BFF.toInt()
         const val ICON_PINK = 0xFFF472B6.toInt()
+
+        /** 版本信息行专属：深色主题下同一中性墨色提亮为 #E6E9EF，保证深底清晰。 */
+        const val ICON_INK = 0xFFE6E9EF.toInt()
 
         /** 按语义色相取深色图标色值。 */
         fun icon(tone: IconTone): Int =
@@ -208,7 +220,7 @@ internal object SystemStyleRules {
         const val BADGE_SP = 11f
         const val BADGE_LINE_SP = 13f
 
-        /** 搜索框占位与输入文字：系统设置 coui_search_view_input_text_size = 15sp。 */
+        /** 搜索框占位与输入文字：按 06:38 官方设置主页截图校准为 15sp（不是 search_bar.xml 的 20sp）。 */
         const val FIELD_TEXT_SP = 15f
         const val FIELD_TEXT_LINE_SP = 20f
     }
@@ -248,8 +260,15 @@ internal object SystemStyleRules {
         const val BOTTOM_PADDING_DP = 24f
         const val TAB_BAR_HEIGHT_DP = 56f
 
-        /** 二级页圆形返回按钮触控热区（48dp）；无返回按钮的一级根页不组合顶栏、收缩到 0。 */
+        /**
+         * 二级页圆形返回按钮：触控热区 48dp（系统 coui_toolbar_back_view_tiny_width），
+         * 视觉磨砂圆形 40dp（与 40dp 搜索胶囊同径、同材质，圆心保持在 48dp 热区中心）；
+         * 箭头 24dp、线宽 1.4（coui_back_arrow_normal，24 格向量）；无返回按钮的一级根页不组合顶栏、收缩到 0。
+         */
         const val TOP_BAR_BACK_DP = 48f
+        const val TOP_BAR_BACK_VISUAL_DP = 40f
+        const val TOP_BAR_BACK_ARROW_DP = 24f
+        const val TOP_BAR_BACK_ARROW_STROKE = 1.4f
         const val TOP_BAR_ROOT_DP = 0f
 
         /** 首页居中大标题顶栏高度（pageTitle 26sp/主文字色，点击重启所有作用域；由 60dp 缩减 10dp）；其余根页不组合顶栏。 */
@@ -327,17 +346,17 @@ internal object SystemStyleRules {
         const val TAB_INDICATOR_VERTICAL_INSET_DP = 4f
         const val TAB_INDICATOR_HORIZONTAL_INSET_DP = 4f
         /**
-         * 搜索框外层触控容器高度 52dp（系统设置 coui_search_view_height），
-         * 内部视觉胶囊高 40dp（coui_search_bar_normal_background_height）、圆角=高度的一半。
+         * 搜索框胶囊：按 06:38 官方设置主页截图校准（以截图为验收标准，不再照 search_bar.xml 的 72dp）：
+         * 外层触控容器 52dp、内部视觉胶囊高 40dp、全圆角；左右各留 16dp 与下方卡片对齐。
          */
         const val FIELD_HEIGHT_DP = 52f
         const val FIELD_CAPSULE_HEIGHT_DP = 40f
 
-        /** 胶囊视觉内边距：系统图标容器 4dp + (36dp-20dp)/2 = 12dp 到 20dp 图标左缘。 */
+        /** 胶囊视觉内边距：12dp 到 20dp 放大镜左缘（官方截图约 12~16dp，取 12dp 保持文字起点 40dp）。 */
         const val FIELD_PADDING_DP = 12f
 
-        /** 胶囊尾部内边距：系统 coui_search_bar_edittext_end_gap = 4dp。 */
-        const val FIELD_END_PADDING_DP = 4f
+        /** 胶囊尾部内边距：12dp，与左侧视觉内边距对称（官方截图清爽、不顶边）。 */
+        const val FIELD_END_PADDING_DP = 12f
 
         /** 清除按钮与输入区之间的间距：系统 coui_search_bar_non_instant_search_inner_gap = 4dp。 */
         const val FIELD_CLEAR_GAP_DP = 4f
@@ -350,9 +369,8 @@ internal object SystemStyleRules {
         const val FIELD_BOTTOM_GAP_DP = 4f
 
         /**
-         * 搜索框放大镜：系统 coui_search_view_icon_normal 矢量 20dp，
-         * 图标容器 coui_search_bar_inner_search_icon_size = 36dp；
-         * 图标与文字间距 8dp（12dp 起点 + 20dp 图标 + 8dp = 系统 40dp 文字起点）。
+         * 搜索框放大镜：按官方截图校准为 20dp（24 格矢量按 20dp 缩放后可见约 17.2dp）；
+         * 图标与文字间距 8dp，文字起点 = 12dp + 20dp + 8dp = 40dp。
          */
         const val SEARCH_ICON_SIZE_DP = 20f
         const val SEARCH_ICON_GAP_DP = 8f
@@ -458,6 +476,20 @@ internal object SystemStyleRules {
             val rgb = if (dark) TOP_BAR_RGB_DARK else TOP_BAR_RGB_LIGHT
             return (alphaByte(TOP_BAR_FROST_ALPHA) shl 24) or rgb
         }
+
+        /**
+         * 06:38 设置实拍中心 #F5F7F6、上下沿近白。底板始终不透明；调和层只与模糊采样混合，
+         * 不与屏幕上的原始行混合。白底弹层也保留少量亮度差，轮廓外不画黑影。
+         */
+        const val FLOATING_BLUR_RADIUS_DP = 20f
+        const val FLOATING_TINT_ALPHA_LIGHT = 0xDF / 255f
+        const val FLOATING_TINT_ALPHA_DARK = 0xE6 / 255f
+        const val FLOATING_TINT_TOP_LIGHT = 0xFFF7F9F8.toInt()
+        const val FLOATING_TINT_TOP_DARK = 0xFF2D2D30.toInt()
+        const val FLOATING_EDGE_MID_LIGHT = 0x33FFFFFF
+        const val FLOATING_EDGE_BOTTOM_LIGHT = 0xFFFFFFFF.toInt()
+        const val FLOATING_EDGE_MID_DARK = 0x0AFFFFFF
+        const val FLOATING_EDGE_BOTTOM_DARK = 0x30FFFFFF
 
         private fun alphaByte(alpha: Float): Int =
             (alpha.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
