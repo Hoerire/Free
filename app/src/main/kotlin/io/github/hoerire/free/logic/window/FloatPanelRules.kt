@@ -419,47 +419,6 @@ internal object FloatPanelLifecycleRules {
 }
 
 /**
- * 卡片点击后的打开路径选择。
- *
- * 卡片仍在贴边浮标列表里时走系统原来的浮标打开入口（先 markUnfloating 放行可见性，再
- * startActivityByFloatInfo）；不在列表里的（只被保活记录或任务树补进来的后台任务）则走后台任务恢复入口。
- */
-internal object FloatPanelOpenPolicy {
-
-    /** 卡片打开动作。 */
-    enum class OpenAction {
-        /** 任务仍在贴边浮标列表：markUnfloating 后走原浮标打开入口。 */
-        FloatHandle,
-
-        /** 任务不在贴边列表：走后台恢复入口（把对应任务恢复到前台）。 */
-        BackgroundResume,
-
-        /** 卡片已失效（任务号非法或包名空白）：只移除卡片，不发起打开。 */
-        Unavailable,
-    }
-
-    /**
-     * 选择打开路径：在贴边列表（[FloatPanelCard.inFloatList]）→ [OpenAction.FloatHandle]；
-     * 不在贴边列表但卡片有效 → [OpenAction.BackgroundResume]；任务号非法或包名空白 → [OpenAction.Unavailable]。
-     * 传 null 视为卡片已失效。
-     */
-    fun openAction(card: FloatPanelCard?): OpenAction =
-        when {
-            card == null -> OpenAction.Unavailable
-            card.taskId <= 0 || card.packageName.isBlank() -> OpenAction.Unavailable
-            card.inFloatList -> OpenAction.FloatHandle
-            else -> OpenAction.BackgroundResume
-        }
-
-    /**
-     * 打开前是否必须先 markUnfloating：原浮标打开与后台恢复都要先打开保活可见性放行窗
-     * （FloatKeepAliveVisibilityGuard），避免任务被拦截而无法抬回前台；失效卡片不发起打开。
-     */
-    fun requiresUnfloatMark(action: OpenAction): Boolean =
-        action == OpenAction.FloatHandle || action == OpenAction.BackgroundResume
-}
-
-/**
  * 后台管理面板卡片点击的打开路径规则（点击有效卡片后由协调器收起面板）。
  *
  * 有效卡片一律走系统打开/前置入口，不再因「当前激活/已在前台」做 no-op 短路：
@@ -497,10 +456,6 @@ internal object FloatPanelSwitchPolicy {
 
     /** 需要打开前先 markUnfloating 放行可见性的动作。 */
     fun requiresUnfloatMark(action: SwitchAction): Boolean =
-        action == SwitchAction.FLOAT_HANDLE || action == SwitchAction.BACKGROUND_RESUME
-
-    /** 是否需要调用系统打开/前置入口（非失效）。 */
-    fun shouldOpen(action: SwitchAction): Boolean =
         action == SwitchAction.FLOAT_HANDLE || action == SwitchAction.BACKGROUND_RESUME
 }
 
@@ -609,6 +564,21 @@ internal data class FloatPanelEdgeBounds(
     val width: Int,
     val height: Int,
 )
+
+/** 菜单属于打开时的任务和卡片次序，不跟随原索引改绑；按钮位置为窗口内坐标。 */
+internal class FloatPanelMenuAnchor(
+    val taskKey: String,
+    cards: List<FloatPanelCard>,
+    val button: FloatPanelEdgeBounds,
+) {
+    private val orderedKeys = cards.map { it.taskKey }
+
+    fun matchesCards(cards: List<FloatPanelCard>): Boolean =
+        taskKey in orderedKeys && cards.size == orderedKeys.size &&
+            cards.indices.all { orderedKeys[it] == cards[it].taskKey }
+
+    fun matchesButton(current: FloatPanelEdgeBounds?): Boolean = button == current
+}
 
 /** 悬浮面板四角圆角（像素）；四边留边距悬浮显示，四角统一圆角。 */
 internal data class FloatPanelEdgeRadii(
@@ -735,6 +705,16 @@ internal object FloatPanelEdgeLayout {
     /** 三点菜单左缘（像素）：与 cardContainer 左内边距一致，左右边界与卡片完全对齐。 */
     fun menuLeftPx(density: Float): Int =
         if (density <= 0f) 0 else dpToPx(HORIZONTAL_PADDING_DP, density)
+
+    /** 菜单优先在按钮下方，空间不足时改在上方；窗口过矮时仍保留上边距。 */
+    fun menuTopPx(button: FloatPanelEdgeBounds, windowHeight: Int, menuHeight: Int, density: Float): Int {
+        val margin = dpToPx(FloatPanelStyleRules.MENU_MARGIN_DP, density)
+        val gap = dpToPx(4f, density)
+        val below = button.top + button.height + gap
+        val above = button.top - menuHeight - gap
+        val preferred = if (below + menuHeight <= windowHeight - margin) below else above
+        return preferred.coerceIn(margin, maxOf(margin, windowHeight - menuHeight - margin))
+    }
 
     /**
      * 面板最大高度（像素）：屏幕高度 − 量到的状态栏高度 − 上下边界间隙

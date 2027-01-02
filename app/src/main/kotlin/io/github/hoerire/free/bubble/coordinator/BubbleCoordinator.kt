@@ -203,28 +203,34 @@ internal class BubbleCoordinator(
             val packageName = sbn.packageName ?: return
             if (BubblePostRules.isIgnoredSource(packageName, context.packageName)) return
             val notification = sbn.notification ?: return
-            // 「来电通知」是独立选项：气泡通知与滚动通知都关闭时仍然要接管来电。
             val isCall = CallNotificationGuard.isCallNotification(notification)
-            val callTakeover = settings.takeoverFullscreen && isCall
-            // 身份只在按「应用范围」判定或建条目时读取。
+            val summary = (notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0
+            // 在名单和同 key 去重之前决定；放行的更新既不占用去重窗口，也不清除已响铃条目。
+            val callTakeover = isCall &&
+                BubblePostRules.shouldTakeOverCall(
+                    enabled = settings.takeoverFullscreen,
+                    packageName = packageName,
+                    hostPackage = context.packageName,
+                    isGroupSummary = summary,
+                    isLocked = { context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked },
+                    isThirdParty = { CallNotificationGuard.shouldTakeOver(context, packageName) },
+                )
+            if (isCall && !callTakeover) return
             val identity =
                 lazy(LazyThreadSafetyMode.NONE) { BubbleIdentity(packageName, sbn.userId, sbn.key) }
-            // 接管哪些通道由 BubblePostRules 判定：来电接管是否适用、免打扰两项宿主读取按需求值。
             val verdict =
                 BubblePostRules.decide(
-                    bubbleActive = settings.active,
+                    bubbleActive = !isCall && settings.active,
                     tickerActive = settings.statusScrollActive,
                     callTakeover = callTakeover,
                     eligible =
                         BubblePostRules.isBubbleEligible(
                             isCall = isCall,
                             takeoverFullscreen = settings.takeoverFullscreen,
-                            isGroupSummary =
-                                (notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY) != 0,
-                            isOngoing =
-                                (notification.flags and android.app.Notification.FLAG_ONGOING_EVENT) != 0,
+                            isGroupSummary = summary,
+                            isOngoing = (notification.flags and Notification.FLAG_ONGOING_EVENT) != 0,
                         ),
-                    takeoverApplies = { CallNotificationGuard.shouldTakeOver(context, packageName) },
+                    takeoverApplies = { callTakeover },
                     acceptsBubble = { settings.accepts(identity.value) },
                     suppressionReason = {
                         environment.suppressionReason(packageName, sbn.userId, settings)
@@ -3578,11 +3584,17 @@ internal class BubbleHeadsUpGate(
             val config = settings()
             val sbn = sbnOf(entry) ?: return false
             val notification = sbn.notification ?: return false
-            // 通话只由「来电通知（接管全屏）」决定是否拦截：
-            // 不受气泡总闸、白名单与免打扰约束，也不受「接管横幅」开关影响。
+            // 与全屏和来电气泡共用准入；不接管时不能再按普通名单压掉系统横幅。
             if (CallNotificationGuard.isCallNotification(notification)) {
-                return config.takeoverFullscreen &&
-                    CallNotificationGuard.shouldTakeOver(context, sbn.packageName)
+                val pkg = sbn.packageName
+                return BubblePostRules.shouldTakeOverCall(
+                    enabled = config.takeoverFullscreen,
+                    packageName = pkg,
+                    hostPackage = context.packageName,
+                    isGroupSummary = (notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0,
+                    isLocked = { context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked },
+                    isThirdParty = { CallNotificationGuard.shouldTakeOver(context, pkg) },
+                )
             }
             // 非通话通知：气泡总闸与「接管横幅」开关都要打开。
             if (!config.active) return false

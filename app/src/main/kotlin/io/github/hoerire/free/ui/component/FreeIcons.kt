@@ -17,19 +17,6 @@ import io.github.hoerire.free.theme.IconPath
  * framework 矢量或随包内置 PNG），官方自带固定语义色的直接保留原色，不在此绘制。
  */
 internal object FreeIcons {
-    /** 主页：实心圆角屋顶（三角包边）+ 门楣与两侧墙柱，中间留出清晰贯通门洞 */
-    val Home = FreeIconSpec {
-        shape(filled = true, width = 1.8f) {
-            moveTo(12.0f, 3.0f)
-            lineTo(21.2f, 11.2f)
-            lineTo(2.8f, 11.2f)
-            close()
-        }
-        roundRect(5.0f, 11.0f, 19.0f, 15.0f, 1.6f, filled = true)
-        roundRect(5.0f, 11.0f, 8.8f, 21.2f, 1.6f, filled = true)
-        roundRect(15.2f, 11.0f, 19.0f, 21.2f, 1.6f, filled = true)
-    }
-
     /**
      * 返回：与 ColorOS 系统设置 coui_back_arrow_normal 完全一致的 24 格细线圆头左箭头。
      * 路径取自 Settings.apk（M10.1,4.4 L2.5,12 M2.5,12 L10.1,19.6 M2.5,12 L21.5,12.001），
@@ -73,12 +60,6 @@ internal object FreeIcons {
             lineTo(9.6f, 17.2f)
             lineTo(19.2f, 6.8f)
         }
-    }
-
-    /** 搜索：均匀厚圆环 + 圆头手柄 */
-    val Search = FreeIconSpec {
-        circle(10.4f, 10.4f, 6.6f, filled = false, width = 2.4f)
-        line(15.8f, 15.8f, 20.4f, 20.4f, width = 2.6f)
     }
 
     /** 通知：实心铃铛（圆顶 + 外扩钟沿）+ 底部圆铃舌，中间留白 */
@@ -404,12 +385,6 @@ internal object FreeIcons {
         }
     }
 
-    /** 画中画/小窗：圆角屏幕外框 + 右下角实心小窗（自由浮窗/小窗入口） */
-    val PictureInPicture = FreeIconSpec {
-        roundRect(2.8f, 4.0f, 21.2f, 20.0f, 2.8f, filled = false, width = 2.2f)
-        roundRect(10.8f, 11.0f, 18.6f, 16.8f, 1.8f, filled = true)
-    }
-
     /** 全屏展开：右上与左下两组圆头对角箭头 */
     val OpenInFull = FreeIconSpec {
         shape(filled = false, width = 2.2f) {
@@ -712,34 +687,6 @@ internal object FreeIcons {
         }
     }
 
-    /** 论坛：两块实心圆角气泡（左上带尾巴、右下略小），中间留白 */
-    val Forum = FreeIconSpec {
-        roundRect(3.2f, 3.8f, 13.6f, 11.0f, 2.4f, filled = true)
-        shape(filled = true, width = 0.8f) {
-            moveTo(5.2f, 10.4f)
-            lineTo(5.2f, 13.4f)
-            lineTo(8.4f, 10.8f)
-            close()
-        }
-        roundRect(10.0f, 12.2f, 20.8f, 19.4f, 2.4f, filled = true)
-        shape(filled = true, width = 0.8f) {
-            moveTo(17.2f, 18.8f)
-            lineTo(17.8f, 21.2f)
-            lineTo(19.6f, 19.2f)
-            close()
-        }
-    }
-
-    /** 软件版本：圆角版本卡片线框 + 居中 v 字版本符号（不再使用“上短条+下大块”造型） */
-    val Inventory2 = FreeIconSpec {
-        roundRect(3.2f, 4.4f, 20.8f, 19.8f, 4.2f, filled = false, width = 2.2f)
-        shape(filled = false, width = 2.2f) {
-            moveTo(8.0f, 9.2f)
-            lineTo(12.0f, 14.4f)
-            lineTo(16.0f, 9.2f)
-        }
-    }
-
     /**
      * 软件版本（新）：双层圆环 + 衬线小写 i（按 2048 线稿图等比重绘）。
      * 圆环 9.63 / 8.10 半径、0.8 线宽；i 以 0.72 线宽勾出轮廓，上横杠、竖干、右下短脚与图一致。
@@ -769,13 +716,6 @@ internal object FreeIcons {
         roundRect(6.01f, 7.82f, 17.17f, 8.56f, 0.37f, filled = false, width = 0.55f)
         roundRect(6.01f, 11.28f, 15.78f, 12.21f, 0.46f, filled = false, width = 0.55f)
         circle(17.47f, 16.06f, 1.09f, filled = false, width = 0.74f)
-    }
-
-    /** 手机：圆角机身线框 + 顶部听筒短条 + 底部导航指示条 */
-    val PhoneAndroid = FreeIconSpec {
-        roundRect(6.6f, 3.4f, 17.4f, 20.6f, 2.4f, filled = false, width = 2.2f)
-        line(10.4f, 6.6f, 13.6f, 6.6f, width = 1.8f)
-        line(10.2f, 17.4f, 13.8f, 17.4f, width = 1.8f)
     }
 
     /** 内存：实心芯片方块 + 四边各三根圆角引脚 */

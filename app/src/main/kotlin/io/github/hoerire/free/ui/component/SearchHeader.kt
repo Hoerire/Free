@@ -161,9 +161,15 @@ internal fun SearchPickerSheet(
     query: String,
     onQueryChange: (String) -> Unit,
     placeholder: String,
+    onDismissed: (() -> Unit)? = null,
     content: LazyListScope.() -> Unit,
 ) {
-    FreeBottomSheet(show = show, title = null, onDismissRequest = onDismissRequest) { titleDrag ->
+    FreeBottomSheet(
+        show = show,
+        title = null,
+        onDismissRequest = onDismissRequest,
+        onDismissed = onDismissed,
+    ) { titleDrag ->
         val list = rememberLazyListState()
         val background = FreeUI.colors.backgroundElevated
         // Dialog 与页面不在同一棵坐标树。只共享本弹层列表，不采标题、手柄或下层页面。

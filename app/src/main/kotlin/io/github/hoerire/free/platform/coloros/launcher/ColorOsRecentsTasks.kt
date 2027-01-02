@@ -10,6 +10,13 @@ import io.github.hoerire.free.runtime.OemReflection
 /** system_server 只读。原生浮标和小窗分属两个列表，贴边后不能继续依赖最近任务里的旧配置。 */
 internal class ColorOsRecentsTasks(private val controller: Any, private val loader: ClassLoader) {
     companion object {
+        /** 入标首参是 FloatHandleInfo，结束首参是 Task。只复制字段作刷新提示，不调用宿主方法或保留对象。 */
+        internal fun dockHint(value: Any?, fromHandle: Boolean): Key? = runCatching {
+            val id = OemReflection.readField(value, if (fromHandle) "taskId" else "mTaskId") as? Int
+            val user = OemReflection.readField(value, if (fromHandle) "userId" else "mUserId") as? Int
+            if (id == null || user == null) null else Key(id, user).takeIf { it.valid }
+        }.getOrNull()
+
         /** 普通与立即入标都可能直接调用短签名。只观察已知的 (info, int[, boolean])。 */
         internal fun additions(
             handles: Class<*>,
@@ -29,12 +36,12 @@ internal class ColorOsRecentsTasks(private val controller: Any, private val load
     }.getOrNull()
 
     /** docked 是 keys 的子集，只用来分辨「同一小窗已收成浮标」，不是另一份可追加的缓存。 */
-    internal class Membership(val keys: Set<Key>, val docked: Set<Key>)
+    internal class Membership(val keys: Set<Key>, val docked: Set<Key>, val pointHits: Set<Key>)
 
     /** 在系统主线程取短快照，不把宿主列表、任务或控制器传给桌面。读失败与确认空分开。 */
-    fun read(): Membership? = readFrom(handles())
+    fun read(hints: Set<Key>): Membership? = readFrom(handles(), hints)
 
-    internal fun readFrom(handleController: Any?): Membership? {
+    internal fun readFrom(handleController: Any?, hints: Set<Key> = emptySet()): Membership? {
         val dock = copy(OemReflection.callNoArg(handleController, "getFloatHandleInfoList"))
         val windows = copy(OemReflection.readField(controller, "mFlexibleTasks"))
         val docked = HashSet<Key>()
@@ -62,6 +69,7 @@ internal class ColorOsRecentsTasks(private val controller: Any, private val load
                 complete = false
             } else if (key !in keys) {
                 if (member != null && key.taskId !in reported && counts[key.taskId] == 1 &&
+                    hints.none { it.taskId == key.taskId && it != key } &&
                     runCatching { member.invoke(handleController, key.taskId) }.getOrNull() == true
                 ) {
                     docked.add(key)
@@ -75,7 +83,32 @@ internal class ColorOsRecentsTasks(private val controller: Any, private val load
                 }
             }
         }
-        return if (complete || keys.isNotEmpty()) Membership(keys, docked) else null
+        // 全屏直建可能不经过 mFlexibleTasks。事件仅作索引，两个原生入口都确认当前身份才补。
+        val pointHits = HashSet<Key>()
+        if (hints.isNotEmpty() && handleController != null && member != null &&
+            !java.lang.reflect.Modifier.isStatic(member.modifiers)
+        ) {
+            val lookup = runCatching {
+                OemReflection.findMethod(handleController.javaClass, "getFloatHandleInfo", Int::class.javaPrimitiveType!!)
+            }.getOrNull()
+            if (lookup != null && !java.lang.reflect.Modifier.isStatic(lookup.modifiers)) {
+                for (key in hints) {
+                    val id = key.taskId
+                    if (!key.valid || id in reported || id in counts || hints.any { it.taskId == id && it != key }) continue
+                    val confirmed = runCatching {
+                        val info = lookup.invoke(handleController, id) ?: return@runCatching false
+                        exactInt(info, "taskId", "getTaskId", id) && exactInt(info, "userId", "getUserId", key.userId) &&
+                            member.invoke(handleController, id) == true
+                    }.getOrDefault(false)
+                    if (confirmed) {
+                        pointHits.add(key)
+                        docked.add(key)
+                        keys.add(key)
+                    }
+                }
+            }
+        }
+        return if (complete || keys.isNotEmpty()) Membership(keys, docked, pointHits) else null
     }
 
     private fun copy(raw: Any?): List<Any>? {
@@ -86,6 +119,14 @@ internal class ColorOsRecentsTasks(private val controller: Any, private val load
 
     private fun intOf(owner: Any, field: String, getter: String): Int =
         OemReflection.readField(owner, field) as? Int ?: OemReflection.callNoArg(owner, getter) as? Int ?: -1
+
+    private fun exactInt(owner: Any, field: String, getter: String, expected: Int): Boolean {
+        val value = OemReflection.readField(owner, field)
+        val method = OemReflection.findMethod(owner.javaClass, getter)
+        if (value != null && value != expected) return false
+        if (method == null) return value == expected
+        return !java.lang.reflect.Modifier.isStatic(method.modifiers) && method.invoke(owner) == expected
+    }
 
     private fun isWindow(task: Any): Boolean? {
         // 最大化后可能残留 zoomState=1；必须仍属原生浮动场景，且在任务自己的显示屏上没有铺满。

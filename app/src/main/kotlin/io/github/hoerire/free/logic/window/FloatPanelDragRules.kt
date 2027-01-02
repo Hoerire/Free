@@ -10,6 +10,31 @@ internal data class FloatPanelDragSpringState(
     val velocity: Float,
 )
 
+/** 一次 DOWN 只允许一次收尾；交给子视图纵滚后仍保留终止权，但不再尝试接管。 */
+internal class FloatPanelDragTracking {
+    var pointerId = -1
+        private set
+    var childScrolling = false
+        private set
+
+    fun begin(id: Int) {
+        pointerId = id
+        childScrolling = false
+    }
+
+    fun yieldToChild() {
+        childScrolling = true
+    }
+
+    /** UP/CANCEL 结束整个序列；POINTER_UP 只结束当前跟踪的手指。 */
+    fun finish(liftedPointerId: Int? = null): Boolean {
+        if (pointerId < 0 || (liftedPointerId != null && liftedPointerId != pointerId)) return false
+        pointerId = -1
+        childScrolling = false
+        return true
+    }
+}
+
 /**
  * 后台管理面板四向拖动回弹纯规则（对齐系统智能侧边栏面板的跟手拖动 + SpringAnimation 回弹观感）。
  *
@@ -46,15 +71,16 @@ internal object FloatPanelDragRules {
 
     /**
      * 把手指累计位移换算为面板偏移：自由行程内 1:1 跟手，超出后按 [DRAG_RESISTANCE] 阻尼，
-     * 上限 [MAX_DRAG_DP]；最后夹取到 [minOffsetPx]..[maxOffsetPx]（屏幕边缘/越界保护）。
+     * 二次按下保留的 [baseOffsetPx] 先叠加，再对总偏移限制 [MAX_DRAG_DP] 和屏幕边缘。
      */
     fun dragOffset(
         rawDeltaPx: Float,
         density: Float,
         minOffsetPx: Float,
         maxOffsetPx: Float,
+        baseOffsetPx: Float = 0f,
     ): Float {
-        if (!rawDeltaPx.isFinite()) return 0f
+        if (!rawDeltaPx.isFinite() || !baseOffsetPx.isFinite()) return 0f
         val d = if (density.isFinite() && density > 0f) density else 1f
         val freePx = dpToPx(FREE_DRAG_DP, d)
         val maxPx = dpToPx(MAX_DRAG_DP, d)
@@ -66,12 +92,35 @@ internal object FloatPanelDragRules {
             } else {
                 freePx + (magnitude - freePx) * DRAG_RESISTANCE
             }
-        val bounded = resisted.coerceAtMost(maxPx)
-        val low = if (minOffsetPx.isFinite()) minOffsetPx else -bounded
-        val high = if (maxOffsetPx.isFinite()) maxOffsetPx else bounded
-        val lower = minOf(low, high)
-        val upper = maxOf(low, high)
-        return (sign * bounded).coerceIn(lower, upper)
+        val low = if (minOffsetPx.isFinite()) minOffsetPx else -maxPx
+        val high = if (maxOffsetPx.isFinite()) maxOffsetPx else maxPx
+        return (baseOffsetPx + sign * resisted)
+            .coerceIn(minOf(low, high), maxOf(low, high))
+            .coerceIn(-maxPx, maxPx)
+    }
+
+    /** 跟手、松手速度与回弹共用同一轴的绝对行程；边界只清除朝外的速度。 */
+    class Axis(startPx: Int, sizePx: Int, screenPx: Int, private val density: Float) {
+        private val cap = dpToPx(MAX_DRAG_DP, density)
+        private val min = -startPx.coerceAtLeast(0).toFloat().coerceAtMost(cap)
+        private val max = (screenPx - startPx - sizePx).coerceAtLeast(0).toFloat().coerceAtMost(cap)
+
+        private fun bounded(position: Float, velocity: Float): FloatPanelDragSpringState {
+            if (!position.isFinite() || !velocity.isFinite()) return FloatPanelDragSpringState(0f, 0f)
+            val outward = (position <= min && velocity < 0f) || (position >= max && velocity > 0f)
+            return FloatPanelDragSpringState(position.coerceIn(min, max), if (outward) 0f else velocity)
+        }
+
+        fun move(base: Float, delta: Float, position: Float, velocity: Float, dtMs: Long): FloatPanelDragSpringState {
+            val target = dragOffset(delta, density, min, max, base)
+            val instant = (target - position) / (dtMs.coerceAtLeast(1L) / 1000f)
+            return bounded(target, (velocity * 0.6f + instant * 0.4f).coerceIn(-4000f, 4000f))
+        }
+
+        fun spring(position: Float, velocity: Float, dtSeconds: Float): FloatPanelDragSpringState {
+            val next = stepSpring(position, velocity, dtSeconds)
+            return bounded(next.position, next.velocity)
+        }
     }
 
     /**

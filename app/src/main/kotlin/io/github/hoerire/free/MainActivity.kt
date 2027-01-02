@@ -7,7 +7,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,34 +37,22 @@ class MainActivity : ComponentActivity() {
             )
         }
 
-        val repository =
-            (application as FreeApplication).frameworkConnectionRepository
-        val appRepository =
-            (application as FreeApplication).launcherAppRepository
-        val sidebarRepository = (application as FreeApplication).sidebarEntryRepository
-        val cloneCatalogRepository = (application as FreeApplication).cloneCatalogRepository
-        val updateChecker = (application as FreeApplication).updateChecker
+        val app = application as FreeApplication
+        val repository = app.frameworkConnectionRepository
+        val appRepository = app.launcherAppRepository
+        val sidebarRepository = app.sidebarEntryRepository
+        val cloneCatalogRepository = app.cloneCatalogRepository
+        val updateChecker = app.updateChecker
+        // 只在界面启动时检查，沿用原缓存策略。分身由实际使用目录的页面按需请求。
         updateChecker.checkOnLaunch()
+        appRepository.onUiStart(restoring = savedInstanceState != null)
         setContent {
-            // 设置页可能以小窗形式显示，此时生命周期不一定是 RESUMED：
-            // 用 collectAsState 直接跟随组合，避免状态收集不启动、界面永远停在初始值。
-            val state = repository.state.collectAsState().value
-            val sidebarCatalog = sidebarRepository.state.collectAsState().value
-            val clones = cloneCatalogRepository.clones.collectAsState().value
-            val apps = appRepository.apps.collectAsState().value
-            val appsLoading = appRepository.loading.collectAsState().value
-            val update = updateChecker.state.collectAsState().value
             // 用户协议在「从未同意过」或「正文改过」时展示：指纹取自 res/raw 正文，
             // 同意记录（含当时的指纹）保存在应用私有的独立偏好文件中。
             val agreementStore = remember { AgreementStore.from(applicationContext) }
             val agreementRevision = remember { AgreementStore.revisionFrom(applicationContext) }
             var agreementAccepted by
                 remember { mutableStateOf(!agreementStore.shouldShow(agreementRevision)) }
-            // 应用列表包含全部已安装应用，使没有桌面图标的组件也能加入排除名单。
-            androidx.compose.runtime.LaunchedEffect(Unit) {
-                appRepository.refresh()
-                cloneCatalogRepository.refresh()
-            }
             FreeTheme {
                 if (agreementAccepted) {
                     FreeNavHost(
@@ -134,7 +121,6 @@ class MainActivity : ComponentActivity() {
                     onBlacklistChange = repository::setBubbleSettings,
                     onBubbleSettingsChange = repository::setBubbleSettings,
                     onStatusScrollEnabledChange = repository::setStatusScrollEnabled,
-                    onStatusScrollRoundsChange = repository::setStatusScrollRounds,
                     onStatusScrollSpeedChange = repository::setStatusScrollSpeed,
                     onStatusScrollExcludedChange = repository::setBubbleSettings,
                     onFluidCloudEnabledChange = repository::setFluidCloudEnabled,

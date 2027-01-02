@@ -10,17 +10,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.annotation.DrawableRes
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.StrokeCap
@@ -42,7 +38,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.ReadOnlyComposable
 import io.github.hoerire.free.logic.theme.IconTone
 import io.github.hoerire.free.logic.theme.SystemStyleRules
-import io.github.hoerire.free.ui.component.SystemIconLoader
 
 /**
  * 应用/工具图标统一圆角：按边长 22% 取圆角，与系统图标观感一致。
@@ -72,51 +67,6 @@ private val DarkRadialItemColors =
         moreDot = Color(SystemStyleRules.Dark.LABEL_PRIMARY),
         moreSurface = Color(SystemStyleRules.Dark.SURFACE_INSET),
         moreBorder = Color(SystemStyleRules.Dark.STROKE),
-    )
-
-/** 按深浅色构造近不透明磨砂玻璃配色（底部弹层/对话框/底角手势「更多」按钮共用）。 */
-internal fun freeGlassColorsFor(dark: Boolean): FreeGlassColors =
-    FreeGlassColors(
-        surface = Color(SystemStyleRules.Glass.sheetSurfaceArgb(dark)),
-        frost = Color(SystemStyleRules.Glass.sheetFrostArgb(dark)),
-        strokeTop =
-            Color(
-                if (dark) {
-                    SystemStyleRules.Glass.STROKE_TOP_DARK
-                } else {
-                    SystemStyleRules.Glass.STROKE_TOP_LIGHT
-                },
-            ),
-        strokeBottom =
-            Color(
-                if (dark) {
-                    SystemStyleRules.Glass.STROKE_BOTTOM_DARK
-                } else {
-                    SystemStyleRules.Glass.STROKE_BOTTOM_LIGHT
-                },
-            ),
-        sheenTop =
-            Color(
-                if (dark) {
-                    SystemStyleRules.Glass.SHEEN_TOP_DARK
-                } else {
-                    SystemStyleRules.Glass.SHEEN_TOP_LIGHT
-                },
-            ),
-        sheenBottom =
-            Color(
-                if (dark) {
-                    SystemStyleRules.Glass.SHEEN_BOTTOM_DARK
-                } else {
-                    SystemStyleRules.Glass.SHEEN_BOTTOM_LIGHT
-                },
-            ),
-        noiseAlpha =
-            if (dark) {
-                SystemStyleRules.Glass.NOISE_ALPHA_DARK
-            } else {
-                SystemStyleRules.Glass.NOISE_ALPHA_LIGHT
-            },
     )
 
 /** 内建「更多」面板的底色与标签颜色。 */
@@ -369,85 +319,9 @@ internal class IconCanvas(
 }
 
 /**
- * 自研图标：按 [FreeIconSpec] 在 Canvas 上作画，尺寸由调用方 modifier 决定（默认 24dp）。
- */
-@Composable
-internal fun FreeIcon(
-    spec: FreeIconSpec,
-    contentDescription: String? = null,
-    modifier: Modifier = Modifier,
-    tint: Color = FreeUI.colors.labelPrimary,
-    /** 非空时强制所有图形使用同一颜色（禁用态灰化图标），优先于图标显式颜色。 */
-    forceColor: Color? = null,
-    /** false 时强制使用 FreeIcons 自绘矢量，不加载官方系统图标（底栏等需要统一描边风格/纯主题着色的场景）。 */
-    useSystemIcon: Boolean = true,
-) {
-    val context = LocalContext.current
-    val systemIcon =
-        remember(spec, useSystemIcon) {
-            // 有系统同款矢量时优先复用；官方原色图标保留原色，单色矢量按主题语义色 tint；
-            // 找不到可用系统资源时回退 FreeIcons 自绘矢量。useSystemIcon=false 时始终走自绘。
-            if (useSystemIcon) SystemIconLoader.load(context, spec) else null
-        }
-    Canvas(modifier = if (modifier == Modifier) Modifier.size(24.dp) else modifier) {
-        var systemDrawn = false
-        if (systemIcon != null) {
-            val drawable = systemIcon.drawable
-            // 直接绘制系统矢量 Drawable 到目标像素尺寸，保持矢量清晰不预栅格化。
-            systemDrawn =
-                try {
-                    val forcedTint =
-                        forceColor ?: if (systemIcon.keepOfficialColors) null else tint
-                    if (forcedTint != null) {
-                        drawable.setTint(forcedTint.toArgb())
-                    } else {
-                        // 官方原色图标（如 ColorOS 通知铃铛 #0080FF + 40% 浅蓝圆点）：清除 tint，
-                        // 保留官方配色与 fillAlpha，不再被语义色板统一压灰。
-                        drawable.setTintList(null)
-                    }
-                    val width = size.width
-                    val height = size.height
-                    val intrinsicWidth = drawable.intrinsicWidth
-                    val intrinsicHeight = drawable.intrinsicHeight
-                    if (intrinsicWidth > 0 && intrinsicHeight > 0 && intrinsicWidth != intrinsicHeight) {
-                        // 非正方形系统矢量按固有比例居中绘制，避免被强行拉成正方形导致变形发糊。
-                        val fitScale = minOf(width / intrinsicWidth, height / intrinsicHeight)
-                        val drawnWidth = intrinsicWidth * fitScale
-                        val drawnHeight = intrinsicHeight * fitScale
-                        val left = ((width - drawnWidth) / 2f).toInt()
-                        val top = ((height - drawnHeight) / 2f).toInt()
-                        drawable.setBounds(
-                            left,
-                            top,
-                            (left + drawnWidth + 0.5f).toInt().coerceAtLeast(left + 1),
-                            (top + drawnHeight + 0.5f).toInt().coerceAtLeast(top + 1),
-                        )
-                    } else {
-                        drawable.setBounds(
-                            0,
-                            0,
-                            (width + 0.5f).toInt().coerceAtLeast(1),
-                            (height + 0.5f).toInt().coerceAtLeast(1),
-                        )
-                    }
-                    drawable.draw(drawContext.canvas.nativeCanvas)
-                    true
-                } catch (_: Throwable) {
-                    false
-                }
-        }
-        if (!systemDrawn) {
-            val scale = size.minDimension / 24f
-            val paint: IconCanvas.() -> Unit = spec.draw
-            with(IconCanvas(this, tint, scale, forceColor)) { paint() }
-        }
-    }
-}
-
-/**
  * 位图/矢量资源图标：给少数随包分发的 drawable（诊断日志图标等）用。
  *
- * 与 [FreeIcon] 的区别只在于图像来源，着色同样走 tint。
+ * 随包资源从 painterResource 加载，统一按 tint 着色。
  */
 @Composable
 internal fun FreeVectorIcon(
@@ -544,42 +418,41 @@ internal data class FreeColors(
  * 文字样式令牌。
  *
  * 这里只描述字号、字重与行高，颜色一律由调用方传入：同一套样式既能用于正文也能用于浅色按钮上的文字。
- * 字号恢复舒适系统尺度：页面大标题 28sp Medium、栏/弹窗标题 18sp Medium、底部弹层标题 16sp Medium、
- * 设置行标题 16sp Medium、正文 15sp、摘要 13sp、次级说明 12sp、弹层选项 15sp，使用 Medium 而非大号粗体。
+ * 字号与行高取自 [SystemStyleRules.Type]，首页应用标题使用 pageTitle，二级页单独调整标题字号。
  */
 @Immutable
 internal data class FreeTextStyles(
-    /** 13sp 正文（小号）：辅助说明、列表副标题。 */
+    /** 正文（小号）：辅助说明、列表副标题。 */
     val bodyS: TextStyle,
-    /** 15sp 正文（标准）：普通段落、表单值与弹窗正文。 */
+    /** 正文（标准）：普通段落、表单值与弹窗正文。 */
     val bodyM: TextStyle,
-    /** 16sp Medium：设置行标题。 */
+    /** 设置行标题。 */
     val rowTitle: TextStyle,
-    /** 28sp Medium：页面大标题。 */
+    /** 首页应用标题。 */
     val pageTitle: TextStyle,
-    /** 18sp Medium：小标题栏标题。 */
+    /** 小标题栏标题。 */
     val barTitle: TextStyle,
-    /** 18sp Medium：弹窗标题。 */
+    /** 弹窗标题。 */
     val dialogTitle: TextStyle,
-    /** 16sp Medium：底部面板标题。 */
+    /** 底部面板标题。 */
     val sheetTitle: TextStyle,
-    /** 11sp：底部标签栏文字。 */
+    /** 底部标签栏文字。 */
     val tabLabel: TextStyle,
-    /** 12sp：元信息、包名等次级文字。 */
+    /** 元信息、包名等次级文字。 */
     val secondary: TextStyle,
-    /** 13sp Medium：分组小标题。 */
+    /** 分组小标题。 */
     val sectionTitle: TextStyle,
-    /** 15sp：菜单/底部面板选项行文字。 */
+    /** 菜单/底部面板选项行文字。 */
     val menuItem: TextStyle,
-    /** 14sp：应用列表行名称。 */
+    /** 应用列表行名称。 */
     val appName: TextStyle,
-    /** 10sp Medium：角标数字。 */
+    /** 角标数字。 */
     val badge: TextStyle,
-    /** 16sp：搜索框占位与输入文字。 */
+    /** 搜索框占位与输入文字。 */
     val fieldText: TextStyle,
 )
 
-/** 浅色配色：中性浅灰页面 + 纯白卡片表面。 */
+/** 浅色配色：中性浅灰页面底色，首页、分组卡片与弹层共用不透明白色表面。 */
 internal val LightFreeColors =
     FreeColors(
         primary = Color(SystemStyleRules.Light.PRIMARY),
@@ -614,7 +487,7 @@ internal val LightFreeColors =
         searchFieldStroke = Color(SystemStyleRules.Light.SEARCH_FIELD_STROKE),
     )
 
-/** 深色配色：纯黑页面 + 深灰卡片表面（与后台管理兜底表面同色）。 */
+/** 深色配色：纯黑页面底色，首页、分组卡片与弹层共用不透明深灰表面。 */
 internal val DarkFreeColors =
     FreeColors(
         primary = Color(SystemStyleRules.Dark.PRIMARY),
@@ -733,7 +606,7 @@ internal val LocalFreeTextStyles = staticCompositionLocalOf { DefaultFreeTextSty
 /** 当前是否为深色模式。 */
 internal val LocalFreeIsDark = staticCompositionLocalOf { false }
 
-/** 页面单卡/悬浮底栏/共用卡片当前圆角（默认回退 ColorOS 小窗圆角参考值）。 */
+/** 分组卡片、悬浮底栏与共用卡片的当前圆角（默认回退 ColorOS 小窗圆角参考值）。 */
 internal val LocalCardCornerRadius = staticCompositionLocalOf { FreeShapes.card }
 
 /** 主题令牌的统一入口。 */
@@ -830,20 +703,20 @@ internal object FreeTokens {
     /** 底栏高度（含导航栏 inset 由调用方处理）。 */
     val tabBarHeight = SystemStyleRules.Metric.TAB_BAR_HEIGHT_DP.dp
 
-    /** 子页面顶栏高度（仅返回按钮，顶栏不再显示标题）。 */
+    /** 二级页圆形返回按钮的触控区边长。 */
     val topBarBack = SystemStyleRules.Metric.TOP_BAR_BACK_DP.dp
 
     /** 返回按钮的视觉磨砂圆形直径（40dp，触控区仍为 48dp）与内部系统箭头尺寸。 */
     val topBarBackVisual = SystemStyleRules.Metric.TOP_BAR_BACK_VISUAL_DP.dp
     val topBarBackArrow = SystemStyleRules.Metric.TOP_BAR_BACK_ARROW_DP.dp
 
-    /** 一级根页顶栏高度（无返回按钮、无标题，不组合顶栏，仅状态栏安全区）。 */
+    /** 首页以外的一级根页不组合顶栏，只保留状态栏安全区和顶部渐变。 */
     val topBarRoot = SystemStyleRules.Metric.TOP_BAR_ROOT_DP.dp
 
     /** 首页居中大标题顶栏高度（首页专用，其它根页无顶栏）。 */
     val topBarLarge = SystemStyleRules.Metric.TOP_BAR_LARGE_DP.dp
 
-    /** 二级页悬浮磨砂胶囊顶栏高度/距状态栏顶部/左右边距。 */
+    /** 二级页渐变上方的圆形返回按钮与标题：行高、距状态栏下沿的间距、左右边距。 */
     val topBarFloatingHeight = SystemStyleRules.Metric.TOP_BAR_FLOATING_HEIGHT_DP.dp
     val topBarFloatingTop = SystemStyleRules.Metric.TOP_BAR_FLOATING_TOP_DP.dp
     val topBarFloatingHorizontal = SystemStyleRules.Metric.TOP_BAR_FLOATING_HORIZONTAL_DP.dp
@@ -1045,37 +918,6 @@ internal object FreeMotion {
     const val pressMs = SystemStyleRules.Motion.PRESS_FEEDBACK_MS
 }
 
-/**
- * 毛玻璃材质配色：玻璃表面、磨砂补偿、内描边渐变与顶部/底部柔光。
- *
- * 数值来自 [SystemStyleRules.Glass] 的底部弹层近不透明磨砂参数，与后台管理无模糊兜底表面
- * 同源（浅 0.93/#F5F6F8、深 0.92/#1E1E20 + 10% 磨砂补偿，等效约 0.94/0.93）；
- * 浅/深色各自成组，由 [FreeGlass.colors] 按系统深浅色提供。
- */
-@Immutable
-internal data class FreeGlassColors(
-    /** 近不透明磨砂表面（含 93%/92% alpha）。 */
-    val surface: Color,
-    /** 无真实背景模糊时的低透明度磨砂补偿叠加（10%）。 */
-    val frost: Color,
-    /** 内描边顶部高光。 */
-    val strokeTop: Color,
-    /** 内描边底部弱光。 */
-    val strokeBottom: Color,
-    /** 顶部柔光（向下渐隐）。 */
-    val sheenTop: Color,
-    /** 底部微暗（向上渐隐）。 */
-    val sheenBottom: Color,
-    /** 细噪点绘制 alpha（0..255）。 */
-    val noiseAlpha: Int,
-)
-
-/** 浅色毛玻璃配色。 */
-internal val LightFreeGlassColors = freeGlassColorsFor(false)
-
-/** 深色毛玻璃配色。 */
-internal val DarkFreeGlassColors = freeGlassColorsFor(true)
-
 /** 调和层覆盖在真实模糊上；底板兜底，描边最后画，圆和胶囊不再各配一套颜色。 */
 @Immutable
 internal data class FreeFloatingGlassColors(
@@ -1106,16 +948,8 @@ internal fun freeFloatingGlassColorsFor(dark: Boolean): FreeFloatingGlassColors 
 internal val LightFreeFloatingGlassColors = freeFloatingGlassColorsFor(false)
 internal val DarkFreeFloatingGlassColors = freeFloatingGlassColorsFor(true)
 
-/** 毛玻璃令牌入口：0.75dp 内描边与浅/深色玻璃配色（供底部弹层/对话框/「更多」按钮复用）。 */
+/** 圆形返回按钮与搜索框共用的悬浮玻璃令牌。 */
 internal object FreeGlass {
-    /** 内描边宽度（0.75dp，与后台管理 PANEL_STROKE_DP 一致）。 */
-    val strokeWidth = SystemStyleRules.Glass.STROKE_DP.dp
-
-    /** 当前深浅色对应的玻璃配色。 */
-    val colors: FreeGlassColors
-        @Composable @ReadOnlyComposable
-        get() = if (LocalFreeIsDark.current) DarkFreeGlassColors else LightFreeGlassColors
-
     /** 悬浮玻璃（返回按钮 + 搜索框）配色。 */
     val floating: FreeFloatingGlassColors
         @Composable @ReadOnlyComposable

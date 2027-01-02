@@ -29,6 +29,9 @@ import io.github.hoerire.free.apps.repository.SelectableEntry
 import io.github.hoerire.free.config.PinnedTarget
 import io.github.hoerire.free.config.ZoomScenario
 import io.github.hoerire.free.ui.component.AppEntryRow
+import io.github.hoerire.free.ui.component.PickerToggle
+import io.github.hoerire.free.ui.component.rememberPickerFullNotice
+import io.github.hoerire.free.ui.component.showPickerLoading
 import io.github.hoerire.free.ui.component.BasicComponent
 import io.github.hoerire.free.ui.component.SearchSettingsPage
 import io.github.hoerire.free.ui.screen.notification.BubbleSettingsTransform
@@ -291,6 +294,7 @@ internal fun ZoomSceneExcludedScreen(
     onBack: () -> Unit,
     onZoomSceneExcludedChange: (BubbleSettingsTransform) -> Unit,
 ) {
+    val onFull = rememberPickerFullNotice()
     var scenario by rememberSaveable { mutableStateOf(ZoomScenario.Notice) }
     var query by rememberSaveable(scenario) { mutableStateOf("") }
     // 二级页门禁跟随父页「轻量打开 · 场景」：模块总闸或小窗「启用交互」关闭时整页置灰。
@@ -333,7 +337,7 @@ internal fun ZoomSceneExcludedScreen(
         ) {
             // 应用名单直接作为懒加载条目铺在整页卡片内：数百个应用按需组合，不塞进单个非懒加载容器。
             when {
-                appsLoading ->
+                showPickerLoading(appsLoading, appEntries) ->
                     item(key = "list_status", plain = true) {
                         BasicComponent(
                             title = stringResource(R.string.available_apps_loading),
@@ -361,14 +365,10 @@ internal fun ZoomSceneExcludedScreen(
                                     // 场景在点击时捕获；增删按 transform 内的最新名单判定，
                                     // 避免组合期捕获的旧名单在快速连续勾选时丢更新。
                                     val scene = scenario
+                                    val edit = PickerToggle(entry.pkg, onFull)
                                     onZoomSceneExcludedChange { snapshot ->
                                         val current = snapshot.zoomSceneExcluded[scene].orEmpty()
-                                        val next =
-                                            if (entry.pkg in current) {
-                                                current - entry.pkg
-                                            } else {
-                                                current + entry.pkg
-                                            }
+                                        val next = edit.applyTo(current)
                                         val cleaned =
                                             ModulePreferences.decodePackages(
                                                 ModulePreferences.encodePackages(next),

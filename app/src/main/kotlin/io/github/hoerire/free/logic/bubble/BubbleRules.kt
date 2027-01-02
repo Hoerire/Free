@@ -235,11 +235,27 @@ internal object BubblePostRules {
             packageName == hostPackage
 
     /**
+     * 只用于已识别的通话。全屏、横幅和新气泡共用此准入，不走普通名单兜底。
+     * 必须明确未锁屏；息屏不是锁屏证据。查询失败时保留系统提示，不影响已有通话气泡。
+     */
+    fun shouldTakeOverCall(
+        enabled: Boolean,
+        packageName: String?,
+        hostPackage: String?,
+        isGroupSummary: Boolean,
+        isLocked: () -> Boolean?,
+        isThirdParty: () -> Boolean,
+    ): Boolean {
+        if (!enabled || isGroupSummary || packageName.isNullOrBlank() || hostPackage.isNullOrBlank() ||
+            isIgnoredSource(packageName, hostPackage)
+        ) return false
+        return runCatching { isLocked() == false && isThirdParty() }.getOrDefault(false)
+    }
+
+    /**
      * 通知形态是否允许生成气泡。
      *
-     * - 通话通知只在「来电通知」开启时放行。关闭时通话通知保持系统默认外观（系统自己的接听界面），
-     *   不生成气泡也不参与滚动通知。开启后全屏通知权限已被 system_server 侧置为忽略，不再弹出
-     *   全屏通话页，气泡是唯一入口，点气泡走通知自己的 contentIntent 进入通话界面。
+     * - 通话通知需开启「来电通知」；全屏、横幅与气泡另按 [shouldTakeOverCall] 判断是否接管。
      * - 分组汇总通知不生成气泡。
      * - 常驻（ONGOING）通知不生成气泡。通话通知通常也是 ONGOING，来电放行时不按这一条排除。
      */

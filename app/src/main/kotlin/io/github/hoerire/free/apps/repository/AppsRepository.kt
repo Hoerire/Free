@@ -20,9 +20,6 @@ import android.os.Process
 import io.github.hoerire.free.config.PinnedTarget
 import java.text.Collator
 import java.util.Locale
-import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.ThreadPoolExecutor
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -120,29 +117,50 @@ internal object CloneBadges {
     private const val PER_USER_RANGE = 100_000
 }
 
-internal class LauncherAppRepository(private val context: Context) {
-    private val worker =
-        ThreadPoolExecutor(
-            1,
-            1,
-            0L,
-            TimeUnit.MILLISECONDS,
-            ArrayBlockingQueue<Runnable>(1),
-            java.util.concurrent.ThreadFactory { task -> Thread(task, THREAD_NAME) },
-            ThreadPoolExecutor.DiscardOldestPolicy(),
-        )
-    private val mutableApps = MutableStateFlow<List<SelectableEntry>>(emptyList())
+/** 一次只跑一轮；界面重复进入合并，扫描中的包变更则必须在其后重扫。 */
+internal class AppCatalogRefresh {
+    private var running = false
+    private var changed = false
     private val mutableLoading = MutableStateFlow(false)
-
-    /** 后台刷新期间沿用上次扫描结果，避免应用列表短暂清空。 */
-    private var cachedNonLauncherEntries: List<SelectableEntry>? = null
-    private var cachedLauncherEntries: List<SelectableEntry> = emptyList()
-    val apps: StateFlow<List<SelectableEntry>> = mutableApps.asStateFlow()
     val loading: StateFlow<Boolean> = mutableLoading.asStateFlow()
+
+    @Synchronized
+    fun start(packageChanged: Boolean, restoring: Boolean, hasCache: Boolean): Boolean {
+        if (running) {
+            if (packageChanged) changed = true
+            return false
+        }
+        if (!packageChanged && restoring && hasCache) return false
+        running = true
+        mutableLoading.value = true
+        return true
+    }
+
+    /** 返回 true 时当前结果已过期，保持 loading，仍由原线程执行下一轮。 */
+    @Synchronized
+    fun finish(publish: () -> Unit): Boolean {
+        if (changed) {
+            changed = false
+            return true
+        }
+        publish()
+        running = false
+        mutableLoading.value = false
+        return false
+    }
+}
+
+internal class LauncherAppRepository(private val context: Context) {
+    private val worker = Executors.newSingleThreadExecutor { task -> Thread(task, THREAD_NAME) }
+    private val refresh = AppCatalogRefresh()
+    // 只保存已完整排序的结果。刷新期间不从两批异步缓存重新拼接旧名单。
+    private val mutableApps = MutableStateFlow<List<SelectableEntry>>(emptyList())
+    val apps: StateFlow<List<SelectableEntry>> = mutableApps.asStateFlow()
+    val loading: StateFlow<Boolean> = refresh.loading
 
     private val packageReceiver =
         object : BroadcastReceiver() {
-            override fun onReceive(context: Context?, intent: Intent?) = refresh()
+            override fun onReceive(context: Context?, intent: Intent?) = requestScan(packageChanged = true)
         }
 
     init {
@@ -161,44 +179,44 @@ internal class LauncherAppRepository(private val context: Context) {
      * （例：「无线耳机」com.oplus.melody）。所以这里把剩余的已安装应用一并列出，
      * 按包名去重，保留先出现的（带启动入口的那条）。
      */
-    fun refresh() {
-        // 上一次扫描的结果先顶上：首次扫描要重建数百个图标，期间不能只让界面停在空列表。
-        cachedNonLauncherEntries?.let { emit(cachedLauncherEntries, it) }
-        mutableLoading.value = true
+    fun onUiStart(restoring: Boolean) = requestScan(restoring = restoring)
+
+    private fun requestScan(packageChanged: Boolean = false, restoring: Boolean = false) {
+        if (!refresh.start(packageChanged, restoring, mutableApps.value.isNotEmpty())) return
         worker.execute {
-            val launcherApps =
-                context.getSystemService(LauncherApps::class.java)
-                    ?: run {
-                        mutableLoading.value = false
-                        return@execute
-                    }
-            val launcherEntries =
-                launcherApps
-                    .getActivityList(null, Process.myUserHandle())
-                    .asSequence()
-                    .filterNot { it.componentName.packageName == context.packageName }
-                    .mapNotNull(::launcherEntryOf)
-                    .toList()
-            cachedLauncherEntries = launcherEntries
-            // 桌面图标列表之外的应用（系统组件、预装组件、没有图标的包）一并列出。
-            val otherEntries =
-                nonLauncherEntries(launcherEntries.mapTo(HashSet()) { it.pkg })
-                    .also { cachedNonLauncherEntries = it }
-            emit(launcherEntries, otherEntries)
-            mutableLoading.value = false
+            while (true) {
+                val entries = try {
+                    scan()
+                } catch (_: RuntimeException) {
+                    // 系统目录暂时不可用时保留旧结果；首载也要结束 loading，允许下次重试。
+                    null
+                }
+                val retry = refresh.finish { if (entries != null) mutableApps.value = entries }
+                if (!retry) break
+            }
         }
     }
 
+    private fun scan(): List<SelectableEntry>? {
+        val launcherApps = context.getSystemService(LauncherApps::class.java) ?: return null
+        val launcherEntries = launcherApps.getActivityList(null, Process.myUserHandle())
+            .asSequence()
+            .filterNot { it.componentName.packageName == context.packageName }
+            .mapNotNull(::launcherEntryOf)
+            .toList()
+        val otherEntries = nonLauncherEntries(launcherEntries.mapTo(HashSet()) { it.pkg })
+        return sortedEntries(launcherEntries, otherEntries)
+    }
+
     /** 以固定排序规则合成最终列表。 */
-    private fun emit(
+    private fun sortedEntries(
         launcherEntries: List<SelectableEntry>,
         otherEntries: List<SelectableEntry>,
-    ) {
+    ): List<SelectableEntry> {
         val collator = Collator.getInstance(Locale.getDefault())
-        mutableApps.value =
-            (launcherEntries + otherEntries)
-                .distinctBy(SelectableEntry::pkg)
-                .sortedWith { first, second -> collator.compare(first.title, second.title) }
+        return (launcherEntries + otherEntries)
+            .distinctBy(SelectableEntry::pkg)
+            .sortedWith { first, second -> collator.compare(first.title, second.title) }
     }
 
     /**

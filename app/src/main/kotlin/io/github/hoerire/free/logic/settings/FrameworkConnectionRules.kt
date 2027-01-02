@@ -61,6 +61,57 @@ internal object FrameworkConnectionPushTargets {
 }
 
 /**
+ * 一次手势只修改一项。实例同时是排队凭据，不能按内容相等出队（加、删、再加）。
+ * 预览和写入共用同一算法；写入时的分组成员与顺序以串行队列最新快照为准。
+ */
+internal sealed class PinnedEdit(val group: RadialGroup, val target: PinnedTarget) {
+    class Add(group: RadialGroup, target: PinnedTarget) : PinnedEdit(group, target)
+    class Remove(group: RadialGroup, target: PinnedTarget) : PinnedEdit(group, target)
+
+    /** 只移动被拖动项，以最后跨过的条目定位；任一项已移除时不复活它。 */
+    class Move(
+        group: RadialGroup,
+        target: PinnedTarget,
+        val anchor: PinnedTarget,
+        val after: Boolean,
+    ) : PinnedEdit(group, target)
+
+    companion object {
+        fun fromDrag(
+            group: RadialGroup,
+            target: PinnedTarget,
+            before: List<PinnedTarget>,
+            order: List<PinnedTarget>,
+        ): Move? {
+            val from = before.indexOf(target)
+            val to = order.indexOf(target)
+            if (from < 0 || to < 0 || from == to) return null
+            val after = to > from
+            val anchor = order.getOrNull(if (after) to - 1 else to + 1) ?: return null
+            return Move(group, target, anchor, after)
+        }
+    }
+
+    fun applyTo(current: ModuleSettingsSnapshot): ModuleSettingsSnapshot {
+        val pins = current.pinsFor(group)
+        val next = when (this) {
+            // 相对类名与完整类名可能指向同一入口，先规范化再判跨组冲突。
+            is Add -> pins + (PinnedTargetCodec.decode(PinnedTargetCodec.encode(target)) ?: return current)
+            is Remove -> pins - target
+            is Move -> {
+                if (target !in pins || anchor !in pins || target == anchor) return current
+                val moved = (pins - target).toMutableList()
+                moved.add(moved.indexOf(anchor) + (if (after) 1 else 0), target)
+                moved
+            }
+        }
+        val merged = FrameworkConnectionSettingsMerge.pinnedTargets(current, group, next)
+        // 重复操作、跨组冲突、超容量都不应单独置起 pinsSaved。
+        return if (merged.pinsFor(group) == pins) current else merged
+    }
+}
+
+/**
  * 设置写入前的内容合并：把界面提交的修改折进当前快照，并维护设置版本号。
  *
  * 合并与版本号在同一步完成：

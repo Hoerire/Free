@@ -16,21 +16,23 @@ internal class RecentsViewRefresh private constructor(
     private val valid: Method,
     private val changeId: Field,
 ) {
-    fun refresh(view: Any) {
+    /** true 仅表示已请求本 View 重载；实际绑定仍在 applyLoadPlan 入口核对最新名单。 */
+    fun refresh(view: Any): Boolean {
         val old = changeId.getInt(view)
-        val owner = model.get(view) ?: return
+        val owner = model.get(view) ?: return false
         if (valid.invoke(owner, old) == false) {
             reload.invoke(view)
-            return
+            return true
         }
         // 只有当前 ROM 的同一模型也明确回答「无效」，才暂借此代号；不改变模型或代号生成器。
-        if (valid.invoke(owner, INVALID) != false || changeId.getInt(view) != old) return
+        if (valid.invoke(owner, INVALID) != false || changeId.getInt(view) != old) return false
         changeId.setInt(view, INVALID)
         try {
             reload.invoke(view)
         } finally {
             if (changeId.getInt(view) == INVALID) changeId.setInt(view, old)
         }
+        return true
     }
 
     companion object {

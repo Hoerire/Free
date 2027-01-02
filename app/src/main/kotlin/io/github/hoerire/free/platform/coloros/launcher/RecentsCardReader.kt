@@ -42,6 +42,34 @@ internal class RecentsCardReader(private val taskInfo: Class<*> = android.app.Ta
         }
         val fields = generateSequence<Class<*>>(type) { it.superclass }.takeWhile { it != Any::class.java }
             .flatMap { it.declaredFields.asSequence() }.filterNot { Modifier.isStatic(it.modifiers) }.toList()
+        if (type.name == RecentsFilterQuery.GROUPED_TASK_INFO) {
+            // 本 ROM 的 GroupedTaskInfo 是 R8 混淆类：TaskInfo getter 只有 c()/d()（d 可空，混合组调用会抛），
+            // 同时 s/v 都是 ArrayList（s 平铺 TaskInfo，v 是混合组的子 GroupedTaskInfo）。
+            val getters = type.methods.filter {
+                it.parameterCount == 0 && !Modifier.isStatic(it.modifiers) &&
+                    taskInfo.isAssignableFrom(it.returnType)
+            }
+            val listFields = fields.filter { List::class.java.isAssignableFrom(it.type) }
+            getters.forEach { it.isAccessible = true }
+            listFields.forEach { it.isAccessible = true }
+            return { group ->
+                val collected = LinkedHashSet<Any?>()
+                for (getter in getters) {
+                    runCatching { getter.invoke(group) }.getOrNull()?.let { collected.add(it) }
+                }
+                for (field in listFields) {
+                    for (item in listItems(field.get(group))) {
+                        when {
+                            taskInfo.isInstance(item) -> collected.add(item)
+                            item != null && item.javaClass.name == RecentsFilterQuery.GROUPED_TASK_INFO ->
+                                collected.addAll(members(item))
+                            else -> collected.add(item)
+                        }
+                    }
+                }
+                collected.toList()
+            }
+        }
         if (fields.any { it.name == "key" } && fields.none { it.name == "task1" || it.name == "task2" }) {
             return { listOf(it) }
         }
@@ -49,14 +77,14 @@ internal class RecentsCardReader(private val taskInfo: Class<*> = android.app.Ta
         val lists = fields.filter { List::class.java.isAssignableFrom(it.type) ||
             (it.type.isArray && taskInfo.isAssignableFrom(it.type.componentType!!)) }
         if (lists.isNotEmpty()) {
-            val list = (lists.singleOrNull { it.name == "mTasks" || it.name == "tasks" } ?: lists.singleOrNull())
-                ?: return { emptyList<Any>() }
-            list.isAccessible = true
-            return { when (val items = list.get(it)) {
-                is List<*> -> items
-                is Array<*> -> items.asList()
-                else -> emptyList<Any>()
-            } }
+            val named = lists.singleOrNull { it.name == "mTasks" || it.name == "tasks" }
+            val chosen = if (named != null) listOf(named) else lists
+            chosen.forEach { it.isAccessible = true }
+            return { group ->
+                buildList<Any?> {
+                    for (field in chosen) addAll(listItems(field.get(group)))
+                }
+            }
         }
         // 旧 GroupTask 是 task1 + 可空 task2；Shell 老版本也可能直接持有 RecentTaskInfo 子类。
         val slots = fields.filter { taskInfo.isAssignableFrom(it.type) || it.name == "task1" || it.name == "task2" }
@@ -97,5 +125,11 @@ internal class RecentsCardReader(private val taskInfo: Class<*> = android.app.Ta
         }
         // 单任务 Task / TaskKey 包装。未知结构保留，绝不按包名、顶层任务或可见状态补猜。
         return { listOf(it) }
+    }
+
+    private fun listItems(value: Any?): List<*> = when (value) {
+        is List<*> -> value
+        is Array<*> -> value.asList()
+        else -> emptyList<Any>()
     }
 }

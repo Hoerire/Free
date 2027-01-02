@@ -1534,7 +1534,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
     /** 宿主还没定位时排队的那一条：只保存文案与图标来源，挂载后以默认滚动速度与当前停留时长显示。 */
     private var pendingShow: PendingShow? = null
 
-    /** 短消息停留时长（毫秒）：长通知滚完即收，不看这个值。 */
+    /** 静态显示或起滚前的停留时长（毫秒），不含起滚延迟。 */
     private var dwellMillis = StatusScrollDwell.DEFAULT_MS
 
     private var fullText = ""
@@ -1669,7 +1669,7 @@ internal class StatusScrollOverlay(context: Context) : LinearLayout(context) {
         iconMode: StatusTickerIconMode = StatusTickerIconMode.FollowSystem,
         /** 图标所属包名：单色取图要用它找自适应图标的前景层。 */
         pkg: String? = null,
-        /** 短消息停留时长（秒）：只在不滚动时生效。 */
+        /** 停留时长（秒）：静态通知到时收起；需滚动的通知先停留再起滚。 */
         dwellSeconds: Int = ModulePreferences.DEFAULT_STATUS_TICKER_DWELL_SECONDS,
         /** 图标来源通知（StatusBarNotification）：单色渲染优先从它解析 smallIcon。 */
         notification: StatusBarNotification? = null,
@@ -3291,7 +3291,7 @@ internal class StatusScrollDriver(
         if (settlement.finished) {
             // 这一遍已经从开头滚到末尾、文本全部滚出可视区：立即收回，
             // 不在末尾停留，也不再回到起点滚一遍。
-            // 「停留时长」只服务不滚动的短消息；滚动完再停，状态栏只剩左边一个孤立图标。
+            // 本轮已在起滚前停留，末尾再等只会留下孤立图标。
             onPassFinished()
             return
         }

@@ -31,9 +31,8 @@ import io.github.hoerire.free.config.StatusTickerIconMode
 import io.github.hoerire.free.apps.repository.SelectableEntry
 import io.github.hoerire.free.config.OutsideTapCloseMode
 import io.github.hoerire.free.config.PanelDataSource
-import io.github.hoerire.free.config.PinnedTarget
+import io.github.hoerire.free.logic.settings.PinnedEdit
 import io.github.hoerire.free.config.PredictiveBackMode
-import io.github.hoerire.free.config.RadialGroup
 import io.github.hoerire.free.config.RadialGroupSide
 import io.github.hoerire.free.framework.FrameworkConnectionState
 import io.github.hoerire.free.ui.shell.FreeTab
@@ -119,7 +118,7 @@ internal fun FreeNavHost(
     appsFlow: kotlinx.coroutines.flow.StateFlow<List<SelectableEntry>>,
     appsLoadingFlow: kotlinx.coroutines.flow.StateFlow<Boolean>,
     clonesFlow: kotlinx.coroutines.flow.StateFlow<List<io.github.hoerire.free.bubble.clone.CloneApp>>,
-    onRefreshClones: () -> Unit,
+    onRefreshClones: (manual: Boolean) -> Unit,
     sidebarCatalogFlow: kotlinx.coroutines.flow.StateFlow<io.github.hoerire.free.apps.repository.SidebarCatalogState>,
     onRefreshCatalog: () -> Unit,
     onCancelCatalog: () -> Unit,
@@ -185,11 +184,10 @@ internal fun FreeNavHost(
     onRadialShimmerChange: (BubbleSettingsTransform) -> Unit,
     onRadialRadiusPercentChange: (Int) -> Unit,
     onRequestScopes: () -> Unit,
-    onPinnedTargetsChange: (RadialGroup, List<PinnedTarget>) -> Unit,
+    onPinnedTargetsChange: (PinnedEdit) -> Unit,
     onBlacklistChange: (BubbleSettingsTransform) -> Unit,
     onBubbleSettingsChange: (BubbleSettingsTransform) -> Unit,
     onStatusScrollEnabledChange: (Boolean) -> Unit,
-    onStatusScrollRoundsChange: (Int) -> Unit,
     onStatusScrollSpeedChange: (Int) -> Unit,
     onStatusScrollExcludedChange: (BubbleSettingsTransform) -> Unit,
     // 流体云通知开关（系统相关 → 通知中心）：与滚动通知互斥，写入层只改自己的开关。
@@ -551,7 +549,6 @@ internal fun FreeNavHost(
             onBlacklistChange = onBlacklistChange,
             onBubbleSettingsChange = onBubbleSettingsChange,
             onStatusScrollEnabledChange = onStatusScrollEnabledChange,
-            onStatusScrollRoundsChange = onStatusScrollRoundsChange,
             onStatusScrollSpeedChange = onStatusScrollSpeedChange,
             onStatusScrollExcludedChange = onStatusScrollExcludedChange,
             onFluidCloudEnabledChange = onFluidCloudEnabledChange,
@@ -1002,9 +999,8 @@ internal fun StatusScrollNotificationRoutePage(params: FreeNavRouteContentParams
         onBack = entries.popBackStack,
         onStatusScrollEnabledChange = params.onStatusScrollEnabledChange,
         onFluidCloudEnabledChange = params.onFluidCloudEnabledChange,
-        onStatusScrollRoundsChange = params.onStatusScrollRoundsChange,
         onStatusScrollSpeedChange = params.onStatusScrollSpeedChange,
-        // 停留时长滑块经统一写入口提交下一份快照（与滚动轮数、滚动速度各自的入口互不影响）。
+        // 停留时长经统一写入口提交快照，滚动速度使用独立回调。
         onBubbleSettingsChange = params.onBubbleSettingsChange,
         onNavigateToStatusScrollFilter = entries.navigateToStatusScrollFilter,
         onNavigateToBubbleNotification = entries.navigateToBubbleNotification,
@@ -1052,7 +1048,7 @@ internal fun BubbleNotificationRoutePage(params: FreeNavRouteContentParams, entr
         onBack = entries.popBackStack,
         apps = params.apps,
         clones = params.clones,
-        onRefreshClones = params.onRefreshClones,
+        onRefreshClones = { params.onRefreshClones(false) },
         onBubbleSettingsChange = params.onBubbleSettingsChange,
     )
 }
@@ -1202,7 +1198,7 @@ internal fun StatusScrollFilterRoutePage(
         state = params.state,
         apps = params.apps,
         clones = params.clones,
-        onRefreshClones = params.onRefreshClones,
+        onRefreshClones = { params.onRefreshClones(false) },
         onBack = entries.popBackStack,
         onAddApps = entries.navigateToStatusScrollFilterPicker,
         onStatusScrollExcludedChange = params.onStatusScrollExcludedChange,
@@ -1219,7 +1215,7 @@ internal fun StatusScrollFilterPickerRoutePage(
         apps = params.apps,
         clones = params.clones,
         appsLoading = params.appsLoading,
-        onRefreshClones = params.onRefreshClones,
+        onRefreshClones = { params.onRefreshClones(false) },
         onBack = entries.popBackStack,
         onStatusScrollExcludedChange = params.onStatusScrollExcludedChange,
     )
@@ -1472,7 +1468,7 @@ internal class FreeNavRouteContentParams(
     val appsLoading: Boolean,
     val clones: List<CloneApp>,
     val sidebarCatalog: SidebarCatalogState,
-    val onRefreshClones: () -> Unit,
+    val onRefreshClones: (manual: Boolean) -> Unit,
     val onRefreshCatalog: () -> Unit,
     val onCancelCatalog: () -> Unit,
     val onModuleEnabledChange: (Boolean) -> Unit,
@@ -1530,11 +1526,10 @@ internal class FreeNavRouteContentParams(
     val onRadialShimmerChange: (BubbleSettingsTransform) -> Unit,
     val onRadialRadiusPercentChange: (Int) -> Unit,
     val onRequestScopes: () -> Unit,
-    val onPinnedTargetsChange: (RadialGroup, List<PinnedTarget>) -> Unit,
+    val onPinnedTargetsChange: (PinnedEdit) -> Unit,
     val onBlacklistChange: (BubbleSettingsTransform) -> Unit,
     val onBubbleSettingsChange: (BubbleSettingsTransform) -> Unit,
     val onStatusScrollEnabledChange: (Boolean) -> Unit,
-    val onStatusScrollRoundsChange: (Int) -> Unit,
     val onStatusScrollSpeedChange: (Int) -> Unit,
     val onStatusScrollExcludedChange: (BubbleSettingsTransform) -> Unit,
     val onFluidCloudEnabledChange: (Boolean) -> Unit,
@@ -1557,7 +1552,7 @@ internal fun rememberFreeNavRouteContentParams(
     appsLoading: Boolean,
     clones: List<CloneApp>,
     sidebarCatalog: SidebarCatalogState,
-    onRefreshClones: () -> Unit,
+    onRefreshClones: (manual: Boolean) -> Unit,
     onRefreshCatalog: () -> Unit,
     onCancelCatalog: () -> Unit,
     onModuleEnabledChange: (Boolean) -> Unit,
@@ -1616,11 +1611,10 @@ internal fun rememberFreeNavRouteContentParams(
     onRadialShimmerChange: (BubbleSettingsTransform) -> Unit,
     onRadialRadiusPercentChange: (Int) -> Unit,
     onRequestScopes: () -> Unit,
-    onPinnedTargetsChange: (RadialGroup, List<PinnedTarget>) -> Unit,
+    onPinnedTargetsChange: (PinnedEdit) -> Unit,
     onBlacklistChange: (BubbleSettingsTransform) -> Unit,
     onBubbleSettingsChange: (BubbleSettingsTransform) -> Unit,
     onStatusScrollEnabledChange: (Boolean) -> Unit,
-    onStatusScrollRoundsChange: (Int) -> Unit,
     onStatusScrollSpeedChange: (Int) -> Unit,
     onStatusScrollExcludedChange: (BubbleSettingsTransform) -> Unit,
     onFluidCloudEnabledChange: (Boolean) -> Unit,
@@ -1699,7 +1693,6 @@ internal fun rememberFreeNavRouteContentParams(
         onBlacklistChange,
         onBubbleSettingsChange,
         onStatusScrollEnabledChange,
-        onStatusScrollRoundsChange,
         onStatusScrollSpeedChange,
         onStatusScrollExcludedChange,
         onFluidCloudEnabledChange,
@@ -1778,7 +1771,6 @@ internal fun rememberFreeNavRouteContentParams(
             onBlacklistChange = onBlacklistChange,
             onBubbleSettingsChange = onBubbleSettingsChange,
             onStatusScrollEnabledChange = onStatusScrollEnabledChange,
-            onStatusScrollRoundsChange = onStatusScrollRoundsChange,
             onStatusScrollSpeedChange = onStatusScrollSpeedChange,
             onStatusScrollExcludedChange = onStatusScrollExcludedChange,
             onFluidCloudEnabledChange = onFluidCloudEnabledChange,

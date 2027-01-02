@@ -10,12 +10,12 @@ import java.util.Base64
 /**
  * 通话类通知与启动的特判。
  *
- * ColorOS 对第三方 VoIP（微信等）有系统自己的接听浮标与通话页。模块不接管通话相关的一切，
- * 只保证一件事：**通话界面不进小窗**。这里给出统一判据——通话通知不参与气泡通知、滚动通知、
- * 接管横幅、分身深链捕获与通知启动改写；通话界面（voip / incall 类 Activity）不参与小窗改写。
+ * 通话界面（voip / incall 类 Activity）不参与小窗改写；不在 ActivityStarter 拦截主动拨号。
+ * 通话通知也不参与分身深链捕获。来电接管是独立选项，由 SystemUI 判断新通知：
+ * 只有开启「来电通知」、确认已解锁且来源为第三方应用时，才接管符合条件的非汇总通话。
+ * 全屏提示、横幅与气泡使用相同的准入规则；无法确认时保留系统提示。
  *
- * 这里**没有任何启动拦截**。微信的主动拨号与来电自动弹出在 ActivityStarter 上是同形的，
- * 拦自动弹出必然连主动拨号一起拦掉，因此来电一律放行、只约束通话界面的窗口形态。
+ * 通话识别依据类别或渠道，不要求通知带有 fullScreenIntent。
  */
 internal object CallNotificationGuard {
     /** 是否为通话邀请通知：category=call，或走 voip 通道。 */
@@ -505,12 +505,12 @@ internal object ModulePreferencesCodec {
      * 气泡通知「应用范围」名单的条数上限；滚动通知的过滤名单复用同一对函数，因此同受此限。
      * 解码与编码取同一个值，读出的名单原样写回时不会多丢条目。
      */
-    private const val MAX_BUBBLE_WHITELIST = 200
+    const val MAX_BUBBLE_WHITELIST = 200
 
     /**
      * 包名名单与按场景排除名单的条数上限。解码与编码取同一个值，读出的名单原样写回时不会多丢条目。
      */
-    private const val MAX_BLACKLIST_PACKAGES = 200
+    const val MAX_BLACKLIST_PACKAGES = 200
 
     /**
      * 气泡通知「应用范围」名单的单行格式：包名，或 `包名#userId`。
@@ -533,6 +533,9 @@ internal object ModulePreferencesCodec {
             .filter { StatusIconOption.ofKey(it) != null }
             .distinct()
             .joinToString(",")
+
+    fun canAddBubbleKey(keys: List<String>, key: String): Boolean =
+        keys.size < MAX_BUBBLE_WHITELIST && key !in keys && BUBBLE_KEY_PATTERN.matches(key)
 
     fun decodeBubbleKeys(raw: String?): List<String> =
         raw.orEmpty()
@@ -575,6 +578,25 @@ internal object ModulePreferencesCodec {
                     .map { scenario.storedValue + ":" + it }
             }
             .joinToString("\n")
+
+    /** 只有「禁用浮窗」给设备互联保留独立位置；其它名单仍按原上限计数。 */
+    fun canAddPackage(packages: Collection<String>, packageName: String, zoomExcluded: Boolean): Boolean {
+        if (packageName in packages || !PACKAGE_PATTERN.matches(packageName)) return false
+        if (packages.size < MAX_BLACKLIST_PACKAGES) return true
+        if (!zoomExcluded || packages.size != MAX_BLACKLIST_PACKAGES) return false
+        return packageName == ModulePreferences.DEVICE_LINK_PACKAGE || ModulePreferences.DEVICE_LINK_PACKAGE in packages
+    }
+
+    fun normalizeZoomExcludedPackages(packages: Sequence<String>): List<String> {
+        val kept = linkedSetOf<String>()
+        for (value in packages) {
+            val name = value.trim()
+            if (canAddPackage(kept, name, zoomExcluded = true)) kept += name
+            // 满 200 个普通包后仍要找可能落在末尾的设备互联，但无需缓存其它溢出项。
+            if (kept.size > MAX_BLACKLIST_PACKAGES) break
+        }
+        return kept.toList()
+    }
 
     fun decodePackages(raw: String?): List<String> =
         raw.orEmpty()
@@ -896,7 +918,7 @@ internal data class ModuleSettingsSnapshot(
     val bubbleDismissOnTimeout: Boolean = ModulePreferences.DEFAULT_BUBBLE_DISMISS_ON_TIMEOUT,
     /** 只通知：气泡不接收触摸，点按与拖动直接穿透到下层应用。 */
     val bubbleNoticeOnly: Boolean = ModulePreferences.DEFAULT_BUBBLE_NOTICE_ONLY,
-    /** 来电通知：解锁时拦下所有应用的全屏来电通知，改用气泡呈现（不受应用范围约束）。 */
+    /** 来电通知：独立接管解锁时符合条件的第三方非汇总通话通知，不受普通气泡名单约束。 */
     val takeoverFullscreen: Boolean = ModulePreferences.DEFAULT_TAKEOVER_FULLSCREEN,
     /** 装饰动效是否常驻（贴边呼吸、色散边）；关闭后只在交互时重绘。 */
     val bubbleMotionContinuous: Boolean = ModulePreferences.DEFAULT_BUBBLE_MOTION_CONTINUOUS,
@@ -917,11 +939,11 @@ internal data class ModuleSettingsSnapshot(
     /**
      * 流体云通知的原始开关：「通知中心」里与滚动通知并列的显示方式，通知以系统流体云胶囊显示（仅 ColorOS 17）。
      *
-     * 没有专属设置：胶囊固定使用透明无边框外观，停留时长、滚动轮数、滚动速度与过滤列表全部沿用滚动通知的那几项。
+     * 胶囊固定使用透明无边框外观，沿用滚动通知的停留时长、滚动速度与过滤列表。滚动固定一轮，旧轮数仅兼容保存。
      * 是否生效看 [fluidCloudActive]；与滚动通知互斥，归一口径见 [FluidCloudSettingsRules.normalize]。
      */
     val fluidCloudEnabled: Boolean = ModulePreferences.DEFAULT_FLUID_CLOUD_ENABLED,
-    /** 状态栏短消息停留时长（秒）：长通知滚完即收，不看这个值。 */
+    /** 状态栏停留时长（秒）：静态通知到时收起；需滚动的通知在起滚前停留。 */
     val statusTickerDwellSeconds: Int = ModulePreferences.DEFAULT_STATUS_TICKER_DWELL_SECONDS,
     /** 免打扰：当前应用 / 游戏 / 锁屏与息屏三种场景各自独立。 */
     val bubbleSkipForeground: Boolean = ModulePreferences.DEFAULT_BUBBLE_SKIP_FOREGROUND,
@@ -1608,21 +1630,14 @@ internal fun ModuleSettingsSnapshot.readCornerSwitchesAndRanges(
         radialRetractDurationMs = radialRetractDurationMs,
         backdropLevel =
             ModulePreferences.coerceBackdropLevel(
-                preferences.getInt(
-                    ModulePreferences.KEY_BACKDROP_LEVEL,
-                    // 「背景遮罩」合并为单键之前的分项数据：模糊开关为开时按固定半径折成正值，
-                    // 否则把遮罩浓度折成负值；两者都没存过即不处理背景。
-                    if (
-                        preferences.getBoolean(
-                            ModulePreferences.LEGACY_KEY_RADIAL_BLUR_ENABLED,
-                            false,
-                        )
-                    ) {
-                        ModulePreferences.LEGACY_BLUR_LEVEL
-                    } else {
-                        -preferences.getInt(ModulePreferences.LEGACY_KEY_SHADE_PERCENT, 0)
-                    },
-                ),
+                // 新键存在就不访问旧键；getInt 的默认参数会提前求值，不能把迁移写在那里。
+                if (preferences.contains(ModulePreferences.KEY_BACKDROP_LEVEL)) {
+                    preferences.getInt(ModulePreferences.KEY_BACKDROP_LEVEL, ModulePreferences.DEFAULT_BACKDROP_LEVEL)
+                } else if (preferences.getBoolean(ModulePreferences.LEGACY_KEY_RADIAL_BLUR_ENABLED, false)) {
+                    ModulePreferences.LEGACY_BLUR_LEVEL
+                } else {
+                    -preferences.getInt(ModulePreferences.LEGACY_KEY_SHADE_PERCENT, 0)
+                },
             ),
         radialIconSizeDp =
             ModulePreferences.coerceRadialIconSizeDp(
@@ -2077,17 +2092,8 @@ internal fun ModuleSettingsSnapshot.writeSystemEnhance(
 internal fun ModuleSettingsSnapshot.readZoom(
     preferences: SharedPreferences,
 ): ModuleSettingsSnapshot {
-    val legacyMaster =
-        runCatching {
-            if (!preferences.contains(ModulePreferences.LEGACY_KEY_ZOOM_INTERACTION_ENABLED)) {
-                true
-            } else {
-                preferences.getBoolean(
-                    ModulePreferences.LEGACY_KEY_ZOOM_INTERACTION_ENABLED,
-                    true,
-                )
-            }
-        }.getOrDefault(true)
+    // 仅缺键时沿用开启；远程读取失败须交给上层处理，不能当作用户开启了场景。
+    val legacyMaster = preferences.getBoolean(ModulePreferences.LEGACY_KEY_ZOOM_INTERACTION_ENABLED, true)
     val legacyInterApp =
         preferences.getBoolean(ModulePreferences.KEY_ZOOM_LAUNCH_INTER_APP, false)
     fun scene(key: String): Boolean = legacyMaster && preferences.getBoolean(key, false)
@@ -2101,22 +2107,10 @@ internal fun ModuleSettingsSnapshot.readZoom(
         zoomLaunchInterApp = scene(ModulePreferences.KEY_ZOOM_LAUNCH_INTER_APP),
         zoomLaunchClipboard = sceneInherit(ModulePreferences.KEY_ZOOM_LAUNCH_CLIPBOARD),
         zoomExcludedPackages =
-            ModulePreferences.decodePackages(
+            ModulePreferences.decodeZoomExcludedPackages(
                 preferences.getString(ModulePreferences.KEY_ZOOM_EXCLUDED_PACKAGES, null),
-            ).let { stored ->
-                // 设备互联默认在「禁用浮窗」名单内：迁移标记未写入时补进名单；
-                // 写入会落下标记，用户手动移除后不再被自动补回。
-                val migrated =
-                    preferences.getBoolean(
-                        ModulePreferences.KEY_ZOOM_EXCLUDED_LINKER_MIGRATED,
-                        false,
-                    )
-                if (!migrated && ModulePreferences.DEVICE_LINK_PACKAGE !in stored) {
-                    stored + ModulePreferences.DEVICE_LINK_PACKAGE
-                } else {
-                    stored
-                }
-            },
+                migrated = preferences.getBoolean(ModulePreferences.KEY_ZOOM_EXCLUDED_LINKER_MIGRATED, false),
+            ),
         zoomSceneExcluded =
             ModulePreferences.decodeZoomSceneExcluded(
                 preferences.getString(ModulePreferences.KEY_ZOOM_SCENE_EXCLUDED, null),
@@ -2229,7 +2223,7 @@ internal fun ModuleSettingsSnapshot.writeZoom(
         .remove(ModulePreferences.LEGACY_KEY_ZOOM_LAUNCH_SHARE_RELAY)
         .putString(
             ModulePreferences.KEY_ZOOM_EXCLUDED_PACKAGES,
-            zoomExcludedPackages.joinToString("\n"),
+            ModulePreferences.normalizeZoomExcludedPackages(zoomExcludedPackages).joinToString("\n"),
         )
         .putString(
             ModulePreferences.KEY_ZOOM_SCENE_EXCLUDED,

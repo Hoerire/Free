@@ -63,7 +63,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import io.github.hoerire.free.theme.FreeIcon
+import io.github.hoerire.free.ui.component.FreeIcon
 import io.github.hoerire.free.theme.FreeText
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.staticCompositionLocalOf

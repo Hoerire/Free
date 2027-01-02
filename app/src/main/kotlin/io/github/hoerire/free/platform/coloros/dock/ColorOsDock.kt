@@ -4,6 +4,7 @@ import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import io.github.hoerire.free.log.VerboseLog
 import io.github.hoerire.free.logic.window.DockActionFallback
 import io.github.hoerire.free.logic.window.DockActionGate
 import io.github.hoerire.free.logic.window.DockTakeoverWindow
@@ -368,7 +369,8 @@ internal class ColorOsDockDirectDock(
         val info =
             handles.createInfo(handle, task, packageName, centerX, anchorY, orientation)
                 ?: return false
-        if (!handles.add(handle, info)) {
+        val addArity = handles.add(handle, info)
+        if (addArity == null) {
             logOnce("DOCK_DIRECT_ADD_FAILED")
             return false
         }
@@ -377,12 +379,13 @@ internal class ColorOsDockDirectDock(
                 "_side" + OemReflection.readField(info, "side") +
                 "_state" + OemReflection.call(info, "getFlexibleTaskState") +
                 "_orient" + OemReflection.readField(info, "appOrientation") +
-                "_scaleY" + OemReflection.readField(info, "scaleY"),
+                "_scaleY" + OemReflection.readField(info, "scaleY") +
+                if (VerboseLog.enabled) directIdentity(task, taskId, info, addArity) else "",
             null,
         )
         // 状态迁移：与 ExitFlexibleTaskToFloatStrategy#onMinimizeAnimationEndInner 同一次调用。
-        val moved = migrateToFloat(task)
-        if (!moved) {
+        val exitBranch = migrateToFloat(task)
+        if (exitBranch == null) {
             when (DockActionOutcome.afterMigrationFailed(taskVisible = { reader.isTaskVisible(task) })) {
                 DockActionOutcome.FailedMigration.RemoveHandleAndFallBack -> {
                     handles.remove(handle, taskId, task)
@@ -395,15 +398,31 @@ internal class ColorOsDockDirectDock(
                 }
             }
         }
-        logger("DOCK_DIRECT_EXIT_OK_task" + taskId, null)
+        logger("DOCK_DIRECT_EXIT_OK_task" + taskId + if (VerboseLog.enabled) "_exit" + exitBranch else "", null)
         return true
     }
 
-    /** 任务迁进贴边浮标态并隐藏窗口；找不到 exitFlexibleTask 或调用抛出异常时返回 false。 */
-    private fun migrateToFloat(task: Any): Boolean =
+    /** 仅记录 add 实参的字段快照，不调用宿主查询，也不把它当作原生名单或隐藏依据。 */
+    private fun directIdentity(task: Any, taskId: Int, info: Any, addArity: Int): String {
+        fun field(owner: Any, name: String) = runCatching { OemReflection.readField(owner, name) as? Int }.getOrNull()
+        val user = field(task, "mUserId")
+        val infoTask = field(info, "taskId")
+        val infoUser = field(info, "userId")
+        val match = when {
+            taskId <= 0 || user == null || user < 0 || infoTask == null || infoTask <= 0 ||
+                infoUser == null || infoUser < 0 -> "unknown"
+            taskId == infoTask && user == infoUser -> "yes"
+            else -> "no"
+        }
+        return "_add" + addArity + "_u" + (user ?: "unknown") + "_infoTask" + (infoTask ?: "unknown") +
+            "_infoUser" + (infoUser ?: "unknown") + "_match" + match
+    }
+
+    /** 调用未抛出时返回实际选用的签名分支；缺失或异常返回 null，仍走原失败处理。 */
+    private fun migrateToFloat(task: Any): String? =
         runCatching {
             val taskClass = Class.forName(OemClasses.TASK, false, controller.javaClass.classLoader)
-            val exit =
+            val exact =
                 OemReflection.findMethod(
                     controller.javaClass,
                     "exitFlexibleTask",
@@ -411,13 +430,14 @@ internal class ColorOsDockDirectDock(
                     Boolean::class.javaPrimitiveType!!,
                     Int::class.javaPrimitiveType!!,
                     Int::class.javaPrimitiveType!!,
-                ) ?: OemReflection.findMethodByArity(controller.javaClass, "exitFlexibleTask", 4)
-                    ?: return@runCatching false
+                )
+            val exit = exact ?: OemReflection.findMethodByArity(controller.javaClass, "exitFlexibleTask", 4)
+                ?: return@runCatching null
             exit.apply { isAccessible = true }
             exit.invoke(controller, task, true, FLOAT_EXIT_TO, FLOAT_SOURCE_FROM)
-            true
+            if (exact != null) "Exact" else "Arity4"
         }.onFailure { logger("DOCK_DIRECT_EXIT_ERROR", it as? RuntimeException) }
-            .getOrDefault(false)
+            .getOrNull()
 
     private companion object {
         /** exitFlexibleTask 的 flexibleCustomTransition：16 = 收到贴边浮标（宿主 ToFloat 策略用的值）。 */
@@ -691,9 +711,9 @@ internal class ColorOsDockFloatHandles(
      * 传 false 时窗口已建立但停在不可见状态（mViewVisibility=0x4），贴边浮标不会显示。
      * 宿主只有 2 参重载时不传该参数。
      *
-     * @return 是否调用成功；找不到可用的重载或调用抛出异常时返回 false。
+     * @return 调用成功时返回选中重载的参数个数，找不到或调用异常时返回 null。
      */
-    fun add(handle: Any, info: Any): Boolean =
+    fun add(handle: Any, info: Any): Int? =
         runCatching {
             val add =
                 handle.javaClass.declaredMethods
@@ -703,15 +723,16 @@ internal class ColorOsDockFloatHandles(
                             method.parameterTypes[0].isAssignableFrom(info.javaClass)
                     }
                     .maxByOrNull { it.parameterCount }
-                    ?: return@runCatching false
+                    ?: return@runCatching null
             add.apply { isAccessible = true }
-            if (add.parameterCount == 3) {
+            val arity = add.parameterCount
+            if (arity == 3) {
                 add.invoke(handle, info, FLOAT_FLAG_ADD, true)
             } else {
                 add.invoke(handle, info, FLOAT_FLAG_ADD)
             }
-            true
-        }.getOrDefault(false)
+            arity
+        }.getOrNull()
 
     /** 把该任务的贴边浮标移出贴边浮标列表；宿主没有对应方法时不做任何事。 */
     fun remove(handle: Any, taskId: Int, task: Any) {

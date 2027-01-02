@@ -250,9 +250,6 @@
     <string name="predictive_back_version_unsupported_summary">手势横条、返回手势、桌面返回与桌面手势仅支持 ColorOS 17 及以上系统</string>
     <string name="system_gesture_section_gesture_bar">全面屏手势横条</string>
     <string name="system_overview_section_gesture">手势交互</string>
-    <string name="system_overview_section_window">后台管理</string>
-    <string name="system_overview_section_more_panel">更多面板</string>
-    <string name="system_overview_section_notification">通知与状态栏</string>
     <string name="float_handle_section_behavior">后台运行</string>
     <string name="float_handle_section_display">贴边显示</string>
     <string name="about_section_info">应用信息</string>
@@ -354,7 +351,6 @@
     <string name="radial_apps_alt_subtitle">第二组只在「生效位置」所选的底角出现，最多七项；同一项不能同时在默认组</string>
     <string name="radial_apps_group_title">编辑分组</string>
     <string name="pinned_in_other_group">已在%1$s</string>
-    <string name="added_apps_title">已添加（%1$d/%2$d）</string>
     <string name="added_apps_empty">未添加快捷项</string>
     <string name="added_apps_empty_summary">添加应用、快捷入口或工具后，按此顺序显示在菜单中</string>
     <string name="pinned_app_missing">条目已移除或当前不可用</string>
@@ -367,6 +363,7 @@
     <!-- 只列应用的列表（应用范围、黑名单、分身）：不含工具与快捷入口，文案要对应。 -->
     <string name="search_apps_only_placeholder">搜索应用</string>
     <string name="no_matching_apps">未找到匹配项</string>
+    <string name="picker_list_full">当前名单已满，请先移除其他应用</string>
     <string name="back_action">返回</string>
 
     <string name="about_title">关于</string>
@@ -409,8 +406,6 @@
     <string name="sidebar_catalog_retry_summary">请确认智能侧边栏已开启且模块作用域生效，点此重试</string>
 
     <string name="bubble_feature_title">气泡通知</string>
-    <string name="bubble_apps_title">应用 · %1$d</string>
-    <string name="bubble_apps_count_with_clones">应用 · %1$d（含分身 %2$d）</string>
     <string name="bubble_clones_section">分身应用</string>
     <string name="bubble_apps_empty">还没有添加应用</string>
     <string name="bubble_apps_empty_summary">点下面的「添加应用」选择</string>
@@ -489,7 +484,6 @@
     <string name="bubble_suggestion_keep_awake_summary">屏幕将要变暗时点一下，弹出气泡把屏幕钉住</string>
     <string name="bubble_suggestion_file_save_title">保存文件</string>
     <string name="bubble_suggestion_file_save_summary">在应用里面下载或者保存文件后，建议使用MT管理器打开</string>
-    <string name="bubble_skip_title">免打扰</string>
     <string name="bubble_skip_foreground_title">当前应用</string>
     <string name="bubble_skip_foreground_summary">正在用的应用自己发的通知不弹气泡、不滚状态栏，避免重复打扰</string>
     <string name="bubble_skip_game_title">游戏免扰</string>

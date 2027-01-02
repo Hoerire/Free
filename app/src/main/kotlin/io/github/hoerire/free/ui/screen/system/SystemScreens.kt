@@ -24,8 +24,6 @@ import io.github.hoerire.free.R
 import io.github.hoerire.free.ui.component.ArrowPreference
 import io.github.hoerire.free.ui.component.FreeIcons
 import io.github.hoerire.free.ui.component.PreferenceIcon
-import io.github.hoerire.free.ui.component.PreferenceOfficialIcon
-import io.github.hoerire.free.ui.component.PreferenceVectorIcon
 import io.github.hoerire.free.ui.component.SettingsGroup
 import io.github.hoerire.free.ui.component.SettingsSection
 import io.github.hoerire.free.ui.component.SwitchPreference
@@ -67,11 +65,7 @@ import io.github.hoerire.free.theme.FreeShapes
 import io.github.hoerire.free.theme.FreeTokens
 import io.github.hoerire.free.ui.component.SliderRow
 import kotlin.math.roundToInt
-import androidx.annotation.StringRes
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
-import io.github.hoerire.free.framework.FrameworkConnectionIssue
-import io.github.hoerire.free.framework.FrameworkConnectionStatus
 import io.github.hoerire.free.theme.FreeText
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -86,20 +80,9 @@ import io.github.hoerire.free.ui.component.rememberFreeBackdropBlurState
 import io.github.hoerire.free.ui.component.FreeDialogButtonBar
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.SystemClock
 import android.widget.Toast
-import io.github.hoerire.free.config.ScopeRestartProtocol
-import io.github.hoerire.free.framework.ScopeRestartClient
-import io.github.hoerire.free.log.ModuleLog
-import io.github.hoerire.free.logic.settings.ScopeRestartBlock
-import io.github.hoerire.free.logic.settings.ScopeRestartPolicy
-import java.util.concurrent.atomic.AtomicLong
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
-import io.github.hoerire.free.ui.component.HomeScaffold
 import io.github.hoerire.free.update.UpdateState
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.clickable
@@ -110,6 +93,9 @@ import io.github.hoerire.free.apps.repository.SelectableEntry
 import io.github.hoerire.free.config.PinnedTarget
 import io.github.hoerire.free.ui.component.AppEntryRemoveButton
 import io.github.hoerire.free.ui.component.AppEntryRow
+import io.github.hoerire.free.ui.component.PickerToggle
+import io.github.hoerire.free.ui.component.rememberPickerFullNotice
+import io.github.hoerire.free.ui.component.showPickerLoading
 import io.github.hoerire.free.ui.component.SearchSettingsPage
 import io.github.hoerire.free.config.OutsideTapCloseMode
 import android.net.Uri
@@ -1673,95 +1659,6 @@ internal fun CornerRangePreview(
 }
 
 /**
- * 主页卡片：主页整页只有这一张卡片，模块状态、排除列表与版本信息合在同一张卡片里。
- *
- * 不拆成两张卡片：两张卡片之间的间距在浅色主题下显得突兀。
- * 连接状态在「框架服务」行内显示。
- */
-@Composable
-internal fun ControlHomeCard(
-    state: FrameworkConnectionState,
-    systemSupported: Boolean,
-    systemUnsupported: Boolean,
-    featuresEnabled: Boolean,
-    waitingForConnection: Boolean,
-    onModuleEnabledChange: (Boolean) -> Unit,
-    onRequestScopes: () -> Unit,
-    onNavigateToBlacklist: () -> Unit,
-    onNavigateToAbout: () -> Unit,
-) {
-    val info = remember { versionInfo() }
-    val uriHandler = LocalUriHandler.current
-    Column(modifier = Modifier.fillMaxWidth()) {
-        // 非 ColorOS 系统在主页直接提示「系统不支持」；ColorOS 不提示。
-        if (systemUnsupported) {
-            SupportNoticeRow(
-                title = stringResource(R.string.system_unsupported_title),
-                summary = stringResource(R.string.system_unsupported_summary),
-            )
-        }
-        RuntimeSettings(
-            state = state,
-            waitingForConnection = waitingForConnection,
-            onModuleEnabledChange = onModuleEnabledChange,
-            onRequestScopes = onRequestScopes,
-        )
-        // 「排除列表」决定模块对哪些应用整体停用，与模块状态同属一层，因此紧跟「框架服务」。
-        ArrowPreference(
-            title = stringResource(R.string.blacklist_title),
-            summary = stringResource(R.string.blacklist_summary),
-            onClick = onNavigateToBlacklist,
-            enabled = featuresEnabled,
-            startAction = { PreferenceIcon(FreeIcons.Block, featuresEnabled) },
-        )
-        BasicComponent(
-            title = stringResource(R.string.about_feedback_title),
-            summary = stringResource(R.string.about_feedback_summary),
-            // 只保留 QQ 原图的企鹅轮廓，按当前主题的系统蓝着色。
-            startAction = { PreferenceVectorIcon(R.drawable.ic_feedback_qq_silhouette) },
-            enabled = systemSupported,
-            onClick = {
-                try {
-                    uriHandler.openUri(FEEDBACK_GROUP_URL)
-                } catch (_: IllegalArgumentException) {
-                } catch (_: ActivityNotFoundException) {
-                }
-            },
-        )
-        BasicComponent(
-            title = stringResource(R.string.software_version_title),
-            summary = BuildConfig.VERSION_NAME,
-            // 用户指定：换参考图中间的双层圆环 i 图标，原图炭黑（浅 #282C35 / 深 #E6E9EF），不用系统蓝。
-            startAction = { PreferenceIcon(FreeIcons.SoftwareVersion, tintOverride = FreeUI.colors.iconInk) },
-        )
-        BasicComponent(
-            title = stringResource(R.string.device_name_title),
-            summary = info.model,
-            // 官方「关于本机」图标（提取自 ColorOS 系统设置 Settings.apk），与下方「系统版本」图标区分。
-            startAction = { PreferenceOfficialIcon(R.drawable.ic_device_name_about_phone) },
-        )
-        BasicComponent(
-            title = stringResource(R.string.system_version_title),
-            summary = info.colorOs,
-            // 用户指定：换参考图右侧的圆角方框图标，与「软件版本」统一原图炭黑；
-            // 只覆盖这一行，不改 FreeIcons.SystemUpdate 的全局映射（「有新版本」行仍是橙色）。
-            startAction = { PreferenceIcon(FreeIcons.SystemVersion, tintOverride = FreeUI.colors.iconInk) },
-        )
-        BasicComponent(
-            title = stringResource(R.string.kernel_version_title),
-            summary = info.kernel,
-            startAction = { PreferenceIcon(FreeIcons.Memory) },
-        )
-        ArrowPreference(
-            title = stringResource(R.string.about_app_title),
-            summary = stringResource(R.string.about_entry_summary),
-            onClick = onNavigateToAbout,
-            startAction = { PreferenceIcon(FreeIcons.Info) },
-        )
-    }
-}
-
-/**
  * 带确认时机的整数滑条行：拖动只经 [onPreviewChange] 预览，抬手才触发 [onCommit]。
  *
  * 参数是「整数 + 区间 + 钳位函数」，单位由调用方决定：尺寸项用默认的 dp 文案，
@@ -1847,566 +1744,10 @@ internal fun RemoteDpSliderPreference(
     }
 }
 
-/** 「启用模块」开关、框架服务与「模块作用域」入口：配置能否写入取决于这里的连接结果。 */
-@Composable
-internal fun RuntimeSettings(
-    state: FrameworkConnectionState,
-    waitingForConnection: Boolean,
-    onModuleEnabledChange: (Boolean) -> Unit,
-    onRequestScopes: () -> Unit,
-) {
-    val presentation = frameworkPresentation(state)
-    // 写入配置期间不切换摘要文案：改用更短的文案会改变该行行数，整页高度随之跳动。
-    val moduleSummary =
-        when {
-            // 「诊断模式」开启时优先显示这条，不等下次更新或重启；连接状态不影响这条文案。
-            state.settings.verboseLogEnabled ->
-                stringResource(R.string.module_enabled_summary_diagnostic)
-            state.status == FrameworkConnectionStatus.Waiting && state.serviceAvailable ->
-                stringResource(R.string.module_enabled_summary_process_waiting)
-            !state.canChangeSettings && state.status != FrameworkConnectionStatus.Connected ->
-                stringResource(R.string.module_enabled_summary_waiting)
-            state.missingScopes.isNotEmpty() -> stringResource(R.string.module_enabled_summary_scope)
-            state.settings.enabled -> stringResource(R.string.module_enabled_summary_on)
-            else -> stringResource(R.string.module_enabled_summary_off)
-        }
-    // 等待连接（Waiting）时「启用模块」与「排除列表」一律强制置灰，诊断模式也不例外；
-    // 诊断模式的临时编辑只适用于其它设置项（它们仍只由 settingsEditable 控制）。
-    val moduleEditable = state.settingsEditable && !waitingForConnection
-    // 「模块作用域」的授权申请只依赖框架服务，等待注入进程时也必须可操作。
-    val showScopeAction = state.serviceAvailable && state.missingScopes.isNotEmpty()
-    SwitchPreference(
-        checked = state.settings.enabled,
-        onCheckedChange = onModuleEnabledChange,
-        title = stringResource(R.string.module_enabled_title),
-        summary = moduleSummary,
-        enabled = moduleEditable,
-        startAction = {
-            PreferenceIcon(FreeIcons.PowerSettingsNew, moduleEditable)
-        },
-    )
-    BasicComponent(
-        title = stringResource(R.string.framework_service_title),
-        summary = presentation.summary,
-        onClick = null,
-        enabled = !waitingForConnection,
-        startAction = { PreferenceIcon(FreeIcons.Extension, enabled = !waitingForConnection) },
-        endActions = {
-            FreeText(
-                text = presentation.label,
-                color = if (waitingForConnection) {
-                    FreeUI.colors.labelTertiary
-                } else {
-                    FreeUI.colors.labelSecondary
-                },
-                style = FreeUI.textStyles.bodyS,
-            )
-        },
-
-    )
-    AnimatedVisibility(visible = showScopeAction) {
-        ArrowPreference(
-            title = stringResource(R.string.scope_title),
-            summary =
-                if (state.isRequestingScope) stringResource(R.string.scope_requesting)
-                else if (state.issue == FrameworkConnectionIssue.ScopeRequestFailed) {
-                    stringResource(R.string.scope_request_failed)
-                } else {
-                    stringResource(
-                        R.string.scope_missing,
-                        state.missingScopes.joinToString(" · "),
-                    )
-                },
-            onClick = onRequestScopes,
-            enabled = state.canRequestScope,
-            startAction = { PreferenceIcon(FreeIcons.AccountTree, state.canRequestScope) },
-        )
-    }
-}
-
-@Composable
-private fun frameworkPresentation(state: FrameworkConnectionState): FrameworkPresentation =
-    when (state.status) {
-        FrameworkConnectionStatus.Waiting -> FrameworkPresentation(stringResource(R.string.framework_status_waiting), stringResource(R.string.framework_waiting_summary))
-        FrameworkConnectionStatus.Connected -> {
-            val unknown = stringResource(R.string.framework_unknown_value)
-            FrameworkPresentation(
-                stringResource(R.string.framework_status_connected),
-                stringResource(
-                    R.string.framework_connected_summary,
-                    state.frameworkName ?: unknown,
-                    state.frameworkVersion ?: unknown,
-                    state.apiVersion?.toString() ?: unknown,
-                ),
-            )
-        }
-        FrameworkConnectionStatus.Incompatible -> FrameworkPresentation(stringResource(R.string.framework_status_incompatible), stringResource(state.issue.incompatibleSummary()))
-        FrameworkConnectionStatus.Error -> FrameworkPresentation(stringResource(R.string.framework_status_error), stringResource(state.issue.errorSummary()))
-    }
-
-@StringRes
-private fun FrameworkConnectionIssue?.incompatibleSummary(): Int =
-    when (this) {
-        FrameworkConnectionIssue.ServiceApiTooOld -> R.string.framework_api_too_old_summary
-        FrameworkConnectionIssue.RemoteCapabilityMissing -> R.string.framework_remote_missing_summary
-        FrameworkConnectionIssue.SystemCapabilityMissing -> R.string.framework_system_missing_summary
-        FrameworkConnectionIssue.MultipleServices -> R.string.framework_multiple_services_summary
-        else -> R.string.framework_connection_failed_summary
-    }
-
-@StringRes
-private fun FrameworkConnectionIssue?.errorSummary(): Int =
-    when (this) {
-        FrameworkConnectionIssue.WriteFailed -> R.string.framework_write_failed_summary
-        else -> R.string.framework_connection_failed_summary
-    }
-
-private data class FrameworkPresentation(val label: String, val summary: String)
-
-/**
- * 「重启所有作用域」执行前的确认弹窗：重启会中断全部模块作用域进程，先确认再执行。
- */
-@Composable
-internal fun ControlScopeRestartDialog(
-    show: Boolean,
-    onDismiss: () -> Unit,
-    onConfirm: () -> Unit,
-) {
-    FreeAlertDialog(
-        show = show,
-        title = stringResource(R.string.scope_restart_title),
-        onDismissRequest = onDismiss,
-    ) {
-        FreeText(
-            text = stringResource(R.string.scope_restart_message),
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = FreeTokens.pageHorizontal),
-            style = FreeUI.textStyles.bodyM,
-            color = FreeUI.colors.labelSecondary,
-        )
-        Spacer(Modifier.height(12.dp))
-        FreeDialogButtonBar(
-            negativeText = stringResource(R.string.scope_restart_cancel),
-            onNegative = onDismiss,
-            positiveText = stringResource(R.string.scope_restart_confirm),
-            onPositive = onConfirm,
-        )
-    }
-}
-
-private const val SCOPE_RESTART_ACK_WINDOW_MS = 1_000L
-private const val SCOPE_RESTART_PROBE_DELAY_MS = 800L
-private const val SCOPE_RESTART_PROBE_INTERVAL_MS = 700L
-private const val SCOPE_RESTART_PID_TIMEOUT_MS = 15_000L
-
-/** 重启全部作用域的结果：[completed] 为已确认拿到新 PID 的目标数，[total] 为目标总数。 */
-internal data class ScopeRestartResult(val completed: Int, val total: Int)
-
-/**
- * 一次性重启所有可重启作用域，并等待新 PID 确认。
- *
- * 1. 向每个作用域包发显式重启广播；新版模块回执 accepted 后记录旧 PID；
- * 2. SystemUI 若在回执窗口内没有响应（更新后仍是旧版模块），启动其导出辅助 Activity，
- *    由 :tuner 进程（同 UID，已加载新版模块）触发 SystemUI 自带重启入口；
- * 3. 桌面（HOME/Launcher）同样需要真正重启：新版 hook 受理后 500ms 自行退出、由系统/SystemUI
- *    绑定自动拉起；旧版无 hook 时由同一辅助进程直接停止桌面包进程，由系统自动重新拉起；
- * 4. 对每个已受理的目标轮询探测，收到新 PID 回执才算完成；超时则计为未响应。
- */
-internal suspend fun runScopeRestartFlow(
-    client: ScopeRestartClient,
-    acks: Channel<ScopeRestartClient.Ack>,
-    packages: List<String>,
-    launcherPackages: Set<String>,
-    requestIds: AtomicLong,
-): ScopeRestartResult {
-    while (acks.tryReceive().isSuccess) {
-        // 清除上一轮残留回执。
-    }
-    val expected = packages.toSet()
-    ModuleLog.debug("Free") {
-        "SCOPE_RESTART_TARGETS_" + packages.joinToString(",") +
-            "_LAUNCHERS_" + launcherPackages.joinToString(",")
-    }
-    val restartIds = mutableMapOf<String, Long>()
-    val oldPids = mutableMapOf<String, MutableSet<Int>>()
-    val accepted = mutableSetOf<String>()
-    val completed = mutableSetOf<String>()
-    val failed = mutableSetOf<String>()
-    for (pkg in packages) {
-        val id = requestIds.getAndIncrement()
-        restartIds[pkg] = id
-        if (!client.requestRestart(pkg, id)) failed += pkg
-    }
-    val systemUi = ScopeRestartProtocol.SYSTEM_UI_PACKAGE
-    val systemUiNeedsHelper = systemUi in expected && systemUi !in failed
-    val ackWindowEnd = SystemClock.elapsedRealtime() + SCOPE_RESTART_ACK_WINDOW_MS
-    while (SystemClock.elapsedRealtime() < ackWindowEnd) {
-        val wait = (ackWindowEnd - SystemClock.elapsedRealtime()).coerceIn(1L, 100L)
-        val ack = withTimeoutOrNull(wait) { acks.receive() } ?: continue
-        if (ack.kind != ScopeRestartProtocol.KIND_RESTART) continue
-        if (ack.packageName !in expected || ack.requestId != restartIds[ack.packageName]) continue
-        if (ack.accepted) {
-            accepted += ack.packageName
-            if (ack.pid > 0) {
-                oldPids.getOrPut(ack.packageName) { mutableSetOf() }.add(ack.pid)
-            }
-        } else {
-            failed += ack.packageName
-        }
-    }
-    // SystemUI 未回执（更新后仍为旧版模块）时，才经导出辅助 Activity 兜底；
-    // 新版 hook 已受理时不再触发 SystemUI 重启。
-    val systemUiHelperWanted = systemUiNeedsHelper && systemUi !in accepted
-    val helperLaunched = systemUiHelperWanted && client.startSystemUiHelper()
-    if (systemUiHelperWanted) {
-        ModuleLog.debug("Free") {
-            "SCOPE_RESTART_SYSTEMUI_HELPER_" + if (helperLaunched) "STARTED" else "FAILED"
-        }
-    }
-    val pollTargets = accepted.toMutableSet()
-    // 无旧 PID 可比的兜底目标（旧版无 hook）：收到任意新进程探测回执即算完成。
-    val directProbeTargets = mutableSetOf<String>()
-    if (helperLaunched && systemUi in expected) {
-        pollTargets += systemUi
-        directProbeTargets += systemUi
-    }
-    val helperLaunchedLaunchers = mutableSetOf<String>()
-    for (launcher in launcherPackages) {
-        if (launcher !in expected) continue
-        if (launcher in accepted) continue
-        if (launcher in failed) continue
-        // 旧版桌面没有新 hook：由辅助进程直接停止桌面进程，系统自动重新拉起新进程。
-        val helperStarted = client.startLauncherHelper(launcher)
-        ModuleLog.debug("Free") {
-            "SCOPE_RESTART_LAUNCHER_HELPER_" +
-                (if (helperStarted) "STARTED_" else "FAILED_") + launcher
-        }
-        if (helperStarted) {
-            helperLaunchedLaunchers += launcher
-        }
-    }
-    pollTargets += helperLaunchedLaunchers
-    directProbeTargets += helperLaunchedLaunchers
-    val pollDeadline = SystemClock.elapsedRealtime() + SCOPE_RESTART_PID_TIMEOUT_MS
-    var nextProbe = SystemClock.elapsedRealtime() + SCOPE_RESTART_PROBE_DELAY_MS
-    while (pollTargets.any { it !in completed } && SystemClock.elapsedRealtime() < pollDeadline) {
-        val now = SystemClock.elapsedRealtime()
-        if (now >= nextProbe) {
-            for (pkg in pollTargets) {
-                if (pkg in completed) continue
-                client.probe(pkg, requestIds.getAndIncrement())
-            }
-            nextProbe = now + SCOPE_RESTART_PROBE_INTERVAL_MS
-        }
-        val wait =
-            minOf(
-                100L,
-                (pollDeadline - now).coerceAtLeast(1L),
-                (nextProbe - now).coerceAtLeast(1L),
-            )
-        val ack = withTimeoutOrNull(wait.coerceAtLeast(1L)) { acks.receive() } ?: continue
-        if (ack.kind != ScopeRestartProtocol.KIND_PROBE) continue
-        if (ack.packageName !in pollTargets || ack.pid <= 0) continue
-        val olds = oldPids[ack.packageName]
-        val isNew =
-            when {
-                !olds.isNullOrEmpty() -> ScopeRestartPolicy.isNewProcess(olds, ack.pid)
-                ack.packageName in directProbeTargets -> true
-                else -> false
-            }
-        if (isNew) completed += ack.packageName
-    }
-    return ScopeRestartResult(completed = completed.size, total = expected.size)
-}
-
-/** 重启全部作用域被拦截的原因对应的提示文案；[block] 为空表示没有需要提示的原因。 */
-@StringRes
-internal fun scopeRestartBlockMessage(block: ScopeRestartBlock?): Int? =
-    when (block) {
-        ScopeRestartBlock.FrameworkUnavailable ->
-            R.string.scope_restart_block_framework
-        ScopeRestartBlock.ModuleDisabled ->
-            R.string.scope_restart_block_disabled
-        ScopeRestartBlock.NoScopes ->
-            R.string.scope_restart_block_no_scopes
-        ScopeRestartBlock.RequestInFlight ->
-            R.string.scope_restart_in_progress
-        null -> null
-    }
-
-/** 重启全部作用域结束时的结果提示：全部完成、部分完成、全部未响应分别使用不同文案。 */
-internal fun showScopeRestartResult(context: Context, result: ScopeRestartResult) {
-    when {
-        ScopeRestartPolicy.isAllRestarted(result.completed, result.total) ->
-            Toast.makeText(
-                context,
-                R.string.scope_restart_done,
-                Toast.LENGTH_SHORT,
-            ).show()
-        result.completed > 0 ->
-            Toast.makeText(
-                context,
-                context.getString(
-                    R.string.scope_restart_partial,
-                    result.completed,
-                ),
-                Toast.LENGTH_SHORT,
-            ).show()
-        else ->
-            Toast.makeText(
-                context,
-                R.string.scope_restart_failed,
-                Toast.LENGTH_SHORT,
-            ).show()
-    }
-}
-
-/** 桌面（HOME/Launcher）包名；查询失败时返回空集合，重启目标只能按包名段识别桌面。 */
-internal fun queryHomePackages(context: Context): Set<String> =
-    runCatching {
-        val homeIntent =
-            Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_HOME) }
-        context.packageManager
-            .queryIntentActivities(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
-            .mapNotNull { it.activityInfo?.packageName }
-            .toSet()
-    }.getOrDefault(emptySet())
-
-/**
- * 主页：顶栏显示大标题，点击大标题打开「重启所有作用域」确认弹窗（保留原门禁/回执流程）。
- *
- * 重启流程的状态与回执通道都由本函数持有，确认弹窗与主页标题点击只接收参数：
- * 进行中标记、确认弹窗与标题点击因此读到同一份状态，不会各持一份而相互脱节。
- */
-@Composable
-internal fun ControlScreen(
-    state: FrameworkConnectionState,
-    update: UpdateState,
-    onDismissUpdate: (String) -> Unit,
-    onModuleEnabledChange: (Boolean) -> Unit,
-    onRequestScopes: () -> Unit,
-    onNavigateToBlacklist: () -> Unit,
-    onNavigateToAbout: () -> Unit,
-) {
-    val context = LocalContext.current
-    // 系统门禁与写入门禁统一由状态里的 systemSupported 提供：非 ColorOS 时所有可改选项置灰。
-    val systemSupported = state.systemSupported
-    val systemUnsupported = !systemSupported
-    val restartClient = remember(context) { ScopeRestartClient(context) }
-    val restartAcks = remember { Channel<ScopeRestartClient.Ack>(Channel.UNLIMITED) }
-    val restartRequestIds = remember { AtomicLong(1L) }
-    val restartScope = rememberCoroutineScope()
-    var receiverReady by remember { mutableStateOf(false) }
-    var showRestartConfirm by remember { mutableStateOf(false) }
-    var restarting by remember { mutableStateOf(false) }
-    val homePackages = remember(context) { queryHomePackages(context) }
-    val restartableScopes =
-        remember(state.moduleScopes, state.runningScopePackages, homePackages) {
-            // 运行列表可能漏掉较早启动的旧版桌面进程：桌面（HOME/Launcher）始终作为目标。
-            ScopeRestartPolicy.restartTargets(
-                scopes = state.moduleScopes,
-                runningScopes = state.runningScopePackages,
-                homePackages = homePackages,
-            )
-        }
-    val launcherPackages =
-        remember(restartableScopes, homePackages) {
-            ScopeRestartPolicy.launcherScopes(restartableScopes, homePackages)
-        }
-    val allowedScopePackages = rememberUpdatedState(restartableScopes.toSet())
-
-    val restartReadiness =
-        ScopeRestartPolicy.evaluate(
-            serviceAvailable = state.serviceAvailable,
-            moduleEnabled = state.settings.enabled,
-            scopes = restartableScopes,
-            requestInFlight = restarting,
-        )
-
-    val showRestartBlockedToast: (ScopeRestartBlock?) -> Unit = { block ->
-        val resId = scopeRestartBlockMessage(block)
-        if (resId != null) {
-            Toast.makeText(context, resId, Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    DisposableEffect(restartClient) {
-        receiverReady =
-            restartClient.register(
-                allowed = { allowedScopePackages.value },
-                onAck = { restartAcks.trySend(it) },
-            )
-        onDispose {
-            receiverReady = false
-            restartClient.unregister()
-        }
-    }
-
-    val onHomeTitleClick: () -> Unit = {
-        if (restartReadiness.canRestart) {
-            showRestartConfirm = true
-        } else {
-            showRestartBlockedToast(restartReadiness.block)
-        }
-    }
-
-    val confirmRestart: () -> Unit = {
-        showRestartConfirm = false
-        if (ScopeRestartPolicy.acceptsRestart(confirmed = true, readiness = restartReadiness)) {
-            if (!receiverReady) {
-                Toast.makeText(context, R.string.scope_restart_failed, Toast.LENGTH_SHORT).show()
-            } else {
-                val packages = restartableScopes
-                restarting = true
-                Toast.makeText(
-                    context,
-                    R.string.scope_restart_in_progress,
-                    Toast.LENGTH_SHORT,
-                ).show()
-                restartScope.launch {
-                    val result = runScopeRestartFlow(
-                        client = restartClient,
-                        acks = restartAcks,
-                        packages = packages,
-                        launcherPackages = launcherPackages,
-                        requestIds = restartRequestIds,
-                    )
-                    restarting = false
-                    showScopeRestartResult(context, result)
-                }
-            }
-        } else {
-            showRestartBlockedToast(restartReadiness.block)
-        }
-    }
-
-    // Waiting（模块刚更新、尚未重启）时强制置灰「启用模块」与「排除列表」两项，
-    // 即使诊断模式下 settingsEditable 为 true 也不放行：这两项必须等框架重启后才生效。
-    // 诊断模式的临时编辑只对其它设置项开放（仍由 settingsEditable 控制）。
-    val waitingForConnection = state.status == FrameworkConnectionStatus.Waiting
-    val featuresEnabled =
-        state.settingsEditable && state.settings.enabled && !waitingForConnection
-
-    Box(modifier = Modifier.fillMaxSize()) {
-        HomeScaffold(
-            title = stringResource(R.string.app_name),
-            // 点击居中大标题「Free」打开重启所有作用域确认弹窗；非 ColorOS 不响应点击。
-            onTitleClick = if (systemSupported) onHomeTitleClick else null,
-            titleClickLabel =
-                if (systemSupported) stringResource(R.string.scope_restart_label) else null,
-            overlay = {
-                UpdateOverlay(
-                    update = update,
-                    onDismissUpdate = onDismissUpdate,
-                )
-                ControlScopeRestartDialog(
-                    show = showRestartConfirm,
-                    onDismiss = { showRestartConfirm = false },
-                    onConfirm = confirmRestart,
-                )
-            },
-        ) {
-            item(key = "home") {
-                ControlHomeCard(
-                    state = state,
-                    systemSupported = systemSupported,
-                    systemUnsupported = systemUnsupported,
-                    featuresEnabled = featuresEnabled,
-                    waitingForConnection = waitingForConnection,
-                    onModuleEnabledChange = onModuleEnabledChange,
-                    onRequestScopes = onRequestScopes,
-                    onNavigateToBlacklist = onNavigateToBlacklist,
-                    onNavigateToAbout = onNavigateToAbout,
-                )
-            }
-        }
-    }
-}
-
 internal const val OWN_REPO_URL = "https://github.com/Hoerire/Free"
-
-/** 交流反馈：QQ 群邀请链接，点击后交给系统/QQ 打开。 */
-internal const val FEEDBACK_GROUP_URL = "https://qm.qq.com/q/OrRJTQDcsw"
 
 internal val ScreenHorizontalMargin = 12.dp
 internal val ScreenContentMaxWidth = 600.dp
-
-/** 手机名称、系统版本与内核版本：进页面时读一次，不随重组刷新。 */
-internal data class VersionInfo(
-    val model: String,
-    val colorOs: String,
-    val kernel: String,
-)
-
-internal fun versionInfo(): VersionInfo =
-    VersionInfo(
-        model = deviceModel(),
-        colorOs = colorOsVersion(),
-        kernel = kernelVersion(),
-    )
-
-/**
- * 内核版本优先取系统属性 `os.version`（等价于 `uname -r`）。
- *
- * 应用进程读 `/proc/version` 在部分 SELinux 策略下会被拒绝，因此只作兜底，读不到时显示 `-`。
- */
-private fun kernelVersion(): String {
-    System.getProperty("os.version")?.takeIf { it.isNotBlank() }?.let { return it }
-    // 兜底同样返回完整一行：内核串含编译机与工具链信息，截断后无法体现差异。
-    return runCatching {
-        java.io.File("/proc/version").readText().lineSequence().firstOrNull().orEmpty()
-            .ifBlank { "-" }
-    }.getOrDefault("-")
-}
-
-/**
- * 系统版本读厂商属性，不取 `Build.VERSION.RELEASE`：后者是安卓版本（如 17），不是系统版本（如 V17.0.0）。
- *
- * 反射读取被隐藏 API 策略拒绝时退回 getprop，最后才退回安卓版本。
- */
-private fun colorOsVersion(): String {
-    // 与系统「关于手机 → 版本信息」显示的是同一个值（如 PLQ110_17.0.1.200(CN01)）。
-    val vendor =
-        readSystemProperty("ro.build.display.id")
-            ?: readSystemProperty("ro.build.version.oplusrom")
-            ?: readSystemProperty("ro.build.version.oplusrom.display")
-    return vendor?.takeIf { it.isNotBlank() } ?: android.os.Build.VERSION.RELEASE
-}
-
-/**
- * 手机名称优先取厂商属性：ColorOS / 一加把机型名放在 `ro.vendor.oplus.market.name`（如「一加 Ace 6」），
- * `Build.MODEL` 只有代号（如 PLQ110）。
- *
- * 属性读不到时退回「厂商 + 型号」。
- */
-private fun deviceModel(): String {
-    val vendor =
-        readSystemProperty("ro.vendor.oplus.market.name")
-            ?: readSystemProperty("ro.product.marketname")
-            ?: readSystemProperty("ro.oplus.product.marketname")
-    if (!vendor.isNullOrBlank()) return vendor
-    return (android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL).trim()
-}
-
-/**
- * 读系统属性：先经 SystemProperties 反射，取不到或为空时退回 getprop；两步都失败返回 null。
- */
-private fun readSystemProperty(key: String): String? {
-    val reflected =
-        runCatching {
-            Class.forName("android.os.SystemProperties")
-                .getMethod("get", String::class.java)
-                .invoke(null, key) as? String
-        }.getOrNull()
-    if (!reflected.isNullOrBlank()) return reflected
-    return runCatching {
-        val process = Runtime.getRuntime().exec(arrayOf("getprop", key))
-        process.inputStream.bufferedReader().use { it.readText().trim() }
-            .takeIf { it.isNotEmpty() }
-    }.getOrNull()
-}
 
 /** 名单键归一化：与设置写入口同一套键规（校验、去重、上限），供各名单页的写入 transform 复用。 */
 internal fun normalizedPackages(packages: List<String>): List<String> =
@@ -2531,7 +1872,9 @@ internal fun ZoomExcludedScreen(
         onAddApps = onAddApps,
         packages = state.settings.zoomExcludedPackages,
         onEdit = { edit ->
-            onZoomExcludedChange { it.copy(zoomExcludedPackages = normalizedPackages(edit(it.zoomExcludedPackages))) }
+            onZoomExcludedChange {
+                it.copy(zoomExcludedPackages = ModulePreferences.normalizeZoomExcludedPackages(edit(it.zoomExcludedPackages)))
+            }
         },
         title = stringResource(R.string.zoom_excluded_screen_title),
         addAction = stringResource(R.string.zoom_excluded_add_action),
@@ -2554,7 +1897,9 @@ internal fun PackagePickerScreen(
     title: String,
     /** 额外功能门禁：与 settingsEditable 及模块总开关取与。 */
     featureEnabled: Boolean = true,
+    zoomExcluded: Boolean = false,
 ) {
+    val onFull = rememberPickerFullNotice()
     val blacklist = packages
     val enabled = state.settingsEditable && state.settings.enabled && featureEnabled
     var query by rememberSaveable { mutableStateOf("") }
@@ -2578,7 +1923,7 @@ internal fun PackagePickerScreen(
     ) {
         // 应用候选直接作为懒加载条目：数百个应用按需组合，不塞进单个非懒加载容器。
         when {
-            appsLoading ->
+            showPickerLoading(appsLoading, appEntries) ->
                 // 首次扫描需为数百个应用重建图标；先给出正在加载的行，避免列表表现为无响应。
                 item(key = "list_status", plain = true) {
                     BasicComponent(
@@ -2603,10 +1948,7 @@ internal fun PackagePickerScreen(
                         added = added,
                         enabled = enabled,
                         onClick = {
-                            // 增删按 transform 内的最新名单判定：组合期捕获的旧名单在快速连续勾选时会丢更新。
-                            onEdit { list ->
-                                if (entry.pkg in list) list - entry.pkg else list + entry.pkg
-                            }
+                            onEdit(PickerToggle(entry.pkg, onFull, zoomExcluded = zoomExcluded)::applyTo)
                         },
                     )
                 }
@@ -2652,9 +1994,12 @@ internal fun ZoomExcludedPickerScreen(
         onBack = onBack,
         packages = state.settings.zoomExcludedPackages,
         onEdit = { edit ->
-            onZoomExcludedChange { it.copy(zoomExcludedPackages = normalizedPackages(edit(it.zoomExcludedPackages))) }
+            onZoomExcludedChange {
+                it.copy(zoomExcludedPackages = ModulePreferences.normalizeZoomExcludedPackages(edit(it.zoomExcludedPackages)))
+            }
         },
         title = stringResource(R.string.zoom_excluded_add_action),
+        zoomExcluded = true,
     )
 }
 

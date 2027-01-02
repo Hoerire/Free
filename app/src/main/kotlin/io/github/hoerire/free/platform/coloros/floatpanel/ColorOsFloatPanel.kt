@@ -1,6 +1,5 @@
 package io.github.hoerire.free.platform.coloros.floatpanel
 
-import android.annotation.SuppressLint
 import android.animation.Animator
 import android.app.ActivityManager
 import android.animation.AnimatorListenerAdapter
@@ -55,10 +54,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import io.github.hoerire.free.hook.system.TaskCloseGuard
 import io.github.hoerire.free.log.ModuleLog
-import io.github.hoerire.free.logic.radial.DesktopSwipePanelPolicy
-import io.github.hoerire.free.logic.radial.FreeformOverlayGeometry
 import io.github.hoerire.free.logic.radial.FreeformZoomState
 import io.github.hoerire.free.logic.window.FloatPanelAddOrderTracker
 import io.github.hoerire.free.logic.window.FloatPanelBackgroundPolicy
@@ -67,8 +63,6 @@ import io.github.hoerire.free.logic.window.FloatPanelBlurRegionRules
 import io.github.hoerire.free.logic.window.FloatPanelCard
 import io.github.hoerire.free.logic.window.FloatPanelClearedPolicy
 import io.github.hoerire.free.logic.window.FloatPanelClosePolicy
-import io.github.hoerire.free.logic.window.FloatPanelDragRules
-import io.github.hoerire.free.logic.window.FloatPanelDragSpringState
 import io.github.hoerire.free.logic.window.FloatPanelEdgeBounds
 import io.github.hoerire.free.logic.window.FloatPanelEdgeLayout
 import io.github.hoerire.free.logic.window.FloatPanelEdgeRadii
@@ -76,6 +70,7 @@ import io.github.hoerire.free.logic.window.FloatPanelGate
 import io.github.hoerire.free.logic.window.FloatPanelLifecycleRules
 import io.github.hoerire.free.logic.window.FloatPanelLiveRules
 import io.github.hoerire.free.logic.window.FloatPanelMaterialRules
+import io.github.hoerire.free.logic.window.FloatPanelMenuAnchor
 import io.github.hoerire.free.logic.window.FloatPanelMotionFrame
 import io.github.hoerire.free.logic.window.FloatPanelMotionRules
 import io.github.hoerire.free.logic.window.FloatPanelRules
@@ -93,7 +88,7 @@ import io.github.hoerire.free.runtime.ModuleEnvironmentState
 import io.github.hoerire.free.runtime.OemClasses
 import io.github.hoerire.free.runtime.OemReflection
 import io.github.hoerire.free.runtime.ProcessConfiguration
-import io.github.hoerire.free.window.radial.CornerTouchRegionView
+import io.github.hoerire.free.runtime.TaskCloseGuard
 import io.github.hoerire.free.window.radial.SystemMotion
 import java.io.File
 import java.lang.reflect.Method
@@ -115,8 +110,8 @@ import kotlin.math.roundToInt
  * - [FloatPanelCoordinator]：状态机（主线程 Handler）、浮标/保活/任务数据源、卡片规划、
  *   锁屏息屏/旋转/排除列表收起、与底角菜单/更多面板互斥、打开/关闭/清除动作；
  * - [FloatPanelWindow]：模块自有 overlay 窗口（标题 `FreeFloatPanel`），仅覆盖面板 bounds、
- *   不可聚焦非模态、面板外触摸透传并自动收起；
- * - [FloatPanelView]：系统风格的自绘 Android View（固定高度纵向滚动卡片列表、
+ *   不可聚焦非模态，配合独立触摸拦截层处理外点收起；
+ * - [FloatPanelView]：系统风格的自绘 Android View（自适应高度纵向滚动卡片列表、
  *   三点菜单、清除、空态）；
  * - [FloatPanelVisual] / [FloatPanelText] / [FloatPanelColors]：资源与局部样式常量。
  *
@@ -129,10 +124,9 @@ import kotlin.math.roundToInt
  * 与收纳功能；面板底为接近不透明的毛玻璃表面，屏内任务在卡片里只读镜像/抓帧不会与下层窗口重影。
  *
  * 实时刷新状态机：仅面板可见且实时能力生效时为所有 liveAllowed 卡片建立安全只读的实时预览（见 FloatPanelLiveTasks）：
- * 不做屏幕外 flexible KEEP/REVIVE，不改任务 bounds/可见性，不改焦点/触摸/转场；所有卡片都先尝试
- * 多源只读镜像（Task 容器 / 窗口客户端根 VRI Surface / 窗口容器），直接跟随显示刷新率；镜像全部源
- * 失败才回退 [FloatPanelLivePreviews] 高帧率抓帧（按最大刷新率轮询、丢旧帧、帧指纹去重）→ 动态快照
- * 刷新 + 指数退避重试，恢复后自动回到镜像。面板隐藏立即释放全部
+ * 不做屏幕外 flexible KEEP/REVIVE，不改任务 bounds/可见性，不改焦点/触摸/转场。允许镜像时优先
+ * 多源只读镜像；绑定前、不可用或横屏任务禁用镜像时由 [FloatPanelLivePreviews] 抓帧/动态快照接管。
+ * 面板隐藏立即释放全部
  * 实时记录、镜像层与抓帧定时器，不残留任何屏幕外任务状态。静态快照/图标占位始终保留在底层。
  * 静态缩略图：TaskSnapshotManager.getTaskSnapshot(taskId, RESOLUTION_ANY) 读缓存/磁盘，
  * 无结果再 takeTaskSnapshot(taskId, true)（仅对可见任务有效，隐藏任务返回 null 属预期，不当作异常）；
@@ -282,6 +276,16 @@ internal class FloatPanelCoordinator(
             ?: OemReflection.systemContext()
             ?: throw IllegalStateException("FloatPanel context unavailable")
     private val taskReader = ColorOsFreeformTaskReader(context, windowController)
+    private val stopGuard = FloatPanelStopGuard(
+        windowController,
+        // 顶层 Activity 可能来自别的包，停包只认可任务自身的组件。
+        packageOf = { task ->
+            val real = (OemReflection.readField(task, "realActivity") as? ComponentName)?.packageName
+            val base = (OemReflection.callNoArg(task, "getBaseIntent") as? Intent)?.component?.packageName
+            FloatPanelStopGuard.resolvePackage(real, base)
+        },
+        originalCheck = taskReader::hasOtherTaskOfPackage,
+    )
     private val gate = ColorOsFreeformEnvironmentGate(windowController, loader, environment) {
         configuration.snapshot
     }
@@ -292,6 +296,7 @@ internal class FloatPanelCoordinator(
         debug = { code -> logger(Log.DEBUG, code, null) },
         currentSettings = { configuration.snapshot },
     )
+    private val closeRequest = FloatPanelCloseRequest(actions::removeTask)
     private val executor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "Free-FloatPanel").apply { isDaemon = true }
     }
@@ -665,7 +670,7 @@ internal class FloatPanelCoordinator(
         val captureKeys = LinkedHashSet<String>()
         val captureCards = ArrayList<FloatPanelCard>(liveCards.size)
         liveCards.forEach { card ->
-            // 所有卡片都走只读实时：屏内/前台任务镜像优先，后台/贴边/挂机任务只走抓帧/动态刷新。
+            // 是否允许镜像由实时记录按任务方向决定；未绑定时保留抓帧过渡。
             val taskLive = liveTasks.isLiveTask(card.taskId)
             val mirrorAllowed = taskLive && liveTasks.isMirrorAllowed(card.taskId)
             val mirrorUsable = mirrorAllowed && liveTasks.isMirrorUsable(card.taskId)
@@ -1710,8 +1715,7 @@ internal class FloatPanelCoordinator(
             FloatPanelRules.CLOSE_PROTECTED_PACKAGES
 
     /**
-     * 三点菜单「关闭」：真正关闭该卡片对应的应用（摘掉贴边浮标 + 系统 removeTask 移除任务并杀进程
-     * + 确认同包同用户无其它任务后 forceStopPackage 停止后台运行），随后刷新列表/空态。
+     * 三点菜单「关闭」：请求移除任务；是否可整包停止由独立安全检查决定，随后刷新列表/空态。
      */
     private fun handleCardClose(taskKey: String) {
         val card = currentCards.firstOrNull { it.taskKey == taskKey }
@@ -1791,9 +1795,8 @@ internal class FloatPanelCoordinator(
     }
 
     /**
-     * 底部「清除」：按系统正常退回后台的方式处理每张卡片——只解除灵动窗口/贴边浮标收纳关系
-     * （摘掉贴边浮标/unfloat、清待收标记、释放只读实时预览），不 removeTask、不 forceStopPackage；
-     * 任务与进程保留在系统后台/最近任务中，下次打开为热启动。安全门禁与三点菜单「关闭」共用。
+     * 底部「清除」：解除收纳与保活，按任务补交后台生命周期（含延迟复核），
+     * 不 removeTask、不 forceStopPackage。进程后续存活由系统决定。
      */
     private fun handleClearAll() {
         if (!visible) return
@@ -1814,26 +1817,24 @@ internal class FloatPanelCoordinator(
     }
 
     /**
-     * 三点菜单「关闭」：真正关闭一张卡片对应的应用（mode=CLOSE）。
+     * 三点菜单「关闭」：请求结束一张卡片对应的任务（mode=CLOSE）。
      *
      * 1. 按 [FloatPanelClosePolicy] 做安全门禁（有效任务/包名/用户、模块启用且未锁屏、
      *    非系统关键包/桌面、任务包名与用户一致）；
      * 2. 先挂 [TaskCloseGuard]（任务号级）阻止后台挂机拦截这次退出，
      *    清贴边待收标记并通知贴边保活解除浮标态；
      * 3. 摘掉贴边浮标（FloatHandleController.removeFloatHandle(taskId, task, true, 2)）；
-     * 4. 调系统 removeTask 结束目标任务（killProcess=true、removeFromRecents=true）；
-     * 5. 确认同包同用户已无其它任务时调 forceStopPackage 停止应用进程/服务，
-     *    确保不再后台运行；同包还有其它任务（或任务树读取失败）时跳过以免误杀；
-     * 6. 短延迟复核任务是否真的消失，仍在则补发一次 removeTask，仍未消失再兜底 forceStop。
+     * 4. 请求系统 removeTask；返回值不证明任务已移除，也不授权停包；
+     * 5. 仅同包同用户无其它任务的双重检查明确通过时尝试 forceStopPackage；
+     * 6. 短延迟复核，原对象仍在则补发一次，再次仍在才重新做整包安全检查。
      */
     private fun closeCardTask(card: FloatPanelCard, source: String): Boolean =
         finishCardTask(card, source, FloatPanelClosePolicy.Mode.CLOSE)
 
     /**
      * 卡片动作统一入口：门禁/解除后台挂机保活/摘浮标/释放实时预览对「关闭」与「清除」共用；
-     * 只有 mode=CLOSE 才进入 removeTask / forceStopPackage / 移除复核，mode=CLEAR 摘完浮标并按任务号
-     * 释放挂机保活（移除挂机记录/pending/放行窗/豁免，守卫不再拦截，交还系统正常后台生命周期）即返回，
-     * 任务与进程原样保留在后台/最近任务（下次打开为热启动）。
+     * 只有 CLOSE 才进入 removeTask / forceStopPackage / 移除复核；CLEAR 标记排除并交付后台生命周期。
+     * 返回值表示该动作通过门禁并已处理，不表示系统已移除任务。
      */
     private fun finishCardTask(
         card: FloatPanelCard,
@@ -1904,7 +1905,7 @@ internal class FloatPanelCoordinator(
                 "_task" + card.taskId,
         )
         if (!FloatPanelClosePolicy.shouldRemoveTask(mode)) {
-            // 清除：只摘浮标/unfloat，保留任务与进程在系统后台/最近任务；不 removeTask、不 forceStop、不复核。
+            // 清除只做后台生命周期交付与复核，不进入移除任务或整包停止流程。
             // 标记 cleared 排除：紧随其后的 refreshCards 及后续面板重开/刷新都不再把该任务当候选卡片加回。
             markCleared(card.taskId, card.packageName)
             ModuleLog.infoRepeatable(
@@ -1914,22 +1915,9 @@ internal class FloatPanelCoordinator(
             deliverBackgroundLifecycle(card, task)
             return true
         }
-        if (task != null) {
-            val removeRequested =
-                runCatching { actions.removeTask(task, CLOSE_REASON) }.getOrDefault(false)
-            if (removeRequested) {
-                ModuleLog.infoRepeatable(tag + "_REMOVE_TASK_task" + card.taskId)
-            } else {
-                ModuleLog.warn(tag + "_REMOVE_TASK_FAILED_task" + card.taskId)
-            }
-        } else {
-            ModuleLog.infoRepeatable(tag + "_TASK_GONE_task" + card.taskId)
-        }
-        val otherTask =
-            runCatching {
-                taskReader.hasOtherTaskOfPackage(card.packageName, userId, card.taskId)
-            }.getOrNull()
-        if (FloatPanelClosePolicy.shouldStopProcess(mode) && FloatPanelClosePolicy.shouldForceStop(otherTask)) {
+        requestTaskRemoval(task, card.taskId, attempt = 1)
+        val otherTask = stopGuard.otherTaskExists(mode, card, task)
+        if (FloatPanelClosePolicy.shouldForceStop(otherTask)) {
             val stopped =
                 runCatching { actions.stopPackageProcess(card.packageName, userId) }.getOrDefault(false)
             if (stopped) {
@@ -1949,40 +1937,49 @@ internal class FloatPanelCoordinator(
             )
         }
         if (task != null && FloatPanelClosePolicy.shouldVerifyRemoval(mode)) {
-            scheduleCloseVerify(card, userId, attempt = 1)
+            scheduleCloseVerify(card, task, attempt = 1)
         }
         return true
     }
 
-    /** 关闭后的短延迟复核：任务仍在则补发一次 removeTask，仍未消失再按安全条件兜底 forceStop。 */
-    private fun scheduleCloseVerify(card: FloatPanelCard, userId: Int, attempt: Int) {
+    /** 请求的结果只写诊断，不控制重试、刷新或停包。 */
+    private fun requestTaskRemoval(task: Any?, taskId: Int, attempt: Int) {
+        val suffix = "_task" + taskId + "_n" + attempt
+        when (closeRequest.request(task)) {
+            FloatPanelCloseRequest.Result.ATTEMPTED_UNCONFIRMED ->
+                ModuleLog.infoRepeatable("FLOAT_PANEL_CLOSE_REMOVE_TASK_ATTEMPTED_UNCONFIRMED" + suffix)
+            FloatPanelCloseRequest.Result.CALL_FAILED ->
+                ModuleLog.warn("FLOAT_PANEL_CLOSE_REMOVE_TASK_CALL_FAILED" + suffix)
+            FloatPanelCloseRequest.Result.NOT_OBSERVED ->
+                ModuleLog.infoRepeatable("FLOAT_PANEL_CLOSE_NOT_OBSERVED" + suffix)
+        }
+    }
+
+    /** 延迟查找只证明是否观察到原对象；未观察到不等价于移除成功。 */
+    private fun scheduleCloseVerify(card: FloatPanelCard, target: Any, attempt: Int) {
         handler.postDelayed(
             {
                 val task = findTaskById(card.taskId)
                 if (task == null) {
-                    ModuleLog.infoRepeatable("FLOAT_PANEL_CLOSE_VERIFIED_task" + card.taskId)
+                    ModuleLog.infoRepeatable("FLOAT_PANEL_CLOSE_NOT_OBSERVED_task" + card.taskId + "_n" + attempt)
                     return@postDelayed
                 }
+                // 任务号已被另一对象复用时，既不补删，也不再按旧卡片停包。
+                if (!FloatPanelStopGuard.isOriginalTarget(task, target)) return@postDelayed
                 if (FloatPanelClosePolicy.shouldRetryRemoval(attempt)) {
-                    ModuleLog.infoRepeatable(
-                        "FLOAT_PANEL_CLOSE_RETRY_task" + card.taskId + "_n" + (attempt + 1),
-                    )
                     TaskCloseGuard.begin(card.taskId)
-                    runCatching { actions.removeTask(task, CLOSE_REASON) }
-                    scheduleCloseVerify(card, userId, attempt + 1)
+                    requestTaskRemoval(task, card.taskId, attempt + 1)
+                    scheduleCloseVerify(card, target, attempt + 1)
                     if (visible) refreshCards()
                     return@postDelayed
                 }
                 ModuleLog.warn(
                     "FLOAT_PANEL_CLOSE_STILL_EXISTS_task" + card.taskId + "_" + card.packageName,
                 )
-                val otherTask =
-                    runCatching {
-                        taskReader.hasOtherTaskOfPackage(card.packageName, userId, card.taskId)
-                    }.getOrNull()
+                val otherTask = stopGuard.otherTaskExists(FloatPanelClosePolicy.Mode.CLOSE, card, target)
                 if (FloatPanelClosePolicy.shouldForceStop(otherTask)) {
                     val stopped =
-                        runCatching { actions.stopPackageProcess(card.packageName, userId) }
+                        runCatching { actions.stopPackageProcess(card.packageName, card.userId) }
                             .getOrDefault(false)
                     ModuleLog.infoRepeatable(
                         "FLOAT_PANEL_CLOSE_FORCE_STOP_FALLBACK_task" + card.taskId +
@@ -2532,8 +2529,6 @@ internal class FloatPanelCoordinator(
         const val REFRESH_DEBOUNCE_MS = 120L
         const val PANEL_OPEN_REASON = "onSingleTapUp"
         const val REMOVE_FLAG_CLOSE = 2
-        /** 关闭卡片时写进系统 removeTask 的原因串，便于在系统日志里区分。 */
-        const val CLOSE_REASON = "FreeFloatPanelClose"
         /** 清除后向系统补发正常 pause→stop 生命周期的原因串。 */
         const val CLEAR_BACKGROUND_REASON = "FreeFloatPanelClear"
         /** 清除后台生命周期交付的主线程投递延迟（毫秒）。 */
@@ -2575,9 +2570,9 @@ private fun resolveFloatPanelBounds(
     context: Context,
     side: Int,
     contentHeightPx: Int = 0,
-): FloatPanelEdgeBounds? {
+): FloatPanelPlacement? {
     val density = context.resources.displayMetrics.density
-    if (density <= 0f) return null
+    if (!density.isFinite() || density <= 0f) return null
     val windowManager = context.getSystemService(WindowManager::class.java)
     val metrics = runCatching { windowManager?.currentWindowMetrics }.getOrNull()
     val screenWidth: Int
@@ -2625,550 +2620,8 @@ private fun resolveFloatPanelBounds(
         )
     // 整屏垂直居中（忽略 safeTop/safeBottom）：top = (screenH - height) / 2。
     val centered = bounds.copy(top = ((screenHeight - bounds.height) / 2).coerceAtLeast(0))
-    return if (centered.width > 0 && centered.height > 0) centered else null
-}
-
-/**
- * 面板 overlay 窗口宿主：创建/移除窗口、标题 `FreeFloatPanel`、窗口类型回退。
- *
- * 窗口 bounds 仅覆盖系统风格悬浮面板矩形（四边留 16dp 基础边距、宽度约 40% 屏宽、固定高度约屏高 70%
- * 并垂直居中，不铺满全屏），不再使用全屏 MATCH_PARENT 透明根。窗口不可聚焦且非模态（FLAG_NOT_FOCUSABLE |
- * FLAG_NOT_TOUCH_MODAL | FLAG_WATCH_OUTSIDE_TOUCH）：不抢桌面焦点/输入，面板外触摸自然透传给
- * 桌面与下层应用，同时通过 ACTION_OUTSIDE 通知面板视图自动收起。收起动画开始即给窗口加
- * FLAG_NOT_TOUCHABLE 并同步 updateViewLayout，避免关闭期间继续吞触摸。窗口类型默认沿用现有
- * overlay 的无 IME 普通悬浮层 2038；[PREFER_ABOVE_FLOAT] 置 true 时优先尝试
- * TYPE_INPUT_METHOD_DIALOG(2012)（高于 2314 浮标，但无 IME 时该层可能被系统隐藏，需真机确认）。
- *
- * 背景模糊：**仅在面板自身圆角矩形内注册局部模糊区域**（Android 17 / ColorOS 17 的
- * ViewRootImpl.createBackgroundBlurDrawable() → SurfaceControl.setBlurRegions，半径约 28dp、
- * 圆角 28dp、alpha 跟随面板开合动画 0↔255），面板外桌面/下层应用保持清晰。
- * 不使用窗口级 FLAG_BLUR_BEHIND：ColorOS WMS 对无 Task 的 overlay 会取根显示区 Dimmer，
- * 导致整个屏幕背景被模糊。系统关闭窗口模糊/局部 API 缺失/创建失败时自动回退到近不透明磨砂玻璃表面
- * （不注册任何模糊区域，不透出重复画面也绝不出现全屏模糊）。
- */
-internal class FloatPanelWindow(
-    private val context: Context,
-    private val logger: (priority: Int, code: String, throwable: Throwable?) -> Unit,
-    private val callbacks: Callbacks,
-) {
-    interface Callbacks {
-        fun onCardClick(taskKey: String)
-        fun onCardClose(taskKey: String)
-
-        /** 菜单「静音/取消静音」：切换该卡任务所属应用的 per-uid 静音。 */
-        fun onCardMute(taskKey: String)
-
-        /** 查询卡片当前是否静音：null 表示任务/接口不可用（菜单项置灰禁用）。 */
-        fun cardMuteState(taskKey: String): Boolean?
-
-        fun onClearAll()
-        fun onDismissRequested()
-
-        /** 实时镜像卡片 SurfaceView 就绪/尺寸变化（主线程）：绑定 mirrorSurface 到该 SurfaceView。 */
-        fun onMirrorSurface(
-            taskKey: String,
-            taskId: Int,
-            surfaceView: SurfaceView,
-            width: Int,
-            height: Int,
-        ) {}
-
-        /** 实时镜像卡片 SurfaceView 销毁（主线程）：释放镜像层。 */
-        fun onMirrorSurfaceDestroyed(taskKey: String, surfaceView: SurfaceView) {}
-
-        /** 真实任务 bounds 的预览宽高比（高/宽，已归一 1.0..2.2）；不可用时返回 null。 */
-        fun previewAspectForTask(taskId: Int): Float? = null
-    }
-
-    private val windowManager: WindowManager? = context.getSystemService(WindowManager::class.java)
-    private var view: FloatPanelView? = null
-    private var windowParams: WindowManager.LayoutParams? = null
-    private var added = false
-    private var closing = false
-    /** 拖动/回弹时窗口相对停靠 bounds 的临时平移（松手回弹归零，不改变停靠位置规则）。 */
-    private var dragOffsetX = 0f
-    private var dragOffsetY = 0f
-
-    /**
-     * 防穿透触摸拦截层：直接复用底角扇形菜单同款 [CornerTouchRegionView] 全屏透明触摸窗口，
-     * 也就是「点面板外收起」用的同一套机制（面板外触摸只消费、只收起面板，不再穿透到底层桌面/应用）。
-     * 与面板同窗口类型、先于面板添加位于其下、覆盖整屏只让出底部手势条。
-     */
-    private var touchGuard: CornerTouchRegionView? = null
-    private var touchGuardAdded = false
-
-    /** 窗口视图是否仍附着（用于协调器判断收起动画是否仍在进行）。 */
-    fun isAlive(): Boolean = view != null
-
-    fun show(
-        side: Int,
-        anchor: Rect?,
-        cards: List<FloatPanelCard>,
-        visuals: Map<String, FloatPanelVisual>,
-        snapshots: Map<String, Bitmap>,
-    ): Boolean {
-        val manager = windowManager ?: run {
-            logger(Log.WARN, "FLOAT_PANEL_NO_WINDOW_MANAGER", null)
-            return false
-        }
-        removeImmediately()
-        dragOffsetX = 0f
-        dragOffsetY = 0f
-        val types = FloatPanelGate.windowTypesToTry(
-            preferAboveFloat = PREFER_ABOVE_FLOAT,
-            defaultType = WINDOW_TYPE_DEFAULT,
-            aboveFloatType = WINDOW_TYPE_ABOVE_FLOAT,
-        )
-        // 局部背景模糊检测：绝不再使用窗口级 FLAG_BLUR_BEHIND（ColorOS WMS 对无 Task 的
-        // overlay 会把模糊画在根显示区 Dimmer 上，导致整屏背景被糊掉）。仅在系统跨窗口模糊开启且
-        // Android 17 的 VRI BackgroundBlurDrawable / SurfaceControl blurRegions 可用时，
-        // 在面板自身圆角矩形内注册局部模糊；否则走不透明磨砂兜底。
-        val blurRadiusPx = FloatPanelMaterialRules.blurRadiusPx(context.resources.displayMetrics.density)
-        val crossWindowBlurEnabled =
-            runCatching { manager.isCrossWindowBlurEnabled }.getOrDefault(false)
-        val localizedBlurApiAvailable = localizedBlurApiAvailable()
-        val useLocalizedBlur =
-            FloatPanelMaterialRules.shouldUseBackdropBlur(
-                crossWindowBlurEnabled = crossWindowBlurEnabled,
-                localizedBlurApiAvailable = localizedBlurApiAvailable,
-                blurRadiusPx = blurRadiusPx,
-            )
-        val panelView = FloatPanelView(context, callbacks, logger, useLocalizedBlur)
-        panelView.bind(side, anchor, cards, visuals, snapshots)
-        val bounds = panelView.currentBounds ?: run {
-            logger(Log.WARN, "FLOAT_PANEL_SHOW_GEOMETRY_FAILED", null)
-            runCatching { panelView.dispose() }
-            return false
-        }
-        panelView.prepareEnterAnimation()
-        var lastError: Throwable? = null
-        for (type in types) {
-            var guard: CornerTouchRegionView? = null
-            var guardAdded = false
-            try {
-                // 防穿透：先加全屏透明触摸层（与「点面板外收起」同一套 CornerTouchRegionView），
-                // 再加面板窗口（同类型后添加在上层），面板内触摸照常落在面板上。
-                val guardParams =
-                    CornerTouchRegionView.layoutParams(
-                        context = context,
-                        type = type,
-                        gestureInsetPx = touchGuardGestureInsetPx(),
-                        focusable = false,
-                    )
-                val candidateGuard =
-                    CornerTouchRegionView(
-                        context = context,
-                        onTouch = { event, _ -> onTouchGuardEvent(event) },
-                    ).apply { screenOffsetY = 0 }
-                runCatching {
-                    manager.addView(candidateGuard, guardParams)
-                    guard = candidateGuard
-                    guardAdded = true
-                }.onFailure {
-                    logger(Log.WARN, "FLOAT_PANEL_TOUCH_GUARD_FAILED_type" + type, it)
-                }
-                val params = createLayoutParams(type, bounds)
-                manager.addView(panelView, params)
-                view = panelView
-                windowParams = params
-                added = true
-                closing = false
-                touchGuard = guard
-                touchGuardAdded = guardAdded
-                // 面板显示期间短路模块自己的桌面上下滑动（打开「更多」面板）手势：
-                // 大部分触摸由拦截层吃掉，这一层兜住「拦截层未装上/手势先起手」的情况。
-                DesktopSwipePanelPolicy.setFloatPanelShown(true)
-                if (guardAdded) {
-                    logger(
-                        Log.INFO,
-                        "FLOAT_PANEL_TOUCH_GUARD_ATTACHED_type" + type + "_h" + guardParams.height,
-                        null,
-                    )
-                }
-                panelView.onWindowBoundsChanged = { updated -> updateWindowLayout(updated) }
-                panelView.onDragOffsetChanged = { dx, dy -> applyDragOffset(dx, dy) }
-                panelView.onExitStarted = { updateWindowTouchable(false) }
-                panelView.currentBounds?.let { current -> updateWindowLayout(current) }
-                panelView.requestApplyInsets()
-                logger(
-                    Log.INFO,
-                    if (useLocalizedBlur) {
-                        "FLOAT_PANEL_BLUR_LOCAL_INIT_radius" + blurRadiusPx
-                    } else {
-                        "FLOAT_PANEL_BLUR_FALLBACK_" +
-                            when {
-                                blurRadiusPx <= 0 -> "no_radius"
-                                !crossWindowBlurEnabled -> "system_disabled"
-                                !localizedBlurApiAvailable -> "api_unavailable"
-                                else -> "disabled"
-                            }
-                    },
-                    null,
-                )
-                panelView.startEnterAnimation()
-                logger(Log.INFO, "FLOAT_PANEL_LAYER_" + type, null)
-                logger(
-                    Log.INFO,
-                    "FLOAT_PANEL_WINDOW_BOUNDS_side" + side +
-                        "_l" + bounds.left + "_t" + bounds.top +
-                        "_w" + bounds.width + "_h" + bounds.height,
-                    null,
-                )
-                if (type != types.first()) {
-                    logger(Log.INFO, "FLOAT_PANEL_LAYER_FALLBACK_" + type, null)
-                }
-                return true
-            } catch (caught: RuntimeException) {
-                lastError = caught
-                view = null
-                windowParams = null
-                added = false
-                closing = false
-                panelView.onWindowBoundsChanged = null
-                panelView.onDragOffsetChanged = null
-                runCatching { manager.removeViewImmediate(panelView) }
-                guard?.let { runCatching { manager.removeViewImmediate(it) } }
-                guard = null
-                guardAdded = false
-                DesktopSwipePanelPolicy.setFloatPanelShown(false)
-                logger(Log.WARN, "FLOAT_PANEL_ADD_FAILED_type" + type, caught)
-            } catch (error: LinkageError) {
-                lastError = error
-                guard?.let { runCatching { manager.removeViewImmediate(it) } }
-                guard = null
-                guardAdded = false
-                logger(Log.WARN, "FLOAT_PANEL_ADD_LINKAGE_FAILED_type" + type, error)
-            }
-        }
-        logger(Log.WARN, "FLOAT_PANEL_SHOW_WINDOW_FAILED", lastError)
-        removeTouchGuard()
-        DesktopSwipePanelPolicy.setFloatPanelShown(false)
-        runCatching { panelView.dispose() }
-        return false
-    }
-
-    /** 立即移除窗口（不播收起动画）：取消动画、摘除防穿透拦截层、dispose 视图并从 WindowManager 摘除。 */
-    fun removeImmediately() {
-        removeTouchGuard()
-        DesktopSwipePanelPolicy.setFloatPanelShown(false)
-        val current = view ?: return
-        view = null
-        windowParams = null
-        closing = false
-        dragOffsetX = 0f
-        dragOffsetY = 0f
-        val wasAdded = added
-        added = false
-        runCatching { current.dispose() }
-        if (wasAdded) {
-            try {
-                windowManager?.removeViewImmediate(current)
-            } catch (_: IllegalArgumentException) {
-                // 已被系统移除。
-            } catch (caught: RuntimeException) {
-                logger(Log.WARN, "FLOAT_PANEL_REMOVE_FAILED", caught)
-            }
-            logger(Log.INFO, "FLOAT_PANEL_WINDOW_REMOVED", null)
-        }
-    }
-
-    /**
-     * 播放收起动画（反向滑出 + 淡出），动画结束后再移除窗口并调用 [onRemoved]。
-     * 若系统关闭动画/视图未附着则同步移除并回调；重复调用会被忽略。
-     */
-    fun dismissAnimated(onRemoved: () -> Unit) {
-        val current = view
-        if (current == null) {
-            removeTouchGuard()
-            DesktopSwipePanelPolicy.setFloatPanelShown(false)
-            onRemoved()
-            return
-        }
-        if (closing) return
-        closing = true
-        // 收起动画期间面板与拦截层继续消费触摸（CLOSING 不穿透），动画结束两者一起摘掉；
-        // 手势短路从收起这一刻起就算结束，桌面手势立即恢复正常。
-        DesktopSwipePanelPolicy.setFloatPanelShown(false)
-        // 收起开始即置窗口不可触摸并同步给 WMS：动画期间第一下触摸直接落到下层/其它窗口，不被拦截。
-        updateWindowTouchable(false)
-        var finished = false
-        val finish = {
-            if (!finished) {
-                finished = true
-                if (view === current) {
-                    view = null
-                    windowParams = null
-                    dragOffsetX = 0f
-                    dragOffsetY = 0f
-                    val wasAdded = added
-                    added = false
-                    closing = false
-                    runCatching { current.dispose() }
-                    if (wasAdded) {
-                        try {
-                            windowManager?.removeViewImmediate(current)
-                        } catch (_: IllegalArgumentException) {
-                            // 已被系统移除。
-                        } catch (caught: RuntimeException) {
-                            logger(Log.WARN, "FLOAT_PANEL_REMOVE_FAILED", caught)
-                        }
-                        logger(Log.INFO, "FLOAT_PANEL_WINDOW_REMOVED", null)
-                    }
-                    removeTouchGuard()
-                } else {
-                    closing = false
-                    removeTouchGuard()
-                }
-                DesktopSwipePanelPolicy.setFloatPanelShown(false)
-                onRemoved()
-            }
-        }
-        // 兜底：动画回调万一没回来（窗口被系统摘除/动画器被取消），也在时长之后收尾，绝不卡住。
-        val safety = Runnable { finish() }
-        current.postDelayed(safety, EXIT_ANIMATION_SAFETY_MS)
-        current.startExitAnimation {
-            current.removeCallbacks(safety)
-            finish()
-        }
-    }
-
-    /** 收起动画期间再次请求收起：立即跳到收尾（取消动画并执行移除）。 */
-    fun finishExitNow() {
-        view?.finishExitNow()
-    }
-
-    fun update(
-        cards: List<FloatPanelCard>,
-        visuals: Map<String, FloatPanelVisual>,
-        snapshots: Map<String, Bitmap>,
-    ) {
-        val current = view ?: return
-        current.bind(
-            current.currentSide,
-            current.currentAnchor,
-            cards,
-            visuals,
-            snapshots,
-        )
-    }
-
-    /** 设置需要显示实时镜像的卡片（taskKey 集合）；其余卡片隐藏镜像 SurfaceView。 */
-    fun setMirrorTargets(taskKeys: Set<String>) {
-        view?.setMirrorTargets(taskKeys)
-    }
-
-    /**
-     * 配置/安全区变化后面板最终矩形改变：同步更新窗口 bounds。
-     * 窗口触摸区域始终等于最终面板矩形，不会因动画或面板外区域扩大。
-     */
-    private fun updateWindowLayout(bounds: FloatPanelEdgeBounds) {
-        val current = view ?: return
-        val params = windowParams ?: return
-        val targetX = bounds.left + dragOffsetX.roundToInt()
-        val targetY = bounds.top + dragOffsetY.roundToInt()
-        if (params.width == bounds.width &&
-            params.height == bounds.height &&
-            params.x == targetX &&
-            params.y == targetY
-        ) {
-            return
-        }
-        params.width = bounds.width
-        params.height = bounds.height
-        params.x = targetX
-        params.y = targetY
-        runCatching { windowManager?.updateViewLayout(current, params) }
-            .onFailure { logger(Log.WARN, "FLOAT_PANEL_UPDATE_LAYOUT_FAILED", it) }
-        val marginPx =
-            (FloatPanelEdgeLayout.OUTER_MARGIN_DP * context.resources.displayMetrics.density + 0.5f).toInt()
-        logger(
-            Log.INFO,
-            "FLOAT_PANEL_WINDOW_BOUNDS_l" + bounds.left + "_t" + bounds.top +
-                "_w" + bounds.width + "_h" + bounds.height + "_m" + marginPx,
-            null,
-        )
-    }
-
-    /**
-     * 拖动/回弹帧回调：把窗口整体平移 (dx, dy) 像素（相对停靠 bounds），窗口内视图几何、
-     * 镜像卡视口裁切、局部模糊区域与防穿透拦截层都不变；只更新 LayoutParams x/y。
-     */
-    private fun applyDragOffset(dx: Float, dy: Float) {
-        if (!dx.isFinite() || !dy.isFinite()) return
-        if (dx == dragOffsetX && dy == dragOffsetY) return
-        dragOffsetX = dx
-        dragOffsetY = dy
-        val current = view ?: return
-        val params = windowParams ?: return
-        val bounds = current.currentBounds ?: return
-        val targetX = bounds.left + dx.roundToInt()
-        val targetY = bounds.top + dy.roundToInt()
-        if (params.x == targetX && params.y == targetY) return
-        params.x = targetX
-        params.y = targetY
-        runCatching { windowManager?.updateViewLayout(current, params) }
-            .onFailure { logger(Log.WARN, "FLOAT_PANEL_DRAG_LAYOUT_FAILED", it) }
-    }
-
-    /** 切换窗口是否接收触摸（FLAG_NOT_TOUCHABLE）：收起动画一开始即关闭触摸，避免继续吞触摸。 */
-    private fun updateWindowTouchable(touchable: Boolean) {
-        val current = view ?: return
-        val params = windowParams ?: return
-        val updatedFlags =
-            if (touchable) {
-                params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-            } else {
-                params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-            }
-        if (params.flags == updatedFlags) return
-        params.flags = updatedFlags
-        runCatching { windowManager?.updateViewLayout(current, params) }
-            .onFailure { logger(Log.WARN, "FLOAT_PANEL_UPDATE_TOUCHABLE_FAILED", it) }
-        logger(Log.INFO, "FLOAT_PANEL_WINDOW_TOUCHABLE_" + if (touchable) 1 else 0, null)
-    }
-
-    fun updateVisual(taskKey: String, label: String?, icon: Bitmap?) {
-        view?.updateVisual(taskKey, label, icon)
-    }
-
-    fun updateSnapshot(taskKey: String, bitmap: Bitmap?) {
-        view?.updateSnapshot(taskKey, bitmap)
-    }
-
-    /** 实时抓帧成功（或 null 回退静态）时更新卡片上层 ImageView。 */
-    fun setLiveFrame(taskKey: String, bitmap: Bitmap?) {
-        view?.setLiveFrame(taskKey, bitmap)
-    }
-
-    /** 实时预览活动状态记录（不改动静态快照/占位显示）。 */
-    fun setLiveActive(taskKey: String, active: Boolean) {
-        view?.markLiveActive(taskKey, active)
-    }
-
-    /** 复用底角扇形菜单的底部手势区高度：触摸拦截层只让出系统导航/手势条，其余整屏覆盖。 */
-    private fun touchGuardGestureInsetPx(): Int {
-        val resources = context.resources
-        val metrics = resources.displayMetrics
-        val identifier = resources.getIdentifier("navigation_bar_height", "dimen", "android")
-        val systemHeight =
-            if (identifier > 0) {
-                runCatching { resources.getDimensionPixelSize(identifier) }.getOrDefault(0)
-            } else {
-                0
-            }
-        return FreeformOverlayGeometry.bottomGestureInsetPx(systemHeight, metrics.density)
-    }
-
-    /**
-     * 面板外触摸（来自全屏防穿透触摸层）：与「点面板外收起」同一套处理 ——
-     * 只消费并收起面板，不穿透到底层桌面/应用，因此展开期间屏幕上下滑动不会触发桌面手势/「更多」面板。
-     */
-    private fun onTouchGuardEvent(event: MotionEvent) {
-        if (event.actionMasked != MotionEvent.ACTION_DOWN) return
-        if (closing) return
-        ModuleLog.infoRepeatable("FLOAT_PANEL_OUTSIDE_TOUCH_GUARD_DISMISS")
-        logger(Log.INFO, "FLOAT_PANEL_OUTSIDE_DISMISS", null)
-        runCatching { callbacks.onDismissRequested() }
-            .onFailure { ModuleLog.raw(Log.WARN, "FLOAT_PANEL_DISMISS_CALLBACK_ERR", it) }
-    }
-
-    /** 移除全屏防穿透触摸拦截层（面板移除/立即移除/收起结束时成对释放，避免窗口泄漏）。 */
-    private fun removeTouchGuard() {
-        val guard = touchGuard ?: return
-        touchGuard = null
-        val wasAdded = touchGuardAdded
-        touchGuardAdded = false
-        if (!wasAdded) return
-        try {
-            windowManager?.removeViewImmediate(guard)
-        } catch (_: IllegalArgumentException) {
-            // 已被系统移除。
-        } catch (caught: RuntimeException) {
-            logger(Log.WARN, "FLOAT_PANEL_TOUCH_GUARD_REMOVE_FAILED", caught)
-        }
-        logger(Log.INFO, "FLOAT_PANEL_TOUCH_GUARD_REMOVED", null)
-    }
-
-    private fun createLayoutParams(type: Int, bounds: FloatPanelEdgeBounds): WindowManager.LayoutParams =
-        WindowManager.LayoutParams(
-            // 窗口 bounds 只覆盖最终面板矩形；不使用全屏 MATCH_PARENT 透明根。
-            bounds.width,
-            bounds.height,
-            type,
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
-                // 不可聚焦：不抢桌面/下层应用焦点与输入，也不依赖焦点接收返回键。
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                // 非模态：面板外触摸透传给桌面/下层应用，不阻塞桌面操作。
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                // 面板窗口外触摸会收到 ACTION_OUTSIDE，用于自动收起面板（若菜单打开一并关闭）。
-                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.TOP or Gravity.LEFT
-            // 绝对屏幕坐标：靠屏幕左/右侧（四边留 16dp 基础边距）、固定高度垂直居中。
-            x = bounds.left
-            y = bounds.top
-            layoutInDisplayCutoutMode =
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
-            setFitInsetsTypes(0)
-            windowAnimations = 0
-            title = WINDOW_TITLE
-        }
-
-    /**
-     * 是否具备局部圆角背景模糊 API（Android 17）：ViewRootImpl.createBackgroundBlurDrawable()
-     * 生成 BackgroundBlurDrawable，经 SurfaceControl.setBlurRegions 仅在本窗口的圆角矩形内模糊；
-     * 要求支持 8 参数 setCornerRadius（默认整块面板圆角；菜单期按背景条带设置圆角并避开可见镜像矩形）。
-     */
-    @SuppressLint("BlockedPrivateApi")
-    private fun localizedBlurApiAvailable(): Boolean =
-        runCatching {
-            val intType = Int::class.javaPrimitiveType ?: Int::class.java
-            val floatType = Float::class.javaPrimitiveType ?: Float::class.java
-            Class.forName("android.view.ViewRootImpl")
-                .getDeclaredMethod("createBackgroundBlurDrawable")
-            val blurClass =
-                Class.forName("com.android.internal.graphics.drawable.BackgroundBlurDrawable")
-            blurClass.getDeclaredMethod("setBlurRadius", intType)
-            blurClass.getDeclaredMethod(
-                "setCornerRadius",
-                floatType,
-                floatType,
-                floatType,
-                floatType,
-                floatType,
-                floatType,
-                floatType,
-                floatType,
-            )
-            true
-        }.getOrDefault(false)
-
-    companion object {
-        /**
-         * 默认窗口类型：普通悬浮层 2038（与现有 overlay 无 IME 时同层）。
-         * 贴边浮标是 TYPE_SYSTEM_EDGE_PANEL(2314)，层级略高；面板按浮标间隙避让，浮标保持可见可点。
-         */
-        const val WINDOW_TYPE_DEFAULT = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-
-        /**
-         * 高于贴边浮标的输入法对话框层 2012。
-         * 注意：无 IME 时该层在一些系统上可能被隐藏；窗口 bounds 仍只覆盖面板矩形，
-         * 面板外触摸透传并触发 ACTION_OUTSIDE 收起。切换前需真机确认可见性。
-         */
-        const val WINDOW_TYPE_ABOVE_FLOAT = WindowManager.LayoutParams.TYPE_INPUT_METHOD_DIALOG
-
-        /** 置 true 时优先尝试 2012（失败再回退 2038）；默认 false 走 2038。 */
-        const val PREFER_ABOVE_FLOAT = false
-
-        /** 收起动画兜底超时（毫秒）：动画回调没回来时也强制收尾，避免窗口/拦截层残留。 */
-        const val EXIT_ANIMATION_SAFETY_MS = 600L
-
-        const val WINDOW_TITLE = "FreeFloatPanel"
-    }
+    if (centered.width <= 0 || centered.height <= 0) return null
+    return FloatPanelPlacement(centered, screenWidth, screenHeight, density)
 }
 
 /**
@@ -3177,13 +2630,12 @@ internal class FloatPanelWindow(
  * 窗口 bounds 仅覆盖悬浮面板矩形；根视图与面板同尺寸就位，动画只通过面板的 translationX/alpha/
  * scaleX/scaleY 在窗口内做 220ms 轻微滑入（14% 面板宽）+ 淡入 + 缩放（0.97→1），局部模糊区域 alpha
  * 同时间线渐入；收起 180ms 反向收束（12% 位移 + 淡出 + 缩到 0.98）并同步模糊渐出，不扩大触摸区域。
- * 窗口不可聚焦且非模态：面板窗口外触摸由系统透传桌面/下层应用，并通过 ACTION_OUTSIDE 通知本视图关闭菜单
- * 并收起面板；面板窗口内点菜单外只关菜单。收起动画开始即由窗口置 FLAG_NOT_TOUCHABLE，本视图收起期间
- * 也不再消费触摸。
+ * 面板窗口非模态；外点由独立拦截层或 ACTION_OUTSIDE 通知收起，窗口内点菜单外只关菜单。
+ * 退场时只有面板窗口先置 FLAG_NOT_TOUCHABLE；挂载成功的拦截层在覆盖范围内继续消费触摸。
  *
  * 布局：按 ColorOS 官方侧边栏/中转站参考图实测重做——四边与屏幕边缘/安全区留 16dp 基础外边距、
- * 安全区内垂直居中；宽度按 [FloatPanelEdgeLayout]（竖屏 40% 屏宽，收口 132–196dp）；高度固定为屏高约 70%
- * （不随卡片数量缩小），四角统一 28dp 圆角；卡片列表从顶部 8dp 内边距开始滚动（2.5dp 细滚动条 + 系统
+ * 整屏垂直居中；宽度按 [FloatPanelEdgeLayout]，高度随内容变化并受屏高限制，四角统一 28dp 圆角；
+ * 卡片列表从顶部 8dp 内边距开始滚动（2.5dp 细滚动条 + 系统
  * overscroll），底部固定 14sp 系统蓝「清除」按钮。面板底为系统智能侧边栏浅色毛玻璃（固定浅色档，
  * 不随系统暗色变黑）：局部圆角模糊启用时用约 60% 半透明玻璃，模糊区域为整块 28dp 圆角面板
  * （只模糊面板后方桌面，面板外保持清晰）+ 顶部高光/底部微暗/细噪点；局部模糊不可用时 ≥93% 不透明磨砂兜底。
@@ -3261,7 +2713,8 @@ internal class FloatPanelView(
         private set
 
     /** 当前面板窗口矩形（悬浮面板最终屏幕 bounds）；窗口 bounds 与面板布局共用同一结果。 */
-    private var windowBounds: FloatPanelEdgeBounds? = null
+    private var placement: FloatPanelPlacement? = null
+    private val windowBounds: FloatPanelEdgeBounds? get() = placement?.bounds
     private var panelWidth = 0
 
     /** 当前窗口矩形（供 FloatPanelWindow 初次 addView 时创建窗口 LayoutParams）。 */
@@ -3346,46 +2799,19 @@ internal class FloatPanelView(
 
     private var menuScrim: MenuScrim? = null
     private var menuCard: LinearLayout? = null
-    private var menuTaskKey: String? = null
+    private var menuAnchor: FloatPanelMenuAnchor? = null
     private var animStage: Stage = Stage.IDLE
     private var panelAnimator: ValueAnimator? = null
     private var pendingExitRemoval: (() -> Unit)? = null
 
-    // ---- 四向拖动 + 轻微弹簧回弹（窗口整体平移，不改动面板内部几何/镜像/模糊/停靠规则） ----
-    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
-    private var dragOffsetX = 0f
-    private var dragOffsetY = 0f
-    private var dragVelocityX = 0f
-    private var dragVelocityY = 0f
-    private var dragActive = false
-    private var dragAnimating = false
-    private var dragPointerId = -1
-    private var dragDownX = 0f
-    private var dragDownY = 0f
-    private var dragRawDownX = 0f
-    private var dragRawDownY = 0f
-    private var dragAnchorX = 0f
-    private var dragAnchorY = 0f
-    private var dragBaseOffsetX = 0f
-    private var dragBaseOffsetY = 0f
-    private var dragLastMoveTimeMs = 0L
-    private var dragLastFrameNanos = 0L
-    private val dragFrameCallback =
-        object : Choreographer.FrameCallback {
-            override fun doFrame(frameTimeNanos: Long) {
-                if (!dragAnimating) return
-                try {
-                    stepDragSpring(frameTimeNanos)
-                } catch (caught: Throwable) {
-                    ModuleLog.raw(
-                        Log.WARN,
-                        "FLOAT_PANEL_DRAG_FRAME_ERR_" + caught.javaClass.simpleName,
-                        caught,
-                    )
-                    stopDragSpring(reset = true)
-                }
-            }
-        }
+    private val drag = FloatPanelDragController(
+        choreographer = choreographer,
+        touchSlop = ViewConfiguration.get(context).scaledTouchSlop,
+        placement = { placement },
+        shouldStartPanelDrag = ::shouldStartPanelDrag,
+        canAnimate = { animStage == Stage.OPEN && !releasing && isAttachedToWindow },
+        onOffsetChanged = { x, y -> onDragOffsetChanged?.invoke(x, y) },
+    )
 
     init {
         setBackgroundColor(Color.TRANSPARENT)
@@ -3422,6 +2848,7 @@ internal class FloatPanelView(
                 clipChildren = true
                 clipToPadding = true
                 setOnScrollChangeListener { _, _, _, _, _ ->
+                    if (!isInLayout) checkMenuAnchor()
                     markPreviewRegionsDirty()
                     // 镜像层是独立合成层（setZOrderOnTop），滚出视口后仍会绘制：
                     // 这里把整块滚出视口的镜像卡隐藏，避免它们盖住底部三行资源区。
@@ -3735,7 +3162,7 @@ internal class FloatPanelView(
                 }
         this.cards = cards
         // 提前按真实显示屏度量取面板宽度供卡片预览高度计算，末尾 reposition 统一应用窗口矩形。
-        resolveFloatPanelBounds(context, currentSide)?.let { panelWidth = it.width }
+        resolveFloatPanelBounds(context, currentSide)?.let { panelWidth = it.bounds.width }
         snapshotByTaskKey.clear()
         snapshots.forEach { (taskKey, bitmap) -> snapshotByTaskKey[taskKey] = bitmap }
         if (sameCards && cardHolders.isNotEmpty()) {
@@ -4328,7 +3755,7 @@ internal class FloatPanelView(
     fun dispose() {
         releasing = true
         stopStatsRefresh()
-        cancelDrag(reset = true)
+        drag.cancel()
         cancelPanelAnimator()
         pendingExitRemoval = null
         animStage = Stage.IDLE
@@ -4339,7 +3766,7 @@ internal class FloatPanelView(
         onWindowBoundsChanged = null
         onDragOffsetChanged = null
         onExitStarted = null
-        windowBounds = null
+        placement = null
         mirrorTargets = emptySet()
         cardHolders.clear()
         snapshotByTaskKey.clear()
@@ -4353,7 +3780,7 @@ internal class FloatPanelView(
      * 只在窗口首次显示时调用；刷新卡片不会触发，避免列表跳动。
      */
     fun prepareEnterAnimation() {
-        cancelDrag(reset = true)
+        drag.cancel()
         cancelPanelAnimator()
         pendingExitRemoval = null
         closeMenu()
@@ -4404,7 +3831,7 @@ internal class FloatPanelView(
      */
     fun startExitAnimation(onRemoved: () -> Unit) {
         if (animStage == Stage.CLOSING) return
-        cancelDrag(reset = true)
+        drag.cancel()
         onExitStarted?.invoke()
         cancelPanelAnimator()
         closeMenu()
@@ -4448,7 +3875,7 @@ internal class FloatPanelView(
     private fun finishEnterAnimation(animated: Boolean) {
         animStage = Stage.OPEN
         panelAnimator = null
-        resetDragOffset()
+        drag.resetDragOffset()
         panel.translationX = 0f
         panel.alpha = 1f
         panel.scaleX = 1f
@@ -4515,7 +3942,7 @@ internal class FloatPanelView(
 
     override fun onDetachedFromWindow() {
         stopStatsRefresh()
-        cancelDrag(reset = true)
+        drag.cancel()
         cancelPanelAnimator()
         pendingExitRemoval = null
         animStage = Stage.IDLE
@@ -4525,8 +3952,19 @@ internal class FloatPanelView(
         super.onDetachedFromWindow()
     }
 
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        // 实际窗口也可能先于新度量改变尺寸，不能沿用上一尺寸的手势或菜单。
+        if (oldw > 0 && oldh > 0) {
+            drag.cancel()
+            closeMenu()
+        }
+    }
+
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
+        // 面板高度封顶时，前一张卡片变高也会移动按钮，不能只比较窗口 bounds。
+        checkMenuAnchor()
         markPreviewRegionsDirty()
         // 布局变化（卡片增删/滚动复位/高度自适应）后同步镜像视口裁切。
         syncMirrorViewportClipping()
@@ -4539,17 +3977,27 @@ internal class FloatPanelView(
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        // 窗口不可聚焦、非模态且 bounds 等于最终面板矩形：面板窗口外触摸由系统直接透传
-        // 桌面/下层应用，同时通过 ACTION_OUTSIDE 通知本视图自动收起（菜单打开时一并关闭）。
+        // ACTION_OUTSIDE 仅通知收起；独立拦截层挂载成功时会消费其覆盖范围内的外点。
         if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) {
             if (animStage != Stage.CLOSING) handleOutsideTouch()
             return false
         }
-        // 收起期间窗口已置 FLAG_NOT_TOUCHABLE，这里也不消费事件，避免关闭动画吞掉下一次点击。
+        // 收起期间面板窗口已置 FLAG_NOT_TOUCHABLE，独立拦截层由宿主在退场结束时移除。
         if (animStage == Stage.CLOSING) return false
         // 展开动画期间忽略面板内触摸；动画只移动 panel.translationX，不改变窗口触摸区域。
         if (animStage == Stage.OPENING) return true
-        return super.dispatchTouchEvent(event)
+        val action = event.actionMasked
+        val handled = super.dispatchTouchEvent(event)
+        // ScrollView 可禁止父级拦截，终止事件未必经过 onIntercept/onTouch。先交给子视图，
+        // 再统一收尾；点击中若已退场或重排，drag.cancel() 已消费这次跟踪。
+        when (action) {
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> drag.finish()
+            MotionEvent.ACTION_POINTER_UP -> {
+                val index = event.actionIndex
+                if (index in 0 until event.pointerCount) drag.finish(event.getPointerId(index))
+            }
+        }
+        return handled
     }
 
     private fun handleOutsideTouch() {
@@ -4568,144 +4016,14 @@ internal class FloatPanelView(
         if (animStage != Stage.OPEN || releasing) return false
         // 菜单打开时保持原有菜单交互，不抢占拖动。
         if (menuScrim != null) return false
-        when (ev.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                beginDragTracking(ev)
-                return false
-            }
-            MotionEvent.ACTION_MOVE -> {
-                if (dragActive) return true
-                if (dragPointerId < 0) return false
-                val index = ev.findPointerIndex(dragPointerId)
-                if (index < 0) return false
-                val rawX = ev.getRawX(index)
-                val rawY = ev.getRawY(index)
-                val dx = rawX - dragRawDownX
-                val dy = rawY - dragRawDownY
-                if (abs(dx) < touchSlop && abs(dy) < touchSlop) return false
-                if (!shouldStartPanelDrag(dragDownX, dragDownY, dx, dy)) {
-                    // 明确交给卡片滚动区纵向滚动/点击，本手势不再尝试拖动。
-                    dragPointerId = -1
-                    return false
-                }
-                startDragAt(rawX, rawY, ev.eventTime)
-                return true
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                if (!dragActive && hasDragOffset()) startDragSpringBack()
-                dragPointerId = -1
-                dragActive = false
-                return false
-            }
-        }
-        return false
+        return drag.intercept(ev)
     }
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         if (animStage != Stage.OPEN || releasing) return super.onTouchEvent(ev)
         if (menuScrim != null) return super.onTouchEvent(ev)
-        when (ev.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                beginDragTracking(ev)
-                return true
-            }
-            MotionEvent.ACTION_MOVE -> {
-                if (dragPointerId < 0) return true
-                val index = ev.findPointerIndex(dragPointerId)
-                if (index < 0) return true
-                val rawX = ev.getRawX(index)
-                val rawY = ev.getRawY(index)
-                if (!dragActive) {
-                    val dx = rawX - dragRawDownX
-                    val dy = rawY - dragRawDownY
-                    if (abs(dx) < touchSlop && abs(dy) < touchSlop) return true
-                    if (!shouldStartPanelDrag(dragDownX, dragDownY, dx, dy)) return true
-                    startDragAt(rawX, rawY, ev.eventTime)
-                    return true
-                }
-                updateDrag(rawX, rawY, ev.eventTime)
-                return true
-            }
-            MotionEvent.ACTION_POINTER_UP -> {
-                val pointerIndex = ev.actionIndex
-                if (pointerIndex >= 0 && pointerIndex < ev.pointerCount &&
-                    ev.getPointerId(pointerIndex) == dragPointerId
-                ) {
-                    if (dragActive) startDragSpringBack()
-                    dragActive = false
-                    dragPointerId = -1
-                }
-                return true
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                val wasDragging = dragActive
-                dragActive = false
-                dragPointerId = -1
-                if (wasDragging || hasDragOffset()) startDragSpringBack()
-                return true
-            }
-        }
+        drag.touch(ev)
         return true
-    }
-
-    private fun beginDragTracking(ev: MotionEvent) {
-        cancelDragSpringKeepOffset()
-        dragPointerId = ev.getPointerId(0)
-        dragDownX = ev.x
-        dragDownY = ev.y
-        dragRawDownX = ev.getRawX(0)
-        dragRawDownY = ev.getRawY(0)
-        dragAnchorX = dragRawDownX
-        dragAnchorY = dragRawDownY
-        dragBaseOffsetX = dragOffsetX
-        dragBaseOffsetY = dragOffsetY
-        dragVelocityX = 0f
-        dragVelocityY = 0f
-        dragLastMoveTimeMs = ev.eventTime
-        dragActive = false
-    }
-
-    private fun startDragAt(x: Float, y: Float, eventTimeMs: Long) {
-        cancelDragSpringKeepOffset()
-        dragActive = true
-        dragAnchorX = x
-        dragAnchorY = y
-        dragBaseOffsetX = dragOffsetX
-        dragBaseOffsetY = dragOffsetY
-        dragVelocityX = 0f
-        dragVelocityY = 0f
-        dragLastMoveTimeMs = eventTimeMs
-    }
-
-    private fun updateDrag(x: Float, y: Float, eventTimeMs: Long) {
-        val bounds = windowBounds ?: return
-        val metrics = resources.displayMetrics
-        val minX = -bounds.left.toFloat()
-        val maxX = (metrics.widthPixels - (bounds.left + bounds.width)).toFloat()
-        val minY = -bounds.top.toFloat()
-        val maxY = (metrics.heightPixels - (bounds.top + bounds.height)).toFloat()
-        val targetX =
-            if (minX <= maxX) {
-                (dragBaseOffsetX + FloatPanelDragRules.dragOffset(x - dragAnchorX, density, minX, maxX))
-                    .coerceIn(minX, maxX)
-            } else {
-                0f
-            }
-        val targetY =
-            if (minY <= maxY) {
-                (dragBaseOffsetY + FloatPanelDragRules.dragOffset(y - dragAnchorY, density, minY, maxY))
-                    .coerceIn(minY, maxY)
-            } else {
-                0f
-            }
-        val dtMs = (eventTimeMs - dragLastMoveTimeMs).coerceAtLeast(1L)
-        val dtSec = dtMs / 1000f
-        val instVx = (targetX - dragOffsetX) / dtSec
-        val instVy = (targetY - dragOffsetY) / dtSec
-        dragVelocityX = (dragVelocityX * 0.6f + instVx * 0.4f).coerceIn(-4000f, 4000f)
-        dragVelocityY = (dragVelocityY * 0.6f + instVy * 0.4f).coerceIn(-4000f, 4000f)
-        dragLastMoveTimeMs = eventTimeMs
-        applyDragOffset(targetX, targetY)
     }
 
     /** 卡片滚动区只把横向手势交给面板拖动；纵向手势留给 ScrollView 滚动，避免影响滚动/点击。 */
@@ -4725,99 +4043,6 @@ internal class FloatPanelView(
             current = current.parent as? View
         }
         return x >= left && x < left + scroll.width && y >= top && y < top + scroll.height
-    }
-
-    private fun hasDragOffset(): Boolean = dragOffsetX != 0f || dragOffsetY != 0f
-
-    private fun applyDragOffset(x: Float, y: Float) {
-        if (!x.isFinite() || !y.isFinite()) return
-        if (x == dragOffsetX && y == dragOffsetY) return
-        dragOffsetX = x
-        dragOffsetY = y
-        notifyDragOffset()
-    }
-
-    private fun notifyDragOffset() {
-        onDragOffsetChanged?.invoke(dragOffsetX, dragOffsetY)
-    }
-
-    private fun resetDragOffset() {
-        dragVelocityX = 0f
-        dragVelocityY = 0f
-        if (dragOffsetX == 0f && dragOffsetY == 0f) return
-        dragOffsetX = 0f
-        dragOffsetY = 0f
-        notifyDragOffset()
-    }
-
-    private fun cancelDragSpringKeepOffset() {
-        dragAnimating = false
-        dragLastFrameNanos = 0L
-        dragVelocityX = 0f
-        dragVelocityY = 0f
-        runCatching { choreographer.removeFrameCallback(dragFrameCallback) }
-    }
-
-    private fun stopDragSpring(reset: Boolean) {
-        dragAnimating = false
-        dragLastFrameNanos = 0L
-        runCatching { choreographer.removeFrameCallback(dragFrameCallback) }
-        if (reset) resetDragOffset()
-    }
-
-    private fun cancelDrag(reset: Boolean) {
-        dragActive = false
-        dragPointerId = -1
-        stopDragSpring(reset)
-    }
-
-    private fun startDragSpringBack() {
-        if (releasing || !isAttachedToWindow) {
-            stopDragSpring(reset = true)
-            return
-        }
-        if (!hasDragOffset() && dragVelocityX == 0f && dragVelocityY == 0f) return
-        val scale = SystemMotion.durationScale()
-        if (!SystemMotion.animationsRunning(scale)) {
-            stopDragSpring(reset = true)
-            return
-        }
-        dragAnimating = true
-        dragLastFrameNanos = 0L
-        runCatching { choreographer.removeFrameCallback(dragFrameCallback) }
-        runCatching { choreographer.postFrameCallback(dragFrameCallback) }
-    }
-
-    private fun stepDragSpring(frameTimeNanos: Long) {
-        if (!dragAnimating) return
-        if (releasing || !isAttachedToWindow) {
-            stopDragSpring(reset = true)
-            return
-        }
-        val last = dragLastFrameNanos
-        dragLastFrameNanos = frameTimeNanos
-        val dtSeconds =
-            if (last > 0L && frameTimeNanos > last) {
-                ((frameTimeNanos - last) / 1_000_000_000f).coerceAtMost(FloatPanelDragRules.MAX_FRAME_SECONDS)
-            } else {
-                0f
-            }
-        if (dtSeconds > 0f) {
-            val springX: FloatPanelDragSpringState =
-                FloatPanelDragRules.stepSpring(dragOffsetX, dragVelocityX, dtSeconds)
-            val springY: FloatPanelDragSpringState =
-                FloatPanelDragRules.stepSpring(dragOffsetY, dragVelocityY, dtSeconds)
-            dragVelocityX = springX.velocity
-            dragVelocityY = springY.velocity
-            applyDragOffset(springX.position, springY.position)
-        }
-        if (FloatPanelDragRules.isSettled(dragOffsetX, dragVelocityX) &&
-            FloatPanelDragRules.isSettled(dragOffsetY, dragVelocityY)
-        ) {
-            stopDragSpring(reset = true)
-        } else if (dragAnimating) {
-            runCatching { choreographer.postFrameCallback(dragFrameCallback) }
-        }
     }
 
     // ---- 底部资源状态区（核心负载 / 物理内存 / 交换分区三条滑条，按帧刷新文本与进度） ----
@@ -5071,6 +4296,7 @@ internal class FloatPanelView(
         cards: List<FloatPanelCard>,
         visuals: Map<String, FloatPanelVisual>,
     ) {
+        if (menuAnchor?.matchesCards(cards) == false) closeMenu()
         val desiredKeys = cards.mapTo(LinkedHashSet()) { it.taskKey }
         val removedKeys = cardHolders.keys.filter { it !in desiredKeys }
         removedKeys.forEach { key ->
@@ -5079,7 +4305,6 @@ internal class FloatPanelView(
             liveFrameAspectByTaskKey.remove(key)
             cardContainer.removeView(holder.root)
         }
-        if (menuTaskKey != null && menuTaskKey !in desiredKeys) closeMenu()
         cards.forEach { card ->
             val existing = cardHolders[card.taskKey]
             if (existing == null) {
@@ -5548,15 +4773,19 @@ internal class FloatPanelView(
         // 两段式：先按真实显示屏度量取宽度（卡片预览高度依赖宽度），
         // 再按内容自然高度决定面板高度（内容少则变矮，多则长到上限后由面板内滚动承接）。
         val base = resolveFloatPanelBounds(context, currentSide) ?: return
-        panelWidth = base.width
+        panelWidth = base.bounds.width
         cardHolders.forEach { (taskKey, holder) ->
             updatePreviewHeight(holder.preview, taskKey)
         }
-        val bounds = resolveFloatPanelBounds(context, currentSide, contentHeightPx())
-            ?: return
+        val next = resolveFloatPanelBounds(context, currentSide, contentHeightPx()) ?: return
+        val bounds = next.bounds
         val boundsChanged = bounds != windowBounds
-        windowBounds = bounds
-        if (boundsChanged) cancelDrag(reset = true)
+        val placementChanged = next != placement
+        placement = next
+        if (placementChanged) {
+            drag.cancel()
+            closeMenu()
+        }
         val lp = panel.layoutParams as? FrameLayout.LayoutParams
         if (lp != null &&
             (lp.width != bounds.width ||
@@ -5588,9 +4817,23 @@ internal class FloatPanelView(
 
     // ---- 菜单 ----
 
+    private fun menuButtonBounds(view: View): FloatPanelEdgeBounds {
+        val location = IntArray(2)
+        view.getLocationInWindow(location)
+        return FloatPanelEdgeBounds(location[0], location[1], view.width, view.height)
+    }
+
+    private fun checkMenuAnchor() {
+        val anchor = menuAnchor ?: return
+        val button = cardHolders[anchor.taskKey]?.more
+        if (!anchor.matchesButton(button?.let(::menuButtonBounds))) closeMenu()
+    }
+
     private fun openMenu(taskKey: String, anchorView: View) {
+        if (cardHolders[taskKey]?.more !== anchorView || !anchorView.isAttachedToWindow) return
         closeMenu()
-        menuTaskKey = taskKey
+        val anchor = FloatPanelMenuAnchor(taskKey, cards, menuButtonBounds(anchorView))
+        menuAnchor = anchor
         val scrim = MenuScrim(context)
         val muteState = callbacks.cardMuteState(taskKey)
         val itemHeight = dp(FloatPanelStyleRules.MENU_ITEM_HEIGHT_DP)
@@ -5643,6 +4886,8 @@ internal class FloatPanelView(
                     background =
                         rippleDrawable(colors.menuRipple, FloatPanelStyleRules.MENU_ITEM_CORNER_RADIUS_DP)
                     setOnClickListener {
+                        // 旧菜单排队中的点击不能关闭新菜单，也不能继续执行旧任务操作。
+                        if (menuScrim !== scrim || menuAnchor !== anchor) return@setOnClickListener
                         closeMenu()
                         onClick()
                     }
@@ -5681,24 +4926,15 @@ internal class FloatPanelView(
             ) { callbacks.onCardClose(taskKey) }
         menu.addView(closeItem)
         val menuHeight = verticalPadding * 2 + itemHeight * 2 + dividerHeight
-        val location = IntArray(2)
-        anchorView.getLocationInWindow(location)
-        val margin = dp(FloatPanelStyleRules.MENU_MARGIN_DP)
         // 菜单与遮罩位于只覆盖面板窗口的根视图内：坐标/clamp 都以窗口局部坐标计算。
-        // 面板窗口内点菜单外只关菜单；面板窗口外触摸透传并由 ACTION_OUTSIDE 收起面板。
+        // 面板窗口内点菜单外只关菜单；窗口外由拦截层或 ACTION_OUTSIDE 通知收起。
         val windowWidth = windowBounds?.width ?: width
         val windowHeight = windowBounds?.height ?: height
         // 三点菜单与卡片完全等宽、左右对齐：cardContainer 左右各 HORIZONTAL_PADDING_DP 内边距，
         // 卡片 root 宽度即 面板宽 - 2×padding；菜单左缘取同一 padding，不再右缘留边/超出卡片。
         val menuWidth = FloatPanelEdgeLayout.menuWidthPx(windowWidth, density)
         val menuLeft = FloatPanelEdgeLayout.menuLeftPx(density)
-        val belowTop = location[1] + anchorView.height + dp(4f)
-        val aboveTop = location[1] - menuHeight - dp(4f)
-        val minTop = margin
-        val maxTop = maxOf(minTop, windowHeight - menuHeight - margin)
-        val preferredTop =
-            if (belowTop + menuHeight <= windowHeight - margin) belowTop else aboveTop
-        val menuTop = preferredTop.coerceIn(minTop, maxTop)
+        val menuTop = FloatPanelEdgeLayout.menuTopPx(anchor.button, windowHeight, menuHeight, density)
         scrim.addView(
             menu,
             FrameLayout.LayoutParams(
@@ -5732,7 +4968,7 @@ internal class FloatPanelView(
     }
 
     private fun closeMenu() {
-        menuTaskKey = null
+        menuAnchor = null
         val scrim = menuScrim ?: return
         menuScrim = null
         menuCard = null
@@ -5984,7 +5220,7 @@ internal class FloatPanelView(
 
     /**
      * 菜单遮罩：只覆盖面板窗口范围（根视图与面板同尺寸，不再是全屏遮罩）。
-     * 面板窗口内点菜单外只关菜单；面板窗口外触摸透传下层并由 ACTION_OUTSIDE 收起面板。
+     * 面板窗口内点菜单外只关菜单；窗口外由拦截层或 ACTION_OUTSIDE 通知收起。
      */
     private inner class MenuScrim(context: Context) : FrameLayout(context) {
         init {

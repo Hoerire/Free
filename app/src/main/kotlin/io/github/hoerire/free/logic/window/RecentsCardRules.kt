@@ -44,18 +44,120 @@ internal object RecentsCardRules {
         fun fresh(now: Long): Boolean = capturedAt >= 0 && now - capturedAt in 0L until MAX_AGE_MS
     }
 
-    /** 只在收窗完成时对新入标的身份提示一次重绑。历史集合只去重，绝不并回当前隐藏名单。 */
+    /** 仅系统主线程使用。信号决定刷新时机，不能作为隐藏名单；已完成 A 不代表同屏 B 已完成。 */
     class DockRefresh {
         private val settled = HashSet<Key>()
+        private val waiting = HashSet<Key>()
+        private val finished = HashSet<Key>()
+        // 提示只能在本轮内发起点查，且仅对同批直建额外保留一次安静收尾。
+        private val hints = HashMap<Key, Long>()
+        private val directAdds = HashSet<Key>()
+        private val directExits = HashSet<Key>()
+        private val confirmAgain = HashSet<Key>()
+        private var unknown = false
 
-        fun observe(docked: Set<Key>?, finish: Boolean, baseline: Boolean = false): Boolean {
+        fun signal(key: Key?, ended: Boolean, at: Long? = null, direct: Boolean = false) {
+            if (key == null || !key.valid) {
+                unknown = true
+            } else {
+                waiting.add(key)
+                if (ended) finished.add(key)
+                if (at != null && (hints.size < MAX_TASKS || key in hints)) {
+                    hints.putIfAbsent(key, at)
+                    if (direct && ended) directExits.add(key)
+                    if (direct && !ended) directAdds.add(key)
+                }
+            }
+        }
+
+        /** 只给本轮精确取证使用，不把事件当名单。排队过久、已摘标或跨订阅不能再查。 */
+        fun lookupHints(now: Long): Set<Key> {
+            hints.entries.removeIf { (key, at) ->
+                val expired = now - at !in 0L until 2_000L
+                if (expired) {
+                    waiting.remove(key)
+                    finished.remove(key)
+                }
+                expired
+            }
+            confirmAgain.retainAll(hints.keys)
+            directAdds.retainAll(hints.keys)
+            directExits.retainAll(hints.keys)
+            return hints.keys.toSet()
+        }
+
+        fun removed(taskId: Int) {
+            // 移除入口只有任务号：撤销此号的临时提示，不据此增加/删除名单里的任何身份。
+            hints.keys.removeIf { it.taskId == taskId }
+            for (group in listOf(waiting, finished, directAdds, directExits, confirmAgain, settled)) {
+                group.removeIf { it.taskId == taskId }
+            }
+        }
+
+        // 横条动画约 610–690ms；只要还有未确认入标，就不能被另一任务的结束缩短至 420ms。
+        val settleDelayMs: Long get() = if (unknown || waiting.isNotEmpty() || confirmAgain.isNotEmpty()) 720L else 420L
+
+        fun observe(docked: Set<Key>?, baseline: Boolean = false, fallback: Boolean = false): Boolean {
             if (docked == null) {
-                settled.clear()
+                // 已首刷的补偿要求持续确认，未知中断时不得用旧快照二刷。
+                confirmAgain.clear()
+                // 首读失败只保留本次安静收尾的机会；收尾失败丢弃提示，不能在别的批次复用。
+                if (fallback) endBatch() else if (!baseline) clearFrame()
                 return false
             }
             settled.retainAll(docked)
-            if (baseline) settled.addAll(docked) // 非转场握手已存在的浮标不算新入标
-            return finish && settled.addAll(docked)
+            confirmAgain.retainAll(docked)
+            if (baseline) {
+                // 同一订阅续期不能吞掉正在收窗的任务。
+                if (!unknown && waiting.isEmpty()) settled.addAll(docked)
+                return false
+            }
+            val confirmed = if (fallback) waiting else finished
+            var rebind = false
+            for (key in confirmed) {
+                if (key !in docked) continue
+                val direct = !fallback && key in directAdds && key in directExits && confirmAgain.add(key)
+                // 桌面重开后同键仍可能在 settled 中；新一轮直建仍需首刷，重复回调不重复消费。
+                if (settled.add(key) || direct) rebind = true
+            }
+            if (fallback) {
+                // 首读发生在回桌面转场内时，稳定后必须再由本次真实快照确认，不能仅凭旧标志补刷。
+                if (confirmAgain.isNotEmpty()) rebind = true
+                // 无键回调不能猜用户；仅安静收尾时接受唯一、无同号冲突的原生新入标增量。
+                if (unknown) {
+                    val added = docked.singleOrNull { it !in settled }
+                    if (added != null && added.valid && docked.count { it.taskId == added.taskId } == 1 &&
+                        waiting.none { it.taskId == added.taskId && it != added }
+                    ) {
+                        settled.add(added)
+                        rebind = true
+                    }
+                }
+                endBatch()
+            } else {
+                waiting.removeAll(settled)
+                clearFrame()
+            }
+            return rebind
+        }
+
+        fun clear() {
+            settled.clear()
+            endBatch()
+        }
+
+        private fun clearFrame() {
+            finished.clear()
+            directAdds.clear()
+            directExits.clear()
+        }
+
+        private fun endBatch() {
+            clearFrame()
+            waiting.clear()
+            confirmAgain.clear()
+            hints.clear()
+            unknown = false
         }
     }
 

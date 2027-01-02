@@ -8,6 +8,7 @@ import io.github.libxposed.api.XposedModule
 import io.github.hoerire.free.config.CallNotificationGuard
 import io.github.hoerire.free.config.KnownPackages
 import io.github.hoerire.free.config.ZoomScenario
+import io.github.hoerire.free.logic.bubble.BubblePostRules
 import io.github.hoerire.free.logic.window.ZoomLaunchRules
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.platform.coloros.core.OplusZoomWindow
@@ -500,12 +501,9 @@ internal class NotificationCloneCaptureHook(
  * 「全屏通知」拦截（系统相关 → 气泡通知 → 来电通知）。
  *
  * 在 SystemUI 里拦住**全屏来电通知**的拉起，通知本身不动：
- * - 解锁时：所有应用的全屏来电通知都不再弹出全屏界面，一律改用气泡呈现；
- *   点气泡走通知自己的 contentIntent 进入应用。**不受「应用范围」约束**。
- * - 只处理通话类通知（category=call 或 voip 通道），其它全屏通知不碰；
- *   **只接管第三方应用**：系统来电（telecom/dialer/incallui）与系统应用一律放行，
- *   保持系统原样的全屏来电界面。
- * - 锁屏时：**一律放行**，保持系统原样（用户要能直接在锁屏上处理来电）。
+ * - 仅接管已解锁时第三方应用的非汇总通话通知（category=call 或 voip 通道），
+ *   不受普通气泡「应用范围」约束；点气泡走通知自己的 contentIntent 进入应用。
+ * - 系统来电、系统应用、锁屏和状态不明时保留系统提示。
  *
  * 不改 AppOp 的原因：`USE_FULL_SCREEN_INTENT` 为常驻状态，无法做到「仅在解锁时限制」；
  * 且应用发现权限被关闭后会自行拉起系统权限页（日志显示微信每次来电均跳转该页面）。
@@ -515,7 +513,7 @@ internal class NotificationCloneCaptureHook(
  * 2. ColorOS 自己的全屏横幅 `FullScreenBannerHelper#showBanner(NotificationEntry)`。
  * 哪个先命中由日志 `FULLSCREEN_BLOCKED_<来源>_<包>` 给出，便于换版本时确认。
  *
- * 只读配置与锁屏状态，不做跨进程调用；任何异常都 PROTECTIVE 兜底，不影响通知本身。
+ * 读取配置、锁屏状态与应用身份；无法确认准入时保留系统提示。
  */
 internal class FullScreenNotificationHook(
     private val module: XposedModule,
@@ -523,11 +521,6 @@ internal class FullScreenNotificationHook(
     private val context: Context,
 ) {
     private val logged = ConcurrentHashMap.newKeySet<String>()
-
-    private val keyguard: KeyguardManager? =
-        runCatching {
-            context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-        }.getOrNull()
 
     fun install(classLoader: ClassLoader) {
         var hooked = 0
@@ -611,22 +604,24 @@ internal class FullScreenNotificationHook(
     /**
      * 是否拦截本次全屏拉起。
      *
-     * 锁屏 → 放行；系统通话/闹钟/设置 → 放行；其余第三方应用 → 拦。
+     * 仅拦截与气泡、横幅共用的来电准入规则明确允许的通知。
      */
     private fun shouldBlock(entry: Any?): Boolean {
         if (entry == null) return false
         val snapshot = configuration.snapshot
         // 独立选项：只看模块总开关与「来电通知」，气泡/滚动开关都不影响。
         if (!snapshot.takeoverFullscreenActive) return false
-        // 锁屏时保持系统原样：来电须能直接在全屏界面接听。
-        if (runCatching { keyguard?.isKeyguardLocked == true }.getOrDefault(false)) return false
-        // 只接管第三方应用：系统来电与系统应用保持原样。
-        val pkg = packageOf(entry) ?: return false
-        if (!CallNotificationGuard.shouldTakeOver(context, pkg)) return false
-        // 只拦通话类通知：其它全屏通知（提醒、验证等）保持系统原样。
         val notification = notificationOf(entry) ?: return false
         if (!CallNotificationGuard.isCallNotification(notification)) return false
-        return true
+        val pkg = packageOf(entry) ?: return false
+        return BubblePostRules.shouldTakeOverCall(
+            enabled = snapshot.takeoverFullscreenActive,
+            packageName = pkg,
+            hostPackage = context.packageName,
+            isGroupSummary = (notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0,
+            isLocked = { context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked },
+            isThirdParty = { CallNotificationGuard.shouldTakeOver(context, pkg) },
+        )
     }
 
     private fun notificationOf(entry: Any?): Notification? {

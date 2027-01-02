@@ -536,27 +536,25 @@ internal object ModulePreferences {
     const val LEGACY_KEY_FLUID_CLOUD_AUTO_HIDE_SECONDS = "fluid_cloud_auto_hide_v1"
 
     /**
-     * 状态栏**短消息**的停留时长（秒）。
+     * 状态栏通知停留时长（秒）。
      *
-     * 只对不滚动的短通知生效（1–15 秒，默认 3 秒）：长消息只滚一遍、滚完即收，不受这个值影响。
+     * 静态通知到时收起；需滚动的通知在起滚延迟之外再停留这段时间，滚完一遍立即收起。
      */
     const val KEY_STATUS_TICKER_DWELL_SECONDS = "status_ticker_dwell_seconds_v1"
     /**
-     * 免打扰：三种场景下不出气泡与建议。
+     * 普通通知气泡受三项免打扰开关控制：当前应用、游戏、锁屏息屏。
+     * 即时建议只受游戏和锁屏息屏两项控制，来电通知不受这三项开关控制。
      *
-     * - 当前应用：通知/建议指向正在使用的应用时没有信息增量；
-     * - 游戏：全屏游戏里弹气泡会打断操作；
-     * - 锁屏与息屏：锁屏上气泡被挡在后面，息屏时更不该有任何浮层。
+     * 是否接管新来电仍需单独确认已解锁，不因息屏清掉已有的响铃气泡。
      */
     const val KEY_BUBBLE_SKIP_FOREGROUND = "bubble_skip_foreground_v1"
     const val KEY_BUBBLE_SKIP_GAME = "bubble_skip_game_v1"
     const val KEY_BUBBLE_SKIP_LOCKED = "bubble_skip_locked_v1"
 
     /**
-     * 来电通知：解锁时拦下**所有应用**的全屏来电通知，改用气泡呈现。
+     * 来电通知：独立于「接管横幅」和普通气泡名单，仅接管已确认解锁时符合条件的第三方通话通知。
      *
-     * **不受「气泡通知 → 应用范围」约束**：没加进白名单的应用（例如微信）也会出气泡，
-     * 否则拦掉全屏后只剩响铃、没有任何提示。锁屏时不拦，保持系统原样。
+     * 系统来电、系统应用、分组汇总、锁屏或资格不明时保留系统提示。
      */
     const val KEY_TAKEOVER_FULLSCREEN = "takeover_fullscreen_v1"
 
@@ -675,7 +673,7 @@ internal object ModulePreferences {
     const val MIN_STATUS_SCROLL_SPEED = 100
     const val MAX_STATUS_SCROLL_SPEED = 500
 
-    /** 短消息停留时长区间（秒）：默认 3 秒；只在用户没有保存过这一项时使用。 */
+    /** 状态栏静态显示或起滚前的停留时长（秒）。 */
     const val DEFAULT_STATUS_TICKER_DWELL_SECONDS = 3
     const val MIN_STATUS_TICKER_DWELL_SECONDS = 1
     const val MAX_STATUS_TICKER_DWELL_SECONDS = 15
@@ -846,6 +844,29 @@ internal object ModulePreferences {
     /** 编码按场景固定顺序输出，同样的配置写出同样的字符串，便于比较与排查。 */
     fun encodeZoomSceneExcluded(excluded: Map<ZoomScenario, List<String>>): String =
         ModulePreferencesCodec.encodeZoomSceneExcluded(excluded)
+
+    const val MAX_BLACKLIST_PACKAGES = ModulePreferencesCodec.MAX_BLACKLIST_PACKAGES
+    const val MAX_BUBBLE_WHITELIST = ModulePreferencesCodec.MAX_BUBBLE_WHITELIST
+
+    /** 仅判定规范化名单能否新增；已有项的移除不受容量限制。只有「禁用浮窗」传 zoomExcluded=true。 */
+    fun canAddPackage(packages: List<String>, packageName: String, zoomExcluded: Boolean = false): Boolean =
+        ModulePreferencesCodec.canAddPackage(packages, packageName, zoomExcluded)
+
+    /** 气泡主应用、分身分别传对应的名单；滚动通知传主应用与分身共用的过滤名单。 */
+    fun canAddBubbleKey(keys: List<String>, key: String): Boolean =
+        ModulePreferencesCodec.canAddBubbleKey(keys, key)
+
+    /** 仅首次读取旧名单时补入设备互联，若已有该项则保留其原位置。 */
+    fun decodeZoomExcludedPackages(raw: String?, migrated: Boolean): List<String> {
+        val stored = raw.orEmpty().lineSequence()
+        return ModulePreferencesCodec.normalizeZoomExcludedPackages(
+            if (migrated) stored else stored + DEVICE_LINK_PACKAGE,
+        )
+    }
+
+    /** 「禁用浮窗」最多 200 个普通包和一个设备互联；不在这里补回已移除的设备互联。 */
+    fun normalizeZoomExcludedPackages(packages: List<String>): List<String> =
+        ModulePreferencesCodec.normalizeZoomExcludedPackages(packages.asSequence())
 
     /** 排除列表包名：换行分隔，逐条校验，最多 200 条。 */
     fun decodePackages(raw: String?): List<String> =

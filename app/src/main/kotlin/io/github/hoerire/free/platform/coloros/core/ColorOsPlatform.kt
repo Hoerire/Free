@@ -57,7 +57,7 @@ internal object ColorOsPlatform {
     private fun detect(): ColorOsSupport {
         val properties = LinkedHashMap<String, String>()
         for (key in ColorOsSupportPolicy.ROM_PROPERTY_KEYS) {
-            readSystemProperty(key)?.trim()?.takeIf { it.isNotEmpty() }?.let { properties[key] = it }
+            romProperties.read(key)?.trim()?.let { properties[key] = it }
         }
         putIfAbsent(properties, ColorOsSupportPolicy.PROP_DISPLAY_ID, Build.DISPLAY)
         putIfAbsent(properties, ColorOsSupportPolicy.PROP_FINGERPRINT, Build.FINGERPRINT)
@@ -70,21 +70,6 @@ internal object ColorOsPlatform {
         if (!properties[key].isNullOrEmpty()) return
         val trimmed = value?.trim().orEmpty()
         if (trimmed.isNotEmpty()) properties[key] = trimmed
-    }
-
-    private fun readSystemProperty(key: String): String? {
-        val reflected =
-            runCatching {
-                Class.forName("android.os.SystemProperties")
-                    .getMethod("get", String::class.java)
-                    .invoke(null, key) as? String
-            }.getOrNull()
-        if (!reflected.isNullOrBlank()) return reflected
-        return runCatching {
-            val process = Runtime.getRuntime().exec(arrayOf("getprop", key))
-            process.inputStream.bufferedReader().use { it.readText().trim() }
-                .takeIf { it.isNotEmpty() }
-        }.getOrNull()
     }
 }
 

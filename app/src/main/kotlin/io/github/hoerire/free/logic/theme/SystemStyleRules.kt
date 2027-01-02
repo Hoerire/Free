@@ -23,8 +23,8 @@ internal enum class IconTone {
  * 再由 `ui/component/FreeKit.kt` 与各页面共用；改版时只调整本文件与 Theme.kt 的映射。
  *
  * 约定：
- * - 浅色：中性浅灰页面底（#F3F4F6）+ 纯白卡片/弹层表面；深色：纯黑页面底 + #1C1C1E 卡片表面，
- *   与后台管理毛玻璃兜底表面保持同一组中性色，不跟随壁纸取色。
+ * - 页面底色为浅灰（#F3F4F6）或纯黑；首页、分组卡片、对话框与底部弹层使用不透明的
+ *   纯白或深灰（#1C1C1E）表面，不跟随壁纸取色。
  * - 强调色统一为系统蓝（浅 #0080FF / 深 #0A84FF），错误色为系统红；不再使用装饰性分隔线。
  * - 行首功能图标统一为清新鲜艳色板（8 个语义色相：天蓝/薄荷绿/青绿/靛蓝为主，薰衣草紫/玫瑰粉/
  *   珊瑚红/杏橙少量点缀，不再使用显旧的黄/棕色）：浅色以系统蓝 #0080FF 为基准、饱和度 86%~100%，
@@ -32,9 +32,7 @@ internal enum class IconTone {
  *   系统资源图标：官方自带固定语义色/透明度的（如 ColorOS 通知铃铛 #0080FF + 40% 浅蓝圆点、
  *   锁、亮度、应用管理、手势、壁纸、文档、信号等）直接保留官方原色，不再 tint；单色系统矢量按语义
  *   色板着色；自绘图标同色。官方应用/系统图标资源（QQ 应用图标、「关于本机」图标）保持官方原色。
- * - 字体恢复到舒适系统尺度：页面大标题 28sp medium、栏/弹窗标题 18sp medium、底部弹层标题 16sp medium、
- *   设置行标题 16sp medium、正文 15sp、摘要/正文小号 13sp、次级说明 12sp、弹层选项 15sp、应用名 14sp；
- *   保持 medium 字重而非大号粗体。
+ * - 字号与行高见 [Type]，首页应用标题使用 26sp，二级页标题在顶栏内单独调整。
  * - 圆角沿用后台管理的 28dp 面板 / 12dp 卡片与菜单 / 10dp 预览与菜单项，弹层与输入框各自收口。
  */
 internal object SystemStyleRules {
@@ -248,7 +246,7 @@ internal object SystemStyleRules {
         const val ADAPTIVE_CARD_MIN_DP = 12f
         const val ADAPTIVE_CARD_MAX_DP = 36f
 
-        /** 底栏与卡片同圆角，保持整页单卡风格一致。 */
+        /** 底栏与分组卡片共用小窗圆角参考值。 */
         const val TAB_BAR_DP = FREEFORM_CARD_DP
         const val TAB_ITEM_DP = 14f
     }
@@ -263,18 +261,19 @@ internal object SystemStyleRules {
         /**
          * 二级页圆形返回按钮：触控热区 48dp（系统 coui_toolbar_back_view_tiny_width），
          * 视觉磨砂圆形 40dp（与 40dp 搜索胶囊同径、同材质，圆心保持在 48dp 热区中心）；
-         * 箭头 24dp、线宽 1.4（coui_back_arrow_normal，24 格向量）；无返回按钮的一级根页不组合顶栏、收缩到 0。
+         * 箭头 24dp、线宽 1.4（coui_back_arrow_normal，24 格向量）。
          */
         const val TOP_BAR_BACK_DP = 48f
         const val TOP_BAR_BACK_VISUAL_DP = 40f
         const val TOP_BAR_BACK_ARROW_DP = 24f
         const val TOP_BAR_BACK_ARROW_STROKE = 1.4f
+        /** 除首页外，其它一级根页不组合顶栏。 */
         const val TOP_BAR_ROOT_DP = 0f
 
-        /** 首页居中大标题顶栏高度（pageTitle 26sp/主文字色，点击重启所有作用域；由 60dp 缩减 10dp）；其余根页不组合顶栏。 */
+        /** 首页在顶部渐变上居中显示应用标题（26sp），下方条目直接铺在页面底色上。 */
         const val TOP_BAR_LARGE_DP = 50f
 
-        /** 二级页悬浮磨砂胶囊顶栏：高 56dp、距状态栏下方 8dp、左右页面边距 16dp、28dp 胶囊圆角。 */
+        /** 二级页在全宽渐变上显示圆形磨砂返回按钮和标题：行高 56dp，距状态栏下沿 8dp，左右各 16dp。 */
         const val TOP_BAR_FLOATING_HEIGHT_DP = 56f
         const val TOP_BAR_FLOATING_TOP_DP = 8f
         const val TOP_BAR_FLOATING_HORIZONTAL_DP = 16f
@@ -292,13 +291,13 @@ internal object SystemStyleRules {
         /** 页面内容列表内无标题分组之间的留白：无分隔线，只用间距区分分组。 */
         const val GROUP_GAP_DP = 6f
 
-        /** 页面卡片外顶部留白（状态栏/顶栏与卡片上沿之间；根页 20dp，二级页在磨砂顶栏下方同样保留 20dp）。 */
+        /** 非首页列表与状态栏或顶栏之间的留白。 */
         const val PAGE_TOP_GAP_DP = 20f
 
         /** 多卡片布局中相邻分组卡片之间的垂直间距。 */
         const val CARD_GROUP_GAP_DP = 12f
 
-        /** 首页专属紧凑间距：首页顶部卡片/行距更紧凑，其它页面保持系统风格间距。 */
+        /** 首页直铺列表的顶部留白与行内垂直间距。 */
         const val HOME_PAGE_TOP_GAP_DP = 12f
         const val HOME_ROW_VERTICAL_DP = 12f
 
@@ -309,9 +308,7 @@ internal object SystemStyleRules {
         const val PAGE_HEADING_START_DP = ROW_HORIZONTAL_DP
 
         /**
-         * 分组标题上下留白：标题块 top/bottom padding 相等（8dp），叠加行自身上下 padding（12dp）后
-         * 视觉上下留白均为 20dp；卡片首条目补一份行 padding（FIRST_TOP=8+12=20dp），
-         * 保持卡片内首组标题上下留白也一致。
+         * 分组标题上下留白对称；卡片首条目补一份标准行垂直间距，使首组标题上下留白一致。
          */
         const val SECTION_TITLE_TOP_DP = 8f
         const val SECTION_TITLE_BOTTOM_DP = 8f
@@ -380,102 +377,11 @@ internal object SystemStyleRules {
         const val BUTTON_HEIGHT_DP = 48f
     }
 
-    /**
-     * 毛玻璃材质令牌：与后台管理（FloatPanelMaterialRules / FloatPanelColors）同源。
-     *
-     * 浅/深玻璃底色与透明度（60% / 56%）、顶部高光/底部微暗、0.75dp 渐变内描边、细噪点
-     * 均取自后台管理已验证的系统毛玻璃参数；模块内同窗口无法安全做真实背景模糊，因此另加
-     * 一层低透明度磨砂补偿（frost），在不掩盖下层内容的前提下保证玻璃上的标签可读。
-     */
+    /** 顶部全宽渐变只叠加细噪点；圆形返回按钮和搜索框共用局部模糊与不透明兜底。 */
     object Glass {
-        const val ALPHA_LIGHT = 0.60f
-        const val ALPHA_DARK = 0.56f
-        const val FROST_OVERLAY_ALPHA = 0.16f
-        private const val SURFACE_RGB_LIGHT = 0xF3F4F6
-        private const val SURFACE_RGB_DARK = 0x1C1C1E
-        const val STROKE_DP = 0.75f
-        const val STROKE_TOP_LIGHT = 0xCCFFFFFF.toInt()
-        const val STROKE_BOTTOM_LIGHT = 0x40FFFFFF
-        const val STROKE_TOP_DARK = 0x66FFFFFF
-        const val STROKE_BOTTOM_DARK = 0x1FFFFFFF
-        const val SHEEN_TOP_LIGHT = 0x32FFFFFF
-        const val SHEEN_BOTTOM_LIGHT = 0x12000000
-        const val SHEEN_TOP_DARK = 0x14FFFFFF
-        const val SHEEN_BOTTOM_DARK = 0x33000000
-        const val NOISE_ALPHA_LIGHT = 80
-        const val NOISE_ALPHA_DARK = 90
         const val NOISE_TILE_PX = 96
         const val NOISE_MAX_ALPHA = 40
         const val NOISE_SEED = 0x46C0FFEE
-        /** 底部弹层玻璃的噪点强度系数：只保留极轻颗粒，不盖过内容。 */
-        const val SHEET_NOISE_SCALE = 0.35f
-        /**
-         * 底部弹层近不透明磨砂玻璃参数：对齐后台管理无模糊兜底表面
-         * （浅 0.93/#F5F6F8、深 0.92/#1E1E20），再叠加一层 10% 磨砂补偿，
-         * 等效不透明度约 0.938 / 0.928，避免透出下层页面文字/导航栏造成重影。
-         */
-        const val SHEET_ALPHA_LIGHT = 0.93f
-        const val SHEET_ALPHA_DARK = 0.92f
-        const val SHEET_FROST_ALPHA = 0.10f
-        private const val SHEET_SURFACE_RGB_LIGHT = 0xF5F6F8
-        private const val SHEET_SURFACE_RGB_DARK = 0x1E1E20
-
-        /** 玻璃底色 RGB（不含 alpha）：浅 #F3F4F6 / 深 #1C1C1E。 */
-        fun surfaceRgb(dark: Boolean): Int = if (dark) SURFACE_RGB_DARK else SURFACE_RGB_LIGHT
-
-        /** 玻璃表面 ARGB：与 FloatPanelMaterialRules.surfaceArgb(dark, true) 完全一致。 */
-        fun surfaceArgb(dark: Boolean): Int {
-            val alpha = if (dark) ALPHA_DARK else ALPHA_LIGHT
-            return (alphaByte(alpha) shl 24) or surfaceRgb(dark)
-        }
-
-        /** 玻璃 + 磨砂叠加后的等效不透明度，用于评估下层内容干扰与标签可读性。 */
-        fun effectiveAlpha(dark: Boolean): Float {
-            val base = if (dark) ALPHA_DARK else ALPHA_LIGHT
-            return 1f - (1f - base) * (1f - FROST_OVERLAY_ALPHA)
-        }
-
-        /** 底部弹层近不透明磨砂底色 RGB：浅 #F5F6F8 / 深 #1E1E20。 */
-        fun sheetSurfaceRgb(dark: Boolean): Int =
-            if (dark) SHEET_SURFACE_RGB_DARK else SHEET_SURFACE_RGB_LIGHT
-
-        /** 底部弹层磨砂表面 ARGB：与后台管理无模糊兜底 surfaceArgb(dark, false) 一致。 */
-        fun sheetSurfaceArgb(dark: Boolean): Int {
-            val alpha = if (dark) SHEET_ALPHA_DARK else SHEET_ALPHA_LIGHT
-            return (alphaByte(alpha) shl 24) or sheetSurfaceRgb(dark)
-        }
-
-        /** 底部弹层磨砂补偿叠加 ARGB（同底色、10% 透明度）。 */
-        fun sheetFrostArgb(dark: Boolean): Int =
-            (alphaByte(SHEET_FROST_ALPHA) shl 24) or sheetSurfaceRgb(dark)
-
-        /** 底部弹层磨砂玻璃 + 补偿叠加后的等效不透明度（约 0.938 / 0.928）。 */
-        fun sheetEffectiveAlpha(dark: Boolean): Float {
-            val base = if (dark) SHEET_ALPHA_DARK else SHEET_ALPHA_LIGHT
-            return 1f - (1f - base) * (1f - SHEET_FROST_ALPHA)
-        }
-
-        /**
-         * 二级页悬浮磨砂胶囊顶栏：白色半透明玻璃（浅色 74% / 深色 70%），
-         * 叠加 12% 磨砂补偿、顶部柔光/底部微暗、细噪点与 0.75dp 渐变描边；
-         * Compose 不提供真实 backdrop blur，以高透明度磨砂近似并让内容透过滚动。
-         */
-        const val TOP_BAR_ALPHA_LIGHT = 0.74f
-        const val TOP_BAR_ALPHA_DARK = 0.70f
-        const val TOP_BAR_FROST_ALPHA = 0.12f
-        private const val TOP_BAR_RGB_LIGHT = 0xFFFFFF
-        private const val TOP_BAR_RGB_DARK = 0x2C2C2E
-
-        fun topBarSurfaceArgb(dark: Boolean): Int {
-            val alpha = if (dark) TOP_BAR_ALPHA_DARK else TOP_BAR_ALPHA_LIGHT
-            val rgb = if (dark) TOP_BAR_RGB_DARK else TOP_BAR_RGB_LIGHT
-            return (alphaByte(alpha) shl 24) or rgb
-        }
-
-        fun topBarFrostArgb(dark: Boolean): Int {
-            val rgb = if (dark) TOP_BAR_RGB_DARK else TOP_BAR_RGB_LIGHT
-            return (alphaByte(TOP_BAR_FROST_ALPHA) shl 24) or rgb
-        }
 
         /**
          * 06:38 设置实拍中心 #F5F7F6、上下沿近白。底板始终不透明；调和层只与模糊采样混合，
@@ -490,12 +396,9 @@ internal object SystemStyleRules {
         const val FLOATING_EDGE_BOTTOM_LIGHT = 0xFFFFFFFF.toInt()
         const val FLOATING_EDGE_MID_DARK = 0x0AFFFFFF
         const val FLOATING_EDGE_BOTTOM_DARK = 0x30FFFFFF
-
-        private fun alphaByte(alpha: Float): Int =
-            (alpha.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
     }
 
-    /** 弹层遮罩透明度：提高至 0.45，背景明显压暗，同时突出近不透明磨砂弹层层次。 */
+    /** 底部弹层遮罩的最大不透明度，拖动关闭时逐步减弱。 */
     object Scrim {
         const val SHEET_SCRIM_ALPHA = 0.45f
     }
@@ -521,7 +424,7 @@ internal object SystemStyleRules {
     }
 
     /**
-     * 把 ColorOS 小窗圆角 px 换算为页面单卡/悬浮底栏圆角 dp。
+     * 把 ColorOS 小窗圆角 px 换算为分组卡片和悬浮底栏的圆角 dp。
      *
      * 非法输入（非有限值、<=0、密度非法）回退到 [Shape.FREEFORM_CARD_DP]；
      * 合法值按 [Shape.ADAPTIVE_CARD_MIN_DP]..[Shape.ADAPTIVE_CARD_MAX_DP] 收敛，避免过小或过大。

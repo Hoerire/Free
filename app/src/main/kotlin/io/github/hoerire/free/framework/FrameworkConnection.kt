@@ -9,9 +9,8 @@ import io.github.hoerire.free.config.LandscapeZoomSide
 import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.config.OutsideTapCloseMode
 import io.github.hoerire.free.config.PanelDataSource
-import io.github.hoerire.free.config.PinnedTarget
+import io.github.hoerire.free.logic.settings.PinnedEdit
 import io.github.hoerire.free.config.PredictiveBackMode
-import io.github.hoerire.free.config.RadialGroup
 import io.github.hoerire.free.config.RadialGroupSide
 import io.github.hoerire.free.config.StatusTickerIconMode
 import io.github.hoerire.free.log.DiagnosticKeepAliveService
@@ -25,10 +24,12 @@ import io.github.hoerire.free.logic.settings.FrameworkConnectionWriteGate
 import io.github.hoerire.free.platform.coloros.core.ColorOsPlatform
 import io.github.libxposed.service.XposedServiceHelper
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import android.util.Log
 import io.github.hoerire.free.log.ModuleLog
 import io.github.libxposed.service.HookedTarget
@@ -72,32 +73,88 @@ internal object FrameworkConnectionPolicy {
  * 框架服务调用抛出的异常一律折成失败结果，由调用方决定降级（读取失败算探测失败，写入失败断开连接）。
  */
 internal object FrameworkConnectionRemotePreferences {
-    /**
-     * 读取整份设置；存量值的类型与设置协议不符时按默认值重写一次，
-     * 滚动通知或灵动通知已生效而内容浮层仍为开启的旧数据按规则关闭并落盘。
-     *
-     * @return 重写也失败时为 null。
-     */
-    fun readOrRepair(prefs: SharedPreferences): ModuleSettingsSnapshot? =
-        try {
-            val loaded = ModuleSettingsSnapshot.readFrom(prefs)
-            val normalized =
-                FluidCloudSettingsRules.normalizeContentOverlay(
-                    loaded,
-                    ColorOsPlatform.isFluidCloudSupported,
-                )
-            if (normalized == loaded) loaded else if (write(prefs, normalized)) normalized else null
+    /** 正常读取不做全表迁移；只持久化确需关闭的内容浮层。读取失败交给 probe，不能发布默认快照。 */
+    fun readOrRepair(prefs: SharedPreferences): ModuleSettingsSnapshot? {
+        val loaded = try {
+            ModuleSettingsSnapshot.readFrom(prefs)
         } catch (_: ClassCastException) {
-            val defaults = ModuleSettingsSnapshot()
-            if (write(prefs, defaults)) defaults else null
+            return repairTypeMismatch(prefs)
         }
+        val normalized = FluidCloudSettingsRules.normalizeContentOverlay(loaded, ColorOsPlatform.isFluidCloudSupported)
+        if (normalized == loaded) return loaded
+        val saved = commit(prefs) { putBoolean(ModulePreferences.KEY_BUBBLE_PREVIEW_ENABLED, false) }
+        return normalized.takeIf { saved }
+    }
+
+    /** 只有类型错误才复读。先模拟移除坏键，确认读完、没有并发变更后再一次性提交。 */
+    private fun repairTypeMismatch(prefs: SharedPreferences): ModuleSettingsSnapshot? {
+        val stored = prefs.getAll().toMap()
+        val checked = CheckedPreferences(prefs, stored)
+        val bad = checked.badKeys
+        var loaded: ModuleSettingsSnapshot
+        var previousSize: Int
+        // 新键被移除后可能启用旧键迁移。每次继续都至少新增一个已核实的坏键，最多复读 stored.size 次。
+        do {
+            previousSize = bad.size
+            loaded = ModuleSettingsSnapshot.readFrom(checked)
+        } while (bad.size > previousSize)
+        if (bad.isEmpty()) return null
+        val normalized = FluidCloudSettingsRules.normalizeContentOverlay(loaded, ColorOsPlatform.isFluidCloudSupported)
+        if (prefs.getAll() != stored) return null
+        // 仅当整库都已证实错型才沿用首次初始化；任何额外键（包括未知键）都禁止整份重写。
+        if (stored.keys == bad) return ModuleSettingsSnapshot().takeIf { write(prefs, it) }
+        val saved = commit(prefs) {
+            for (key in bad) remove(key)
+            if (normalized != loaded) putBoolean(ModulePreferences.KEY_BUBBLE_PREVIEW_ENABLED, false)
+        }
+        return normalized.takeIf { saved }
+    }
+
+    /** 只把原始值和对应 getter 都证实错型的键当作缺失。全表不完整或其它读取异常仍使探测失败。 */
+    private class CheckedPreferences(
+        private val source: SharedPreferences,
+        private val stored: Map<String, *>,
+    ) : SharedPreferences by source {
+        val badKeys = mutableSetOf<String>()
+
+        override fun contains(key: String): Boolean {
+            check(source.contains(key) == stored.containsKey(key))
+            return key !in badKeys && key in stored
+        }
+
+        override fun getInt(key: String, defValue: Int) =
+            checked(key, defValue) { source.getInt(key, defValue) }
+
+        override fun getBoolean(key: String, defValue: Boolean) =
+            checked(key, defValue) { source.getBoolean(key, defValue) }
+
+        override fun getString(key: String, defValue: String?): String? =
+            checked(key, defValue) { source.getString(key, defValue) }
+
+        private inline fun <reified T> checked(key: String, fallback: T, read: () -> T): T {
+            if (key in badKeys) return fallback
+            val present = contains(key)
+            val value = try {
+                read()
+            } catch (failure: ClassCastException) {
+                val raw = stored[key] ?: throw failure
+                if (raw is T) throw failure
+                badKeys += key
+                return fallback
+            }
+            check(value == if (present) stored[key] else fallback)
+            return value
+        }
+    }
+
+    fun write(prefs: SharedPreferences, settings: ModuleSettingsSnapshot): Boolean =
+        commit(prefs) { settings.writeTo(this) }
 
     // KTX 的 edit 只返回 Unit；这里必须把远端 commit 的失败结果传回 UI。
     @SuppressLint("UseKtx")
-    fun write(prefs: SharedPreferences, settings: ModuleSettingsSnapshot): Boolean =
+    private fun commit(prefs: SharedPreferences, update: SharedPreferences.Editor.() -> Unit): Boolean =
         try {
-            val editor = prefs.edit()
-            settings.writeTo(editor).commit()
+            prefs.edit().apply(update).commit()
         } catch (_: XposedService.ServiceException) {
             false
         } catch (_: UnsupportedOperationException) {
@@ -110,6 +167,34 @@ internal object FrameworkConnectionRemotePreferences {
 }
 
 private const val QUEUE_THREAD_NAME = "Free-Service"
+
+/** 底角编辑与普通设置共用仓库的状态流和串行队列；本身不持有第二份名单。 */
+internal class PinnedEditQueue(
+    private val published: MutableStateFlow<FrameworkConnectionState>,
+    private val post: (() -> Unit) -> Unit,
+    private val writeSettings: ((ModuleSettingsSnapshot) -> ModuleSettingsSnapshot) -> Unit,
+) {
+    /** 先把意图交给界面预览，再由同一条写入队列按最新确认值执行。 */
+    @Synchronized
+    fun submit(edit: PinnedEdit) {
+        if (edit in published.value.pendingPins) return
+        published.update { it.enqueuePin(edit) }
+        if (edit !in published.value.pendingPins) return
+        try {
+            post {
+                try {
+                    // 失联或写失败已撤销的编辑不在新连接上重放。
+                    if (edit in published.value.pendingPins) writeSettings(edit::applyTo)
+                } finally {
+                    // 包括未变化、门禁拒绝及异常，均只结算本次操作。
+                    published.update { it.finishPin(edit) }
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            published.update { it.finishPin(edit) }
+        }
+    }
+}
 
 /**
  * 设置应用与框架服务之间的连接入口：保存设置快照、维护设置版本号、把设置推送给各宿主进程，
@@ -299,10 +384,6 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
         revise { FluidCloudSettingsRules.withFluidCloudEnabled(this, enabled, supported) }
     }
 
-    fun setStatusScrollRounds(rounds: Int) = revise {
-        copy(statusScrollRounds = ModulePreferences.coerceStatusScrollRounds(rounds))
-    }
-
     fun setStatusScrollSpeed(speed: Int) = revise {
         copy(statusScrollSpeed = ModulePreferences.coerceStatusScrollSpeed(speed))
     }
@@ -382,14 +463,9 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
     /** 后台管理（浮标收纳）：点按贴边浮标时弹出收纳卡片面板；仅支持 ColorOS 17+（低版本界面置灰，快照侧不生效）。 */
     fun setFloatPanelEnabled(enabled: Boolean) = revise { copy(floatPanelEnabled = enabled) }
 
-    /**
-     * 某一组菜单的固定项。
-     *
-     * 同一项不允许同时出现在两组：写入前按另一组过滤一遍，界面拦截之外再兜一层。
-     */
-    fun setPinnedTargets(group: RadialGroup, components: List<PinnedTarget>) = revise {
-        FrameworkConnectionSettingsMerge.pinnedTargets(this, group, components)
-    }
+    private val pinEdits = PinnedEditQueue(published, ::post, ::writeSettings)
+
+    fun setPinnedTargets(edit: PinnedEdit) = pinEdits.submit(edit)
 
     /** 第二组生效位置：不启用 / 左侧 / 右侧。 */
     fun setSecondaryGroupSide(side: RadialGroupSide) =
@@ -433,14 +509,18 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
      * 远端提交失败时断开当前连接句柄并发布写入失败。
      */
     private fun updateSettings(change: (ModuleSettingsSnapshot) -> ModuleSettingsSnapshot) = post {
-        val link = registry.currentLink ?: return@post
-        val before = published.value
+        writeSettings(change)
+    }
+
+    private fun writeSettings(change: (ModuleSettingsSnapshot) -> ModuleSettingsSnapshot) {
+        val link = registry.currentLink ?: return
+        val before = published.value.withoutPendingPins()
         val after =
             FrameworkConnectionSettingsMerge.merge(
                 before.settings,
                 fluidCloudSupported = ColorOsPlatform.isFluidCloudSupported,
                 change = change,
-            ) ?: return@post
+            ) ?: return
         val permitted =
             FrameworkConnectionWriteGate.permits(
                 ordinaryGate = before.canChangeSettings,
@@ -456,11 +536,11 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
                     )
                 },
             )
-        if (!permitted) return@post
+        if (!permitted) return
         publish(before.copy(isUpdating = true, issue = null))
         val stored = FrameworkConnectionRemotePreferences.write(link.remotePrefs, after)
         // 落盘期间服务可能已经断开：连接句柄换人后，这次写入的结果不再代表当前连接。
-        if (registry.currentLink?.binder !== link.binder) return@post
+        if (registry.currentLink?.binder !== link.binder) return
         if (stored) {
             val confirmed = before.copy(settings = after, isUpdating = false, issue = null)
             // 回执先记入连接句柄并发布，同时同步应用进程的诊断模式闸门，然后才把快照推给各宿主进程：
@@ -485,8 +565,9 @@ internal class FrameworkConnectionRepository(private val appContext: Context) {
      */
     private fun publish(state: FrameworkConnectionState) {
         val supported = ColorOsPlatform.isColorOs
-        published.value =
-            if (state.systemSupported == supported) state else state.copy(systemSupported = supported)
+        val next = if (state.systemSupported == supported) state else state.copy(systemSupported = supported)
+        // 回执可能比下一次点击晚：只接收已确认的配置，保留发布当下仍在排队的意图。
+        published.update { current -> next.withPinsFrom(current) }
         // 应用进程的诊断模式闸门跟随设置快照（含连接/加载/变更与断开重置）。
         // 宿主进程的闸门由 ProcessConfiguration 在读取/覆盖快照时同步。
         val wasVerbose = VerboseLog.enabled
@@ -907,7 +988,33 @@ internal data class FrameworkConnectionState(
     val isUpdating: Boolean = false,
     val isRequestingScope: Boolean = false,
     val issue: FrameworkConnectionIssue? = null,
+    /** 仅给底角编辑页预览，绝不并入落盘/推送的 settings。 */
+    val pendingPins: List<PinnedEdit> = emptyList(),
 ) {
+    val pinsEditable: Boolean
+        get() = settingsEditable && issue != FrameworkConnectionIssue.WriteFailed &&
+            settings.enabled && settings.radialInteractionEnabled
+
+    val previewPins: ModuleSettingsSnapshot
+        get() = pendingPins.fold(settings) { snapshot, edit -> edit.applyTo(snapshot) }
+
+    fun enqueuePin(edit: PinnedEdit): FrameworkConnectionState {
+        if (!pinsEditable) return this
+        val preview = previewPins
+        if (edit.applyTo(preview) == preview) return this
+        return copy(pendingPins = pendingPins + edit)
+    }
+
+    fun finishPin(edit: PinnedEdit): FrameworkConnectionState =
+        if (edit !in pendingPins) this else copy(pendingPins = pendingPins - edit)
+
+    fun withoutPendingPins(): FrameworkConnectionState =
+        if (pendingPins.isEmpty()) this else copy(pendingPins = emptyList())
+
+    fun withPinsFrom(current: FrameworkConnectionState): FrameworkConnectionState =
+        if (current.pendingPins.isEmpty() || !pinsEditable) withoutPendingPins()
+        else copy(pendingPins = current.pendingPins)
+
     /** 还没拿到的必需作用域。 */
     val missingScopes: Set<String>
         get() = REQUIRED_SCOPES.minus(grantedScopes)

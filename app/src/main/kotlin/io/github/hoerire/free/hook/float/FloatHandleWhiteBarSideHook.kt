@@ -12,10 +12,51 @@ import io.github.hoerire.free.config.ModulePreferences
 import io.github.hoerire.free.log.ModuleLog
 import io.github.hoerire.free.logic.window.FloatHandleWhiteBarRules
 import io.github.hoerire.free.logic.window.FloatHandleWhiteBarSideRules
+import io.github.hoerire.free.logic.window.FloatHandleWhiteBarSideRules.Drag
+import io.github.hoerire.free.logic.window.FloatHandleWhiteBarSideRules.Phase
 import io.github.hoerire.free.platform.coloros.core.ColorOsPlatform
 import io.github.hoerire.free.runtime.OemClasses
 import io.github.hoerire.free.runtime.OemReflection
 import io.github.hoerire.free.runtime.ProcessConfiguration
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
+
+/** 只匹配可消费的实例签名。doScrollHandleView 的前两项不读，不能据此猜某个重载。 */
+internal object WhiteBarSideMethods {
+    private fun instance(method: Method): Boolean =
+        !Modifier.isStatic(method.modifiers) && !Modifier.isAbstract(method.modifiers) && !method.isBridge
+
+    fun scroll(type: Class<*>): Method? = runCatching {
+        FloatKeepAliveReflection.declaredMethodsNamed(type, "doScrollHandleView").singleOrNull { method ->
+            val args = method.parameterTypes
+            instance(method) && args.size == 4 && args[2] == Float::class.javaPrimitiveType &&
+                args[3] == Float::class.javaPrimitiveType &&
+                (method.returnType == Void.TYPE || method.returnType == Boolean::class.javaPrimitiveType)
+        }
+    }.getOrNull()
+
+    fun listener(type: Class<*>, name: String, vararg args: Class<*>): Method? = runCatching {
+        OemReflection.findMethod(type, name, *args)?.takeIf {
+            instance(it) && it.returnType == Boolean::class.javaPrimitiveType
+        }
+    }.getOrNull()
+
+    /** void 的成功返回值也是 null；不能用吞异常的 call 判断是否接管。 */
+    fun update(view: Any, x: Int, y: Int): Boolean = runCatching {
+        val int = Int::class.javaPrimitiveType!!
+        val method = OemReflection.findMethod(view.javaClass, "updateFloatHandlePosition", int, int)
+            ?: return@runCatching false
+        if (!instance(method)) return@runCatching false
+        when (method.returnType) {
+            Void.TYPE -> {
+                method.invoke(view, x, y)
+                true
+            }
+            Boolean::class.javaPrimitiveType -> method.invoke(view, x, y) == true
+            else -> false
+        }
+    }.getOrDefault(false)
+}
 
 /**
  * 贴边白条「左右拖动换边」：贴边白条开启时，横向拖动白条即可把它换到另一侧。
@@ -29,9 +70,8 @@ import io.github.hoerire.free.runtime.ProcessConfiguration
  * 1. doScrollHandleView：累计横向位移达到 [FloatHandleWhiteBarSideRules.START_DISTANCE_DP]
  *    且横向为主时，由模块改写容器 translationX（跟手）；同一次移动的调用不再走厂商的竖向滚动块；
  * 2. onFling：横向拖动完成后 GestureDetector 会把快速滑动当 fling（单个浮标会直接打开应用），
- *    这里在同样的条件下放行 false，避免换边拖动误触打开应用；
- * 3. createFloatHandleInfo：新生成浮标时按持久化侧覆盖 info.side —— 跨重启仍回到上次拖到的侧；
- *    侧别在拖动跨过屏幕中线时写入 Settings.Global（沿用 KEY_PRE_SLEEP_ARMED 的先例）。
+ *    仅在本流成功接管且仍在分发 UP 时拦截，折返不再按净位移重新判定；
+ * 3. createFloatHandleInfo：独立恢复已保存侧。MOVE 仅预览，正常松手后按宿主最终侧写一次。
  *
  * 拖动结束后的吸附沿用宿主自己的流程：ACTION_UP 的 updateFloatHandlePosition 用
  * translationX < screenWidth/2 判侧（setCurrentSide → updateAllInfoSIde），随后
@@ -46,8 +86,8 @@ internal class FloatHandleWhiteBarSideHook(
     private val host = FloatHandleWhiteBarHost()
     private val metrics = FloatHandleWhiteBarMetrics()
 
-    /** 本次手势是否由本钩子做过横向拖动（ACTION_UP/CANCEL 后据此吸附回边缘并清掉）。 */
-    private val dragged = java.util.WeakHashMap<Any, Boolean>()
+    private val gestures = FloatHandleWhiteBarSideRules.Gestures()
+    @Volatile private var ready = false
 
     private val density: Float
         get() = android.content.res.Resources.getSystem().displayMetrics.density
@@ -85,11 +125,11 @@ internal class FloatHandleWhiteBarSideHook(
         if (controllerType == null) {
             ModuleLog.warn("FLOAT_WHITE_BAR_SIDE_NO_CONTROLLER", null)
         }
-        val installed =
-            hookScrollDrag(viewType) +
-                hookFling(viewType) +
-                hookTouchEnd(viewType) +
-                hookCreateInfo(controllerType)
+        val scroll = hookScrollDrag(viewType)
+        val touch = hookTouchEnd(viewType)
+        val fling = hookFling(viewType)
+        ready = FloatHandleWhiteBarSideRules.hooksReady(scroll, touch, fling)
+        val installed = scroll + touch + fling + hookCreateInfo(controllerType)
         if (installed == 0) {
             ModuleLog.warn("FLOAT_WHITE_BAR_SIDE_NO_HOOK", null)
         } else {
@@ -98,12 +138,12 @@ internal class FloatHandleWhiteBarSideHook(
     }
 
     /**
-     * 横向拖动入口：命中时返回 true（不再调用厂商 doScrollHandleView），由 dragBy 跟手改写 x。
+     * 横向拖动入口：接管时不再调用厂商 doScrollHandleView，由 dragBy 跟手改写 x。
      * 不命中时原样 proceed，系统的竖向滚动与白条的竖向滑动逻辑完全不受影响。
      */
     private fun hookScrollDrag(type: Class<*>?): Int {
         if (type == null) return 0
-        val method = OemReflection.findMethodByArity(type, "doScrollHandleView", 4) ?: run {
+        val method = WhiteBarSideMethods.scroll(type) ?: run {
             ModuleLog.warn("FLOAT_WHITE_BAR_SIDE_NO_SCROLL", null)
             return 0
         }
@@ -114,15 +154,15 @@ internal class FloatHandleWhiteBarSideHook(
                 .setId("free.system.float_white_bar.side.scroll")
                 .intercept { hookCall ->
                     val view = hookCall.thisObject
-                    if (view != null && whiteBarActive() && canDrag(view)) {
-                        val dx = hookCall.getArg(2) as? Float ?: 0f
-                        val dy = hookCall.getArg(3) as? Float ?: 0f
-                        if (FloatHandleWhiteBarSideRules.isHorizontalDrag(dx, dy, density)) {
-                            val handled = runCatching { dragBy(hookCall, view, dx) }
+                    if (ready && view != null && whiteBarActive()) {
+                        val dx = hookCall.getArg(2) as? Float
+                        val dy = hookCall.getArg(3) as? Float
+                        val handled = dx != null && dy != null && gestures.move(view, dx, dy, density) { drag ->
+                            runCatching { dragBy(view, dx, drag) }
                                 .onFailure { ModuleLog.warn("FLOAT_WHITE_BAR_SIDE_DRAG_FAILED", it) }
-                                .getOrDefault(false)
-                            if (handled) return@intercept true
+                                .getOrNull()
                         }
+                        if (handled) return@intercept if (method.returnType == Void.TYPE) null else true
                     }
                     hookCall.proceed()
                 }
@@ -133,40 +173,44 @@ internal class FloatHandleWhiteBarSideHook(
         }
     }
 
-    /**
-     * 跟手改 x：startX 取 ACTION_DOWN 时记下的容器位置 + 累计横向位移，夹在屏幕内。
-     * 同时调宿主自己的 updateFloatHandlePosition 同步 mCurrentSide / mRememberPoint / scaleY；
-     * 侧别变化时补图标列表 start margin 与持久化。
-     */
-    private fun dragBy(chain: XposedInterface.Chain, view: Any, dx: Float): Boolean {
-        val container = host.containerOf(view) as? View ?: return false
-        val screenWidth = host.screenWidthPx(view) ?: return false
+    private fun side(view: Any): Int? =
+        FloatHandleWhiteBarSideRules.parseStoredSide(OemReflection.readField(view, "mCurrentSide") as? Int)
+
+    /** 起步失败不占用手势，也不留下预览位移；侧别只读宿主确认值。 */
+    private fun dragBy(view: Any, dx: Float, drag: Drag?): Drag? {
+        if (!canDrag(view)) return null
+        val container = host.containerOf(view) ?: return null
+        val width = host.screenWidthPx(view) ?: return null
+        if (drag != null && drag.width != width) return null
         val startX = (OemReflection.readField(view, "mLastDownWindowLayoutParamsX") as? Int)?.toFloat()
-            ?: return false
-        val x = FloatHandleWhiteBarSideRules.dragTranslationX(startX, dx, screenWidth, metrics.barWidthPx)
-        if (container.translationX != x) container.translationX = x
-        val previousSide = host.sideOf(view)
-        OemReflection.call(view, "updateFloatHandlePosition", x.toInt(), container.translationY.toInt())
-        val newSide = host.sideOf(view)
-        if (newSide != previousSide) {
-            runCatching { applySideVisuals(view, newSide) }
-                .onFailure { ModuleLog.warn("FLOAT_WHITE_BAR_SIDE_VISUAL_FAILED", it) }
-            persistSide(newSide)
+            ?: return null
+        val previousSide = side(view) ?: return null
+        val previousX = container.translationX
+        val x = FloatHandleWhiteBarSideRules.dragTranslationX(startX, dx, width, metrics.barWidthPx)
+        if (previousX != x) container.translationX = x
+        val y = container.translationY.toInt()
+        val newSide = if (WhiteBarSideMethods.update(view, x.toInt(), y)) side(view) else null
+        if (newSide == null) {
+            container.translationX = previousX
+            if (drag == null && side(view) != previousSide) {
+                WhiteBarSideMethods.update(view, previousX.toInt(), y)
+                updateVisuals(view, previousSide)
+            }
+            return null
         }
-        dragged[view] = true
-        return true
+        if (newSide != previousSide) updateVisuals(view, newSide)
+        return drag ?: Drag(previousSide, width)
     }
 
-    /**
-     * 手势结束（ACTION_UP/CANCEL）后把白条吸附回当前侧的 8dp 位置。
-     *
-     * 拖动过程中调用 updateFloatHandlePosition 已把侧别切好，但系统自己的 showFloatHandleViewWithAnim(4)
-     * 在「当前就是半隐藏态」时不会重启吸附动画（checkStateBeforeNextAction 直接返回 false），
-     * 所以松手时白条会停在手指松开的位置。这里主动走一次系统同一个动画入口把 x 弹回 restX。
-     */
+    private fun updateVisuals(view: Any, side: Int) {
+        runCatching { applySideVisuals(view, side) }
+            .onFailure { ModuleLog.warn("FLOAT_WHITE_BAR_SIDE_VISUAL_FAILED", it) }
+    }
+
+    /** 包住原生分发：原生 UP 内的同步 fling 返回之后，才结算并移除本流。 */
     private fun hookTouchEnd(type: Class<*>?): Int {
         if (type == null) return 0
-        val method = OemReflection.findMethodByArity(type, "onTouch", 2) ?: run {
+        val method = WhiteBarSideMethods.listener(type, "onTouch", View::class.java, MotionEvent::class.java) ?: run {
             ModuleLog.warn("FLOAT_WHITE_BAR_SIDE_NO_TOUCH", null)
             return 0
         }
@@ -176,17 +220,24 @@ internal class FloatHandleWhiteBarSideHook(
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                 .setId("free.system.float_white_bar.side.touch")
                 .intercept { hookCall ->
-                    val result = hookCall.proceed()
                     val view = hookCall.thisObject
                     val event = hookCall.getArg(1) as? MotionEvent
-                    if (view != null && event != null) {
-                        val action = event.actionMasked
-                        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                            runCatching { finishDrag(view) }
-                                .onFailure { ModuleLog.warn("FLOAT_WHITE_BAR_SIDE_FINISH_FAILED", it) }
-                        }
+                    if (!ready || view == null || event == null) return@intercept hookCall.proceed()
+                    if (!whiteBarActive()) {
+                        gestures.discard(view)
+                        return@intercept hookCall.proceed()
                     }
-                    result
+                    val phase = when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> Phase.DOWN
+                        MotionEvent.ACTION_MOVE -> Phase.MOVE
+                        MotionEvent.ACTION_UP -> Phase.UP
+                        MotionEvent.ACTION_CANCEL -> Phase.CANCEL
+                        else -> Phase.OTHER
+                    }
+                    gestures.dispatch(
+                        view, event.downTime, phase,
+                        finish = { drag, cancelled -> finishSafely(view, drag, cancelled) },
+                    ) { hookCall.proceed() }
                 }
             1
         }.getOrElse {
@@ -195,12 +246,27 @@ internal class FloatHandleWhiteBarSideHook(
         }
     }
 
-    private fun finishDrag(view: Any) {
-        if (dragged.remove(view) != true) return
-        if (!whiteBarActive() || host.currentMode(view) != FloatHandleWhiteBarRules.MODE_HALF) return
-        val container = host.containerOf(view) as? View ?: return
+    private fun finishSafely(view: Any, drag: Drag, cancelled: Boolean) {
+        runCatching { finishDrag(view, drag, cancelled) }
+            .onFailure { ModuleLog.warn("FLOAT_WHITE_BAR_SIDE_FINISH_FAILED", it) }
+    }
+
+    private fun finishDrag(view: Any, drag: Drag, cancelled: Boolean) {
+        if (!whiteBarActive() || host.isDragging(view) ||
+            host.currentMode(view) != FloatHandleWhiteBarRules.MODE_HALF
+        ) return
+        val container = host.containerOf(view) ?: return
         val screenWidth = host.screenWidthPx(view) ?: return
-        val restX = metrics.restTranslationX(host.sideOf(view), screenWidth)
+        val finalSide = drag.finish(side(view), screenWidth, cancelled, ::persistSide)
+        if (finalSide == null) {
+            // 回到初始侧，用最新屏宽和当前纵坐标同步宿主记忆点，不撤销之前的竖滑。
+            val x = metrics.restX(drag.side, screenWidth)
+            container.translationX = x.toFloat()
+            WhiteBarSideMethods.update(view, x, container.translationY.toInt())
+            updateVisuals(view, drag.side)
+            return
+        }
+        val restX = metrics.restTranslationX(finalSide, screenWidth)
         if (container.translationX == restX) return
         // 走系统同一个 spring 动画入口：animateToNewMode(4) → computeCurrentPosition(4)
         // 由 WhiteBar 钩子给出距边 8dp 的 restX 并吸附；入口缺失时直接落到 restX 兜底。
@@ -231,13 +297,13 @@ internal class FloatHandleWhiteBarSideHook(
         list.layoutParams = lp
     }
 
-    /**
-     * 横向快速滑动会被 GestureDetector 判成 fling，单个浮标时直接打开应用。
-     * 白条态且位移符合横向拖动规则时返回 false（不执行 fling 原逻辑）；其余照常 proceed。
-     */
+    /** 只拦本视图已成功接管的本次 UP；未起拖、调用失败、其它手势均放行。 */
     private fun hookFling(type: Class<*>?): Int {
         if (type == null) return 0
-        val method = OemReflection.findMethodByArity(type, "onFling", 4) ?: run {
+        val float = Float::class.javaPrimitiveType!!
+        val method = WhiteBarSideMethods.listener(
+            type, "onFling", MotionEvent::class.java, MotionEvent::class.java, float, float,
+        ) ?: run {
             ModuleLog.warn("FLOAT_WHITE_BAR_SIDE_NO_FLING", null)
             return 0
         }
@@ -248,19 +314,11 @@ internal class FloatHandleWhiteBarSideHook(
                 .setId("free.system.float_white_bar.side.fling")
                 .intercept { hookCall ->
                     val view = hookCall.thisObject
-                    if (view != null && whiteBarActive() && canDrag(view)) {
-                        val down = hookCall.getArg(0) as? MotionEvent
-                        val move = hookCall.getArg(1) as? MotionEvent
-                        if (down != null && move != null &&
-                            FloatHandleWhiteBarSideRules.isHorizontalDrag(
-                                move.rawX - down.rawX,
-                                move.rawY - down.rawY,
-                                density,
-                            )
-                        ) {
-                            return@intercept false
-                        }
-                    }
+                    val down = hookCall.getArg(0) as? MotionEvent
+                    val up = hookCall.getArg(1) as? MotionEvent
+                    if (ready && view != null && up != null && whiteBarActive() &&
+                        (down == null || down.downTime == up.downTime) && gestures.suppressFling(view, up.downTime)
+                    ) return@intercept false
                     hookCall.proceed()
                 }
             1

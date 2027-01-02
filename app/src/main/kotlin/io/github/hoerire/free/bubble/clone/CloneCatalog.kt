@@ -46,6 +46,7 @@ internal object CloneCatalogProtocol {
     const val ACTION_CATALOG = "io.github.hoerire.free.action.CLONE_CATALOG"
     const val ACTION_REQUEST = "io.github.hoerire.free.action.CLONE_CATALOG_REQUEST"
     const val EXTRA_ENTRIES = "clone_entries"
+    const val EXTRA_REQUEST_ID = "clone_request_id"
     const val EXTRA_REQUESTER_PACKAGE = "requester_package"
     const val MODULE_PACKAGE = KnownPackages.MODULE
 
@@ -100,6 +101,45 @@ internal object CloneCatalogProtocol {
         }.getOrNull()
 }
 
+/** 主线程使用：自动请求共用在途结果；手动重试或超时重发后，只认最新一轮。 */
+internal class CloneCatalogRequests {
+    private var latest = 0L
+    // 旧版回执可解除自动请求节流，但不能替本轮编号回执结算。
+    private var eligibleId: Long? = null
+    private var sentAt: Long? = null
+    private var tagged = false
+
+    fun begin(now: Long, manual: Boolean): Long? {
+        val pending = sentAt
+        if (!manual && pending != null && now - pending < 15_000L) return null
+        sentAt = now
+        latest = maxOf(now, latest + 1)
+        eligibleId = latest
+        return latest
+    }
+
+    fun failed(id: Long) {
+        if (id != eligibleId) return
+        eligibleId = null
+        sentAt = null
+    }
+
+    fun accept(id: Long): Boolean {
+        // 兼容仍在启动时主动发布的版本；编号 0 不能结算已有请求。
+        if (id == 0L) return latest == 0L
+        // 兼容还没重启的旧发布器。收到带编号的应答后，不再让旧无编号应答覆盖它。
+        if (id == -1L) {
+            if (tagged) return false
+        } else {
+            if (id != eligibleId) return false
+            eligibleId = null
+            tagged = true
+        }
+        sentAt = null
+        return true
+    }
+}
+
 /**
  * 模块应用侧的分身目录缓存。
  *
@@ -110,6 +150,7 @@ internal class CloneCatalogRepository(context: Context) {
     private val appContext = context.applicationContext
     private val preferences =
         appContext.getSharedPreferences(STORE_NAME, Context.MODE_PRIVATE)
+    private val requests = CloneCatalogRequests()
     private val mutableClones = MutableStateFlow(loadCached())
     val clones: StateFlow<List<CloneApp>> = mutableClones.asStateFlow()
 
@@ -124,6 +165,7 @@ internal class CloneCatalogRepository(context: Context) {
                     Log.w(TAG, "CLONE_CATALOG_FOREIGN_SENDER_$senderUid", null)
                     return
                 }
+                if (!requests.accept(intent.getLongExtra(CloneCatalogProtocol.EXTRA_REQUEST_ID, -1L))) return
                 val entries =
                     CloneCatalogProtocol.decode(
                         intent.getStringArrayListExtra(CloneCatalogProtocol.EXTRA_ENTRIES),
@@ -148,12 +190,14 @@ internal class CloneCatalogRepository(context: Context) {
     }
 
     /** 向 SystemUI 要一份最新目录；界面打开或下拉刷新时调用。 */
-    fun refresh() {
+    fun refresh(manual: Boolean) {
+        val id = requests.begin(android.os.SystemClock.elapsedRealtime(), manual) ?: return
         runCatching {
             val intent =
                 android.content.Intent(CloneCatalogProtocol.ACTION_REQUEST)
                     // 扫描在 SystemUI 进程（持有 MANAGE_USERS），不经过 system_server。
                     .setPackage(KnownPackages.SYSTEM_UI)
+                    .putExtra(CloneCatalogProtocol.EXTRA_REQUEST_ID, id)
                     .putExtra(
                         CloneCatalogProtocol.EXTRA_REQUESTER_PACKAGE,
                         CloneCatalogProtocol.MODULE_PACKAGE,
@@ -161,7 +205,7 @@ internal class CloneCatalogRepository(context: Context) {
             // 公开发送方 UID：SystemUI 发布器据此只接受模块应用的目录请求。
             val options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle()
             appContext.sendBroadcast(intent, null, options)
-        }
+        }.onFailure { requests.failed(id) }
     }
 
     private fun loadCached(): List<CloneApp> {
@@ -189,9 +233,9 @@ internal class CloneCatalogRepository(context: Context) {
 /**
  * SystemUI 侧的分身目录发布器。
  *
- * 应用打开气泡设置页时发出一条 request；此处扫描当前所有分身用户，将结果定向发回模块应用。
- * 与 [CloneCatalogRepository] 共用一套协议，但请求/应答两端都在模块侧自己的进程里，
- * 不经过 system_server，因此无需整机重启：安装模块后重启一次 SystemUI 即生效。
+ * 启动时只注册请求接收器。模块应用在气泡应用范围、滚动通知过滤和底角应用等页面
+ * 按需请求目录；SystemUI 收到有效请求后在后台扫描，将结果定向发回 [CloneCatalogRepository]。
+ * 这条请求链路不依赖 system_server 的独立目录扫描。
  */
 internal class CloneCatalogPublisher(
     private val context: Context,
@@ -218,7 +262,7 @@ internal class CloneCatalogPublisher(
                 ) {
                     return
                 }
-                requestPublish()
+                requestPublish(intent.getLongExtra(CloneCatalogProtocol.EXTRA_REQUEST_ID, 0L))
             }
         }
 
@@ -231,12 +275,11 @@ internal class CloneCatalogPublisher(
                 Context.RECEIVER_EXPORTED,
             )
         }.onFailure { logger("BUBBLE_CLONE_RECEIVER_FAILED", it) }
-        requestPublish()
     }
 
-    private fun requestPublish() {
+    private fun requestPublish(id: Long) {
         executor.execute {
-            runCatching { publish(scanner.scan()) }
+            runCatching { publish(scanner.scan(), id) }
                 .onFailure { logger("BUBBLE_CLONE_SCAN_FAILED", it) }
         }
     }
@@ -251,10 +294,11 @@ internal class CloneCatalogPublisher(
         return packages.any { it == CloneCatalogProtocol.MODULE_PACKAGE }
     }
 
-    private fun publish(entries: List<CloneApp>) {
+    private fun publish(entries: List<CloneApp>, id: Long) {
         val intent =
             Intent(CloneCatalogProtocol.ACTION_CATALOG)
                 .setPackage(CloneCatalogProtocol.MODULE_PACKAGE)
+                .putExtra(CloneCatalogProtocol.EXTRA_REQUEST_ID, id)
                 .putStringArrayListExtra(
                     CloneCatalogProtocol.EXTRA_ENTRIES,
                     CloneCatalogProtocol.encode(entries),

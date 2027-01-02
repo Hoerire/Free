@@ -2,6 +2,7 @@ package io.github.hoerire.free.ui.screen.notification
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -13,6 +14,7 @@ import io.github.hoerire.free.config.FluidCloudSettingsRules
 import io.github.hoerire.free.config.ModuleSettingsSnapshot
 import io.github.hoerire.free.framework.FrameworkConnectionState
 import io.github.hoerire.free.platform.coloros.core.ColorOsPlatform
+import io.github.hoerire.free.logic.bubble.BubblePickerSession
 import io.github.hoerire.free.logic.bubble.BubbleScreenListRules
 import io.github.hoerire.free.theme.FreeText
 import io.github.hoerire.free.theme.FreeUI
@@ -41,6 +43,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import io.github.hoerire.free.ui.component.AppEntryRow
+import io.github.hoerire.free.ui.component.PickerToggle
+import io.github.hoerire.free.ui.component.rememberPickerFullNotice
+import io.github.hoerire.free.ui.component.showPickerLoading
 import io.github.hoerire.free.ui.component.SearchPickerSheet
 import io.github.hoerire.free.ui.component.SearchSettingsPage
 import io.github.hoerire.free.ui.screen.system.RemoteDpSliderPreference
@@ -51,7 +56,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LifecycleStartEffect
 import io.github.hoerire.free.ui.component.ArrowPreference
 import io.github.hoerire.free.ui.component.SettingsSection
 import io.github.hoerire.free.ui.shell.LocalFreeTabBarVisibility
@@ -81,7 +86,6 @@ internal fun BubbleAppsPage(
     clones: List<CloneApp>,
     onBack: () -> Unit,
     onAdd: () -> Unit,
-    onRefreshClones: () -> Unit,
     onSettingsChange: (transform: BubbleSettingsTransform) -> Unit,
 ) {
     val settings = state.settings
@@ -98,7 +102,6 @@ internal fun BubbleAppsPage(
                 CloneApp::key,
             )
         }
-    LaunchedEffect(Unit) { onRefreshClones() }
     // 主应用与分身合成一组：数据仍分两个键，界面上按「主应用在前、分身在后」排列，
     // 分身行带角标区分。新增应用只在页尾增长，不会挤走上方开关。
     val total = settings.bubbleWhitelist.size + settings.bubbleCloneWhitelist.size
@@ -507,6 +510,7 @@ internal fun BubbleAppIcon(icon: android.graphics.Bitmap?, cloneNumber: Int) {
 /** 「添加应用」弹层：点按应用或分身即加入或移出应用名单。 */
 @Composable
 internal fun BubblePickerSheet(
+    show: Boolean,
     apps: List<SelectableEntry>,
     clones: List<CloneApp>,
     selectedMain: Set<String>,
@@ -516,6 +520,7 @@ internal fun BubblePickerSheet(
     onToggleMain: (String) -> Unit,
     onToggleClone: (String) -> Unit,
     onDismiss: () -> Unit,
+    onDismissed: () -> Unit,
 ) {
     val cloneIndexByKey =
         remember(clones) {
@@ -547,9 +552,10 @@ internal fun BubblePickerSheet(
             )
         }
     SearchPickerSheet(
-        show = true,
+        show = show,
         title = stringResource(R.string.bubble_add_app),
         onDismissRequest = onDismiss,
+        onDismissed = onDismissed,
         query = query,
         onQueryChange = onQueryChange,
         placeholder = stringResource(R.string.search_apps_only_placeholder),
@@ -882,7 +888,6 @@ internal fun NotificationOverviewScreen(
      * 只有「通知中心」根页传入；为 null（默认）时不渲染流体云开关，页面与加入该开关之前一致。
      */
     onFluidCloudEnabledChange: ((Boolean) -> Unit)? = null,
-    onStatusScrollRoundsChange: (Int) -> Unit = {},
     onStatusScrollSpeedChange: (Int) -> Unit = {},
     onNavigateToStatusScrollFilter: () -> Unit = {},
     /** 通知中心页内的入口：气泡通知、通知图标、息屏锁屏（返回都回到通知中心）。 */
@@ -933,11 +938,13 @@ internal fun NotificationOverviewScreen(
     val statusDisplayActive = displayOwner != FluidCloudSettingsRules.DisplayOwner.None
 
 
-    var pickerOpen by remember { mutableStateOf(false) }
-    var pickerQuery by remember { mutableStateOf("") }
-    LifecycleResumeEffect(Unit) {
-        onRefreshClones()
-        onPauseOrDispose {}
+    var picker by remember { mutableStateOf<BubblePickerSession?>(null) }
+    // 仅应用范围页消费分身；概览、外观等页面不触发目录扫描。
+    if (page == BubbleNotificationPage.BubbleApps) {
+        LifecycleStartEffect(Unit) {
+            onRefreshClones()
+            onStopOrDispose {}
+        }
     }
 
     BackHandler(enabled = active && page != BubbleNotificationPage.Overview) { popOne() }
@@ -1083,7 +1090,7 @@ internal fun NotificationOverviewScreen(
                                         PreferenceIcon(FreeIcons.Bubble, masterEditable)
                                     },
                                 )
-                                // 停留时长：只对不滚动的短通知生效；长通知滚动结束后即消失。
+                                // 停留时长：静态通知到时收起；长通知起滚前先停留，滚完一遍即收起。
                                 RemoteDpSliderPreference(
                                     icon = FreeIcons.Timer,
                                     confirmedValue = state.settings.statusTickerDwellSeconds,
@@ -1108,8 +1115,7 @@ internal fun NotificationOverviewScreen(
                                     showDpUnit = false,
                                     valueUnitRes = R.string.bubble_status_scroll_dwell_value,
                                 )
-                                // 「滚动轮数」不再显示：长消息固定只滚一遍、滚完即收，滚动通知不读取这一项。
-                                // 配置键、快照字段与 onStatusScrollRoundsChange 的参数透传保留，这里不渲染这一行。
+                                // 长消息固定只滚一遍，旧「滚动轮数」仅保留配置读写以兼容历史值。
                                 RemoteDpSliderPreference(
                                     icon = FreeIcons.Speed,
                                     confirmedValue = state.settings.statusScrollSpeed,
@@ -1269,11 +1275,9 @@ internal fun NotificationOverviewScreen(
                     clones = clones,
                     onBack = goBack,
                     onAdd = {
-                        pickerQuery = ""
-                        pickerOpen = true
+                        picker = BubblePickerSession()
                         onRefreshClones()
                     },
-                    onRefreshClones = onRefreshClones,
                     onSettingsChange = onBubbleSettingsChange,
                 )
             BubbleNotificationPage.BubbleAppearance ->
@@ -1291,48 +1295,48 @@ internal fun NotificationOverviewScreen(
         }
     }
 
-    if (pickerOpen) {
-        BubblePickerSheet(
-            apps = apps,
-            clones = clones,
-            selectedMain = state.settings.bubbleWhitelist.toSet(),
-            selectedClones = state.settings.bubbleCloneWhitelist.toSet(),
-            query = pickerQuery,
-            onQueryChange = { pickerQuery = it },
-            onToggleMain = { key ->
-                onBubbleSettingsChange { snapshot ->
-                    val next =
-                        if (key in snapshot.bubbleWhitelist) {
-                            snapshot.bubbleWhitelist - key
-                        } else {
-                            snapshot.bubbleWhitelist + key
-                        }
-                    snapshot.copy(
-                        bubbleWhitelist =
-                            ModulePreferences.decodeBubbleKeys(
-                                ModulePreferences.encodeBubbleKeys(next),
-                            ),
-                    )
-                }
-            },
-            onToggleClone = { key ->
-                onBubbleSettingsChange { snapshot ->
-                    val next =
-                        if (key in snapshot.bubbleCloneWhitelist) {
-                            snapshot.bubbleCloneWhitelist - key
-                        } else {
-                            snapshot.bubbleCloneWhitelist + key
-                        }
-                    snapshot.copy(
-                        bubbleCloneWhitelist =
-                            ModulePreferences.decodeBubbleKeys(
-                                ModulePreferences.encodeBubbleKeys(next),
-                            ),
-                    )
-                }
-            },
-            onDismiss = { pickerOpen = false },
-        )
+    picker?.let { session ->
+        // 一次打开一个组合域：退场仍保留候选和查询，重开则重建搜索框和滚动位置。
+        key(session.id) {
+            val onFull = rememberPickerFullNotice()
+            BubblePickerSheet(
+                show = session.show,
+                apps = apps,
+                clones = clones,
+                selectedMain = state.settings.bubbleWhitelist.toSet(),
+                selectedClones = state.settings.bubbleCloneWhitelist.toSet(),
+                query = session.query,
+                onQueryChange = { picker = session.changeQuery(picker, it) },
+                onToggleMain = toggle@{ key ->
+                    if (!session.accepts(picker)) return@toggle
+                    val edit = PickerToggle(key, onFull, bubbleKey = true)
+                    onBubbleSettingsChange { snapshot ->
+                        val next = edit.applyTo(snapshot.bubbleWhitelist)
+                        snapshot.copy(
+                            bubbleWhitelist =
+                                ModulePreferences.decodeBubbleKeys(
+                                    ModulePreferences.encodeBubbleKeys(next),
+                                ),
+                        )
+                    }
+                },
+                onToggleClone = toggle@{ key ->
+                    if (!session.accepts(picker)) return@toggle
+                    val edit = PickerToggle(key, onFull, bubbleKey = true)
+                    onBubbleSettingsChange { snapshot ->
+                        val next = edit.applyTo(snapshot.bubbleCloneWhitelist)
+                        snapshot.copy(
+                            bubbleCloneWhitelist =
+                                ModulePreferences.decodeBubbleKeys(
+                                    ModulePreferences.encodeBubbleKeys(next),
+                                ),
+                        )
+                    }
+                },
+                onDismiss = { picker = session.dismiss(picker) },
+                onDismissed = { picker = session.finish(picker) },
+            )
+        }
     }
 }
 
@@ -1347,7 +1351,6 @@ internal fun StatusScrollScreen(
     onBack: () -> Unit,
     onStatusScrollEnabledChange: (Boolean) -> Unit,
     onFluidCloudEnabledChange: (Boolean) -> Unit,
-    onStatusScrollRoundsChange: (Int) -> Unit,
     onStatusScrollSpeedChange: (Int) -> Unit,
     /** 停留时长沿用的统一写入口：页面只描述下一份快照，与其它设置页同一个入口。 */
     onBubbleSettingsChange: (BubbleSettingsTransform) -> Unit,
@@ -1366,7 +1369,6 @@ internal fun StatusScrollScreen(
         onBubbleSettingsChange = onBubbleSettingsChange,
         onStatusScrollEnabledChange = onStatusScrollEnabledChange,
         onFluidCloudEnabledChange = onFluidCloudEnabledChange,
-        onStatusScrollRoundsChange = onStatusScrollRoundsChange,
         onStatusScrollSpeedChange = onStatusScrollSpeedChange,
         onNavigateToStatusScrollFilter = onNavigateToStatusScrollFilter,
         onNavigateToBubbleNotification = onNavigateToBubbleNotification,
@@ -1555,15 +1557,11 @@ internal fun StatusScrollFilterPickerScreen(
         }
     val cloneIndexByKey = remember(clones) { cloneIndexes(clones) }
     LaunchedEffect(Unit) { onRefreshClones() }
+    val onFull = rememberPickerFullNotice()
     val toggle: (String) -> Unit = { key ->
-        // 增删按 transform 内的最新名单判定：组合期捕获的旧名单在快速连续勾选时会丢更新。
+        val edit = PickerToggle(key, onFull, bubbleKey = true)
         onStatusScrollExcludedChange { snapshot ->
-            val next =
-                if (key in snapshot.statusScrollExcluded) {
-                    snapshot.statusScrollExcluded - key
-                } else {
-                    snapshot.statusScrollExcluded + key
-                }
+            val next = edit.applyTo(snapshot.statusScrollExcluded)
             snapshot.copy(
                 statusScrollExcluded =
                     ModulePreferences.decodeBubbleKeys(ModulePreferences.encodeBubbleKeys(next)),
@@ -1578,7 +1576,7 @@ internal fun StatusScrollFilterPickerScreen(
     ) {
         // 主应用与分身名单都直接作为懒加载条目：数百个应用按需组合。
         when {
-            appsLoading ->
+            showPickerLoading(appsLoading, appEntries, clones) ->
                 // 首次扫描需为数百个应用重建图标；先给出占位行，避免列表表现为无响应。
                 item(key = "list_status", plain = true) {
                     BasicComponent(

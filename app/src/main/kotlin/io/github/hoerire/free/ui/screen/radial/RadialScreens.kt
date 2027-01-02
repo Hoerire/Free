@@ -81,8 +81,10 @@ import io.github.hoerire.free.ui.component.rememberUiActive
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LifecycleStartEffect
 import io.github.hoerire.free.logic.radial.PinnedAppsDragOrder
 import io.github.hoerire.free.logic.radial.PinnedAppsListRules
+import io.github.hoerire.free.logic.settings.PinnedEdit
 import io.github.hoerire.free.ui.screen.system.ScreenHorizontalMargin
 import io.github.hoerire.free.ui.screen.system.ScreenContentMaxWidth
 
@@ -1171,7 +1173,7 @@ internal fun pinnedAppsGroupTitle(group: PinnedAppsGroup): Int =
 /**
  * 「添加应用」弹层：按分组列出候选，点按即加入或移出当前分组。
  *
- * 增删改写的是页面持有的顺序，弹层把被点按的条目连同它是否已添加上报给页面；
+ * 弹层把被点按的条目连同它是否已添加上报给页面；
  * 侧边栏目录未就绪时，列表首行提供重新读取的入口。
  */
 @Composable
@@ -1271,8 +1273,7 @@ internal fun PinnedAppsPickerSheet(
  *
  * 本文件包含页首说明、选项组、「已添加」列表与可拖动行、添加应用弹层、条目图标与分身应用条目。
  *
- * 列表条目的键与顺序、各事件的回调都留在骨架里：区块内部的行数与外观变化不触及页面状态，
- * 回调因此直接读写页面持有的状态，拖动过程中取到的是最新值。
+ * 页面只持有本次拖动的位置，待确认的编辑按分组从仓库快照回放，切组不清空。
  * 候选的筛选、分组排序与拖动换位规则见 PinnedAppsListRules 与 PinnedAppsDragOrder。
  */
 
@@ -1285,22 +1286,24 @@ internal fun PinnedAppsScreen(
     sidebarCatalog: SidebarCatalogState,
     clones: List<CloneApp>,
     onRefreshCatalog: () -> Unit,
-    onRefreshClones: () -> Unit,
+    onRefreshClones: (manual: Boolean) -> Unit,
     onCancelCatalog: () -> Unit,
     onBack: () -> Unit,
-    onPinnedTargetsChange: (RadialGroup, List<PinnedTarget>) -> Unit,
+    onPinnedTargetsChange: (PinnedEdit) -> Unit,
     onSecondaryGroupSideChange: (RadialGroupSide) -> Unit,
 ) {
     BackHandler(enabled = active, onBack = onBack)
     val refreshCatalog by rememberUpdatedState(onRefreshCatalog)
     val refreshClones by rememberUpdatedState(onRefreshClones)
     val cancelCatalog by rememberUpdatedState(onCancelCatalog)
-    LifecycleResumeEffect(state.canChangeSettings) {
-        if (state.canChangeSettings) {
-            refreshCatalog()
-            refreshClones()
-        }
+    LifecycleResumeEffect(state.settingsEditable) {
+        if (state.settingsEditable) refreshCatalog()
         onPauseOrDispose { cancelCatalog() }
+    }
+    // 小窗可见但未获焦时也要能读到分身，不依赖启动页提前发请求。
+    LifecycleStartEffect(state.settingsEditable) {
+        if (state.settingsEditable) refreshClones(false)
+        onStopOrDispose {}
     }
     // 应用列表包含全部已安装应用（「排除列表」要按包名选到没有图标的组件），
     // 而菜单只能启动有启动入口的应用：没有启动入口的条目不进入「添加应用」的候选。
@@ -1317,29 +1320,23 @@ internal fun PinnedAppsScreen(
     var pickerQuery by remember { mutableStateOf("") }
     // 当前编辑哪一组：默认组始终参与，第二组只在下面的「生效位置」所选那一侧出现。
     var group by remember { mutableStateOf(RadialGroup.Primary) }
-    // 拖动或增删后的本地顺序；远端配置回读同步前以它为准，避免列表闪回旧顺序
-    var localOrder by remember { mutableStateOf<List<PinnedTarget>?>(null) }
-    LaunchedEffect(state.canChangeSettings, state.issue) {
-        if (!state.canChangeSettings || state.issue != null) localOrder = null
-    }
-    var draggingComponent by remember { mutableStateOf<PinnedTarget?>(null) }
-    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    val editingGroup = group
     var rowHeightPx by remember { mutableFloatStateOf(0f) }
     val title = stringResource(R.string.radial_apps_screen_title)
     // 二级页门禁跟随父页「底角手势」：ColorOS 15+；模块总闸或「启用交互」关闭时整页置灰。
     val cornerSupported = cornerGestureSupported()
-    val enabled =
-        cornerSupported &&
-            state.settingsEditable && state.settings.enabled && state.settings.radialInteractionEnabled
+    val enabled = cornerSupported && state.pinsEditable
+    // 待确认的增删、排序归仓库；页面只保留本次长按尚未抬手的拖动预览。
+    val preview = remember(state.settings, state.pendingPins) { state.previewPins }
+    val pinned = preview.pinsFor(editingGroup)
+    var dragOrder by remember(editingGroup, pinned, enabled) { mutableStateOf<List<PinnedTarget>?>(null) }
+    var draggingComponent by remember(editingGroup, pinned, enabled) { mutableStateOf<PinnedTarget?>(null) }
+    var dragOffsetY by remember(editingGroup, pinned, enabled) { mutableFloatStateOf(0f) }
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val side = maxOf(ScreenHorizontalMargin, (maxWidth - ScreenContentMaxWidth) / 2)
-        val pinned = state.settings.pinsFor(group)
-        LaunchedEffect(pinned) {
-            if (localOrder != null && pinned == localOrder) localOrder = null
-        }
-        val displayed = localOrder ?: pinned
-        // 另一组已有的条目：不允许再加进这一组（同一个应用/工具只能出现在一组里）。
-        val otherPinned = state.settings.pinsFor(group.opposite)
+        val displayed = dragOrder ?: pinned
+        // 另一组尚在写入的条目也要拦截。
+        val otherPinned = preview.pinsFor(editingGroup.opposite)
         val otherSet = remember(otherPinned) { otherPinned.toSet() }
         val appByComponent = remember(allEntries) { allEntries.associateBy(SelectableEntry::pinned) }
         SettingsPage(
@@ -1355,20 +1352,14 @@ internal fun PinnedAppsScreen(
             }
             // 说明放在页面顶部而不是顶栏副标题：顶栏副标题只有单行，长文案会被截断。
             item(key = "intro", plain = true) {
-                PinnedAppsIntro(group = group)
+                PinnedAppsIntro(group = editingGroup)
             }
             item(key = "radial_options") {
                 PinnedAppsOptionsGroup(
-                    group = group,
+                    group = editingGroup,
                     enabled = enabled,
                     secondarySide = state.settings.secondaryGroupSide,
-                    onGroupSelected = { next ->
-                        // 切换分组等于换一份数据：清掉本地拖拽顺序，避免把上一组的顺序套过来。
-                        if (next != group) {
-                            group = next
-                            localOrder = null
-                        }
-                    },
+                    onGroupSelected = { group = it },
                     onSideSelected = onSecondaryGroupSideChange,
                     onAdd = {
                         pickerQuery = ""
@@ -1389,39 +1380,34 @@ internal fun PinnedAppsScreen(
                         if (rowHeightPx != height) rowHeightPx = height
                     },
                     onRemove = { component ->
-                        val updated = displayed.filterNot { it == component }
-                        localOrder = updated
-                        onPinnedTargetsChange(group, updated)
+                        onPinnedTargetsChange(PinnedEdit.Remove(editingGroup, component))
                     },
                     onDragStart = { component ->
-                        localOrder = displayed
+                        dragOrder = pinned
                         draggingComponent = component
                         dragOffsetY = 0f
                     },
                     onDrag = { component, deltaY ->
-                        if (rowHeightPx > 0f) {
+                        if (rowHeightPx > 0f && draggingComponent == component) {
                             dragOffsetY += deltaY
-                            val move =
-                                PinnedAppsDragOrder.move(
-                                    localOrder ?: displayed,
-                                    component,
-                                    dragOffsetY,
-                                    rowHeightPx,
-                                )
+                            val move = PinnedAppsDragOrder.move(
+                                dragOrder ?: pinned,
+                                component,
+                                dragOffsetY,
+                                rowHeightPx,
+                            )
                             dragOffsetY = move.offset
-                            localOrder = move.order
+                            dragOrder = move.order
                         }
                     },
                     onDragEnd = {
-                        val order = localOrder
+                        val component = draggingComponent
+                        val order = dragOrder
                         draggingComponent = null
+                        dragOrder = null
                         dragOffsetY = 0f
-                        if (order != null) {
-                            if (order == pinned) {
-                                localOrder = null
-                            } else {
-                                onPinnedTargetsChange(group, order)
-                            }
+                        if (group == editingGroup && component != null && order != null) {
+                            PinnedEdit.fromDrag(editingGroup, component, pinned, order)?.let(onPinnedTargetsChange)
                         }
                     },
                 )
@@ -1450,22 +1436,18 @@ internal fun PinnedAppsScreen(
             groups = groups,
             addedSet = addedSet,
             otherSet = otherSet,
-            group = group,
+            group = editingGroup,
             displayed = displayed,
             enabled = enabled,
             sidebarCatalog = sidebarCatalog,
             onRefreshCatalog = onRefreshCatalog,
-            onRefreshClones = onRefreshClones,
+            onRefreshClones = { onRefreshClones(true) },
             onToggle = { app, added ->
-                val updated =
-                    if (added) {
-                        displayed.filterNot { it == app.pinned }
-                    } else {
-                        (displayed + app.pinned)
-                            .take(ModulePreferences.MAX_PINNED_APPS)
-                    }
-                localOrder = updated
-                onPinnedTargetsChange(group, updated)
+                // 按被点击行的勾选状态表达增删意图，旧回调不能覆盖整组或反向切换。
+                onPinnedTargetsChange(
+                    if (added) PinnedEdit.Remove(editingGroup, app.pinned)
+                    else PinnedEdit.Add(editingGroup, app.pinned),
+                )
             },
         )
     }

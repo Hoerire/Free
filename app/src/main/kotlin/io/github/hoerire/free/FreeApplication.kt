@@ -15,17 +15,12 @@ import io.github.hoerire.free.update.UpdateChecker
 class FreeApplication : Application() {
     internal lateinit var frameworkConnectionRepository: FrameworkConnectionRepository
         private set
-    internal lateinit var launcherAppRepository: LauncherAppRepository
-        private set
 
-    internal lateinit var sidebarEntryRepository: SidebarEntryRepository
-        private set
-
-    internal lateinit var cloneCatalogRepository: CloneCatalogRepository
-        private set
-
-    internal lateinit var updateChecker: UpdateChecker
-        private set
+    // 仅设置界面消费。日志接收器单独唤醒进程时不注册目录监听、不加载图标或检查更新。
+    internal val launcherAppRepository by lazy { LauncherAppRepository(this) }
+    internal val sidebarEntryRepository by lazy { SidebarEntryRepository(this) }
+    internal val cloneCatalogRepository by lazy { CloneCatalogRepository(this) }
+    internal val updateChecker by lazy { UpdateChecker(this) }
 
     override fun onCreate() {
         super.onCreate()
@@ -38,10 +33,5 @@ class FreeApplication : Application() {
             }
         }
         frameworkConnectionRepository = FrameworkConnectionRepository(this).also { it.start() }
-        sidebarEntryRepository = SidebarEntryRepository(this)
-        launcherAppRepository = LauncherAppRepository(this).also { it.refresh() }
-        cloneCatalogRepository = CloneCatalogRepository(this).also { it.refresh() }
-        // 每次打开应用检查一次；不做后台任务，命中六小时缓存时不联网。
-        updateChecker = UpdateChecker(this).also { it.checkOnLaunch() }
     }
 }

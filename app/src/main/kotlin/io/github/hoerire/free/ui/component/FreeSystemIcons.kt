@@ -44,7 +44,7 @@ private fun systemUiIcon(name: String, keepOfficialColors: Boolean = false) =
  * 找不到对应资源、资源加载失败、横纵比异常（如 80×40 导航栏按键图）、绘制后完全空白或
  * 几乎满幅纯色（如黑球/实心块）时，[SystemIconLoader] 返回 null，由 FreeIcon 回退到
  * FreeIcons 自绘矢量；GitHub 黑白猫剪影、解除限制开口解锁、启用交互电源按钮、图钉、
- * 定位图钉、贴边浮标、主页与小窗等特殊语义或无可靠系统同款图标的项不在此表内，
+ * 定位图钉、贴边浮标等特殊语义或无可靠系统同款图标的项不在此表内，
  * 始终使用自绘矢量（避免系统资源错配/黑球/怪形状）；QQ 应用图标与「关于本机」图标
  * 直接使用随包内置的官方图标资源（见 PreferenceOfficialIcon），不走本映射。
  *
@@ -83,12 +83,6 @@ internal fun systemIconCandidates(icon: FreeIconSpec): List<SystemIconCandidate>
                 settingsIcon("ic_check_24dp"),
                 settingsIcon("mtrl_ic_check_mark"),
                 settingsIcon("coui_btn_check_mark"),
-            )
-        FreeIcons.Search ->
-            listOf(
-                settingsIcon("ic_search_24dp"),
-                settingsIcon("ic_menu_search"),
-                settingsIcon("coui_search_view_icon"),
             )
         // 官方 settings_notify_center_ic：鲜艳蓝铃铛 #0080FF + 40% 浅蓝圆点，保留官方原色与透明度。
         FreeIcons.Notifications ->
@@ -213,11 +207,6 @@ internal fun systemIconCandidates(icon: FreeIconSpec): List<SystemIconCandidate>
                 settingsIcon("ic_delete"),
                 settingsIcon("ic_settings_delete"),
             )
-        FreeIcons.Forum ->
-            listOf(
-                settingsIcon("ic_chat_bubble_24dp"),
-                settingsIcon("ic_feedback"),
-            )
         FreeIcons.Memory ->
             listOf(
                 settingsIcon("ic_settings_memory"),
@@ -235,7 +224,7 @@ internal fun systemIconCandidates(icon: FreeIconSpec): List<SystemIconCandidate>
                 androidIcon("ic_phone"),
             )
         // GitHub（单色猫剪影，无白底）、LockOpen（解除限制开口解锁）、PowerButton/PowerSettingsNew（电源按钮）、
-        // Location/PushPin/FloatHandle/Home/PictureInPicture 等以及无同款系统语义的自绘图标：
+        // Location/PushPin/FloatHandle 等以及无同款系统语义的自绘图标：
         // 始终走 FreeIcons 自绘矢量，避免系统资源黑球/错配/怪形状。
         else -> emptyList()
     }
